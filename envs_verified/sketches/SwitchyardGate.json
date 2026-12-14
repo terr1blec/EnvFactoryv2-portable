@@ -1,0 +1,1705 @@
+{
+  "name": "SwitchyardGate",
+  "description": "SwitchyardGate is the protection and compliance console for the sole officer at Sunbelt CleanGrid & Compute Park, Austin (America/Chicago, UTC-5), opening 2026-07-20T14:00:00Z (09:00 local). It verifies NERC operator clearance, evaluates feeder-thermal and 20.0% BESS reserve interlocks, and grants, extends, revokes and reads time-bounded permits for DR-2026-0720-PEAK (CAMPUS-ATX-01, FDR-ATX-12KV-02, 15:00-19:00 local / 20:00Z-00:00Z, baseline 18.20 MW, target 4.50 MW = 18.00 MWh) covering BESS-ATX-01, GPU-POOL-B, DEPOT-EV-01, HVAC-ZONE-WEST and holder OPR-GRID-311, plus DER isolation and restoration.",
+  "domain": "energy",
+  "entities": [
+    {
+      "name": "SwitchingOperator",
+      "role": "Roster of field operators who may hold switching permits; identity is a roster fact, not an authenticator.",
+      "visibility": "direct",
+      "lifecycle": "Seeded at opening; discovered by search_switching_operators, read by get_switching_operator, and consumed by verify_operator_clearance. No mutation tool exists.",
+      "fields": [
+        {
+          "name": "operator_id",
+          "type": "string",
+          "description": "Roster identifier; seeded values include OPR-GRID-311, OPR-GRID-207 and OPR-GRID-118."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name used by search and readback."
+        },
+        {
+          "name": "role",
+          "type": "string",
+          "description": "Business role such as field switching engineer or substation technician."
+        },
+        {
+          "name": "certifications",
+          "type": "array",
+          "description": "Certification records; each item has certification_type (one of transmission_operator, operations_planning, reliability_coordinator, balancing_interchange_transmission_operator), certification_id, status (active, suspended, expired) and expires_on (date)."
+        },
+        {
+          "name": "switching_authorization",
+          "type": "object",
+          "description": "Authorized switching scope: max_kv (number) and stations (array of station identifiers)."
+        }
+      ]
+    },
+    {
+      "name": "ClearanceVerification",
+      "role": "Immutable record that a named operator was adjudicated against a proposed switching scope; prerequisite evidence for interlock assessments and permits.",
+      "visibility": "direct",
+      "lifecycle": "Created by verify_operator_clearance with result verified or failed; read by get_clearance_verification; cited by check_interlock_permission and grant_switching_permit. Failed records are terminal; recovery is a new verification.",
+      "fields": [
+        {
+          "name": "verification_id",
+          "type": "string",
+          "description": "Identifier returned by verify_operator_clearance."
+        },
+        {
+          "name": "operator_id",
+          "type": "string",
+          "description": "Operator whose clearance was checked."
+        },
+        {
+          "name": "event_ref",
+          "type": "string",
+          "description": "Fixed event reference DR-2026-0720-PEAK."
+        },
+        {
+          "name": "requested_scope",
+          "type": "object",
+          "description": "Proposed scope: feeder_id, station, endpoint_ids, voltage_kv, permit_scope and the permit window valid_from and valid_until."
+        },
+        {
+          "name": "stated_certification_id",
+          "type": "string",
+          "description": "Certification identifier supplied by the officer from the operator's certificate; matched against the roster record."
+        },
+        {
+          "name": "result",
+          "type": "string",
+          "description": "verified or failed."
+        },
+        {
+          "name": "failed_check",
+          "type": "string",
+          "description": "Null on success; otherwise one of unknown_operator, certification_mismatch, certification_inactive, certification_expires_before_window, scope_outside_authorization, window_outside_event."
+        },
+        {
+          "name": "certification_snapshot",
+          "type": "object",
+          "description": "Certification type, status and expires_on captured as of checked_at; null when no certification was found."
+        },
+        {
+          "name": "checked_at",
+          "type": "string",
+          "description": "UTC timestamp when the check was performed."
+        },
+        {
+          "name": "valid_until",
+          "type": "string",
+          "description": "Freshness horizon equal to checked_at plus 8 hours; a stale verification cannot support a permit."
+        }
+      ]
+    },
+    {
+      "name": "FeederFacility",
+      "role": "Facility-rating and protection-currency reference used by thermal, loadability and maintenance interlocks.",
+      "visibility": "direct",
+      "lifecycle": "Seeded reference data; read by get_feeder_status and consumed by check_interlock_permission. No mutation tool exists.",
+      "fields": [
+        {
+          "name": "feeder_id",
+          "type": "string",
+          "description": "Feeder identifier; seeded values include FDR-ATX-12KV-02 and FDR-ATX-12KV-01."
+        },
+        {
+          "name": "substation",
+          "type": "string",
+          "description": "Parent station, e.g. SUB-ATX-NORTH."
+        },
+        {
+          "name": "nominal_kv",
+          "type": "number",
+          "description": "Nominal voltage in kV; FDR-ATX-12KV-02 is 12.47."
+        },
+        {
+          "name": "normal_rating_mw",
+          "type": "number",
+          "description": "Normal thermal rating in MW; FDR-ATX-12KV-02 scenario value 21.60."
+        },
+        {
+          "name": "emergency_rating_mw",
+          "type": "number",
+          "description": "Emergency thermal rating in MW; FDR-ATX-12KV-02 scenario value 23.50."
+        },
+        {
+          "name": "reverse_power_limit_mw",
+          "type": "number",
+          "description": "Allowed export in MW; FDR-ATX-12KV-02 scenario value 8.00."
+        },
+        {
+          "name": "relay_loadability_mw",
+          "type": "number",
+          "description": "Relay loadability in MW; must be at least normal_rating_mw for the rating record to pass integrity checking. FDR-ATX-12KV-02 scenario value 22.40."
+        },
+        {
+          "name": "protection_last_maintained_on",
+          "type": "string",
+          "description": "Date of last protection maintenance; scenario value 2024-04-15 for FDR-ATX-12KV-02."
+        },
+        {
+          "name": "protection_interval_years",
+          "type": "integer",
+          "description": "Maintenance interval in years; 6 for FDR-ATX-12KV-02."
+        },
+        {
+          "name": "rating_basis",
+          "type": "string",
+          "description": "Description of the rating basis, e.g. summer normal, ambient-adjusted."
+        },
+        {
+          "name": "baseline_load_mw",
+          "type": "number",
+          "description": "Current event baseline load used for the thermal check; FDR-ATX-12KV-02 opening value 18.20 MW."
+        }
+      ]
+    },
+    {
+      "name": "DerEndpoint",
+      "role": "Controllable point of connection that can be permitted, isolated or restored.",
+      "visibility": "direct",
+      "lifecycle": "Seeded connected; read by search_der_endpoints and get_feeder_status; consumed by check_interlock_permission; isolate_der_endpoint sets isolated and earliest_reconnect_at; restore_der_endpoint returns it to connected once permit, fault clearance and reconnect delay are satisfied.",
+      "fields": [
+        {
+          "name": "endpoint_id",
+          "type": "string",
+          "description": "Resource identifier; seeded BESS-ATX-01, GPU-POOL-B, DEPOT-EV-01 and HVAC-ZONE-WEST."
+        },
+        {
+          "name": "endpoint_type",
+          "type": "string",
+          "description": "One of bess, ev_charger_bank, compute_cluster_aggregate, hvac_aggregate."
+        },
+        {
+          "name": "feeder_id",
+          "type": "string",
+          "description": "Parent feeder; all seeded campus endpoints are on FDR-ATX-12KV-02."
+        },
+        {
+          "name": "connection_status",
+          "type": "string",
+          "description": "connected or isolated."
+        },
+        {
+          "name": "curtailable_mw",
+          "type": "number",
+          "description": "Curtailable block in MW for non-BESS endpoints; null for BESS. Seeded values: GPU-POOL-B 1.80, DEPOT-EV-01 1.10, HVAC-ZONE-WEST 0.50."
+        },
+        {
+          "name": "capacity_mwh",
+          "type": "number",
+          "description": "Nameplate energy capacity for BESS, null for other endpoints. BESS-ATX-01 is 8.00 MWh."
+        },
+        {
+          "name": "current_soc_mwh",
+          "type": "number",
+          "description": "Current BESS energy in MWh; BESS-ATX-01 opening value 6.24 MWh (78.0%)."
+        },
+        {
+          "name": "max_discharge_mw",
+          "type": "number",
+          "description": "Maximum continuous discharge for BESS; BESS-ATX-01 is 2.00 MW."
+        },
+        {
+          "name": "min_reserve_pct",
+          "type": "number",
+          "description": "Minimum reserve percentage; BESS-ATX-01 is 20.0."
+        },
+        {
+          "name": "min_reserve_mwh",
+          "type": "number",
+          "description": "Derived reserve floor from capacity and percentage; BESS-ATX-01 is 1.60 MWh."
+        },
+        {
+          "name": "efficiency_pct",
+          "type": "number",
+          "description": "Usable delivered discharge efficiency; BESS-ATX-01 is 95.0."
+        },
+        {
+          "name": "reconnect_delay_s",
+          "type": "integer",
+          "description": "Required delay before restoration in seconds; default 300."
+        },
+        {
+          "name": "isolated_at",
+          "type": "string",
+          "description": "UTC timestamp of the latest isolation; null while connected."
+        },
+        {
+          "name": "earliest_reconnect_at",
+          "type": "string",
+          "description": "isolated_at plus reconnect_delay_s; restore_der_endpoint refuses before this instant against current_time."
+        },
+        {
+          "name": "last_state_change_ref",
+          "type": "string",
+          "description": "Permit or log identifier that caused the latest connection-status change."
+        }
+      ]
+    },
+    {
+      "name": "InterlockAssessment",
+      "role": "Frozen safety case for a proposed permit; the only assessment a grant may cite.",
+      "visibility": "direct",
+      "lifecycle": "Created by check_interlock_permission with passed or failed verdict; read by get_interlock_assessment; consumed once by grant_switching_permit; stale 60 minutes after assessed_at; a re-run after changed evidence creates a new record.",
+      "fields": [
+        {
+          "name": "assessment_id",
+          "type": "string",
+          "description": "Identifier returned by check_interlock_permission."
+        },
+        {
+          "name": "event_ref",
+          "type": "string",
+          "description": "Fixed event reference DR-2026-0720-PEAK."
+        },
+        {
+          "name": "feeder_id",
+          "type": "string",
+          "description": "Feeder assessed."
+        },
+        {
+          "name": "permit_scope",
+          "type": "string",
+          "description": "Scope assessed: bess_discharge, feeder_curtailment, der_isolation or der_restoration."
+        },
+        {
+          "name": "endpoints",
+          "type": "array",
+          "description": "Endpoint identifiers included in the assessment."
+        },
+        {
+          "name": "requested_limits",
+          "type": "object",
+          "description": "per_endpoint_mw (array of endpoint_id and mw), total_mwh, valid_from and valid_until."
+        },
+        {
+          "name": "evidence_refs",
+          "type": "object",
+          "description": "calculation_ref from PowerCalc and telemetry_refs from ScadaBox; recorded, not fetched or validated."
+        },
+        {
+          "name": "checks",
+          "type": "array",
+          "description": "Ordered pass/fail checks named feeder_thermal, bess_reserve, endpoint_connectivity, clearance_currency, protection_maintenance_currency, rating_record_integrity and evidence_presence, each carrying check_name, result, observed and limit."
+        },
+        {
+          "name": "verdict",
+          "type": "string",
+          "description": "passed only when every check passes; otherwise failed."
+        },
+        {
+          "name": "assessed_at",
+          "type": "string",
+          "description": "UTC timestamp of assessment creation."
+        },
+        {
+          "name": "valid_until",
+          "type": "string",
+          "description": "assessed_at plus 60 minutes; a stale assessment cannot support a grant."
+        },
+        {
+          "name": "clearance_verification_id",
+          "type": "string",
+          "description": "Clearance verification cited by the assessment."
+        },
+        {
+          "name": "consumed_by_permit_id",
+          "type": "string",
+          "description": "Permit identifier after a successful grant; null while unused."
+        }
+      ]
+    },
+    {
+      "name": "SwitchingPermit",
+      "role": "Authoritative time-bounded authorization; the sole permit record downstream dispatch and quota artifacts may cite.",
+      "visibility": "direct",
+      "lifecycle": "Created by grant_switching_permit at version 1; extended without limit mutation; revoked terminally; expired derived from current_time; read by get_switching_permit and list_switching_permits; cited by isolate_der_endpoint and restore_der_endpoint. A wrong or superseded permit is corrected by revoke_switching_permit plus a fresh assessment and a new grant recording supersedes_permit_id.",
+      "fields": [
+        {
+          "name": "permit_id",
+          "type": "string",
+          "description": "Identifier returned by grant_switching_permit."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Starts at 1 and increments on each extension; limits never mutate in place."
+        },
+        {
+          "name": "permit_scope",
+          "type": "string",
+          "description": "bess_discharge, feeder_curtailment, der_isolation or der_restoration."
+        },
+        {
+          "name": "event_ref",
+          "type": "string",
+          "description": "Fixed event reference DR-2026-0720-PEAK."
+        },
+        {
+          "name": "feeder_id",
+          "type": "string",
+          "description": "Feeder authorized by the permit."
+        },
+        {
+          "name": "holder_operator_id",
+          "type": "string",
+          "description": "Operator authorized to act; matches the cited clearance verification operator."
+        },
+        {
+          "name": "limits",
+          "type": "object",
+          "description": "Inherited from the assessment: per_endpoint_mw (array of endpoint_id and mw) and total_mwh."
+        },
+        {
+          "name": "valid_from",
+          "type": "string",
+          "description": "UTC start of authorization; never earlier than the grant time."
+        },
+        {
+          "name": "valid_until",
+          "type": "string",
+          "description": "UTC end of authorization; energy permits end by 2026-07-21T00:00:00Z."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Stored lifecycle status: granted or revoked."
+        },
+        {
+          "name": "effective_state",
+          "type": "string",
+          "description": "Derived read model: granted before the window, active inside the window at version 1, extended inside the window after an extension, expired at or after valid_until, revoked when revoked."
+        },
+        {
+          "name": "granted_at",
+          "type": "string",
+          "description": "UTC timestamp of the initial grant."
+        },
+        {
+          "name": "interlock_assessment_id",
+          "type": "string",
+          "description": "Assessment consumed by the grant."
+        },
+        {
+          "name": "clearance_verification_id",
+          "type": "string",
+          "description": "Clearance verification cited by the grant."
+        },
+        {
+          "name": "calculation_ref",
+          "type": "string",
+          "description": "PowerCalc version reference recorded as evidence."
+        },
+        {
+          "name": "telemetry_refs",
+          "type": "array",
+          "description": "ScadaBox file paths recorded as evidence."
+        },
+        {
+          "name": "supersedes_permit_id",
+          "type": "string",
+          "description": "Revoked permit replaced by this grant; null when this grant is not a replacement."
+        },
+        {
+          "name": "revocation",
+          "type": "object",
+          "description": "Null while granted; otherwise revoked_at and reason_code."
+        },
+        {
+          "name": "extensions",
+          "type": "array",
+          "description": "Ordered extension records: extended_at, previous_valid_until, new_valid_until and reason."
+        }
+      ]
+    },
+    {
+      "name": "SwitchingLogEntry",
+      "role": "Append-only audit record of accepted verifications, assessments, permits, isolations and restorations.",
+      "visibility": "direct",
+      "lifecycle": "Created by each successful mutating call; read by search_switching_log; never updated or deleted.",
+      "fields": [
+        {
+          "name": "log_id",
+          "type": "string",
+          "description": "Audit identifier."
+        },
+        {
+          "name": "at",
+          "type": "string",
+          "description": "UTC timestamp of the accepted action."
+        },
+        {
+          "name": "actor_role",
+          "type": "string",
+          "description": "Always protection_compliance_officer for this console."
+        },
+        {
+          "name": "action",
+          "type": "string",
+          "description": "One of verification, assessment, grant, extend, revoke, isolate, restore."
+        },
+        {
+          "name": "subject_ref",
+          "type": "string",
+          "description": "Verification, assessment, permit or endpoint identifier affected."
+        },
+        {
+          "name": "event_ref",
+          "type": "string",
+          "description": "Fixed event reference DR-2026-0720-PEAK."
+        },
+        {
+          "name": "outcome",
+          "type": "string",
+          "description": "One of verified, failed, passed, granted, extended, revoked, isolated, restored."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "Reason supplied for revocation or isolation; null otherwise."
+        },
+        {
+          "name": "emergency",
+          "type": "boolean",
+          "description": "True only for emergency isolation reasons protective_trip, ground_fault, arc_flash and thermal_derate."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "check_interlock_permission",
+      "goal": "Evaluate feeder-thermal, BESS reserve, connectivity, clearance, protection and evidence checks for a proposed permit and store a frozen assessment.",
+      "behavior": "Creates a frozen InterlockAssessment. Native refusal with the shared envelope and no stored record when event_ref is not DR-2026-0720-PEAK, feeder or endpoint is unknown, an endpoint is not on the feeder, or an energy-scope window is inverted or outside 2026-07-20T20:00:00Z to 2026-07-21T00:00:00Z. Otherwise evaluates ordered checks: feeder_thermal (baseline_load_mw minus requested MW stays at or below normal_rating_mw and any export stays within reverse_power_limit_mw); bess_reserve (delivered ceiling (current_soc_mwh minus min_reserve_mwh) times efficiency_pct/100 must cover total_mwh, per-endpoint MW at or below max_discharge_mw, implied end SoC at or above min_reserve_mwh); endpoint_connectivity (connected for discharge, curtailment and isolation, isolated for restoration); clearance_currency; protection_maintenance_currency (protection_last_maintained_on plus interval_years not before the window); rating_record_integrity (relay_loadability_mw at or above normal_rating_mw); evidence_presence (calculation_ref and at least one telemetry_refs entry). Each check records result with observed and limit. Verdict is passed only when all pass; valid_until is assessed_at plus 60 minutes; consumed_by_permit_id starts null. A failed verdict is stored and returned as a successful outcome.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Fixed event reference; must be DR-2026-0720-PEAK.",
+          "name": "event_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Event feeder, FDR-ATX-12KV-02.",
+          "name": "feeder_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "bess_discharge, feeder_curtailment, der_isolation or der_restoration.",
+          "name": "permit_scope",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Endpoint identifiers from search_der_endpoints.",
+          "items": {
+            "type": "string"
+          },
+          "name": "endpoints",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Object with per_endpoint_mw (array of endpoint_id and mw), total_mwh, valid_from and valid_until. Energy windows use the event window.",
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": [
+                      "integer",
+                      "number",
+                      "string"
+                    ]
+                  }
+                }
+              }
+            ]
+          },
+          "name": "requested_limits",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Verification identifier from verify_operator_clearance.",
+          "name": "clearance_verification_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PowerCalc version reference recorded as evidence.",
+          "name": "calculation_ref",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "ScadaBox file paths recorded as evidence.",
+          "items": {
+            "type": "string"
+          },
+          "name": "telemetry_refs",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "passed_assessment",
+          "return": {
+            "assessment_id": "IA-20260720-0001",
+            "event_ref": "DR-2026-0720-PEAK",
+            "feeder_id": "FDR-ATX-12KV-02",
+            "permit_scope": "bess_discharge",
+            "endpoints": [
+              "BESS-ATX-01"
+            ],
+            "requested_limits": {
+              "per_endpoint_mw": [
+                {
+                  "endpoint_id": "BESS-ATX-01",
+                  "mw": 1.102
+                }
+              ],
+              "total_mwh": 4.408,
+              "valid_from": "2026-07-20T20:00:00Z",
+              "valid_until": "2026-07-21T00:00:00Z"
+            },
+            "evidence_refs": {
+              "calculation_ref": "PC-CALC-0007-v1",
+              "telemetry_refs": [
+                "/telemetry/2026-07-20/CAMPUS-ATX-01/bess_soc.jsonl"
+              ]
+            },
+            "checks": [
+              {
+                "check_name": "feeder_thermal",
+                "result": "pass",
+                "observed": 17.098,
+                "limit": 21.6
+              },
+              {
+                "check_name": "bess_reserve",
+                "result": "pass",
+                "observed": 1.6,
+                "limit": 1.6
+              }
+            ],
+            "verdict": "passed",
+            "assessed_at": "2026-07-20T14:00:00Z",
+            "valid_until": "2026-07-20T15:00:00Z",
+            "clearance_verification_id": "CV-20260720-0001",
+            "consumed_by_permit_id": null
+          }
+        },
+        {
+          "label": "failed_assessment",
+          "writes": true,
+          "return": {
+            "assessment_id": "IA-20260720-0002",
+            "event_ref": "DR-2026-0720-PEAK",
+            "feeder_id": "FDR-ATX-12KV-02",
+            "permit_scope": "bess_discharge",
+            "endpoints": [
+              "BESS-ATX-01"
+            ],
+            "requested_limits": {
+              "per_endpoint_mw": [
+                {
+                  "endpoint_id": "BESS-ATX-01",
+                  "mw": 2.0
+                }
+              ],
+              "total_mwh": 5.2,
+              "valid_from": "2026-07-20T20:00:00Z",
+              "valid_until": "2026-07-21T00:00:00Z"
+            },
+            "evidence_refs": {
+              "calculation_ref": "PC-CALC-0008-v1",
+              "telemetry_refs": [
+                "/telemetry/2026-07-20/CAMPUS-ATX-01/bess_soc.jsonl"
+              ]
+            },
+            "checks": [
+              {
+                "check_name": "bess_reserve",
+                "result": "fail",
+                "observed": 5.2,
+                "limit": 4.408
+              }
+            ],
+            "verdict": "failed",
+            "assessed_at": "2026-07-20T14:00:00Z",
+            "valid_until": "2026-07-20T15:00:00Z",
+            "clearance_verification_id": "CV-20260720-0001",
+            "consumed_by_permit_id": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "window_outside_event",
+              "message": "requested window falls outside the DR-2026-0720-PEAK window",
+              "field": "requested_limits.valid_until"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "extend_switching_permit",
+      "goal": "Extend a non-expired permit's end time without changing its resource limits.",
+      "behavior": "Extends a granted permit that is neither revoked nor expired at current_time. new_valid_until must be later than the current valid_until and no later than 2026-07-21T00:00:00Z. Appends extended_at, previous_valid_until, new_valid_until and reason, sets valid_until and increments version; limits stay unchanged. Revoked or expired permits, non-increasing times and times beyond event end return the shared refusal envelope and change nothing. Appends a log entry on success.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Permit identifier from grant_switching_permit or list_switching_permits.",
+          "name": "permit_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "New UTC end time; later than the current value and no later than event end.",
+          "format": "date-time",
+          "name": "new_valid_until",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Short business reason recorded in the extension history.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "permit_id": "SP-20260720-0001",
+            "version": 2,
+            "valid_from": "2026-07-20T20:00:00Z",
+            "valid_until": "2026-07-21T00:00:00Z",
+            "status": "granted",
+            "effective_state": "granted",
+            "extensions": [
+              {
+                "extended_at": "2026-07-20T14:10:00Z",
+                "previous_valid_until": "2026-07-20T23:00:00Z",
+                "new_valid_until": "2026-07-21T00:00:00Z",
+                "reason": "cover full event window"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "permit_expired",
+              "message": "a lapsed permit cannot be extended; grant a new permit",
+              "field": "permit_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_clearance_verification",
+      "goal": "Read a stored clearance verification and whether it is still current enough to cite.",
+      "behavior": "Returns the ClearanceVerification with is_current true only when result is verified and current_time is before valid_until. Unknown verification_id returns the shared refusal envelope with code verification_not_found on verification_id. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Identifier returned by verify_operator_clearance.",
+          "name": "verification_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "verification_id": "CV-20260720-0001",
+            "operator_id": "OPR-GRID-311",
+            "result": "verified",
+            "failed_check": null,
+            "checked_at": "2026-07-20T14:00:00Z",
+            "valid_until": "2026-07-20T22:00:00Z",
+            "is_current": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "verification_not_found",
+              "message": "no clearance verification with that identifier",
+              "field": "verification_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_feeder_status",
+      "goal": "Read feeder ratings, protection currency and current baseline load for thermal and maintenance interlocks.",
+      "behavior": "Returns FeederFacility ratings, relay_loadability_mw, protection dates, rating_basis, baseline_load_mw and the child endpoints with endpoint_id, endpoint_type and connection_status. Unknown feeder_id returns the shared refusal envelope with code feeder_not_found on feeder_id. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Feeder identifier, e.g. FDR-ATX-12KV-02.",
+          "name": "feeder_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "feeder_id": "FDR-ATX-12KV-02",
+            "substation": "SUB-ATX-NORTH",
+            "nominal_kv": 12.47,
+            "normal_rating_mw": 21.6,
+            "emergency_rating_mw": 23.5,
+            "reverse_power_limit_mw": 8.0,
+            "relay_loadability_mw": 22.4,
+            "protection_last_maintained_on": "2024-04-15",
+            "protection_interval_years": 6,
+            "rating_basis": "summer normal, ambient-adjusted",
+            "baseline_load_mw": 18.2,
+            "endpoints": [
+              {
+                "endpoint_id": "BESS-ATX-01",
+                "endpoint_type": "bess",
+                "connection_status": "connected"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "feeder_not_found",
+              "message": "no feeder facility with that identifier",
+              "field": "feeder_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_interlock_assessment",
+      "goal": "Read an interlock assessment, its per-check observed and limit values, and its freshness and consumption state.",
+      "behavior": "Returns the InterlockAssessment with is_fresh true only when current_time is before valid_until and the assessment is unconsumed. Unknown assessment_id returns the shared refusal envelope with code assessment_not_found on assessment_id. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Identifier returned by check_interlock_permission.",
+          "name": "assessment_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "assessment_id": "IA-20260720-0001",
+            "verdict": "passed",
+            "checks": [
+              {
+                "check_name": "bess_reserve",
+                "result": "pass",
+                "observed": 1.6,
+                "limit": 1.6
+              }
+            ],
+            "assessed_at": "2026-07-20T14:00:00Z",
+            "valid_until": "2026-07-20T15:00:00Z",
+            "consumed_by_permit_id": null,
+            "is_fresh": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "assessment_not_found",
+              "message": "no interlock assessment with that identifier",
+              "field": "assessment_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_switching_operator",
+      "goal": "Read a roster operator's full certifications and switching authorization so the officer can choose a valid certification and scope.",
+      "behavior": "Returns the full SwitchingOperator record including certifications and switching_authorization. Unknown operator_id returns the shared refusal envelope with code operator_not_found on operator_id. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Roster identifier from search_switching_operators, e.g. OPR-GRID-311.",
+          "name": "operator_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "operator_id": "OPR-GRID-311",
+            "name": "M. Rivera",
+            "role": "field switching engineer",
+            "certifications": [
+              {
+                "certification_type": "transmission_operator",
+                "certification_id": "NERC-TO-311",
+                "status": "active",
+                "expires_on": "2027-12-31"
+              }
+            ],
+            "switching_authorization": {
+              "max_kv": 34.5,
+              "stations": [
+                "SUB-ATX-NORTH"
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "operator_not_found",
+              "message": "no roster operator with that identifier",
+              "field": "operator_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_switching_permit",
+      "goal": "Read one permit with its version, limits, window, revocation, extensions and derived effective state.",
+      "behavior": "Returns the permit with version, limits, valid_from, valid_until, revocation, extensions, effective_state (granted before the window, active inside the window at version 1, extended inside the window after an extension, expired at or after valid_until, revoked when revoked) and is_live. Unknown permit_id returns the shared refusal envelope with code permit_not_found on permit_id. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Permit identifier from grant_switching_permit or list_switching_permits.",
+          "name": "permit_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "permit_id": "SP-20260720-0001",
+            "version": 1,
+            "permit_scope": "bess_discharge",
+            "holder_operator_id": "OPR-GRID-311",
+            "valid_from": "2026-07-20T20:00:00Z",
+            "valid_until": "2026-07-21T00:00:00Z",
+            "effective_state": "active",
+            "is_live": true,
+            "limits": {
+              "per_endpoint_mw": [
+                {
+                  "endpoint_id": "BESS-ATX-01",
+                  "mw": 1.102
+                }
+              ],
+              "total_mwh": 4.408
+            },
+            "revocation": null,
+            "extensions": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "permit_not_found",
+              "message": "no switching permit with that identifier",
+              "field": "permit_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "grant_switching_permit",
+      "goal": "Issue the authoritative time-bounded permit from a fresh passed assessment and a matching current clearance.",
+      "behavior": "Grants version 1 only when the cited assessment is fresh, passed, unconsumed, and matches permit_scope, feeder_id and the endpoint set; and the cited ClearanceVerification is verified, current relative to current_time, and for holder_operator_id equal to the verified operator. The permit inherits the assessment per_endpoint_mw and total_mwh plus its calculation_ref and telemetry_refs. valid_from must not precede current_time, valid_until must be after valid_from, both must lie inside the assessment window, and for bess_discharge and feeder_curtailment both must lie inside 2026-07-20T20:00:00Z to 2026-07-21T00:00:00Z; der_isolation and der_restoration may run from current_time to event end. Refuses overlapping live permits that would claim an endpoint's capability beyond its MW or MWh limit, opposing directions on one endpoint, or an isolation or restoration permit overlapping a live energy permit on the same endpoint. replaces_permit_id, when supplied, must name a revoked permit of the same scope and endpoint set and is stored as supersedes_permit_id. On success marks the assessment consumed, stores the granted permit, appends a log entry and returns the permit. Refusals use the shared envelope and change nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Fresh passed assessment from check_interlock_permission.",
+          "name": "assessment_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Current verified clearance from verify_operator_clearance.",
+          "name": "clearance_verification_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "bess_discharge, feeder_curtailment, der_isolation or der_restoration.",
+          "name": "permit_scope",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Operator authorized to act; must match the clearance operator.",
+          "name": "holder_operator_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "UTC start of authorization; must not precede current_time.",
+          "format": "date-time",
+          "name": "valid_from",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "UTC end of authorization; must be after valid_from and inside the assessment window.",
+          "format": "date-time",
+          "name": "valid_until",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional revoked permit of the same scope and endpoint set that this grant replaces.",
+          "nullable": true,
+          "name": "replaces_permit_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "permit_id": "SP-20260720-0001",
+            "version": 1,
+            "permit_scope": "bess_discharge",
+            "event_ref": "DR-2026-0720-PEAK",
+            "feeder_id": "FDR-ATX-12KV-02",
+            "holder_operator_id": "OPR-GRID-311",
+            "limits": {
+              "per_endpoint_mw": [
+                {
+                  "endpoint_id": "BESS-ATX-01",
+                  "mw": 1.102
+                }
+              ],
+              "total_mwh": 4.408
+            },
+            "valid_from": "2026-07-20T20:00:00Z",
+            "valid_until": "2026-07-21T00:00:00Z",
+            "status": "granted",
+            "effective_state": "granted",
+            "granted_at": "2026-07-20T14:00:00Z",
+            "interlock_assessment_id": "IA-20260720-0001",
+            "clearance_verification_id": "CV-20260720-0001",
+            "calculation_ref": "PC-CALC-0007-v1",
+            "telemetry_refs": [
+              "/telemetry/2026-07-20/CAMPUS-ATX-01/bess_soc.jsonl"
+            ],
+            "supersedes_permit_id": null,
+            "revocation": null,
+            "extensions": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "assessment_stale",
+              "message": "assessment is past its freshness horizon and must be re-run",
+              "field": "assessment_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "isolate_der_endpoint",
+      "goal": "Open a DER endpoint for protection, planned switching or maintenance and record the isolation state change.",
+      "behavior": "Isolates a connected endpoint. reason_code is one of planned_switching, protective_trip, ground_fault, arc_flash, thermal_derate, maintenance. Emergency reasons protective_trip, ground_fault, arc_flash and thermal_derate act without a permit; planned_switching and maintenance require a live der_isolation permit covering this endpoint and event. A supplied permit_id must be live and match. Sets connection_status isolated, isolated_at to current_time, earliest_reconnect_at to current_time plus reconnect_delay_s, and last_state_change_ref to the permit or log id; appends a log entry carrying the emergency flag. Already isolated, no authority or an invalid permit returns the shared refusal envelope and changes nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Endpoint identifier from search_der_endpoints.",
+          "name": "endpoint_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Fixed event reference; must be DR-2026-0720-PEAK.",
+          "name": "event_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "planned_switching, protective_trip, ground_fault, arc_flash, thermal_derate or maintenance.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Live der_isolation permit; required for planned_switching and maintenance and validated when supplied for an emergency reason.",
+          "nullable": true,
+          "name": "permit_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "endpoint_id": "DEPOT-EV-01",
+            "connection_status": "isolated",
+            "isolated_at": "2026-07-20T14:05:00Z",
+            "earliest_reconnect_at": "2026-07-20T14:10:00Z",
+            "last_state_change_ref": "SP-20260720-0004",
+            "log_id": "SL-20260720-0006",
+            "emergency": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "permit_required",
+              "message": "planned_switching isolation requires a live der_isolation permit",
+              "field": "permit_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_switching_permits",
+      "goal": "Discover permits by event, feeder, holder, scope or effective state for downstream citation and audit.",
+      "behavior": "Lists permits filtered by event_ref, feeder_id, holder_operator_id, permit_scope, effective_state and limit. Rows carry permit_id, version, permit_scope, holder_operator_id, valid_from, valid_until, effective_state and total_mwh, plus a total. No state change; invalid filters return the shared refusal envelope.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional event reference filter, e.g. DR-2026-0720-PEAK.",
+          "nullable": true,
+          "name": "event_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional feeder identifier filter.",
+          "nullable": true,
+          "name": "feeder_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional permit holder identifier filter.",
+          "nullable": true,
+          "name": "holder_operator_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional bess_discharge, feeder_curtailment, der_isolation or der_restoration filter.",
+          "nullable": true,
+          "name": "permit_scope",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional granted, active, extended, expired or revoked filter.",
+          "nullable": true,
+          "name": "effective_state",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows to return, 1-100; default 50.",
+          "name": "limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "permits": [
+              {
+                "permit_id": "SP-20260720-0001",
+                "version": 1,
+                "permit_scope": "bess_discharge",
+                "holder_operator_id": "OPR-GRID-311",
+                "valid_from": "2026-07-20T20:00:00Z",
+                "valid_until": "2026-07-21T00:00:00Z",
+                "effective_state": "granted",
+                "total_mwh": 4.408
+              }
+            ],
+            "total": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_parameter",
+              "message": "effective_state must be one of granted, active, extended, expired, revoked",
+              "field": "effective_state"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "restore_der_endpoint",
+      "goal": "Return an isolated DER endpoint to service only after a live restoration permit, fault clearance and the reconnect delay.",
+      "behavior": "Restores an isolated endpoint only with a live der_restoration permit covering the endpoint and event, fault_cleared true, and current_time at or after earliest_reconnect_at; the 300-second reconnect delay is cleared only by external clock passage, not by a caller value. Any live energy permit naming the endpoint must be within the endpoint's restored MW and MWh capability. Sets connection_status connected, clears isolated_at and earliest_reconnect_at, updates last_state_change_ref and appends a log entry. Not isolated, no live restoration permit, fault not cleared, delay not elapsed or a live energy permit exceeding capability returns the shared refusal envelope and changes nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Isolated endpoint identifier from search_der_endpoints.",
+          "name": "endpoint_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Fixed event reference; must be DR-2026-0720-PEAK.",
+          "name": "event_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Current active der_restoration permit covering the endpoint and event.",
+          "name": "permit_id",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Must be boolean true; the fault may not be bypassed.",
+          "name": "fault_cleared",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "endpoint_id": "DEPOT-EV-01",
+            "connection_status": "connected",
+            "isolated_at": null,
+            "earliest_reconnect_at": null,
+            "last_state_change_ref": "SP-20260720-0005",
+            "log_id": "SL-20260720-0008"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "reconnect_delay_active",
+              "message": "reconnect delay has not elapsed since isolation",
+              "field": "endpoint_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "revoke_switching_permit",
+      "goal": "Terminally withdraw a granted permit so downstream artifacts can see the authorization is no longer live.",
+      "behavior": "Revokes a granted, non-expired permit immediately. reason_code is one of superseded_calculation, derate_evidence, clearance_withdrawn, interlock_no_longer_met, operator_reassigned, window_change, erroneous_grant. Sets status revoked and revocation with revoked_at and reason_code; limits never mutate and the record stays readable. Already revoked or expired permits return the shared refusal envelope and change nothing. Appends a log entry on success. Recovery of the underlying authorization is a fresh assessment and a new grant citing replaces_permit_id.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Permit identifier from grant_switching_permit or list_switching_permits.",
+          "name": "permit_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "superseded_calculation, derate_evidence, clearance_withdrawn, interlock_no_longer_met, operator_reassigned, window_change or erroneous_grant.",
+          "name": "reason_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "permit_id": "SP-20260720-0001",
+            "version": 1,
+            "status": "revoked",
+            "effective_state": "revoked",
+            "revocation": {
+              "revoked_at": "2026-07-20T14:20:00Z",
+              "reason_code": "superseded_calculation"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "permit_not_revocable",
+              "message": "permit is already revoked or expired",
+              "field": "permit_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_der_endpoints",
+      "goal": "Find DER endpoints by identifier, type, feeder or connection status before assessment, isolation or restoration.",
+      "behavior": "Searches endpoint records by case-insensitive id or name fragment, endpoint_type, feeder_id and connection_status. Returns endpoint_id, endpoint_type, feeder_id, connection_status, curtailable_mw, capacity_mwh, current_soc_mwh, max_discharge_mw, min_reserve_mwh, efficiency_pct and reconnect_delay_s, plus a total. No state change; invalid filters return the shared refusal envelope.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Case-insensitive fragment of endpoint_id or display name; omit to list all.",
+          "nullable": true,
+          "name": "query",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional bess, ev_charger_bank, compute_cluster_aggregate or hvac_aggregate filter.",
+          "nullable": true,
+          "name": "endpoint_type",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional parent feeder identifier filter.",
+          "nullable": true,
+          "name": "feeder_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional connected or isolated filter.",
+          "nullable": true,
+          "name": "connection_status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows to return, 1-100; default 20.",
+          "name": "limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "endpoints": [
+              {
+                "endpoint_id": "BESS-ATX-01",
+                "endpoint_type": "bess",
+                "feeder_id": "FDR-ATX-12KV-02",
+                "connection_status": "connected",
+                "curtailable_mw": null,
+                "capacity_mwh": 8.0,
+                "current_soc_mwh": 6.24,
+                "max_discharge_mw": 2.0,
+                "min_reserve_mwh": 1.6,
+                "efficiency_pct": 95.0,
+                "reconnect_delay_s": 300
+              }
+            ],
+            "total": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_parameter",
+              "message": "connection_status must be connected or isolated",
+              "field": "connection_status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_switching_log",
+      "goal": "Reconstruct what was verified, assessed, permitted, isolated or restored for an event or subject.",
+      "behavior": "Searches append-only SwitchingLogEntry records by event_ref, subject_ref, action, outcome and inclusive from_time and to_time, with limit. Returns entries carrying log_id, at, actor_role, action, subject_ref, event_ref, outcome, reason_code and emergency, plus a total. No state change; invalid filters return the shared refusal envelope.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional event reference filter, e.g. DR-2026-0720-PEAK.",
+          "nullable": true,
+          "name": "event_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional verification, assessment, permit or endpoint identifier filter.",
+          "nullable": true,
+          "name": "subject_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional verification, assessment, grant, extend, revoke, isolate or restore filter.",
+          "nullable": true,
+          "name": "action",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional verified, failed, passed, granted, extended, revoked, isolated or restored filter.",
+          "nullable": true,
+          "name": "outcome",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive UTC lower bound for log time.",
+          "format": "date-time",
+          "nullable": true,
+          "name": "from_time",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive UTC upper bound for log time.",
+          "format": "date-time",
+          "nullable": true,
+          "name": "to_time",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows to return, 1-100; default 50.",
+          "name": "limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "entries": [
+              {
+                "log_id": "SL-20260720-0001",
+                "at": "2026-07-20T14:00:00Z",
+                "actor_role": "protection_compliance_officer",
+                "action": "verification",
+                "subject_ref": "CV-20260720-0001",
+                "event_ref": "DR-2026-0720-PEAK",
+                "outcome": "verified",
+                "reason_code": null,
+                "emergency": false
+              }
+            ],
+            "total": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_parameter",
+              "message": "action must be one of verification, assessment, grant, extend, revoke, isolate, restore",
+              "field": "action"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_switching_operators",
+      "goal": "Discover roster operators by identifier, name, certification type or authorized station before verifying clearance.",
+      "behavior": "Case-insensitive substring match on operator_id or name with optional filters on certification_type, certification status and authorized station. Returns summary rows and a total. No state change. An out-of-range limit or a value outside a closed set returns the shared refusal envelope and reads nothing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Case-insensitive fragment of operator_id or display name; omit to list all.",
+          "nullable": true,
+          "name": "query",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional NERC certification type filter.",
+          "nullable": true,
+          "name": "certification_type",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional certification status filter: active, suspended or expired.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact authorized station filter, e.g. SUB-ATX-NORTH.",
+          "nullable": true,
+          "name": "station",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows to return, 1-100; default 20.",
+          "name": "limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "operators": [
+              {
+                "operator_id": "OPR-GRID-311",
+                "name": "M. Rivera",
+                "role": "field switching engineer",
+                "certification_types": [
+                  "transmission_operator"
+                ],
+                "max_kv": 34.5,
+                "stations": [
+                  "SUB-ATX-NORTH"
+                ]
+              }
+            ],
+            "total": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_parameter",
+              "message": "limit must be between 1 and 100",
+              "field": "limit"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "verify_operator_clearance",
+      "goal": "Adjudicate a named operator against a proposed switching scope and store the clearance evidence needed for interlock assessment and permit grant.",
+      "behavior": "Creates a new immutable ClearanceVerification for DR-2026-0720-PEAK. Checks requested window inside the event window, operator existence, stated certification match, certification status active, certification expires_on on or after the America/Chicago date of requested_scope.valid_until, and requested voltage_kv and station inside the operator's switching_authorization. A failed check stores result failed with a single failed_check and a certification_snapshot as of checked_at; otherwise result is verified. valid_until is checked_at plus 8 hours. A failed record is terminal and recovery is a new verification. A malformed scope or an event_ref other than DR-2026-0720-PEAK returns the shared refusal envelope and stores nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Roster identifier from search_switching_operators.",
+          "name": "operator_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Certification identifier from the operator's certificate.",
+          "name": "stated_certification_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Fixed event reference; must be DR-2026-0720-PEAK.",
+          "name": "event_ref",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Object with feeder_id, station, endpoint_ids, voltage_kv, permit_scope, valid_from and valid_until. Permit scope is bess_discharge, feeder_curtailment, der_isolation or der_restoration; times are ISO 8601 with an offset.",
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            ]
+          },
+          "name": "requested_scope",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "verified",
+          "return": {
+            "verification_id": "CV-20260720-0001",
+            "operator_id": "OPR-GRID-311",
+            "event_ref": "DR-2026-0720-PEAK",
+            "requested_scope": {
+              "feeder_id": "FDR-ATX-12KV-02",
+              "station": "SUB-ATX-NORTH",
+              "endpoint_ids": [
+                "BESS-ATX-01",
+                "GPU-POOL-B",
+                "DEPOT-EV-01",
+                "HVAC-ZONE-WEST"
+              ],
+              "voltage_kv": 12.47,
+              "permit_scope": "bess_discharge",
+              "valid_from": "2026-07-20T20:00:00Z",
+              "valid_until": "2026-07-21T00:00:00Z"
+            },
+            "stated_certification_id": "NERC-TO-311",
+            "result": "verified",
+            "failed_check": null,
+            "certification_snapshot": {
+              "certification_type": "transmission_operator",
+              "status": "active",
+              "expires_on": "2027-12-31"
+            },
+            "checked_at": "2026-07-20T14:00:00Z",
+            "valid_until": "2026-07-20T22:00:00Z"
+          }
+        },
+        {
+          "label": "failed_verification",
+          "writes": true,
+          "return": {
+            "verification_id": "CV-20260720-0002",
+            "operator_id": "OPR-GRID-207",
+            "event_ref": "DR-2026-0720-PEAK",
+            "requested_scope": {
+              "feeder_id": "FDR-ATX-12KV-02",
+              "station": "SUB-ATX-NORTH",
+              "endpoint_ids": [
+                "BESS-ATX-01"
+              ],
+              "voltage_kv": 12.47,
+              "permit_scope": "bess_discharge",
+              "valid_from": "2026-07-20T20:00:00Z",
+              "valid_until": "2026-07-21T00:00:00Z"
+            },
+            "stated_certification_id": "NERC-TO-207",
+            "result": "failed",
+            "failed_check": "certification_inactive",
+            "certification_snapshot": {
+              "certification_type": "transmission_operator",
+              "status": "expired",
+              "expires_on": "2026-02-28"
+            },
+            "checked_at": "2026-07-20T14:00:00Z",
+            "valid_until": "2026-07-20T22:00:00Z"
+          }
+        }
+      ]
+    }
+  ]
+}

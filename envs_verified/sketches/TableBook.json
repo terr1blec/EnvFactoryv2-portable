@@ -1,0 +1,1597 @@
+{
+  "name": "TableBook",
+  "description": "Bellwether Kitchen's reservations host desk in West Asheville: publishes table availability by service date, seating time, seating area and party-size band, records a party's ask, and accepts or declines it, issuing a reservation that fixes the headcount and seating and nothing else. The host also reschedules, cancels and audits reservations and availability.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "SeatingSpace",
+      "role": "Reference data for the physical seating areas TableBook publishes availability against: each area admits a party-size band and holds a party for a turn time, so a party of 12 fits only the Private Room (8-12) and never the Dining Room (2-6) or Patio (2-4).",
+      "visibility": "direct",
+      "lifecycle": "Seeded static host-maintained reference data at opening (dining_room 2-6/90min, private_room 8-12/120min, patio 2-4/75min); read by list_seating_spaces and consumed by search_availability, create_reservation_request, correct_reservation_request, confirm_reservation_request and reschedule_reservation for party-size eligibility and turn time. No tool creates, edits or deactivates a space.",
+      "fields": [
+        {
+          "name": "space_code",
+          "type": "string",
+          "description": "Closed set: dining_room | private_room | patio. Stable identifier used on slots, requests and reservations."
+        },
+        {
+          "name": "space_name",
+          "type": "string",
+          "description": "Display name: Dining Room, Private Room, Patio."
+        },
+        {
+          "name": "min_party_size",
+          "type": "integer",
+          "description": "Smallest party this area seats; a party below every space's minimum cannot be requested."
+        },
+        {
+          "name": "max_party_size",
+          "type": "integer",
+          "description": "Largest party this area seats; the Private Room's 12 is what makes a party of 12 bookable."
+        },
+        {
+          "name": "turn_minutes",
+          "type": "integer",
+          "description": "Minutes a party holds the area; copied onto the reservation to derive seating_ends_at (19:00 + 120 = 21:00 for the Private Room)."
+        }
+      ]
+    },
+    {
+      "name": "AvailabilitySlot",
+      "role": "One published bookable seating of one seating space on one service date; the unit an availability search returns and a confirmation consumes.",
+      "visibility": "direct",
+      "lifecycle": "Created open by publish_availability with tables_available = tables_total; one table is consumed by confirm_reservation_request and by the target side of reschedule_reservation, and returned by cancel_reservation and the release side of reschedule_reservation; retired by withdraw_availability_slot (status withdrawn) which stops it satisfying new searches and confirmations but keeps it readable and leaves existing reservations untouched. Read by search_availability and returned by publish/withdraw.",
+      "fields": [
+        {
+          "name": "slot_reference",
+          "type": "string",
+          "description": "Host-issued slot id (slot_0001 style) returned by search_availability and required by confirm_reservation_request and reschedule_reservation."
+        },
+        {
+          "name": "service_date",
+          "type": "string",
+          "description": "Local calendar date of the service, e.g. 2026-07-24 (America/New_York)."
+        },
+        {
+          "name": "seating_time",
+          "type": "string",
+          "description": "Local 24-hour wall-clock seating time, e.g. 19:00."
+        },
+        {
+          "name": "time_zone",
+          "type": "string",
+          "description": "Always America/New_York; on 2026-07-24 EDT is UTC-4, so 19:00 local is 23:00Z."
+        },
+        {
+          "name": "space_code",
+          "type": "string",
+          "description": "The SeatingSpace this seating belongs to."
+        },
+        {
+          "name": "space_name",
+          "type": "string",
+          "description": "Display name copied from the space for readback."
+        },
+        {
+          "name": "tables_total",
+          "type": "integer",
+          "description": "Tables offered at publication (1-20); fixed for the life of the slot."
+        },
+        {
+          "name": "tables_available",
+          "type": "integer",
+          "description": "tables_total minus confirmed reservations on this slot; never below 0, and 0 blocks confirmation."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "open | withdrawn."
+        },
+        {
+          "name": "published_at",
+          "type": "string",
+          "description": "ISO-8601 UTC instant the slot was published."
+        },
+        {
+          "name": "withdrawn_at",
+          "type": "string",
+          "description": "ISO-8601 UTC instant of withdrawal, otherwise null."
+        },
+        {
+          "name": "withdrawal_note",
+          "type": "string",
+          "description": "Host's reason for withdrawal (private event, staff shortage), otherwise null."
+        }
+      ]
+    },
+    {
+      "name": "ReservationRequest",
+      "role": "The party's ask as recorded by the host before any decision; the queue from which a reservation is issued or a no_table_for_party decline is recorded.",
+      "visibility": "direct",
+      "lifecycle": "Created pending by create_reservation_request; correctable in place only while pending by correct_reservation_request; leaves pending exactly once via confirm_reservation_request (carrying the issued reservation_reference), decline_reservation_request (decline_reason_code) or withdraw_reservation_request. Decided and withdrawn requests are terminal and remain readable through get_reservation_request and list_reservation_requests.",
+      "fields": [
+        {
+          "name": "request_reference",
+          "type": "string",
+          "description": "Host-issued request id (req_0001 style)."
+        },
+        {
+          "name": "dinner_case_reference",
+          "type": "string",
+          "description": "Opaque reference the coordinator supplies from the supper club's dinner case; stored and returned verbatim, never validated against another system, and copied onto the reservation."
+        },
+        {
+          "name": "service_date",
+          "type": "string",
+          "description": "Local calendar date the party asks for, e.g. 2026-07-24."
+        },
+        {
+          "name": "requested_seating_time",
+          "type": "string",
+          "description": "Local 24-hour wall-clock seating the party asks for, e.g. 19:00; the reservation may be confirmed on a different seating of the same date."
+        },
+        {
+          "name": "arrival_time",
+          "type": "string",
+          "description": "Local wall-clock arrival the coordinator states, e.g. 18:45; mirrored onto the reservation."
+        },
+        {
+          "name": "party_size",
+          "type": "integer",
+          "description": "Headcount asked for; must fall inside at least one space band and becomes binding only when the reservation fixes it."
+        },
+        {
+          "name": "preferred_space_code",
+          "type": "string",
+          "description": "Optional preferred SeatingSpace; a preference the host may or may not satisfy."
+        },
+        {
+          "name": "contact_name",
+          "type": "string",
+          "description": "Contact the host records for the ask."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Free-text host note carried onto the reservation; never interpreted as dietary, allergen, price or menu information."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "pending | confirmed | declined | withdrawn."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "ISO-8601 UTC instant the ask was recorded."
+        },
+        {
+          "name": "decided_at",
+          "type": "string",
+          "description": "ISO-8601 UTC instant the request left pending (confirmed, declined or withdrawn), otherwise null."
+        },
+        {
+          "name": "decline_reason_code",
+          "type": "string",
+          "description": "no_table_for_party when declined, otherwise null; the other shared codes are not TableBook's decisions."
+        },
+        {
+          "name": "reservation_reference",
+          "type": "string",
+          "description": "Reference of the reservation issued on confirmation, otherwise null."
+        },
+        {
+          "name": "withdrawal_note",
+          "type": "string",
+          "description": "Why a pending ask was withdrawn, otherwise null."
+        }
+      ]
+    },
+    {
+      "name": "Reservation",
+      "role": "The acceptance the supper club's coordinator copies onto its dinner case: it fixes the headcount, seating time and space, and deliberately carries no price, menu version, allergen, dietary or voucher field.",
+      "visibility": "direct",
+      "lifecycle": "Issued confirmed by confirm_reservation_request with party_size, seating_time and space fixed for its life; superseded by reschedule_reservation, which issues a new reservation reference and links both directions (old reads superseded); cancelled by cancel_reservation with a local reason, returning its table to the slot. Confirmed, cancelled and superseded records all remain readable via get_reservation and list_reservations.",
+      "fields": [
+        {
+          "name": "reservation_reference",
+          "type": "string",
+          "description": "Host-issued reservation id (res_0001 style); the value the coordinator copies onto the dinner case."
+        },
+        {
+          "name": "request_reference",
+          "type": "string",
+          "description": "The request this reservation was issued from."
+        },
+        {
+          "name": "dinner_case_reference",
+          "type": "string",
+          "description": "Opaque dinner-case reference carried from the request; the lookup key for list_reservations."
+        },
+        {
+          "name": "slot_reference",
+          "type": "string",
+          "description": "The AvailabilitySlot whose table this reservation holds; used to release the table on cancel or reschedule."
+        },
+        {
+          "name": "service_date",
+          "type": "string",
+          "description": "Local service date fixed at confirmation, e.g. 2026-07-24."
+        },
+        {
+          "name": "seating_time",
+          "type": "string",
+          "description": "Local 24-hour seating time fixed at confirmation, e.g. 19:00; changes only through reschedule."
+        },
+        {
+          "name": "time_zone",
+          "type": "string",
+          "description": "Always America/New_York."
+        },
+        {
+          "name": "party_size",
+          "type": "integer",
+          "description": "Headcount fixed at confirmation; a different headcount requires cancel plus a new request."
+        },
+        {
+          "name": "space_code",
+          "type": "string",
+          "description": "Seating space fixed at confirmation."
+        },
+        {
+          "name": "space_name",
+          "type": "string",
+          "description": "Display name of that space, e.g. Private Room."
+        },
+        {
+          "name": "turn_minutes",
+          "type": "integer",
+          "description": "Turn time copied from the space at issue."
+        },
+        {
+          "name": "seating_ends_at",
+          "type": "string",
+          "description": "Derived local wall-clock end of the turn: seating_time plus turn_minutes (19:00 + 120 = 21:00)."
+        },
+        {
+          "name": "arrival_time",
+          "type": "string",
+          "description": "Local arrival mirrored from the request, e.g. 18:45; correctable without reschedule."
+        },
+        {
+          "name": "contact_name",
+          "type": "string",
+          "description": "Contact carried from the request; correctable without reschedule."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Host note carried from the request; correctable without reschedule."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "confirmed | cancelled | superseded."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "ISO-8601 UTC instant the reservation was issued."
+        },
+        {
+          "name": "cancelled_at",
+          "type": "string",
+          "description": "ISO-8601 UTC instant of cancellation, otherwise null."
+        },
+        {
+          "name": "cancellation_reason_code",
+          "type": "string",
+          "description": "Local reason on cancellation: guest_cancelled | venue_cancelled | space_withdrawn | host_corrected; otherwise null."
+        },
+        {
+          "name": "supersedes_reservation_reference",
+          "type": "string",
+          "description": "The reservation this one replaced through reschedule, otherwise null."
+        },
+        {
+          "name": "superseded_by_reservation_reference",
+          "type": "string",
+          "description": "The live replacement when this reservation was rescheduled away, otherwise null."
+        }
+      ]
+    },
+    {
+      "name": "ReservationEvent",
+      "role": "Append-only trail that lets a correction, decline, reschedule, cancellation or slot change be verified after the fact instead of trusting a silent overwrite.",
+      "visibility": "indirect",
+      "lifecycle": "Appended by every mutating tool; readable only through list_reservation_events filtered by a request or reservation reference. Never edited or deleted.",
+      "fields": [
+        {
+          "name": "event_reference",
+          "type": "string",
+          "description": "Host-issued event id (evt_0001 style) in append order."
+        },
+        {
+          "name": "subject_type",
+          "type": "string",
+          "description": "slot | request | reservation."
+        },
+        {
+          "name": "subject_reference",
+          "type": "string",
+          "description": "slot_reference, request_reference or reservation_reference the event belongs to."
+        },
+        {
+          "name": "event_type",
+          "type": "string",
+          "description": "slot_published | slot_withdrawn | request_recorded | request_corrected | request_withdrawn | request_confirmed | request_declined | reservation_details_corrected | reservation_rescheduled | reservation_cancelled."
+        },
+        {
+          "name": "occurred_at",
+          "type": "string",
+          "description": "ISO-8601 UTC instant of the change."
+        },
+        {
+          "name": "detail",
+          "type": "object",
+          "description": "Small change summary: changed field names, slot and table movement, reason code, or the paired reference."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "cancel_reservation",
+      "goal": "Cancels a confirmed reservation and returns its table to the seating, so a party that is not coming frees capacity that later searches and confirmations can use.",
+      "behavior": "Preconditions: reservation exists and is confirmed. Effect: status cancelled, cancelled_at = current_time, cancellation_reason_code (guest_cancelled | venue_cancelled | space_withdrawn | host_corrected) and optional note stored, the held slot's tables_available rises by 1 (capped at tables_total, even if that slot is withdrawn), and a reservation_cancelled event is appended. Cancelling a superseded reservation is refused — cancel its live replacement; re-cancelling is refused. No fee, deposit, refund or voucher consequence exists. The request keeps its confirmed status and its reservation_reference, and both records stay readable. To change the headcount, cancel and record a new request for the same dinner_case_reference — the request duplicate guard only applies to pending asks.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Confirmed reservation to cancel, e.g. \"res_0001\".",
+          "name": "reservation_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local reason: guest_cancelled | venue_cancelled | space_withdrawn | host_corrected.",
+          "name": "cancellation_reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional host note, e.g. \"room needed for a private event\".",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "reservation": {
+              "reservation_reference": "res_0001",
+              "request_reference": "req_0001",
+              "dinner_case_reference": "HT-2026-07-24-dinner",
+              "slot_reference": "slot_0002",
+              "service_date": "2026-07-24",
+              "seating_time": "19:00",
+              "party_size": 12,
+              "space_code": "private_room",
+              "status": "cancelled",
+              "issued_at": "2026-07-20T14:05:00Z",
+              "cancelled_at": "2026-07-21T15:10:00Z",
+              "cancellation_reason_code": "guest_cancelled",
+              "superseded_by_reservation_reference": null
+            },
+            "slot": {
+              "slot_reference": "slot_0002",
+              "tables_total": 1,
+              "tables_available": 1,
+              "status": "open"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "reservation_already_cancelled",
+              "message": "Reservation res_0001 is already cancelled.",
+              "field": "reservation_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "confirm_reservation_request",
+      "goal": "The acceptance step: seats the party in a published seating and issues the reservation reference that fixes headcount, seating time and space, which the coordinator copies onto the dinner case.",
+      "behavior": "Preconditions: request exists and is pending; slot exists, is open, has tables_available >= 1, is on the request's service_date, and its space band admits the request's party_size; the slot's seating instant (local time at America/New_York) must be after current_time. The slot's seating_time may differ from the party's requested time — the acceptance fixes the actual seating. Effect: the slot's tables_available drops by 1, a reservation is issued with a new reservation_reference, party_size/seating_time/space/turn fixed, seating_ends_at derived (seating_time + turn_minutes), dinner_case_reference and arrival_time carried from the request, status confirmed, issued_at = current_time; the request becomes confirmed with decided_at and reservation_reference; request_confirmed event appended. Refuses an already-decided request, a withdrawn or full slot, a band mismatch, a slot on another date, and a past seating. The reservation carries no price, menu version, allergen, dietary or voucher field.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Pending request being accepted.",
+          "name": "request_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Published seating to seat the party in, from search_availability or list_availability_slots.",
+          "name": "slot_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "reservation": {
+              "reservation_reference": "res_0001",
+              "request_reference": "req_0001",
+              "dinner_case_reference": "HT-2026-07-24-dinner",
+              "slot_reference": "slot_0002",
+              "service_date": "2026-07-24",
+              "seating_time": "19:00",
+              "time_zone": "America/New_York",
+              "party_size": 12,
+              "space_code": "private_room",
+              "space_name": "Private Room",
+              "turn_minutes": 120,
+              "seating_ends_at": "21:00",
+              "arrival_time": "18:45",
+              "contact_name": "Haywood Table coordinator",
+              "note": null,
+              "status": "confirmed",
+              "issued_at": "2026-07-20T14:05:00Z",
+              "cancelled_at": null,
+              "cancellation_reason_code": null,
+              "supersedes_reservation_reference": null,
+              "superseded_by_reservation_reference": null
+            },
+            "slot": {
+              "slot_reference": "slot_0002",
+              "tables_total": 1,
+              "tables_available": 0,
+              "status": "open"
+            },
+            "request_status": "confirmed"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "slot_not_available",
+              "message": "Slot slot_0002 has no tables left.",
+              "field": "slot_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_reservation_details",
+      "goal": "Fixes the non-seating details the host can legitimately amend after acceptance — a mis-keyed dinner-case reference, wrong arrival time, contact or note — without forging a new reservation or blocking the coordinator's own correction.",
+      "behavior": "Preconditions: reservation exists and is confirmed; at least one field supplied. Only dinner_case_reference, arrival_time, contact_name and note are accepted; supplying service_date, seating_time, space_code or party_size is refused with seating_facts_fixed because those are fixed at acceptance and change only through reschedule_reservation (time/space) or cancel_reservation plus a new request (headcount). The dinner_case_reference is re-keyed on this record only and never alters any other member's records. Effect: supplied fields replaced, a reservation_details_corrected event appended naming the changed fields; the reservation reference, seats and slot are unchanged. Cancelled and superseded reservations are refused.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Confirmed reservation to amend, e.g. \"res_0001\".",
+          "name": "reservation_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected opaque dinner-case reference when the coordinator mis-keyed it.",
+          "nullable": true,
+          "name": "dinner_case_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected local 24-hour arrival time, e.g. \"18:45\".",
+          "nullable": true,
+          "name": "arrival_time",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected contact name.",
+          "nullable": true,
+          "name": "contact_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected host note; free text, never interpreted as dietary or price information.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "reservation": {
+              "reservation_reference": "res_0001",
+              "dinner_case_reference": "HT-2026-07-24-dinner",
+              "service_date": "2026-07-24",
+              "seating_time": "19:00",
+              "party_size": 12,
+              "space_code": "private_room",
+              "arrival_time": "18:45",
+              "contact_name": "Haywood Table coordinator",
+              "status": "confirmed",
+              "issued_at": "2026-07-20T14:05:00Z"
+            },
+            "changed_fields": [
+              "dinner_case_reference"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "seating_facts_fixed",
+              "message": "party_size is fixed at acceptance; cancel and record a new request to change the headcount.",
+              "field": "party_size"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_reservation_request",
+      "goal": "Fixes a mis-keyed ask before the host decides — wrong date, seating time, party size, arrival, contact, preferred space or dinner-case reference — so a known-wrong request does not have to be sent through as it stands.",
+      "behavior": "Preconditions: request must exist and be pending; at least one field must be supplied. Any supplied field is re-validated as on create: party_size must fall inside some space band, the resulting seating instant (service_date + requested_seating_time) must be after current_time, space codes must exist, and the ask must not become a duplicate live pending request for the same dinner_case_reference, service_date, requested_seating_time and party_size. Effect: supplied fields are replaced, the request stays pending with recorded_at unchanged, and a request_corrected event records the changed field names and new values. A decided or withdrawn request cannot be corrected — the refusal names the terminal status. Never touches a reservation: once confirmed, seating facts change only through reschedule_reservation and other details through correct_reservation_details.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Pending request to amend.",
+          "name": "request_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement opaque dinner-case reference.",
+          "nullable": true,
+          "name": "dinner_case_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement local service date, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "service_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement local 24-hour seating time.",
+          "nullable": true,
+          "name": "requested_seating_time",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement local 24-hour arrival time.",
+          "nullable": true,
+          "name": "arrival_time",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Replacement headcount, 1-30, constrained by the space bands.",
+          "nullable": true,
+          "name": "party_size",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement contact name.",
+          "nullable": true,
+          "name": "contact_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement preferred area (dining_room | private_room | patio).",
+          "enum": [
+            "dining_room",
+            "private_room",
+            "patio",
+            null
+          ],
+          "nullable": true,
+          "name": "preferred_space_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement free-text host note.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "request": {
+              "request_reference": "req_0001",
+              "dinner_case_reference": "HT-2026-07-24-dinner",
+              "service_date": "2026-07-24",
+              "requested_seating_time": "19:00",
+              "arrival_time": "18:45",
+              "party_size": 12,
+              "preferred_space_code": "private_room",
+              "contact_name": "Haywood Table coordinator",
+              "status": "pending",
+              "recorded_at": "2026-07-20T14:03:00Z",
+              "decided_at": null
+            },
+            "changed_fields": [
+              "arrival_time"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "request_already_decided",
+              "message": "Request req_0001 is confirmed; pending-only corrections are no longer possible.",
+              "field": "request_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_reservation_request",
+      "goal": "Records the coordinator's ask on the party's behalf — Friday 24 July 2026, 19:00 seating, arrival 18:45, party of 12, carrying the supper club's dinner-case reference — so the host has a pending request to accept or decline.",
+      "behavior": "Creates a pending request with recorded_at = current_time and a request_recorded event. Accepts an ask that cannot be fulfilled: an unfulfillable ask is recorded pending and later declined, not refused. Refuses only input the desk cannot hold: party_size outside every space band (below the smallest minimum or above the largest maximum), a seating instant (service_date + requested_seating_time at America/New_York) at or before current_time, an unknown space code, or an already-live pending request with the same dinner_case_reference, service_date, requested_seating_time and party_size. dinner_case_reference is stored verbatim, opaque, never validated against another system, and never interpreted for dietary, price or menu content.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Opaque coordinator-supplied dinner-case reference, e.g. \"HT-2026-07-24-dinner\"; copied onto the reservation.",
+          "name": "dinner_case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local service date asked for, YYYY-MM-DD.",
+          "name": "service_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local 24-hour seating time asked for, e.g. \"19:00\".",
+          "name": "requested_seating_time",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local 24-hour arrival time stated, e.g. \"18:45\".",
+          "name": "arrival_time",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Headcount asked for, 1-30; 12 needs the Private Room.",
+          "name": "party_size",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Contact name recorded for the ask.",
+          "name": "contact_name",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional preferred area (dining_room | private_room | patio); a preference, not a guarantee.",
+          "enum": [
+            "dining_room",
+            "private_room",
+            "patio",
+            null
+          ],
+          "nullable": true,
+          "name": "preferred_space_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional free-text host note carried onto the reservation.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "request": {
+              "request_reference": "req_0001",
+              "dinner_case_reference": "HT-2026-07-24-dinner",
+              "service_date": "2026-07-24",
+              "requested_seating_time": "19:00",
+              "arrival_time": "18:45",
+              "party_size": 12,
+              "preferred_space_code": "private_room",
+              "contact_name": "Haywood Table coordinator",
+              "note": null,
+              "status": "pending",
+              "recorded_at": "2026-07-20T14:03:00Z",
+              "decided_at": null,
+              "decline_reason_code": null,
+              "reservation_reference": null,
+              "withdrawal_note": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "party_size_unseatable",
+              "message": "No seating space admits a party of 14; the largest seats 12.",
+              "field": "party_size"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "decline_reservation_request",
+      "goal": "Records the host's decision that no table can take the party, which is the no_table_for_party fact the coordinator needs before falling back to delivery; the decision is stored as a completed negative outcome, not an error.",
+      "behavior": "Preconditions: request exists and is pending; decline_reason_code must be no_table_for_party — the shared codes menu_unavailable, outside_delivery_window and over_budget are other desks' decisions and are refused here with invalid_decline_reason. Effect: request status declined, decided_at = current_time, decline_reason_code and optional note stored, request_declined event appended; no reservation is created and no seat is consumed. Re-declining a decided request is refused. The declined request stays readable through get_reservation_request and list_reservation_requests so the coordinator can identify the same dinner case.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Pending request being declined.",
+          "name": "request_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be \"no_table_for_party\".",
+          "name": "decline_reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional host explanation, e.g. \"private room withdrawn for a private event\"; stored and returned by later reads.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "request": {
+              "request_reference": "req_0001",
+              "dinner_case_reference": "HT-2026-07-24-dinner",
+              "service_date": "2026-07-24",
+              "requested_seating_time": "19:00",
+              "party_size": 12,
+              "status": "declined",
+              "decided_at": "2026-07-20T14:25:00Z",
+              "decline_reason_code": "no_table_for_party",
+              "reservation_reference": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_decline_reason",
+              "message": "decline_reason_code must be no_table_for_party.",
+              "field": "decline_reason_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reservation",
+      "goal": "Reads a reservation's standing by reference — the read the coordinator performs to observe that the table for 12 at 19:00 is confirmed, or that it was cancelled or replaced by a later reference.",
+      "behavior": "Pure read by reservation_reference; returns the full reservation including fixed party_size, seating_time, space, turn_minutes, seating_ends_at, status, cancellation reason, and both supersession links so a replaced reference resolves to its live replacement. Unknown reference is refused. No monetary, menu, allergen, dietary or voucher field is ever returned.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Reservation to read, e.g. \"res_0001\".",
+          "name": "reservation_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "reservation": {
+              "reservation_reference": "res_0001",
+              "request_reference": "req_0001",
+              "dinner_case_reference": "HT-2026-07-24-dinner",
+              "slot_reference": "slot_0002",
+              "service_date": "2026-07-24",
+              "seating_time": "19:00",
+              "time_zone": "America/New_York",
+              "party_size": 12,
+              "space_code": "private_room",
+              "space_name": "Private Room",
+              "turn_minutes": 120,
+              "seating_ends_at": "21:00",
+              "arrival_time": "18:45",
+              "contact_name": "Haywood Table coordinator",
+              "note": null,
+              "status": "confirmed",
+              "issued_at": "2026-07-20T14:05:00Z",
+              "cancelled_at": null,
+              "cancellation_reason_code": null,
+              "supersedes_reservation_reference": null,
+              "superseded_by_reservation_reference": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "reservation_not_found",
+              "message": "No reservation with reference res_9999.",
+              "field": "reservation_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reservation_request",
+      "goal": "Reads one request and its standing so the host can see whether the club's ask is still pending, was accepted with which reservation, or was declined with no_table_for_party.",
+      "behavior": "Pure read by request_reference; returns the complete stored request including dinner_case_reference, status, decline_reason_code, reservation_reference and withdrawal_note. Unknown reference is refused. Nothing is created or changed.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Request to read, e.g. \"req_0001\".",
+          "name": "request_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "request": {
+              "request_reference": "req_0001",
+              "dinner_case_reference": "HT-2026-07-24-dinner",
+              "service_date": "2026-07-24",
+              "requested_seating_time": "19:00",
+              "arrival_time": "18:45",
+              "party_size": 12,
+              "preferred_space_code": "private_room",
+              "contact_name": "Haywood Table coordinator",
+              "note": null,
+              "status": "confirmed",
+              "recorded_at": "2026-07-20T14:03:00Z",
+              "decided_at": "2026-07-20T14:05:00Z",
+              "decline_reason_code": null,
+              "reservation_reference": "res_0001",
+              "withdrawal_note": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "request_not_found",
+              "message": "No reservation request with reference req_9999.",
+              "field": "request_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_availability_slots",
+      "goal": "Full published-availability readback for a date or space, including withdrawn seatings, so the host can see what was offered and why a seating is no longer bookable before answering a party.",
+      "behavior": "Pure read, ordered by service_date then seating_time then space_code. All filters optional and combinable; status 'all' is the default and includes withdrawn slots. Unknown space_code or status is refused. Returns slots with no pagination beyond the filter.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one local service date, YYYY-MM-DD. Omit for all dates.",
+          "nullable": true,
+          "name": "service_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to dining_room | private_room | patio. Omit for all spaces.",
+          "enum": [
+            "dining_room",
+            "private_room",
+            "patio",
+            null
+          ],
+          "nullable": true,
+          "name": "space_code",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "open | withdrawn | all; defaults to all.",
+          "enum": [
+            "open",
+            "withdrawn",
+            "all"
+          ],
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "slots": [
+              {
+                "slot_reference": "slot_0002",
+                "service_date": "2026-07-24",
+                "seating_time": "19:00",
+                "time_zone": "America/New_York",
+                "space_code": "private_room",
+                "space_name": "Private Room",
+                "tables_total": 1,
+                "tables_available": 0,
+                "status": "open",
+                "published_at": "2026-07-20T14:00:00Z",
+                "withdrawn_at": null,
+                "withdrawal_note": null
+              }
+            ],
+            "count": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_status",
+              "message": "status must be one of open, withdrawn, all.",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_reservation_events",
+      "goal": "Reads the append-only trail for one request or reservation, so a correction, decline, reschedule or cancellation can be verified against the record instead of trusting a silent overwrite.",
+      "behavior": "Pure read. Exactly one of request_reference or reservation_reference must be supplied; events for the subject are returned in append order. A reschedule chain is visible from the reservation side because the rescheduled event is recorded against both the old and the new reference. Unknown subject reference or both/neither identifiers supplied is refused. Events are never edited or deleted.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Request whose events to read, e.g. \"req_0001\".",
+          "nullable": true,
+          "name": "request_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Reservation whose events to read, e.g. \"res_0001\".",
+          "nullable": true,
+          "name": "reservation_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "events": [
+              {
+                "event_reference": "evt_0003",
+                "subject_type": "request",
+                "subject_reference": "req_0001",
+                "event_type": "request_confirmed",
+                "occurred_at": "2026-07-20T14:05:00Z",
+                "detail": {
+                  "slot_reference": "slot_0002",
+                  "reservation_reference": "res_0001",
+                  "party_size": 12,
+                  "seating_time": "19:00"
+                }
+              }
+            ],
+            "count": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_subject",
+              "message": "Supply exactly one of request_reference or reservation_reference.",
+              "field": "request_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_reservation_requests",
+      "goal": "Finds the club's ask by dinner-case reference or by date and status, so the host can identify the same case the coordinator refers to and read what was decided on it.",
+      "behavior": "Pure read ordered by recorded_at then request_reference. All filters optional and combinable; status 'all' includes confirmed, declined and withdrawn requests. Unknown status or space code is refused. Returns request summaries plus a total count.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact opaque dinner-case reference as supplied by the coordinator. Omit for all cases.",
+          "nullable": true,
+          "name": "dinner_case_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one local service date, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "service_date",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "pending | confirmed | declined | withdrawn | all; defaults to all.",
+          "enum": [
+            "pending",
+            "confirmed",
+            "declined",
+            "withdrawn",
+            "all"
+          ],
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to requests whose preferred area is dining_room | private_room | patio.",
+          "enum": [
+            "dining_room",
+            "private_room",
+            "patio",
+            null
+          ],
+          "nullable": true,
+          "name": "preferred_space_code",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "requests": [
+              {
+                "request_reference": "req_0001",
+                "dinner_case_reference": "HT-2026-07-24-dinner",
+                "service_date": "2026-07-24",
+                "requested_seating_time": "19:00",
+                "party_size": 12,
+                "status": "confirmed",
+                "decline_reason_code": null,
+                "reservation_reference": "res_0001",
+                "recorded_at": "2026-07-20T14:03:00Z",
+                "decided_at": "2026-07-20T14:05:00Z"
+              }
+            ],
+            "count": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_reservations",
+      "goal": "Lists issued reservations for a service date, status, space or dinner case so the host can review what the desk has committed and find the live reference for a party.",
+      "behavior": "Pure read ordered by service_date then seating_time then reservation_reference. All filters optional and combinable; status 'all' includes cancelled and superseded records. Unknown status or space code is refused. Returns reservation summaries plus a total count.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one local service date, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "service_date",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "confirmed | cancelled | superseded | all; defaults to all.",
+          "enum": [
+            "confirmed",
+            "cancelled",
+            "superseded",
+            "all"
+          ],
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to dining_room | private_room | patio.",
+          "enum": [
+            "dining_room",
+            "private_room",
+            "patio",
+            null
+          ],
+          "nullable": true,
+          "name": "space_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to reservations carrying this opaque dinner-case reference.",
+          "nullable": true,
+          "name": "dinner_case_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "reservations": [
+              {
+                "reservation_reference": "res_0001",
+                "request_reference": "req_0001",
+                "dinner_case_reference": "HT-2026-07-24-dinner",
+                "service_date": "2026-07-24",
+                "seating_time": "19:00",
+                "party_size": 12,
+                "space_code": "private_room",
+                "space_name": "Private Room",
+                "seating_ends_at": "21:00",
+                "status": "confirmed",
+                "issued_at": "2026-07-20T14:05:00Z",
+                "superseded_by_reservation_reference": null
+              }
+            ],
+            "count": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_seating_spaces",
+      "goal": "Discovery step before any search or confirmation: shows which seating area can take the party at all, since a party of 12 fits only the Private Room (8-12) while the Dining Room (2-6) and Patio (2-4) cannot, and supplies the turn time used for seating_ends_at.",
+      "behavior": "Pure read of the three seeded spaces in space_code order. No filters. Returns every space whether or not it has published slots. Never creates, edits or deactivates a space.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "spaces": [
+              {
+                "space_code": "private_room",
+                "space_name": "Private Room",
+                "min_party_size": 8,
+                "max_party_size": 12,
+                "turn_minutes": 120
+              }
+            ],
+            "count": 3
+          }
+        }
+      ]
+    },
+    {
+      "name": "publish_availability",
+      "goal": "Publishes the seatings a space will accept on one service date so the coordinator's availability search has something to find; the opening world already carries Friday 24 July 2026 slots, including the Private Room 19:00 table the main path consumes.",
+      "behavior": "Preconditions: every space_code must exist; seating_time must be a 24-hour local America/New_York wall clock and tables_total 1-20; the seating instant (local time + the offset of current_time, UTC-4 on 2026-07-24) must be after current_time. Refuses a combination (service_date, seating_time, space_code) that already has an open slot. If an earlier slot for the same combination was withdrawn, publishing creates a new open slot with a new slot_reference while the withdrawn one stays readable. Each accepted slot is created open with tables_available = tables_total and published_at = current_time, and a slot_published event is appended. Atomic: if any line in slots is invalid, nothing is published.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Local America/New_York service date, YYYY-MM-DD, e.g. \"2026-07-24\"; applies to every slot in the call.",
+          "name": "service_date",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "One or more objects with keys `space_code` (dining_room | private_room | patio), `seating_time` (local \"HH:MM\") and `tables_total` (integer 1-20).",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "integer",
+                "string"
+              ]
+            }
+          },
+          "name": "slots",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "slots": [
+              {
+                "slot_reference": "slot_0009",
+                "service_date": "2026-07-24",
+                "seating_time": "20:45",
+                "time_zone": "America/New_York",
+                "space_code": "private_room",
+                "space_name": "Private Room",
+                "tables_total": 1,
+                "tables_available": 1,
+                "status": "open",
+                "published_at": "2026-07-20T14:02:00Z",
+                "withdrawn_at": null,
+                "withdrawal_note": null
+              }
+            ],
+            "count": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "duplicate_slot",
+              "message": "An open slot already exists for private_room on 2026-07-24 at 19:00.",
+              "field": "slots[0]"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "reschedule_reservation",
+      "goal": "Moves a confirmed party to a different published seating (or a different date) when the room becomes unavailable or the party needs another time, issuing a new reservation reference so the coordinator's copied reference resolves to the live arrangement.",
+      "behavior": "Preconditions: reservation exists and is confirmed (a cancelled or superseded one cannot be moved); target slot exists, is open, has tables_available >= 1, its space band admits the unchanged party_size, and its seating instant at America/New_York is after current_time. Party size is never changed here. Effect: the old slot's tables_available rises by 1 (capped at tables_total, even if that slot is now withdrawn), the target slot's falls by 1, a new reservation is issued with a new reservation_reference carrying the same request, dinner_case_reference, party_size and corrected-or-carried arrival_time/contact/note, seating_time and space taken from the target slot, seating_ends_at derived from its turn_minutes, supersedes_reservation_reference set; the old reservation becomes superseded with superseded_by_reservation_reference set and no cancellation reason; the request's reservation_reference now points at the live replacement; a reservation_rescheduled event is appended to both references. Refuses a target slot equal to the current one, a full or withdrawn target slot, a band mismatch, and a past target seating.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Currently confirmed reservation to move, e.g. \"res_0001\".",
+          "name": "reservation_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Published seating to move the party into, from search_availability or list_availability_slots.",
+          "name": "target_slot_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "reservation": {
+              "reservation_reference": "res_0002",
+              "request_reference": "req_0001",
+              "dinner_case_reference": "HT-2026-07-24-dinner",
+              "slot_reference": "slot_0003",
+              "service_date": "2026-07-24",
+              "seating_time": "20:45",
+              "time_zone": "America/New_York",
+              "party_size": 12,
+              "space_code": "private_room",
+              "space_name": "Private Room",
+              "turn_minutes": 120,
+              "seating_ends_at": "22:45",
+              "arrival_time": "18:45",
+              "status": "confirmed",
+              "issued_at": "2026-07-20T14:40:00Z",
+              "supersedes_reservation_reference": "res_0001",
+              "superseded_by_reservation_reference": null
+            },
+            "previous_reservation": {
+              "reservation_reference": "res_0001",
+              "status": "superseded",
+              "superseded_by_reservation_reference": "res_0002"
+            },
+            "released_slot": {
+              "slot_reference": "slot_0002",
+              "tables_available": 1
+            },
+            "consumed_slot": {
+              "slot_reference": "slot_0003",
+              "tables_available": 0
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "reservation_not_confirmed",
+              "message": "Reservation res_0001 is cancelled and cannot be rescheduled.",
+              "field": "reservation_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_availability",
+      "goal": "The availability check the host runs before deciding a request: answers whether a party of a given size can be seated on a date within a time window, which is the evidence behind a confirmation or a no_table_for_party decline.",
+      "behavior": "Pure read. Returns open slots on service_date with tables_available > 0 whose space band admits party_size (min_party_size <= party_size <= max_party_size) and whose seating_time falls inside the optional earliest/latest bounds inclusive. Party size must be 1-30. An empty result is a normal answer, not an error, and is what supports declining no_table_for_party. Does not reserve or hold anything.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Local service date to search, YYYY-MM-DD, e.g. \"2026-07-24\".",
+          "name": "service_date",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Headcount to seat, 1-30; only areas whose band contains it are returned (12 returns the Private Room only).",
+          "name": "party_size",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive lower bound, local \"HH:MM\". Omit for no lower bound.",
+          "nullable": true,
+          "name": "earliest_seating_time",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive upper bound, local \"HH:MM\". Omit for no upper bound.",
+          "nullable": true,
+          "name": "latest_seating_time",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to dining_room | private_room | patio. Omit for all spaces.",
+          "enum": [
+            "dining_room",
+            "private_room",
+            "patio",
+            null
+          ],
+          "nullable": true,
+          "name": "space_code",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "service_date": "2026-07-24",
+            "party_size": 12,
+            "time_zone": "America/New_York",
+            "slots": [
+              {
+                "slot_reference": "slot_0002",
+                "seating_time": "19:00",
+                "space_code": "private_room",
+                "space_name": "Private Room",
+                "tables_available": 1,
+                "turn_minutes": 120
+              }
+            ],
+            "count": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_time_window",
+              "message": "earliest_seating_time must not be later than latest_seating_time.",
+              "field": "earliest_seating_time"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_availability_slot",
+      "goal": "Takes a published seating off the market when the room is needed for a private event or staffing drops, so it stops satisfying new searches and confirmations while the record and any reservation already in it stay intact.",
+      "behavior": "Preconditions: slot must exist and be open. Effect: status withdrawn, withdrawn_at = current_time, withdrawal_note stored, a slot_withdrawn event appended; the slot stays readable through list_availability_slots. It does not cancel, move or alter any existing reservation in that slot — recovery for a room that becomes unavailable is reschedule_reservation or cancel_reservation on that reservation. Re-withdrawing an already withdrawn slot is refused. The seat count is left as it stands.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Slot to retire, from search_availability or list_availability_slots.",
+          "name": "slot_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Host's reason, e.g. \"private event\"; stored on the slot and returned by every later slot read.",
+          "name": "withdrawal_note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "slot": {
+              "slot_reference": "slot_0002",
+              "service_date": "2026-07-24",
+              "seating_time": "19:00",
+              "space_code": "private_room",
+              "tables_total": 1,
+              "tables_available": 1,
+              "status": "withdrawn",
+              "withdrawn_at": "2026-07-20T14:20:00Z",
+              "withdrawal_note": "private event"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "slot_already_withdrawn",
+              "message": "Slot slot_0002 is already withdrawn.",
+              "field": "slot_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_reservation_request",
+      "goal": "Clears a stale pending ask when the coordinator or the party changes its mind before the host decides, so it does not sit in the queue and later get confirmed by mistake.",
+      "behavior": "Preconditions: request must be pending. Effect: status withdrawn, decided_at = current_time, withdrawal_note stored, a request_withdrawn event appended; no seat is consumed and no reservation exists. A confirmed, declined or already withdrawn request is refused as terminal — after confirmation the path is cancel_reservation, not withdrawal. The withdrawn request stays readable through get_reservation_request and list_reservation_requests.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Pending request to withdraw.",
+          "name": "request_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the ask is withdrawn, e.g. \"coordinator switched to a delivery order\"; stored and returned by later reads.",
+          "name": "withdrawal_note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "request": {
+              "request_reference": "req_0001",
+              "dinner_case_reference": "HT-2026-07-24-dinner",
+              "status": "withdrawn",
+              "decided_at": "2026-07-20T14:30:00Z",
+              "withdrawal_note": "coordinator switched to a delivery order",
+              "reservation_reference": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "request_already_decided",
+              "message": "Request req_0001 is declined and cannot be withdrawn.",
+              "field": "request_reference"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

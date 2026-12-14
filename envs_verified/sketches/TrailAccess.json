@@ -1,0 +1,1736 @@
+{
+  "name": "TrailAccess",
+  "description": "The county trailhead access coordinator's drive-time and access desk for Blue Ridge foothill park sites. For a registered origin, shared site code and dated local departure window it publishes numbered access reads with drive-time bands, arrival times, gate hours, day-use parking, park-road access and fees, and corrects or retracts them.",
+  "domain": "travel",
+  "entities": [
+    {
+      "name": "Origin",
+      "role": "A registered departure point from which the county measures drive time for access reads.",
+      "visibility": "direct",
+      "lifecycle": "Seeded with WEST_ASHEVILLE_PARK_AND_RIDE; read through get_reference_data and referenced by DriveTimeBand and AccessRead. No local mutation tool is exposed.",
+      "fields": [
+        {
+          "name": "origin_code",
+          "type": "string",
+          "description": "Stable origin identifier; only registered codes are accepted by band and read tools."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Human-readable departure-point name."
+        },
+        {
+          "name": "street_address",
+          "type": "string",
+          "description": "Street address used to identify the departure point."
+        },
+        {
+          "name": "municipality",
+          "type": "string",
+          "description": "Municipality of the origin."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "Two-letter state code."
+        },
+        {
+          "name": "time_zone",
+          "type": "string",
+          "description": "IANA time zone; America/New_York for the seeded origin."
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "description": "Whether the origin may be used in new bands and reads."
+        }
+      ]
+    },
+    {
+      "name": "SiteAccessProfile",
+      "role": "The coordinator's versioned operating-access record for one shared park site code: gate hours, parking, park-road access and day-use fee.",
+      "visibility": "direct",
+      "lifecycle": "Seeded for SLATE_ROCK and TURKEY_CREEK (gates 07:00-20:00 both; SLATE_ROCK AMPLE with no fee; TURKEY_CREEK LIMITED day-use parking with a 07:00 campground gate; both roads OPEN); the parking-space count and the TURKEY_CREEK fee are labeled simulator seed choices, not shared facts. record_site_access publishes a new immutable profile version that supersedes the prior version, while get_site_access and list_sites keep every version readable. Reads freeze the version in force on the service date.",
+      "fields": [
+        {
+          "name": "site_code",
+          "type": "string",
+          "description": "Shared park site code mirrored from TrailGuide: SLATE_ROCK or TURKEY_CREEK."
+        },
+        {
+          "name": "site_name",
+          "type": "string",
+          "description": "Site name for display."
+        },
+        {
+          "name": "site_kind",
+          "type": "string",
+          "description": "TRAILHEAD or CAMPGROUND_DAY_USE."
+        },
+        {
+          "name": "gate_open_local",
+          "type": "string",
+          "description": "Gate opening time as HH:MM local time."
+        },
+        {
+          "name": "gate_close_local",
+          "type": "string",
+          "description": "Gate closing time as HH:MM local time; must be later than gate_open_local."
+        },
+        {
+          "name": "gate_days",
+          "type": "string",
+          "description": "ALL_DAYS or a comma-separated list of MON,TUE,WED,THU,FRI,SAT,SUN on which the gate operates."
+        },
+        {
+          "name": "day_use_parking_status",
+          "type": "string",
+          "description": "AMPLE, LIMITED, FULL, CLOSED or UNKNOWN."
+        },
+        {
+          "name": "day_use_parking_spaces",
+          "type": "integer",
+          "description": "Known day-use parking space count, or null when not counted or unknown."
+        },
+        {
+          "name": "park_road_access",
+          "type": "string",
+          "description": "OPEN, RESTRICTED_ONE_WAY, RESTRICTED_CONSTRUCTION or CLOSED."
+        },
+        {
+          "name": "day_use_fee_usd",
+          "type": "number",
+          "description": "Day-use fee in USD with cents; null means no fee."
+        },
+        {
+          "name": "fee_basis",
+          "type": "string",
+          "description": "Fee basis such as PER_VEHICLE; null when there is no fee."
+        },
+        {
+          "name": "profile_version",
+          "type": "integer",
+          "description": "Monotonically increasing version number for this site."
+        },
+        {
+          "name": "effective_from_date",
+          "type": "string",
+          "description": "Local date from which this profile version may apply to a service date."
+        },
+        {
+          "name": "recorded_at_utc",
+          "type": "string",
+          "description": "UTC instant at which this version was recorded."
+        },
+        {
+          "name": "supersedes_profile_version",
+          "type": "integer",
+          "description": "Prior profile_version replaced by this one, or null for the first version."
+        }
+      ]
+    },
+    {
+      "name": "DriveTimeBand",
+      "role": "The coordinator's published drive-time band for one origin, site and day part, used to derive arrival times.",
+      "visibility": "direct",
+      "lifecycle": "Seeded for the two Saturday-morning site routes; record_drive_time_band publishes a new version for an origin-site-day-part key and marks the prior ACTIVE band SUPERSEDED. Existing reads retain their frozen band values.",
+      "fields": [
+        {
+          "name": "band_id",
+          "type": "string",
+          "description": "Desk-issued band identifier, e.g. DT-2026-0001."
+        },
+        {
+          "name": "origin_code",
+          "type": "string",
+          "description": "Registered origin for this band."
+        },
+        {
+          "name": "site_code",
+          "type": "string",
+          "description": "Shared park site code for this band."
+        },
+        {
+          "name": "day_part",
+          "type": "string",
+          "description": "WEEKDAY_AM_PEAK, WEEKDAY_MIDDAY, SATURDAY_MORNING, SUNDAY_MORNING or OTHER."
+        },
+        {
+          "name": "low_minutes",
+          "type": "integer",
+          "description": "Optimistic drive duration in whole minutes; positive."
+        },
+        {
+          "name": "high_minutes",
+          "type": "integer",
+          "description": "Pessimistic drive duration in whole minutes; at least low_minutes."
+        },
+        {
+          "name": "distance_miles",
+          "type": "number",
+          "description": "Driving distance in miles, or null when not published."
+        },
+        {
+          "name": "band_version",
+          "type": "integer",
+          "description": "Monotonically increasing version number for this origin-site-day-part key."
+        },
+        {
+          "name": "effective_from_date",
+          "type": "string",
+          "description": "Local date from which this band version may apply to a service date."
+        },
+        {
+          "name": "recorded_at_utc",
+          "type": "string",
+          "description": "UTC instant at which this band was recorded."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE or SUPERSEDED."
+        },
+        {
+          "name": "supersedes_band_id",
+          "type": "string",
+          "description": "Prior band_id replaced by this one, or null."
+        }
+      ]
+    },
+    {
+      "name": "AccessRead",
+      "role": "The numbered, immutable access answer the organizer cites: frozen band, computed arrivals, gate hours, parking, park-road access, fee and verdict for one origin, site and dated departure window.",
+      "visibility": "direct",
+      "lifecycle": "Created only by publish_access_read as revision 1 in CURRENT status; correct_access_read writes the next numbered revision (new read_reference) and marks the earlier one SUPERSEDED; retract_access_read marks a CURRENT or SUPERSEDED read RETRACTED. get_access_read and list_access_reads keep every revision readable with its status and supersession links.",
+      "fields": [
+        {
+          "name": "read_reference",
+          "type": "string",
+          "description": "Desk-issued identifier, e.g. TA-2026-0007; the value the organizer cites downstream."
+        },
+        {
+          "name": "origin_code",
+          "type": "string",
+          "description": "Registered origin the drive time was measured from."
+        },
+        {
+          "name": "site_code",
+          "type": "string",
+          "description": "Shared park site code the read answers for."
+        },
+        {
+          "name": "service_date",
+          "type": "string",
+          "description": "Local service date the read covers (YYYY-MM-DD)."
+        },
+        {
+          "name": "departure_window_start_local",
+          "type": "string",
+          "description": "Local HH:MM start of the departure window on the service date."
+        },
+        {
+          "name": "departure_window_end_local",
+          "type": "string",
+          "description": "Local HH:MM end of the departure window on the service date; later than the start."
+        },
+        {
+          "name": "planned_departure_local",
+          "type": "string",
+          "description": "Local HH:MM departure inside the window to which the band is applied."
+        },
+        {
+          "name": "band_id",
+          "type": "string",
+          "description": "Band frozen into this read."
+        },
+        {
+          "name": "band_version",
+          "type": "integer",
+          "description": "Version of the frozen band."
+        },
+        {
+          "name": "day_part",
+          "type": "string",
+          "description": "Day part derived from the service date weekday and planned departure hour, used to select the band."
+        },
+        {
+          "name": "drive_time_low_minutes",
+          "type": "integer",
+          "description": "Frozen optimistic drive time in minutes."
+        },
+        {
+          "name": "drive_time_high_minutes",
+          "type": "integer",
+          "description": "Frozen pessimistic drive time in minutes."
+        },
+        {
+          "name": "distance_miles",
+          "type": "number",
+          "description": "Frozen driving distance in miles, or null."
+        },
+        {
+          "name": "earliest_arrival_local",
+          "type": "string",
+          "description": "planned departure plus drive_time_low_minutes, as local HH:MM."
+        },
+        {
+          "name": "latest_arrival_local",
+          "type": "string",
+          "description": "planned departure plus drive_time_high_minutes, as local HH:MM."
+        },
+        {
+          "name": "gate_open_local",
+          "type": "string",
+          "description": "Gate opening time frozen from the site profile version applied."
+        },
+        {
+          "name": "gate_close_local",
+          "type": "string",
+          "description": "Gate closing time frozen from the site profile version applied."
+        },
+        {
+          "name": "site_profile_version",
+          "type": "integer",
+          "description": "SiteAccessProfile version frozen into this read."
+        },
+        {
+          "name": "day_use_parking_status",
+          "type": "string",
+          "description": "Parking status frozen from the profile."
+        },
+        {
+          "name": "day_use_parking_spaces",
+          "type": "integer",
+          "description": "Frozen parking space count, or null."
+        },
+        {
+          "name": "park_road_access",
+          "type": "string",
+          "description": "Park-road access frozen from the profile."
+        },
+        {
+          "name": "day_use_fee_usd",
+          "type": "number",
+          "description": "Day-use fee in USD with cents, or null for no fee."
+        },
+        {
+          "name": "fee_basis",
+          "type": "string",
+          "description": "Fee basis such as PER_VEHICLE, or null."
+        },
+        {
+          "name": "access_verdict",
+          "type": "string",
+          "description": "USABLE, USABLE_WITH_RESTRICTION or NOT_USABLE."
+        },
+        {
+          "name": "restriction_codes",
+          "type": "array",
+          "description": "Restriction codes carried into the organizer's notes: PARKING_LIMITED, PARK_ROAD_RESTRICTED."
+        },
+        {
+          "name": "block_reason_code",
+          "type": "string",
+          "description": "GATE_CLOSED_AT_ARRIVAL, PARK_ROAD_CLOSED, PARKING_FULL, SITE_CLOSED or null."
+        },
+        {
+          "name": "notice_reference",
+          "type": "string",
+          "description": "Opaque ranger notice reference recorded for traceability, or null."
+        },
+        {
+          "name": "read_status",
+          "type": "string",
+          "description": "CURRENT, SUPERSEDED or RETRACTED."
+        },
+        {
+          "name": "revision",
+          "type": "integer",
+          "description": "Revision number within the read's correction chain; 1 on first publication."
+        },
+        {
+          "name": "supersedes_read_reference",
+          "type": "string",
+          "description": "Read this revision corrected, or null."
+        },
+        {
+          "name": "superseded_by_read_reference",
+          "type": "string",
+          "description": "Later revision that replaced this read, or null."
+        },
+        {
+          "name": "issued_at_utc",
+          "type": "string",
+          "description": "UTC instant of publication."
+        },
+        {
+          "name": "correction_reason_code",
+          "type": "string",
+          "description": "Reason code carried by a correction revision, else null."
+        },
+        {
+          "name": "retraction_reason_code",
+          "type": "string",
+          "description": "Reason code recorded on retraction, else null."
+        },
+        {
+          "name": "retracted_at_utc",
+          "type": "string",
+          "description": "UTC instant of retraction, else null."
+        },
+        {
+          "name": "operator_note",
+          "type": "string",
+          "description": "Coordinator note retained on the read, or null."
+        }
+      ]
+    },
+    {
+      "name": "AccessReadEvent",
+      "role": "Append-only audit row recording each publication, correction or retraction of a read.",
+      "visibility": "indirect",
+      "lifecycle": "Appended by publish_access_read, correct_access_read and retract_access_read; returned only when list_access_reads is called with include_events=true.",
+      "fields": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Desk-issued event identifier."
+        },
+        {
+          "name": "read_reference",
+          "type": "string",
+          "description": "Read the event applies to."
+        },
+        {
+          "name": "event_kind",
+          "type": "string",
+          "description": "PUBLISHED, CORRECTED or RETRACTED."
+        },
+        {
+          "name": "occurred_at_utc",
+          "type": "string",
+          "description": "UTC instant of the event."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "Correction or retraction reason code, or null on publication."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Operator note carried on the event, or null."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "correct_access_read",
+      "goal": "Fix a read that was keyed or computed wrongly (wrong site, origin, service date, departure window or planned departure) by issuing the next numbered revision, so the organizer can cite a correct CURRENT read while the earlier revision stays readable as superseded.",
+      "behavior": "Loads the target read, refuses when its read_status is RETRACTED (RETRACTED_READ_NOT_CORRECTABLE - publish a fresh read instead), then builds the corrected key from any supplied overrides (site_code, origin_code, service_date, departure window, planned_departure_local) falling back to the existing read's values, re-resolves the ACTIVE band and newest effective site profile for that corrected key, recomputes arrivals and derives the verdict from the gate, parking and park-road rules (restriction and block codes are always derived, never accepted from the caller). Writes a new AccessRead with a fresh read_reference, revision = old revision + 1, read_status CURRENT, supersedes_read_reference = the old reference, correction_reason_code and issued_at_utc from current_time; marks the old read SUPERSEDED with superseded_by_read_reference set; appends a CORRECTED AccessReadEvent. Refuses with DUPLICATE_CURRENT_READ (naming it) when the corrected key already has a different CURRENT read, with WINDOW_PASSED once the corrected planned departure has passed, and with NO_ACTIVE_BAND or PARKING_STATUS_UNKNOWN when the corrected key cannot resolve. A correction that changes nothing but the reason is refused as NO_CHANGE.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The read being corrected, e.g. TA-0007.",
+          "name": "read_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "WRONG_SITE, WRONG_ORIGIN, WRONG_SERVICE_DATE, WRONG_DEPARTURE_WINDOW, WRONG_BAND_APPLIED or TRANSCRIPTION_ERROR.",
+          "enum": [
+            "WRONG_SITE",
+            "WRONG_ORIGIN",
+            "WRONG_SERVICE_DATE",
+            "WRONG_DEPARTURE_WINDOW",
+            "WRONG_BAND_APPLIED",
+            "TRANSCRIPTION_ERROR"
+          ],
+          "name": "correction_reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected shared site code; omit to keep the existing one.",
+          "nullable": true,
+          "name": "site_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected registered origin code; omit to keep the existing one.",
+          "nullable": true,
+          "name": "origin_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected local service date as YYYY-MM-DD; omit to keep the existing one.",
+          "nullable": true,
+          "name": "service_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected local window start as HH:MM; omit to keep.",
+          "nullable": true,
+          "name": "departure_window_start_local",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected local window end as HH:MM; omit to keep.",
+          "nullable": true,
+          "name": "departure_window_end_local",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected local planned departure inside the window; omit to keep.",
+          "nullable": true,
+          "name": "planned_departure_local",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement opaque ranger notice reference; omit to keep.",
+          "nullable": true,
+          "name": "notice_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement coordinator note; omit to keep.",
+          "nullable": true,
+          "name": "operator_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "read_reference": "TA-2026-0009",
+            "origin_code": "WEST_ASHEVILLE_PARK_AND_RIDE",
+            "site_code": "SLATE_ROCK",
+            "service_date": "2026-07-25",
+            "departure_window_start_local": "07:00",
+            "departure_window_end_local": "07:20",
+            "planned_departure_local": "07:10",
+            "day_part": "SATURDAY_MORNING",
+            "band_id": "DT-2026-0001",
+            "band_version": 1,
+            "drive_time_low_minutes": 30,
+            "drive_time_high_minutes": 35,
+            "distance_miles": 18.4,
+            "earliest_arrival_local": "07:40",
+            "latest_arrival_local": "07:45",
+            "gate_open_local": "07:00",
+            "gate_close_local": "20:00",
+            "site_profile_version": 1,
+            "day_use_parking_status": "AMPLE",
+            "day_use_parking_spaces": null,
+            "park_road_access": "OPEN",
+            "day_use_fee_usd": null,
+            "fee_basis": null,
+            "access_verdict": "USABLE",
+            "restriction_codes": [],
+            "block_reason_code": null,
+            "notice_reference": null,
+            "read_status": "CURRENT",
+            "revision": 2,
+            "supersedes_read_reference": "TA-2026-0007",
+            "superseded_by_read_reference": null,
+            "issued_at_utc": "2026-07-20T13:20:00Z",
+            "correction_reason_code": "WRONG_SITE",
+            "retraction_reason_code": null,
+            "retracted_at_utc": null,
+            "operator_note": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "RETRACTED_READ_NOT_CORRECTABLE",
+              "message": "TA-2026-0007 is RETRACTED and may not be corrected; publish a fresh read.",
+              "field": "read_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_access_read",
+      "goal": "Read one issued access read back by its reference, so the organizer and the membership secretary can verify the same case, confirm it is still CURRENT, and see its frozen band, verdict and supersession links.",
+      "behavior": "Pure read by read_reference. Returns the frozen band and site profile values, arrivals, gate hours, parking, park-road access, fee, verdict with restriction and block codes, read_status, revision, supersession links and retraction detail, plus that read's events. Refuses an unknown reference (READ_NOT_FOUND). Superseded and retracted reads remain readable so history and citations can be audited.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Desk-issued read identifier, e.g. TA-0007.",
+          "name": "read_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "read": {
+              "read_reference": "TA-2026-0007",
+              "origin_code": "WEST_ASHEVILLE_PARK_AND_RIDE",
+              "site_code": "SLATE_ROCK",
+              "service_date": "2026-07-25",
+              "departure_window_start_local": "07:00",
+              "departure_window_end_local": "07:20",
+              "planned_departure_local": "07:10",
+              "day_part": "SATURDAY_MORNING",
+              "band_id": "DT-2026-0001",
+              "band_version": 1,
+              "drive_time_low_minutes": 30,
+              "drive_time_high_minutes": 35,
+              "distance_miles": 18.4,
+              "earliest_arrival_local": "07:40",
+              "latest_arrival_local": "07:45",
+              "gate_open_local": "07:00",
+              "gate_close_local": "20:00",
+              "site_profile_version": 1,
+              "day_use_parking_status": "AMPLE",
+              "day_use_parking_spaces": null,
+              "park_road_access": "OPEN",
+              "day_use_fee_usd": null,
+              "fee_basis": null,
+              "access_verdict": "USABLE",
+              "restriction_codes": [],
+              "block_reason_code": null,
+              "notice_reference": null,
+              "read_status": "SUPERSEDED",
+              "revision": 1,
+              "supersedes_read_reference": null,
+              "superseded_by_read_reference": "TA-2026-0009",
+              "issued_at_utc": "2026-07-20T13:05:00Z",
+              "correction_reason_code": null,
+              "retraction_reason_code": null,
+              "retracted_at_utc": null,
+              "operator_note": null
+            },
+            "events": [
+              {
+                "event_id": "EV-2026-0031",
+                "event_kind": "PUBLISHED",
+                "occurred_at_utc": "2026-07-20T13:05:00Z",
+                "reason_code": null,
+                "note": null
+              },
+              {
+                "event_id": "EV-2026-0044",
+                "event_kind": "CORRECTED",
+                "occurred_at_utc": "2026-07-20T13:20:00Z",
+                "reason_code": "WRONG_SITE",
+                "note": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "READ_NOT_FOUND",
+              "message": "No access read TA-2026-9999 exists.",
+              "field": "read_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Give the coordinator every closed catalogue and fixed rule she needs before acting, so valid site codes, origins, day parts, verdict codes and reason codes are discoverable from a tool rather than guessed.",
+      "behavior": "Pure read, no persistence. Returns the registered origins, the mirrored shared site codes with their kinds, the day parts, the parking-status, park-road-access, verdict, restriction and block-reason vocabularies, the correction and retraction reason codes, the units, the time zone, and the gate, parking, park-road, arrival and day-part rules as short statements. Callers pass the returned codes as values elsewhere.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "time_zone": "America/New_York",
+            "units": {
+              "drive_time": "minutes",
+              "distance": "miles",
+              "fee": "USD"
+            },
+            "origins": [
+              {
+                "origin_code": "WEST_ASHEVILLE_PARK_AND_RIDE",
+                "name": "West Asheville Park-and-Ride",
+                "municipality": "West Asheville",
+                "state": "NC",
+                "time_zone": "America/New_York",
+                "active": true
+              }
+            ],
+            "sites": [
+              {
+                "site_code": "SLATE_ROCK",
+                "site_name": "Slate Rock Trailhead",
+                "site_kind": "TRAILHEAD"
+              },
+              {
+                "site_code": "TURKEY_CREEK",
+                "site_name": "Turkey Creek Campground day-use area",
+                "site_kind": "CAMPGROUND_DAY_USE"
+              }
+            ],
+            "day_parts": [
+              "WEEKDAY_AM_PEAK",
+              "WEEKDAY_MIDDAY",
+              "SATURDAY_MORNING",
+              "SUNDAY_MORNING",
+              "OTHER"
+            ],
+            "day_use_parking_statuses": [
+              "AMPLE",
+              "LIMITED",
+              "FULL",
+              "CLOSED",
+              "UNKNOWN"
+            ],
+            "park_road_accesses": [
+              "OPEN",
+              "RESTRICTED_ONE_WAY",
+              "RESTRICTED_CONSTRUCTION",
+              "CLOSED"
+            ],
+            "access_verdicts": [
+              "USABLE",
+              "USABLE_WITH_RESTRICTION",
+              "NOT_USABLE"
+            ],
+            "restriction_codes": [
+              "PARKING_LIMITED",
+              "PARK_ROAD_RESTRICTED"
+            ],
+            "block_reason_codes": [
+              "GATE_CLOSED_AT_ARRIVAL",
+              "PARK_ROAD_CLOSED",
+              "PARKING_FULL",
+              "SITE_CLOSED"
+            ],
+            "correction_reason_codes": [
+              "WRONG_SITE",
+              "WRONG_ORIGIN",
+              "WRONG_SERVICE_DATE",
+              "WRONG_DEPARTURE_WINDOW",
+              "WRONG_BAND_APPLIED",
+              "TRANSCRIPTION_ERROR"
+            ],
+            "retraction_reason_codes": [
+              "PARK_ROAD_CLOSED",
+              "GATE_HOURS_CHANGED",
+              "PARKING_FULL",
+              "SITE_UNAVAILABLE",
+              "ISSUED_IN_ERROR",
+              "BAND_SUPERSEDED"
+            ],
+            "rules": {
+              "arrival_rule": "earliest_arrival_local = planned_departure_local + low_minutes; latest_arrival_local = planned_departure_local + high_minutes; driving time only, never walking time.",
+              "gate_rule": "GATE_CLOSED_AT_ARRIVAL when the gate does not operate on the service date weekday, when latest arrival precedes gate opening, or when latest arrival is at or after gate closing.",
+              "parking_rule": "LIMITED -> USABLE_WITH_RESTRICTION [PARKING_LIMITED]; FULL -> NOT_USABLE [PARKING_FULL]; CLOSED -> NOT_USABLE [SITE_CLOSED]; UNKNOWN -> no verdict, request is unresolved.",
+              "park_road_rule": "RESTRICTED_* -> USABLE_WITH_RESTRICTION [PARK_ROAD_RESTRICTED]; CLOSED -> NOT_USABLE [PARK_ROAD_CLOSED]. A trail closure is never an access verdict.",
+              "day_part_rule": "SATURDAY_MORNING only on a Saturday, SUNDAY_MORNING only on a Sunday, WEEKDAY_AM_PEAK and WEEKDAY_MIDDAY only Monday-Friday, OTHER on any date."
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INTERNAL_ERROR",
+              "message": "Reference data could not be assembled.",
+              "field": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_site_access",
+      "goal": "Show one site's current access profile version plus its active drive-time bands per origin and day part, so the coordinator can check what a read would resolve before answering and can see a site whose band is missing.",
+      "behavior": "Pure read. Returns the newest SiteAccessProfile version for the site (effective-version history included as compact rows) and every ACTIVE DriveTimeBand for that site, optionally narrowed to one origin_code and day_part. Refuses an unregistered site_code. Returns an empty bands array when no active band exists for a requested origin/day part, making the gap visible rather than guessed.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Shared park site code to inspect, e.g. SLATE_ROCK or TURKEY_CREEK.",
+          "name": "site_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Narrow the returned bands to one registered origin code.",
+          "nullable": true,
+          "name": "origin_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Narrow the returned bands to WEEKDAY_AM_PEAK, WEEKDAY_MIDDAY, SATURDAY_MORNING, SUNDAY_MORNING or OTHER.",
+          "enum": [
+            "WEEKDAY_AM_PEAK",
+            "WEEKDAY_MIDDAY",
+            "SATURDAY_MORNING",
+            "SUNDAY_MORNING",
+            "OTHER",
+            null
+          ],
+          "nullable": true,
+          "name": "day_part",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "site": {
+              "site_code": "TURKEY_CREEK",
+              "site_name": "Turkey Creek Campground day-use area",
+              "site_kind": "CAMPGROUND_DAY_USE",
+              "gate_open_local": "07:00",
+              "gate_close_local": "20:00",
+              "gate_days": "ALL_DAYS",
+              "day_use_parking_status": "LIMITED",
+              "day_use_parking_spaces": 12,
+              "park_road_access": "OPEN",
+              "day_use_fee_usd": 5.0,
+              "fee_basis": "PER_VEHICLE",
+              "profile_version": 1,
+              "effective_from_date": "2026-01-01",
+              "recorded_at_utc": "2026-07-20T13:00:00Z",
+              "supersedes_profile_version": null
+            },
+            "profile_history": [
+              {
+                "profile_version": 1,
+                "effective_from_date": "2026-01-01",
+                "recorded_at_utc": "2026-07-20T13:00:00Z",
+                "supersedes_profile_version": null
+              }
+            ],
+            "active_bands": [
+              {
+                "band_id": "DT-2026-0002",
+                "origin_code": "WEST_ASHEVILLE_PARK_AND_RIDE",
+                "site_code": "TURKEY_CREEK",
+                "day_part": "SATURDAY_MORNING",
+                "low_minutes": 20,
+                "high_minutes": 25,
+                "distance_miles": 12.6,
+                "band_version": 1,
+                "effective_from_date": "2026-01-01",
+                "recorded_at_utc": "2026-07-20T13:00:00Z",
+                "supersedes_band_id": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SITE_NOT_FOUND",
+              "message": "No access profile exists for site_code BLUE_RIDGE_OVERLOOK.",
+              "field": "site_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_access_reads",
+      "goal": "Compare proposed dates and audit what was published, corrected or retracted for a site or origin, so the leader can see history across service dates and pick out the CURRENT read for the outing.",
+      "behavior": "Pure read returning matching AccessRead rows newest first, filtered by site_code, origin_code, service_date_from and service_date_to (inclusive, on service_date), read_status, and access_verdict; each row carries its frozen band, arrivals, verdict, status and supersession links. include_events=true adds each read's AccessReadEvent rows. Paginated by limit (1-100, default 25) and offset; returns total and has_more. Refuses an unknown filter value or a service_date_from later than service_date_to.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter to one shared site code.",
+          "nullable": true,
+          "name": "site_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter to one registered origin code.",
+          "nullable": true,
+          "name": "origin_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive lower bound on service_date as YYYY-MM-DD.",
+          "nullable": true,
+          "name": "service_date_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive upper bound on service_date as YYYY-MM-DD.",
+          "nullable": true,
+          "name": "service_date_to",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "CURRENT, SUPERSEDED or RETRACTED.",
+          "enum": [
+            "CURRENT",
+            "SUPERSEDED",
+            "RETRACTED",
+            null
+          ],
+          "nullable": true,
+          "name": "read_status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "USABLE, USABLE_WITH_RESTRICTION or NOT_USABLE.",
+          "enum": [
+            "USABLE",
+            "USABLE_WITH_RESTRICTION",
+            "NOT_USABLE",
+            null
+          ],
+          "nullable": true,
+          "name": "access_verdict",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Include each read's PUBLISHED, CORRECTED and RETRACTED events.",
+          "nullable": true,
+          "name": "include_events",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size 1-100; default 25.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows to skip; default 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "reads": [
+              {
+                "read_reference": "TA-2026-0009",
+                "origin_code": "WEST_ASHEVILLE_PARK_AND_RIDE",
+                "site_code": "SLATE_ROCK",
+                "service_date": "2026-07-25",
+                "departure_window_start_local": "07:00",
+                "departure_window_end_local": "07:20",
+                "planned_departure_local": "07:10",
+                "drive_time_low_minutes": 30,
+                "drive_time_high_minutes": 35,
+                "earliest_arrival_local": "07:40",
+                "latest_arrival_local": "07:45",
+                "access_verdict": "USABLE",
+                "restriction_codes": [],
+                "block_reason_code": null,
+                "read_status": "CURRENT",
+                "revision": 2,
+                "supersedes_read_reference": "TA-2026-0007",
+                "superseded_by_read_reference": null,
+                "issued_at_utc": "2026-07-20T13:20:00Z",
+                "events": []
+              }
+            ],
+            "total": 3,
+            "limit": 25,
+            "offset": 0,
+            "has_more": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_DATE_RANGE",
+              "message": "service_date_from must not be later than service_date_to.",
+              "field": "service_date_from"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_sites",
+      "goal": "Browse which shared park site codes the county holds access facts for, so the organizer can confirm a site is answerable before requesting a read.",
+      "behavior": "Returns the newest SiteAccessProfile version of every mirrored site code, optionally filtered by site_code, site_kind, day_use_parking_status and park_road_access. Superseded profile versions are not listed here (use get_site_access for version history). Returns an empty array when no site matches.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter to one shared site code, e.g. SLATE_ROCK or TURKEY_CREEK.",
+          "nullable": true,
+          "name": "site_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter by TRAILHEAD or CAMPGROUND_DAY_USE.",
+          "enum": [
+            "TRAILHEAD",
+            "CAMPGROUND_DAY_USE",
+            null
+          ],
+          "nullable": true,
+          "name": "site_kind",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter by AMPLE, LIMITED, FULL, CLOSED or UNKNOWN.",
+          "enum": [
+            "AMPLE",
+            "LIMITED",
+            "FULL",
+            "CLOSED",
+            "UNKNOWN",
+            null
+          ],
+          "nullable": true,
+          "name": "day_use_parking_status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter by OPEN, RESTRICTED_ONE_WAY, RESTRICTED_CONSTRUCTION or CLOSED.",
+          "enum": [
+            "OPEN",
+            "RESTRICTED_ONE_WAY",
+            "RESTRICTED_CONSTRUCTION",
+            "CLOSED",
+            null
+          ],
+          "nullable": true,
+          "name": "park_road_access",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "sites": [
+              {
+                "site_code": "SLATE_ROCK",
+                "site_name": "Slate Rock Trailhead",
+                "site_kind": "TRAILHEAD",
+                "gate_open_local": "07:00",
+                "gate_close_local": "20:00",
+                "gate_days": "ALL_DAYS",
+                "day_use_parking_status": "AMPLE",
+                "day_use_parking_spaces": null,
+                "park_road_access": "OPEN",
+                "day_use_fee_usd": null,
+                "fee_basis": null,
+                "profile_version": 1,
+                "effective_from_date": "2026-01-01",
+                "recorded_at_utc": "2026-07-20T13:00:00Z",
+                "supersedes_profile_version": null
+              }
+            ],
+            "total": 2
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_FILTER_VALUE",
+              "message": "park_road_access must be one of OPEN, RESTRICTED_ONE_WAY, RESTRICTED_CONSTRUCTION, CLOSED.",
+              "field": "park_road_access"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "preview_access_window",
+      "goal": "Let the coordinator test a candidate origin, site and dated departure window before issuing anything, so a mistaken comparison never reaches the organizer's case and a missing band or unknown parking status is visible without being guessed.",
+      "behavior": "Pure read, issues no read_reference and persists nothing. Validates that the origin and site are registered, the service date is not before the current local date, the window falls on the service date with start earlier than end, and planned_departure_local lies inside the window. Derives the day_part from the service date weekday and the planned departure hour, resolves the ACTIVE band in force on the service date and the newest site profile effective on that date, then computes earliest/latest arrival and the verdict from the gate, parking and park-road rules. Returns resolved=false with unresolved_reason_code NO_ACTIVE_BAND or PARKING_STATUS_UNKNOWN (verdict null) when an input is missing, and unresolved_reason_code WINDOW_PASSED when the planned departure has already passed. No record is created, so previewing an unusable site never blocks a later publication.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Registered origin code, e.g. WEST_ASHEVILLE_PARK_AND_RIDE.",
+          "name": "origin_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Shared park site code, e.g. SLATE_ROCK or TURKEY_CREEK.",
+          "name": "site_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local service date as YYYY-MM-DD; today or later in America/New_York.",
+          "name": "service_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local window start as HH:MM on the service date.",
+          "name": "departure_window_start_local",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local window end as HH:MM; later than the start.",
+          "name": "departure_window_end_local",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local departure as HH:MM inside the window.",
+          "name": "planned_departure_local",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "resolved": true,
+            "unresolved_reason_code": null,
+            "origin_code": "WEST_ASHEVILLE_PARK_AND_RIDE",
+            "site_code": "TURKEY_CREEK",
+            "service_date": "2026-07-25",
+            "departure_window_start_local": "06:55",
+            "departure_window_end_local": "07:10",
+            "planned_departure_local": "06:55",
+            "day_part": "SATURDAY_MORNING",
+            "band": {
+              "band_id": "DT-2026-0002",
+              "band_version": 1,
+              "low_minutes": 20,
+              "high_minutes": 25,
+              "distance_miles": 12.6
+            },
+            "site_profile": {
+              "profile_version": 1,
+              "gate_open_local": "07:00",
+              "gate_close_local": "20:00",
+              "gate_days": "ALL_DAYS",
+              "day_use_parking_status": "LIMITED",
+              "day_use_parking_spaces": 12,
+              "park_road_access": "OPEN",
+              "day_use_fee_usd": 5.0,
+              "fee_basis": "PER_VEHICLE"
+            },
+            "earliest_arrival_local": "07:15",
+            "latest_arrival_local": "07:20",
+            "access_verdict": "USABLE_WITH_RESTRICTION",
+            "restriction_codes": [
+              "PARKING_LIMITED"
+            ],
+            "block_reason_code": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_DEPARTURE_WINDOW",
+              "message": "planned_departure_local 07:30 is outside the departure window 06:55-07:10.",
+              "field": "planned_departure_local"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "publish_access_read",
+      "goal": "Issue the numbered access read the organizer cites in the outing comparison, freezing the current band and site profile for one origin, site and dated departure window.",
+      "behavior": "Re-resolves the ACTIVE band and newest effective site profile (same resolution as preview_access_window), freezes them into a new immutable AccessRead with revision 1 and read_status CURRENT, sets issued_at_utc from current_time, records a PUBLISHED AccessReadEvent, and returns the read. A NOT_USABLE verdict is a completed answer, not a refusal: the read is stored with its block_reason_code so the organizer can cite why a site cannot be used. Refuses with DUPLICATE_CURRENT_READ (naming the existing read_reference) when a CURRENT read already exists for the same origin, site, service date and window - recovery is correct_access_read or retract_access_read; refuses WINDOW_PASSED once the planned departure has passed, NO_ACTIVE_BAND, PARKING_STATUS_UNKNOWN, an unregistered origin or site, or a window that does not fall on the service date. Retracted and superseded reads never block a fresh publication, which mints a new reference.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Registered origin code the drive time is measured from.",
+          "name": "origin_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Shared park site code, e.g. SLATE_ROCK or TURKEY_CREEK.",
+          "name": "site_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local service date as YYYY-MM-DD; today or later.",
+          "name": "service_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local window start as HH:MM on the service date.",
+          "name": "departure_window_start_local",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local window end as HH:MM; later than the start.",
+          "name": "departure_window_end_local",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local departure as HH:MM inside the window.",
+          "name": "planned_departure_local",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opaque ranger notice reference recorded for traceability; omit when none.",
+          "nullable": true,
+          "name": "notice_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Short coordinator note retained on the read, e.g. a parking caveat.",
+          "nullable": true,
+          "name": "operator_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "read_reference": "TA-2026-0007",
+            "origin_code": "WEST_ASHEVILLE_PARK_AND_RIDE",
+            "site_code": "TURKEY_CREEK",
+            "service_date": "2026-07-25",
+            "departure_window_start_local": "06:55",
+            "departure_window_end_local": "07:10",
+            "planned_departure_local": "06:55",
+            "day_part": "SATURDAY_MORNING",
+            "band_id": "DT-2026-0002",
+            "band_version": 1,
+            "drive_time_low_minutes": 20,
+            "drive_time_high_minutes": 25,
+            "distance_miles": 12.6,
+            "earliest_arrival_local": "07:15",
+            "latest_arrival_local": "07:20",
+            "gate_open_local": "07:00",
+            "gate_close_local": "20:00",
+            "site_profile_version": 1,
+            "day_use_parking_status": "LIMITED",
+            "day_use_parking_spaces": 12,
+            "park_road_access": "OPEN",
+            "day_use_fee_usd": 5.0,
+            "fee_basis": "PER_VEHICLE",
+            "access_verdict": "USABLE_WITH_RESTRICTION",
+            "restriction_codes": [
+              "PARKING_LIMITED"
+            ],
+            "block_reason_code": null,
+            "notice_reference": null,
+            "read_status": "CURRENT",
+            "revision": 1,
+            "supersedes_read_reference": null,
+            "superseded_by_read_reference": null,
+            "issued_at_utc": "2026-07-20T13:05:00Z",
+            "correction_reason_code": null,
+            "retraction_reason_code": null,
+            "retracted_at_utc": null,
+            "operator_note": "Limited day-use spaces; arrive early."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DUPLICATE_CURRENT_READ",
+              "message": "A CURRENT read TA-2026-0007 already exists for this origin, site, service date and window; correct or retract it instead.",
+              "field": "departure_window_start_local"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_drive_time_band",
+      "goal": "Publish a new drive-time band version for an origin, site and day part when a park road closes, reopens or traffic conditions change, so the next access read freezes the corrected minutes.",
+      "behavior": "Creates the next band_version for the origin_code x site_code x day_part key, marks the prior ACTIVE band for that key SUPERSEDED, and returns the new band. Refuses an unregistered origin_code, an unregistered site_code, a day_part outside the catalogue, a non-positive low_minutes or high_minutes, a high_minutes below low_minutes, or an effective_from_date earlier than the newest existing band's effective_from_date for that key. Existing AccessReads keep their frozen band; a coordinator who wants a superseded read replaced must correct or retract it explicitly.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Registered origin code, e.g. WEST_ASHEVILLE_PARK_AND_RIDE.",
+          "name": "origin_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Shared park site code with an access profile, e.g. SLATE_ROCK.",
+          "name": "site_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "WEEKDAY_AM_PEAK, WEEKDAY_MIDDAY, SATURDAY_MORNING, SUNDAY_MORNING or OTHER.",
+          "enum": [
+            "WEEKDAY_AM_PEAK",
+            "WEEKDAY_MIDDAY",
+            "SATURDAY_MORNING",
+            "SUNDAY_MORNING",
+            "OTHER"
+          ],
+          "name": "day_part",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Optimistic drive duration in whole minutes; must be positive.",
+          "name": "low_minutes",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Pessimistic drive duration in whole minutes; at least low_minutes.",
+          "name": "high_minutes",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local date YYYY-MM-DD from which reads may apply this band.",
+          "name": "effective_from_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Short basis, e.g. park road reopened or construction detour.",
+          "name": "basis_note",
+          "required": true
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Driving distance in miles; omit when not published.",
+          "nullable": true,
+          "name": "distance_miles",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "band": {
+              "band_id": "DT-2026-0007",
+              "origin_code": "WEST_ASHEVILLE_PARK_AND_RIDE",
+              "site_code": "SLATE_ROCK",
+              "day_part": "SATURDAY_MORNING",
+              "low_minutes": 45,
+              "high_minutes": 55,
+              "distance_miles": 24.8,
+              "band_version": 2,
+              "effective_from_date": "2026-07-23",
+              "recorded_at_utc": "2026-07-22T20:00:00Z",
+              "status": "ACTIVE",
+              "supersedes_band_id": "DT-2026-0001"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_BAND_RANGE",
+              "message": "high_minutes must be greater than or equal to low_minutes.",
+              "field": "high_minutes"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_site_access",
+      "goal": "Publish a new immutable access profile version for a mirrored site code when gate hours, parking, park-road access or the day-use fee change, so later reads freeze the current operating facts.",
+      "behavior": "Creates the next profile_version for site_code, sets its effective_from_date and recorded_at_utc from current_time, marks the prior version as superseded (it stays readable in profile_history), and returns the new version. Refuses an unregistered site_code, a gate_close_local not later than gate_open_local, a gate_days value outside ALL_DAYS or MON..SUN lists, an unknown parking/road enum, a negative day_use_fee_usd, or an effective_from_date earlier than the newest existing version's effective_from_date (BACKDATED_PROFILE). Existing AccessReads keep their frozen values.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Shared site code already mirrored from TrailGuide; new codes are refused.",
+          "name": "site_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Gate opening local time as HH:MM.",
+          "name": "gate_open_local",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Gate closing local time as HH:MM; must be later than opening.",
+          "name": "gate_close_local",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ALL_DAYS or comma-separated MON,TUE,WED,THU,FRI,SAT,SUN.",
+          "name": "gate_days",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "AMPLE, LIMITED, FULL, CLOSED or UNKNOWN.",
+          "enum": [
+            "AMPLE",
+            "LIMITED",
+            "FULL",
+            "CLOSED",
+            "UNKNOWN"
+          ],
+          "name": "day_use_parking_status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "OPEN, RESTRICTED_ONE_WAY, RESTRICTED_CONSTRUCTION or CLOSED.",
+          "enum": [
+            "OPEN",
+            "RESTRICTED_ONE_WAY",
+            "RESTRICTED_CONSTRUCTION",
+            "CLOSED"
+          ],
+          "name": "park_road_access",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local date YYYY-MM-DD from which reads may apply this version.",
+          "name": "effective_from_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Short reason recorded with the version, e.g. seasonal gate hours.",
+          "name": "change_reason",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Known day-use parking space count; omit or null when uncounted.",
+          "nullable": true,
+          "name": "day_use_parking_spaces",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Day-use fee in USD with cents; omit or null for no fee.",
+          "nullable": true,
+          "name": "day_use_fee_usd",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Fee basis such as PER_VEHICLE; required when a fee is set.",
+          "nullable": true,
+          "name": "fee_basis",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "site": {
+              "site_code": "TURKEY_CREEK",
+              "site_name": "Turkey Creek Campground day-use area",
+              "site_kind": "CAMPGROUND_DAY_USE",
+              "gate_open_local": "07:00",
+              "gate_close_local": "18:00",
+              "gate_days": "ALL_DAYS",
+              "day_use_parking_status": "LIMITED",
+              "day_use_parking_spaces": 12,
+              "park_road_access": "RESTRICTED_CONSTRUCTION",
+              "day_use_fee_usd": 5.0,
+              "fee_basis": "PER_VEHICLE",
+              "profile_version": 2,
+              "effective_from_date": "2026-07-23",
+              "recorded_at_utc": "2026-07-22T20:00:00Z",
+              "supersedes_profile_version": 1
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_GATE_HOURS",
+              "message": "gate_close_local must be later than gate_open_local.",
+              "field": "gate_close_local"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "register_origin",
+      "goal": "Register a departure point so drive-time bands and access reads can be issued for it; the seeded West Asheville Park-and-Ride is already registered.",
+      "behavior": "Creates an origin, or updates the name, address and active flag of an existing origin_code. Refuses an empty origin_code, a time_zone other than America/New_York, and deactivating an origin that still has an ACTIVE drive-time band (ORIGIN_HAS_ACTIVE_BANDS - supersede the band first). Returns the stored origin. Only active origins may be used in record_drive_time_band, preview_access_window, publish_access_read or correct_access_read; existing reads for a later-deactivated origin stay readable and citable.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Stable uppercase identifier, e.g. WEST_ASHEVILLE_PARK_AND_RIDE.",
+          "name": "origin_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Human-readable departure-point name.",
+          "name": "name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Street address of the departure point.",
+          "name": "street_address",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Municipality of the departure point.",
+          "name": "municipality",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Two-letter state code.",
+          "name": "state",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "IANA zone; only America/New_York is accepted.",
+          "name": "time_zone",
+          "required": true
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Whether the origin may be used in new bands and reads; defaults to true on first registration and keeps the stored value on update.",
+          "nullable": true,
+          "name": "active",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "origin": {
+              "origin_code": "WEST_ASHEVILLE_PARK_AND_RIDE",
+              "name": "West Asheville Park-and-Ride",
+              "street_address": "West Asheville, NC",
+              "municipality": "West Asheville",
+              "state": "NC",
+              "time_zone": "America/New_York",
+              "active": true
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_TIME_ZONE",
+              "message": "Only America/New_York is accepted for county origins.",
+              "field": "time_zone"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "retract_access_read",
+      "goal": "Withdraw a read whose access facts changed or which was issued in error, so the organizer knows it may no longer be cited while the frozen record stays readable for history.",
+      "behavior": "Requires a CURRENT or SUPERSEDED read and a reason code; refuses an already RETRACTED read (READ_ALREADY_RETRACTED) and refuses a reason code outside the retraction catalogue. Sets read_status RETRACTED, retraction_reason_code, retracted_at_utc from current_time, and appends a RETRACTED AccessReadEvent; the frozen band, arrivals, gate hours, parking, road access, verdict and supersession links remain readable through get_access_read and list_access_reads. Retracting a read frees its origin/site/date/window key so a fresh publish_access_read may issue a new reference. Retraction never changes the site profile or the band and never states whether a trail is closed - that is the ranger's fact.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The read being withdrawn, e.g. TA-0007.",
+          "name": "read_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PARK_ROAD_CLOSED, GATE_HOURS_CHANGED, PARKING_FULL, SITE_UNAVAILABLE, ISSUED_IN_ERROR or BAND_SUPERSEDED.",
+          "enum": [
+            "PARK_ROAD_CLOSED",
+            "GATE_HOURS_CHANGED",
+            "PARKING_FULL",
+            "SITE_UNAVAILABLE",
+            "ISSUED_IN_ERROR",
+            "BAND_SUPERSEDED"
+          ],
+          "name": "retraction_reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Short note explaining the withdrawal, stored on the read and event.",
+          "nullable": true,
+          "name": "operator_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "read_reference": "TA-2026-0007",
+            "site_code": "SLATE_ROCK",
+            "service_date": "2026-07-25",
+            "read_status": "RETRACTED",
+            "revision": 1,
+            "access_verdict": "USABLE",
+            "block_reason_code": null,
+            "supersedes_read_reference": null,
+            "superseded_by_read_reference": null,
+            "retraction_reason_code": "PARK_ROAD_CLOSED",
+            "retracted_at_utc": "2026-07-22T20:30:00Z",
+            "operator_note": "Park road to Slate Rock Trailhead closed per ranger notice."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "READ_ALREADY_RETRACTED",
+              "message": "TA-2026-0007 is already RETRACTED.",
+              "field": "read_reference"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

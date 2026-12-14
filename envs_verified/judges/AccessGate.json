@@ -1,0 +1,1918 @@
+{
+  "env_name": "AccessGate",
+  "registered": true,
+  "run_id": "20261213_182753_db20d469",
+  "outcome": "admitted",
+  "reason": "",
+  "iterations": 2,
+  "judge_rounds": 1,
+  "member_cases_used": 2,
+  "incomplete": false,
+  "code_sha256": "9dc8301c3c1393e4dde7f495de3c7af49978e02fe255c2c90ac7afd7b0c17986",
+  "finished_at": "2026-12-13T10:27:53Z",
+  "operation_id": "4d8905397cc644018d6128ae5b7f6a42",
+  "artifact": "ecosystem_pilot/envs/judges/AccessGate.json",
+  "static_grade": {
+    "status": "unassessed",
+    "reason": "not_run"
+  },
+  "history": {
+    "version": 1,
+    "events": [
+      {
+        "sequence": 1,
+        "kind": "judge",
+        "judge_round": 1,
+        "iteration": 1,
+        "code_sha256": "9dc8301c3c1393e4dde7f495de3c7af49978e02fe255c2c90ac7afd7b0c17986",
+        "sketch_sha256": "4a99e323d68b2325f9ce9c21bfd63a8da7c0cc217ccad0b0ef2900d9f39ca2a1",
+        "default_state_sha256": "ceca9fffb180296c5f8cadfe1d37a2d5ffb1166c781573a8a0c7fa922d12e550",
+        "status": "complete",
+        "incomplete": false,
+        "reason": "",
+        "decision": true,
+        "checklist": [
+          {
+            "id": "S1",
+            "decision": true
+          },
+          {
+            "id": "L1",
+            "decision": true
+          },
+          {
+            "id": "L2",
+            "decision": true
+          },
+          {
+            "id": "L3",
+            "decision": true
+          },
+          {
+            "id": "L4",
+            "decision": true
+          },
+          {
+            "id": "L5",
+            "decision": true
+          },
+          {
+            "id": "L6",
+            "decision": true
+          },
+          {
+            "id": "G1",
+            "decision": true
+          },
+          {
+            "id": "G2",
+            "decision": true
+          },
+          {
+            "id": "G3",
+            "decision": true
+          },
+          {
+            "id": "G4",
+            "decision": true
+          }
+        ],
+        "resolutions": [],
+        "detail": {
+          "decision": true,
+          "feedback": "",
+          "checklist_items": [
+            {
+              "id": "S1",
+              "decision": true,
+              "evidence": "12-tool console is coherent and self-contained: roster/permission/principal reference data seeded; verification→permission→gr[TRUNCATED]"
+            },
+            {
+              "id": "L1",
+              "decision": true,
+              "evidence": "All 14 public tools produced legitimate successful results in one chain: list_responders/search_api_principals (discovery), v[TRUNCATED]"
+            },
+            {
+              "id": "L2",
+              "decision": true,
+              "evidence": "Lifecycles have exits: ACTIVE grant leaves by revoke or time (GRT-0004 read EXPIRED at exact expires_at 20:15 and revoke retu[TRUNCATED]"
+            },
+            {
+              "truncated_items": 8
+            }
+          ],
+          "truncated_fields": 8,
+          "truncated": true
+        },
+        "truncated": true
+      }
+    ]
+  },
+  "guidelines": [
+    "An unexpired VERIFIED clearance for the same responder, incident, and cluster plus an allowed standing-permission evaluation for every requested path prefix and scope code are the only basis for granting break-glass access; a page, acknowledgement, FAILED verification, explicitDeny, or implicitDeny never satisfies that gate.",
+    "The grant_ref, cluster_ref, service_ref, path_scopes, and expires_at read back from the grant record are the entire authorization ForensicBox may cite; extension never widens them, and revocation or effective expiry is terminal for that reference, so resumed work requires a fresh verification and a new grant.",
+    "An API principal has at most one ACTIVE containment action; containment is effective at its recorded effective_at and changes only AccessGate standing, while reinstatement closes exactly the cited action with its reason and preserved history, and misattribution requires reinstating the first principal before containing the corrected principal.",
+    "Before the commander records resolution, the incident authorization record must show all_grants_terminal true with no open grant_refs; incident_ref is recorded verbatim, and AccessGate neither validates incident state nor auto-reinstates containment at resolution."
+  ],
+  "draft_sketch": {
+    "name": "AccessGate",
+    "description": "Security duty officer console for CascadePay Cloud Operations. It verifies responder on-call clearance, checks standing production permissions, issues and revokes time-bounded break-glass grants, and contains or reinstates merchant API principals during the checkout-edge incident.",
+    "domain": "security",
+    "entities": [
+      {
+        "name": "Responder",
+        "role": "Seeded CascadePay engineering roster used to find the on-call responder, confirm shift coverage, and obtain the responder_ref before any clearance challenge.",
+        "visibility": "direct",
+        "lifecycle": "Seeded at opening; list_responders reads it. Duty status is fixed roster reference data and is never changed by verification. verify_responder_clearance consumes duty_status, on-call shift, and covered clusters.",
+        "fields": [
+          {
+            "name": "responder_ref",
+            "type": "string",
+            "description": "Business key in RSP-#### form, such as RSP-0031."
+          },
+          {
+            "name": "display_name",
+            "type": "string",
+            "description": "Engineer name shown in the roster."
+          },
+          {
+            "name": "team",
+            "type": "string",
+            "description": "One of Diagnostics, SRE, or Platform."
+          },
+          {
+            "name": "duty_status",
+            "type": "string",
+            "description": "ACTIVE or SUSPENDED; only ACTIVE responders may be verified."
+          },
+          {
+            "name": "on_call_schedule",
+            "type": "string",
+            "description": "Schedule name covering the current shift."
+          },
+          {
+            "name": "on_call_starts_at",
+            "type": "string",
+            "description": "UTC instant when the on-call shift begins."
+          },
+          {
+            "name": "on_call_ends_at",
+            "type": "string",
+            "description": "UTC instant when the on-call shift ends; the end is exclusive."
+          },
+          {
+            "name": "covered_clusters",
+            "type": "array",
+            "description": "Cluster references covered during the shift."
+          },
+          {
+            "name": "challenge_methods",
+            "type": "array",
+            "description": "Registered challenge methods: ONCALL_CALLBACK, PUSH_APPROVAL, TOTP."
+          },
+          {
+            "name": "challenge_channel_descriptor",
+            "type": "string",
+            "description": "Registered device or callback descriptor for the challenge."
+          },
+          {
+            "name": "challenge_prompt",
+            "type": "string",
+            "description": "Simulator-local readback instruction for the responder challenge."
+          }
+        ]
+      },
+      {
+        "name": "ClearanceVerification",
+        "role": "One discrete on-call identity challenge attempt for a responder, incident, and cluster; a VERIFIED unexpired record is a precondition for a break-glass grant.",
+        "visibility": "direct",
+        "lifecycle": "Created only by verify_responder_clearance; read by get_clearance_verification and get_incident_authorization_record. effective_result is computed on read: stored VERIFIED past expires_at reads EXPIRED. FAILED is terminal; recovery is a fresh verification call.",
+        "fields": [
+          {
+            "name": "verification_ref",
+            "type": "string",
+            "description": "Local identifier in VER-YYYY-MMDD-#### form."
+          },
+          {
+            "name": "responder_ref",
+            "type": "string",
+            "description": "Responder whose identity was challenged."
+          },
+          {
+            "name": "incident_ref",
+            "type": "string",
+            "description": "Opaque incident business key recorded verbatim."
+          },
+          {
+            "name": "cluster_ref",
+            "type": "string",
+            "description": "Cluster challenged for this incident."
+          },
+          {
+            "name": "challenge_method",
+            "type": "string",
+            "description": "ONCALL_CALLBACK, PUSH_APPROVAL, or TOTP."
+          },
+          {
+            "name": "challenge_issued_at",
+            "type": "string",
+            "description": "UTC instant when the attempt was recorded."
+          },
+          {
+            "name": "attempt_count",
+            "type": "integer",
+            "description": "Challenge responses submitted in this verification; this simulator records one attempt per verification."
+          },
+          {
+            "name": "result",
+            "type": "string",
+            "description": "Stored outcome: VERIFIED or FAILED."
+          },
+          {
+            "name": "effective_result",
+            "type": "string",
+            "description": "Computed outcome: VERIFIED, FAILED, or EXPIRED when a VERIFIED attempt is past expires_at."
+          },
+          {
+            "name": "verified_at",
+            "type": "string",
+            "description": "UTC success instant, or null for a failed attempt."
+          },
+          {
+            "name": "expires_at",
+            "type": "string",
+            "description": "UTC instant when a VERIFIED attempt stops supporting grants; null for a failed attempt."
+          },
+          {
+            "name": "failure_reason",
+            "type": "string",
+            "description": "Recorded reason for a failed attempt, otherwise null."
+          }
+        ]
+      },
+      {
+        "name": "StandingPermission",
+        "role": "Deny-by-default reference data describing what a responder may already do on a cluster, service, path prefixes, and remediation scope codes before any break-glass grant.",
+        "visibility": "indirect",
+        "lifecycle": "Seeded reference data; read only by check_access_permission, grant_remediation_access, and get_incident_authorization_record. No tool creates or edits rows. A DENY row overrides an ALLOW row; absence of an ALLOW row is implicit_deny.",
+        "fields": [
+          {
+            "name": "permission_ref",
+            "type": "string",
+            "description": "Local reference such as SP-0031-CONFIG-WRITE."
+          },
+          {
+            "name": "responder_ref",
+            "type": "string",
+            "description": "Responder this row applies to."
+          },
+          {
+            "name": "cluster_ref",
+            "type": "string",
+            "description": "Cluster this row applies to."
+          },
+          {
+            "name": "service_ref",
+            "type": "string",
+            "description": "Service this row applies to, or * for any service."
+          },
+          {
+            "name": "path_prefixes",
+            "type": "array",
+            "description": "Absolute path prefixes covered by the row."
+          },
+          {
+            "name": "scope_codes",
+            "type": "array",
+            "description": "Remediation scope codes covered by the row."
+          },
+          {
+            "name": "effect",
+            "type": "string",
+            "description": "ALLOW or DENY."
+          },
+          {
+            "name": "max_grant_duration_seconds",
+            "type": "integer",
+            "description": "Maximum duration this permission can support."
+          },
+          {
+            "name": "requires_clearance",
+            "type": "boolean",
+            "description": "Always true for write scopes here."
+          }
+        ]
+      },
+      {
+        "name": "RemediationGrant",
+        "role": "Time-bounded, cluster- and path-scoped break-glass authorization whose grant_ref is the only reference ForensicBox may cite for a production config write.",
+        "visibility": "direct",
+        "lifecycle": "Created by grant_remediation_access; read by get_remediation_grant, list_remediation_grants, and get_incident_authorization_record; extended by extend_remediation_access; terminated by revoke_remediation_access or by time. Stored state is ACTIVE or REVOKED; effective_state adds EXPIRED when current_time is at or past expires_at. Revocation is terminal and records its reason; recovery requires a new verification and a new grant.",
+        "fields": [
+          {
+            "name": "grant_ref",
+            "type": "string",
+            "description": "Local identifier in GRT-YYYY-MMDD-#### form."
+          },
+          {
+            "name": "responder_ref",
+            "type": "string",
+            "description": "Responder receiving the grant."
+          },
+          {
+            "name": "verification_ref",
+            "type": "string",
+            "description": "VERIFIED clearance supporting the grant."
+          },
+          {
+            "name": "incident_ref",
+            "type": "string",
+            "description": "Opaque incident business key recorded verbatim."
+          },
+          {
+            "name": "cluster_ref",
+            "type": "string",
+            "description": "Exactly one cluster covered by the grant."
+          },
+          {
+            "name": "service_ref",
+            "type": "string",
+            "description": "Exactly one service covered by the grant."
+          },
+          {
+            "name": "path_scopes",
+            "type": "array",
+            "description": "Absolute path prefixes the grant authorizes."
+          },
+          {
+            "name": "scope_codes",
+            "type": "array",
+            "description": "Remediation scope codes the grant authorizes."
+          },
+          {
+            "name": "granted_duration_seconds",
+            "type": "integer",
+            "description": "Initial requested duration in seconds."
+          },
+          {
+            "name": "granted_at",
+            "type": "string",
+            "description": "UTC instant the grant became active."
+          },
+          {
+            "name": "expires_at",
+            "type": "string",
+            "description": "UTC instant the grant stops being active unless extended."
+          },
+          {
+            "name": "extension_count",
+            "type": "integer",
+            "description": "Number of successful extensions."
+          },
+          {
+            "name": "total_granted_seconds",
+            "type": "integer",
+            "description": "Initial duration plus all extension seconds."
+          },
+          {
+            "name": "state",
+            "type": "string",
+            "description": "Stored state: ACTIVE or REVOKED."
+          },
+          {
+            "name": "effective_state",
+            "type": "string",
+            "description": "Computed state: ACTIVE, REVOKED, or EXPIRED."
+          },
+          {
+            "name": "revoked_at",
+            "type": "string",
+            "description": "UTC revocation instant, otherwise null."
+          },
+          {
+            "name": "revocation_reason",
+            "type": "string",
+            "description": "Recorded revocation reason, otherwise null."
+          },
+          {
+            "name": "basis",
+            "type": "string",
+            "description": "Required justification naming the incident and suspected change; retained for readback."
+          }
+        ]
+      },
+      {
+        "name": "ApiPrincipal",
+        "role": "Authoritative AccessGate record of an external merchant API client principal standing, used to contain the correct caller and supply current standing to peers.",
+        "visibility": "direct",
+        "lifecycle": "Seeded at opening with MRC-API-0419 ACTIVE; read by search_api_principals and get_incident_authorization_record. contain_api_principal changes standing to QUARANTINED or RATE_CAPPED and sets active_containment_ref; reinstate_api_principal restores ACTIVE and clears the reference. observed_requests_per_minute is context only and never changes standing.",
+        "fields": [
+          {
+            "name": "principal_ref",
+            "type": "string",
+            "description": "Merchant API principal key such as MRC-API-0419."
+          },
+          {
+            "name": "merchant_name",
+            "type": "string",
+            "description": "Contracting merchant name, such as Harborline Wholesale."
+          },
+          {
+            "name": "tier",
+            "type": "string",
+            "description": "Enterprise, Growth, or Standard."
+          },
+          {
+            "name": "standing",
+            "type": "string",
+            "description": "ACTIVE, RATE_CAPPED, or QUARANTINED."
+          },
+          {
+            "name": "active_containment_ref",
+            "type": "string",
+            "description": "Active containment reference, or null when ACTIVE."
+          },
+          {
+            "name": "observed_requests_per_minute",
+            "type": "integer",
+            "description": "Context-only observed request rate; not authoritative."
+          }
+        ]
+      },
+      {
+        "name": "ContainmentAction",
+        "role": "Immutable containment history for one API principal; records the officer quarantine or rate-cap action, its reason, and whether it remains active or was reinstated.",
+        "visibility": "direct",
+        "lifecycle": "Created by contain_api_principal; read by list_containment_actions and get_incident_authorization_record; closed by reinstate_api_principal. At most one ACTIVE action exists per principal. Reinstatement preserves the record with status REINSTATED and its reason; a duplicate containment request returns the existing action without creating another.",
+        "fields": [
+          {
+            "name": "containment_ref",
+            "type": "string",
+            "description": "Local identifier in CON-YYYY-MMDD-#### form."
+          },
+          {
+            "name": "principal_ref",
+            "type": "string",
+            "description": "Contained merchant API principal."
+          },
+          {
+            "name": "incident_ref",
+            "type": "string",
+            "description": "Opaque incident business key recorded verbatim."
+          },
+          {
+            "name": "action",
+            "type": "string",
+            "description": "QUARANTINE or RATE_CAP."
+          },
+          {
+            "name": "rate_cap_per_minute",
+            "type": "integer",
+            "description": "Positive per-minute cap required for RATE_CAP and null for QUARANTINE."
+          },
+          {
+            "name": "effective_at",
+            "type": "string",
+            "description": "UTC instant the containment takes effect."
+          },
+          {
+            "name": "reason",
+            "type": "string",
+            "description": "Required stated basis for the containment."
+          },
+          {
+            "name": "applied_at",
+            "type": "string",
+            "description": "UTC instant the officer recorded the action."
+          },
+          {
+            "name": "status",
+            "type": "string",
+            "description": "ACTIVE or REINSTATED."
+          },
+          {
+            "name": "reinstated_at",
+            "type": "string",
+            "description": "UTC reinstatement instant, otherwise null."
+          },
+          {
+            "name": "reinstatement_reason",
+            "type": "string",
+            "description": "Recorded revised attribution or evidence, otherwise null."
+          }
+        ]
+      }
+    ],
+    "tools": [
+      {
+        "name": "list_responders",
+        "goal": "Find the responder to challenge by team or on-call cluster and obtain the responder_ref; this is the discovery step before verify_responder_clearance.",
+        "behavior": "Read-only. Returns seeded roster rows matching optional team and cluster_ref filters. on_call_now is true only when duty_status is ACTIVE, current_time is within the on-call window with an exclusive end, and the cluster is covered; it is computed, not stored. This tool does not verify anyone or change duty status. Pagination: limit 1-100 default 25, offset non-negative default 0, and more is true when offset plus returned rows is less than total. Refusals use the shared envelope with code, message, and field.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "team",
+            "type": "string",
+            "description": "Optional exact team filter: Diagnostics, SRE, or Platform.",
+            "required": false
+          },
+          {
+            "name": "cluster_ref",
+            "type": "string",
+            "description": "Optional cluster filter from the catalog usw2-prod-01, usw1-prod-01, usw2-stg-01; on_call_now is computed against this cluster.",
+            "required": false
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Page size from 1 to 100; default 25.",
+            "required": false,
+            "default": 25
+          },
+          {
+            "name": "offset",
+            "type": "integer",
+            "description": "Zero-based page offset; default 0.",
+            "required": false,
+            "default": 0
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "responders": [
+                {
+                  "responder_ref": "RSP-0031",
+                  "display_name": "Priya Raman",
+                  "team": "Diagnostics",
+                  "duty_status": "ACTIVE",
+                  "on_call": {
+                    "schedule": "checkout-edge primary",
+                    "starts_at": "2026-07-20T15:00:00Z",
+                    "ends_at": "2026-07-21T03:00:00Z",
+                    "clusters": [
+                      "usw2-prod-01"
+                    ]
+                  },
+                  "on_call_now": true,
+                  "challenge_methods": [
+                    "PUSH_APPROVAL",
+                    "ONCALL_CALLBACK",
+                    "TOTP"
+                  ],
+                  "challenge_channel_descriptor": "push to device ending 4417",
+                  "challenge_prompt": "Read back responder_ref and cluster_ref separated by a colon."
+                }
+              ],
+              "total": 1,
+              "limit": 25,
+              "offset": 0,
+              "more": false
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "invalid_pagination",
+                "message": "limit must be between 1 and 100.",
+                "field": "limit"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "search_api_principals",
+        "goal": "Find a merchant API principal by principal_ref, merchant name, tier, or standing and read current standing and active containment so containment targets the correct caller.",
+        "behavior": "Read-only. principal_ref is an exact match; merchant_name is a case-insensitive substring; tier and standing are exact filters. Returns current principal records with standing and active_containment_ref. Unknown criteria return an empty principals array. Pagination: limit 1-100 default 25, offset non-negative default 0, more is true when offset plus returned rows is less than total. Refusals use the shared envelope.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "principal_ref",
+            "type": "string",
+            "description": "Optional exact merchant API principal key, such as MRC-API-0419.",
+            "required": false
+          },
+          {
+            "name": "merchant_name",
+            "type": "string",
+            "description": "Optional case-insensitive merchant name substring, such as Harborline.",
+            "required": false
+          },
+          {
+            "name": "tier",
+            "type": "string",
+            "description": "Optional exact tier filter: Enterprise, Growth, or Standard.",
+            "required": false
+          },
+          {
+            "name": "standing",
+            "type": "string",
+            "description": "Optional exact standing filter: ACTIVE, RATE_CAPPED, or QUARANTINED.",
+            "required": false
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Page size from 1 to 100; default 25.",
+            "required": false,
+            "default": 25
+          },
+          {
+            "name": "offset",
+            "type": "integer",
+            "description": "Zero-based page offset; default 0.",
+            "required": false,
+            "default": 0
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "principals": [
+                {
+                  "principal_ref": "MRC-API-0419",
+                  "merchant_name": "Harborline Wholesale",
+                  "tier": "Enterprise",
+                  "standing": "ACTIVE",
+                  "active_containment_ref": null,
+                  "observed_requests_per_minute": 1840
+                }
+              ],
+              "total": 1,
+              "limit": 25,
+              "offset": 0,
+              "more": false
+            }
+          }
+        ]
+      },
+      {
+        "name": "verify_responder_clearance",
+        "goal": "Record a discrete on-call identity challenge for a responder against one incident and cluster; a VERIFIED unexpired result is required before a break-glass grant can be issued.",
+        "behavior": "Preconditions: responder exists, duty_status is ACTIVE, current_time is within the on-call window with an exclusive end, the cluster is covered, incident_ref matches INC-YYYY-MMDD-NN and is recorded verbatim, cluster_ref is in the known catalog usw2-prod-01, usw1-prod-01, usw2-stg-01, and challenge_method is registered for the responder. For this simulator the valid challenge_response is responder_ref and cluster_ref separated by a colon, for example RSP-0031:usw2-prod-01; the responder reads that back over the registered channel. A mismatch is a successful call that stores a FAILED verification with failure_reason CHALLENGE_RESPONSE_MISMATCH, not a refusal. Success stores result VERIFIED, effective_result VERIFIED, verified_at current_time, expires_at current_time plus 900 seconds, and attempt_count 1. Failure stores result FAILED, effective_result FAILED, null verified_at and expires_at, and attempt_count 1. A FAILED record never supports a grant; recovery is a fresh verification call. Refuses unknown responder, suspended responder, responder not on call for the cluster, unknown cluster, unregistered method, malformed incident_ref, or missing response, using the shared envelope.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "responder_ref",
+            "type": "string",
+            "description": "Responder business key from list_responders, such as RSP-0031.",
+            "required": true
+          },
+          {
+            "name": "incident_ref",
+            "type": "string",
+            "description": "Opaque incident business key matching INC-YYYY-MMDD-NN, such as INC-2026-0720-01; recorded verbatim.",
+            "required": true
+          },
+          {
+            "name": "cluster_ref",
+            "type": "string",
+            "description": "Cluster challenged, such as usw2-prod-01; must be covered by the responder shift.",
+            "required": true
+          },
+          {
+            "name": "challenge_method",
+            "type": "string",
+            "description": "Registered challenge method: ONCALL_CALLBACK, PUSH_APPROVAL, or TOTP.",
+            "required": true
+          },
+          {
+            "name": "challenge_response",
+            "type": "string",
+            "description": "On-call identity readback from the registered channel; for this simulator it must equal responder_ref:cluster_ref, for example RSP-0031:usw2-prod-01.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "verified",
+            "return": {
+              "verification_ref": "VER-2026-0720-0001",
+              "responder_ref": "RSP-0031",
+              "incident_ref": "INC-2026-0720-01",
+              "cluster_ref": "usw2-prod-01",
+              "challenge_method": "PUSH_APPROVAL",
+              "challenge_issued_at": "2026-07-20T16:05:00Z",
+              "attempt_count": 1,
+              "result": "VERIFIED",
+              "effective_result": "VERIFIED",
+              "verified_at": "2026-07-20T16:05:00Z",
+              "expires_at": "2026-07-20T16:20:00Z",
+              "failure_reason": null
+            }
+          },
+          {
+            "label": "failed_attempt",
+            "writes": true,
+            "return": {
+              "verification_ref": "VER-2026-0720-0002",
+              "responder_ref": "RSP-0031",
+              "incident_ref": "INC-2026-0720-01",
+              "cluster_ref": "usw2-prod-01",
+              "challenge_method": "PUSH_APPROVAL",
+              "challenge_issued_at": "2026-07-20T16:06:00Z",
+              "attempt_count": 1,
+              "result": "FAILED",
+              "effective_result": "FAILED",
+              "verified_at": null,
+              "expires_at": null,
+              "failure_reason": "CHALLENGE_RESPONSE_MISMATCH"
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_clearance_verification",
+        "goal": "Read one verification record and its effective result, so the officer can confirm whether it can still support a grant before handoff or extension.",
+        "behavior": "Read-only. Returns the full verification record. If stored result is VERIFIED and current_time is at or past expires_at, effective_result is EXPIRED without changing stored data; a stored FAILED remains FAILED. Unknown verification_ref is refused with verification_not_found using the shared envelope.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "verification_ref",
+            "type": "string",
+            "description": "Verification identifier from verify_responder_clearance, such as VER-2026-0720-0001.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "verification_ref": "VER-2026-0720-0001",
+              "responder_ref": "RSP-0031",
+              "incident_ref": "INC-2026-0720-01",
+              "cluster_ref": "usw2-prod-01",
+              "challenge_method": "PUSH_APPROVAL",
+              "challenge_issued_at": "2026-07-20T16:05:00Z",
+              "attempt_count": 1,
+              "result": "VERIFIED",
+              "effective_result": "VERIFIED",
+              "verified_at": "2026-07-20T16:05:00Z",
+              "expires_at": "2026-07-20T16:20:00Z",
+              "failure_reason": null
+            }
+          }
+        ]
+      },
+      {
+        "name": "check_access_permission",
+        "goal": "Evaluate a responder standing permission for a cluster, service, path prefixes, and remediation scope codes before requesting break-glass access; returns allowed, explicitDeny, or implicitDeny per requested resource.",
+        "behavior": "Read-only. Evaluates each requested scope_code against each requested path_prefix. A matching DENY row covering the path yields explicitDeny; otherwise a matching ALLOW row covering the path yields allowed; otherwise implicitDeny. A permission prefix covers a path when the path equals the prefix or begins with the prefix followed by a slash. Unknown cluster or service yields implicitDeny. all_allowed is true only when every EvaluationResults entry is allowed. max_single_grant_seconds is the local initial-grant cap of 3600. This tool creates no authorization. Empty path_prefixes or scope_codes is refused; an unknown scope code is refused with field scope_codes. Refusals use the shared envelope.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "responder_ref",
+            "type": "string",
+            "description": "Responder business key from list_responders, such as RSP-0031.",
+            "required": true
+          },
+          {
+            "name": "cluster_ref",
+            "type": "string",
+            "description": "Cluster being evaluated from usw2-prod-01, usw1-prod-01, usw2-stg-01.",
+            "required": true
+          },
+          {
+            "name": "service_ref",
+            "type": "string",
+            "description": "Service being evaluated, such as checkout-edge, auth-service, or ledger-service.",
+            "required": true
+          },
+          {
+            "name": "path_prefixes",
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Absolute path prefixes to evaluate, such as /incidents/2026-07-20/usw2-prod-01/config/.",
+            "required": true
+          },
+          {
+            "name": "scope_codes",
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Remediation scope codes to evaluate: LOG_READ, CONFIG_WRITE, SERVICE_RESTART, TRAFFIC_SHIFT; PRINCIPAL_CONTAINMENT is reserved for the officer and is not grantable.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "responder_ref": "RSP-0031",
+              "cluster_ref": "usw2-prod-01",
+              "service_ref": "checkout-edge",
+              "EvaluationResults": [
+                {
+                  "EvalActionName": "checkout-edge:CONFIG_WRITE",
+                  "EvalResourceName": "/incidents/2026-07-20/usw2-prod-01/config/",
+                  "EvalDecision": "allowed",
+                  "MatchedStatements": [
+                    {
+                      "SourcePolicyId": "SP-0031-CONFIG-WRITE"
+                    }
+                  ],
+                  "MissingContextValues": [],
+                  "max_grant_duration_seconds": 14400
+                }
+              ],
+              "IsTruncated": false,
+              "all_allowed": true,
+              "max_single_grant_seconds": 3600
+            }
+          }
+        ]
+      },
+      {
+        "name": "grant_remediation_access",
+        "goal": "Issue the time-bounded, path-scoped break-glass grant whose grant_ref ForensicBox cites for production config writes; valid only after a VERIFIED unexpired challenge and an allowed standing-permission check.",
+        "behavior": "Preconditions: verification_ref exists, matches responder_ref, incident_ref, and cluster_ref, and has effective_result VERIFIED at current_time; check_access_permission for the same responder, cluster, service, path_scopes, and scope_codes returns allowed for every EvaluationResults entry; exactly one cluster and one service are named; path_scopes is non-empty and every absolute prefix is inside a matched permission prefix; scope_codes is non-empty from LOG_READ, CONFIG_WRITE, SERVICE_RESTART, TRAFFIC_SHIFT (PRINCIPAL_CONTAINMENT is reserved and refused); requested_duration_seconds is 900-3600 and no larger than the matched permission max_grant_duration_seconds; resulting committed incident seconds are within 14400; basis is non-empty. Committed incident seconds are total_granted_seconds for ACTIVE or EXPIRED grants plus elapsed seconds from granted_at to revoked_at for REVOKED grants; revoked unused time is released. Effect: creates an ACTIVE grant with granted_at current_time, expires_at current_time plus requested_duration_seconds, extension_count 0, total_granted_seconds equal to requested_duration_seconds, and state ACTIVE. Does not validate incident state or severity. Refusal codes include verification_not_found, verification_not_verified, verification_expired, verification_scope_mismatch, permission_not_allowed, invalid_scope_code, invalid_path_scope, invalid_duration, incident_grant_cap_exceeded, and missing_basis; refusals use the shared envelope.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "responder_ref",
+            "type": "string",
+            "description": "Responder receiving the grant, such as RSP-0031.",
+            "required": true
+          },
+          {
+            "name": "verification_ref",
+            "type": "string",
+            "description": "Unexpired VERIFIED clearance for the same responder, incident, and cluster.",
+            "required": true
+          },
+          {
+            "name": "incident_ref",
+            "type": "string",
+            "description": "Opaque incident business key matching INC-YYYY-MMDD-NN; recorded verbatim.",
+            "required": true
+          },
+          {
+            "name": "cluster_ref",
+            "type": "string",
+            "description": "Exactly one cluster covered by the grant, such as usw2-prod-01.",
+            "required": true
+          },
+          {
+            "name": "service_ref",
+            "type": "string",
+            "description": "Exactly one service covered by the grant, such as checkout-edge.",
+            "required": true
+          },
+          {
+            "name": "path_scopes",
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Non-empty absolute path prefixes inside the matched permission, such as /incidents/2026-07-20/usw2-prod-01/config/.",
+            "required": true
+          },
+          {
+            "name": "scope_codes",
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Non-empty scope codes: LOG_READ, CONFIG_WRITE, SERVICE_RESTART, TRAFFIC_SHIFT; PRINCIPAL_CONTAINMENT is reserved and refused.",
+            "required": true
+          },
+          {
+            "name": "requested_duration_seconds",
+            "type": "integer",
+            "description": "Initial grant duration from 900 to 3600 seconds, also bounded by the matched permission and the 14400-second incident cap.",
+            "required": true
+          },
+          {
+            "name": "basis",
+            "type": "string",
+            "description": "Required justification naming the incident and suspected change, for example INC-2026-0720-01 and CFG-2026-0720A; retained for readback.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "grant_ref": "GRT-2026-0720-0001",
+              "responder_ref": "RSP-0031",
+              "verification_ref": "VER-2026-0720-0001",
+              "incident_ref": "INC-2026-0720-01",
+              "cluster_ref": "usw2-prod-01",
+              "service_ref": "checkout-edge",
+              "path_scopes": [
+                "/incidents/2026-07-20/usw2-prod-01/config/"
+              ],
+              "scope_codes": [
+                "CONFIG_WRITE"
+              ],
+              "granted_duration_seconds": 3600,
+              "granted_at": "2026-07-20T16:07:00Z",
+              "expires_at": "2026-07-20T17:07:00Z",
+              "extension_count": 0,
+              "total_granted_seconds": 3600,
+              "state": "ACTIVE",
+              "effective_state": "ACTIVE",
+              "revoked_at": null,
+              "revocation_reason": null,
+              "basis": "INC-2026-0720-01; CFG-2026-0720A routing rollback on checkout-edge"
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_remediation_grant",
+        "goal": "Read one grant with its effective state and remaining window, so the officer can confirm the exact grant_ref, cluster, service, path scopes, and expiry handed to ForensicBox and re-check standing before resolution.",
+        "behavior": "Read-only. Returns the full grant record with effective_state computed at current_time: REVOKED when stored state is REVOKED, EXPIRED when stored ACTIVE and current_time is at or past expires_at, otherwise ACTIVE. remaining_seconds is max(0, expires_at minus current_time) in whole seconds. Unknown grant_ref is refused with grant_not_found using the shared envelope.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "grant_ref",
+            "type": "string",
+            "description": "Grant identifier from grant_remediation_access, such as GRT-2026-0720-0001.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "grant_ref": "GRT-2026-0720-0001",
+              "responder_ref": "RSP-0031",
+              "verification_ref": "VER-2026-0720-0001",
+              "incident_ref": "INC-2026-0720-01",
+              "cluster_ref": "usw2-prod-01",
+              "service_ref": "checkout-edge",
+              "path_scopes": [
+                "/incidents/2026-07-20/usw2-prod-01/config/"
+              ],
+              "scope_codes": [
+                "CONFIG_WRITE"
+              ],
+              "granted_duration_seconds": 3600,
+              "granted_at": "2026-07-20T16:07:00Z",
+              "expires_at": "2026-07-20T17:07:00Z",
+              "extension_count": 0,
+              "total_granted_seconds": 3600,
+              "state": "ACTIVE",
+              "effective_state": "ACTIVE",
+              "revoked_at": null,
+              "revocation_reason": null,
+              "basis": "INC-2026-0720-01; CFG-2026-0720A routing rollback on checkout-edge",
+              "remaining_seconds": 3540
+            }
+          }
+        ]
+      },
+      {
+        "name": "list_remediation_grants",
+        "goal": "List grants filtered by incident, responder, cluster, or effective state so the officer can see what is still open on the incident before revocation or resolution.",
+        "behavior": "Read-only. Filters are exact; state filters on effective_state ACTIVE, REVOKED, or EXPIRED computed at current_time. Returns full grant objects each with effective_state and remaining_seconds, plus open_grant_refs for the returned set and all_terminal true when open_grant_refs is empty. Pagination: limit 1-100 default 25, offset non-negative default 0, more is true when offset plus returned rows is less than total. Refusals use the shared envelope.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "incident_ref",
+            "type": "string",
+            "description": "Optional incident business key such as INC-2026-0720-01.",
+            "required": false
+          },
+          {
+            "name": "responder_ref",
+            "type": "string",
+            "description": "Optional responder business key such as RSP-0031.",
+            "required": false
+          },
+          {
+            "name": "cluster_ref",
+            "type": "string",
+            "description": "Optional cluster such as usw2-prod-01.",
+            "required": false
+          },
+          {
+            "name": "state",
+            "type": "string",
+            "description": "Optional effective-state filter: ACTIVE, REVOKED, or EXPIRED.",
+            "required": false
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Page size from 1 to 100; default 25.",
+            "required": false,
+            "default": 25
+          },
+          {
+            "name": "offset",
+            "type": "integer",
+            "description": "Zero-based page offset; default 0.",
+            "required": false,
+            "default": 0
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "grants": [
+                {
+                  "grant_ref": "GRT-2026-0720-0001",
+                  "responder_ref": "RSP-0031",
+                  "verification_ref": "VER-2026-0720-0001",
+                  "incident_ref": "INC-2026-0720-01",
+                  "cluster_ref": "usw2-prod-01",
+                  "service_ref": "checkout-edge",
+                  "path_scopes": [
+                    "/incidents/2026-07-20/usw2-prod-01/config/"
+                  ],
+                  "scope_codes": [
+                    "CONFIG_WRITE"
+                  ],
+                  "granted_duration_seconds": 3600,
+                  "granted_at": "2026-07-20T16:07:00Z",
+                  "expires_at": "2026-07-20T17:07:00Z",
+                  "extension_count": 0,
+                  "total_granted_seconds": 3600,
+                  "state": "ACTIVE",
+                  "effective_state": "ACTIVE",
+                  "revoked_at": null,
+                  "revocation_reason": null,
+                  "basis": "INC-2026-0720-01; CFG-2026-0720A routing rollback on checkout-edge",
+                  "remaining_seconds": 3540
+                }
+              ],
+              "total": 1,
+              "limit": 25,
+              "offset": 0,
+              "more": false,
+              "open_grant_refs": [
+                "GRT-2026-0720-0001"
+              ],
+              "all_terminal": false
+            }
+          }
+        ]
+      },
+      {
+        "name": "extend_remediation_access",
+        "goal": "Extend an active grant by additional seconds without widening its cluster, service, or path scopes; the officer re-authenticates with a fresh verification if the original has expired.",
+        "behavior": "Preconditions: grant exists; effective_state is ACTIVE, not revoked and not past expires_at; additional_seconds is 900-3600; resulting total_granted_seconds is within 14400; and a verification for the same responder, incident, and cluster is effective VERIFIED at current_time. If the grant original verification is still effective it may be used; otherwise verification_ref is required and must name a fresh effective VERIFIED verification. Extension never changes path_scopes, cluster_ref, service_ref, or scope_codes; a wider scope requires a new grant. Effect: expires_at increases by additional_seconds from the previous expiry, extension_count increases by one, and total_granted_seconds increases by additional_seconds. Refusal codes include grant_not_found, grant_not_active, grant_expired, invalid_duration, incident_grant_cap_exceeded, verification_required, and verification_not_verified; refusals use the shared envelope.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "grant_ref",
+            "type": "string",
+            "description": "Active grant identifier, such as GRT-2026-0720-0001.",
+            "required": true
+          },
+          {
+            "name": "additional_seconds",
+            "type": "integer",
+            "description": "Extension duration from 900 to 3600 seconds, bounded by the 14400-second incident cap.",
+            "required": true
+          },
+          {
+            "name": "reason",
+            "type": "string",
+            "description": "Required reason for the extension; retained on the grant history.",
+            "required": true
+          },
+          {
+            "name": "verification_ref",
+            "type": "string",
+            "description": "Optional fresh VERIFIED clearance for the same responder, incident, and cluster; required only when the grant original verification is no longer effective.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "grant_ref": "GRT-2026-0720-0001",
+              "responder_ref": "RSP-0031",
+              "verification_ref": "VER-2026-0720-0001",
+              "incident_ref": "INC-2026-0720-01",
+              "cluster_ref": "usw2-prod-01",
+              "service_ref": "checkout-edge",
+              "path_scopes": [
+                "/incidents/2026-07-20/usw2-prod-01/config/"
+              ],
+              "scope_codes": [
+                "CONFIG_WRITE"
+              ],
+              "granted_duration_seconds": 3600,
+              "granted_at": "2026-07-20T16:07:00Z",
+              "expires_at": "2026-07-20T17:37:00Z",
+              "extension_count": 1,
+              "total_granted_seconds": 5400,
+              "state": "ACTIVE",
+              "effective_state": "ACTIVE",
+              "revoked_at": null,
+              "revocation_reason": null,
+              "basis": "INC-2026-0720-01; CFG-2026-0720A routing rollback on checkout-edge"
+            }
+          }
+        ]
+      },
+      {
+        "name": "revoke_remediation_access",
+        "goal": "Revoke a break-glass grant immediately and terminally so ForensicBox must stop citing it, while preserving the grant and its reason for the incident authorization record.",
+        "behavior": "Requires grant_ref and a non-empty reason. If effective_state is ACTIVE, sets stored state REVOKED, revoked_at to current_time, and revocation_reason to the supplied reason, returning changed true. If the grant is already REVOKED or EXPIRED, returns the existing record unchanged with changed false and no second record. Revocation is terminal for that reference: a revoked or expired grant cannot be extended or cited, so resumed work requires a new verification and a new grant. Refusals use the shared envelope.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "grant_ref",
+            "type": "string",
+            "description": "Grant identifier to revoke, such as GRT-2026-0720-0001.",
+            "required": true
+          },
+          {
+            "name": "reason",
+            "type": "string",
+            "description": "Required revocation reason, such as incident resolved or remediation window closed.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "changed": true,
+              "grant_ref": "GRT-2026-0720-0001",
+              "responder_ref": "RSP-0031",
+              "verification_ref": "VER-2026-0720-0001",
+              "incident_ref": "INC-2026-0720-01",
+              "cluster_ref": "usw2-prod-01",
+              "service_ref": "checkout-edge",
+              "path_scopes": [
+                "/incidents/2026-07-20/usw2-prod-01/config/"
+              ],
+              "scope_codes": [
+                "CONFIG_WRITE"
+              ],
+              "granted_duration_seconds": 3600,
+              "granted_at": "2026-07-20T16:07:00Z",
+              "expires_at": "2026-07-20T17:07:00Z",
+              "extension_count": 0,
+              "total_granted_seconds": 3600,
+              "state": "REVOKED",
+              "effective_state": "REVOKED",
+              "revoked_at": "2026-07-20T17:05:00Z",
+              "revocation_reason": "Incident resolved; remediation window closed",
+              "basis": "INC-2026-0720-01; CFG-2026-0720A routing rollback on checkout-edge"
+            }
+          }
+        ]
+      },
+      {
+        "name": "contain_api_principal",
+        "goal": "Place or rate-cap one merchant API principal as the officer containment action for an incident, returning the containment record and updated principal standing for AlertBridge and IncidentHub to cite.",
+        "behavior": "Preconditions: principal exists; incident_ref matches INC-YYYY-MMDD-NN; action is QUARANTINE or RATE_CAP; reason is non-empty. RATE_CAP requires an integer rate_cap_per_minute greater than zero; QUARANTINE requires rate_cap_per_minute to be omitted. If the principal already has an ACTIVE containment, return that existing action with created false and current principal standing; do not stack records or change mode. Otherwise create a ContainmentAction with status ACTIVE, effective_at and applied_at set to current_time, set principal standing to QUARANTINED or RATE_CAPPED, and set active_containment_ref. This records AccessGate standing only and does not enforce at the gateway. Containment is the officer own authority and does not require responder clearance. Refusal codes include principal_not_found, invalid_action, rate_cap_required, rate_cap_not_allowed, missing_reason, and invalid_incident_ref; refusals use the shared envelope.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "principal_ref",
+            "type": "string",
+            "description": "Merchant API principal from search_api_principals, such as MRC-API-0419.",
+            "required": true
+          },
+          {
+            "name": "incident_ref",
+            "type": "string",
+            "description": "Opaque incident business key matching INC-YYYY-MMDD-NN, such as INC-2026-0720-01; recorded verbatim.",
+            "required": true
+          },
+          {
+            "name": "action",
+            "type": "string",
+            "description": "Containment mode: QUARANTINE or RATE_CAP.",
+            "required": true
+          },
+          {
+            "name": "rate_cap_per_minute",
+            "type": "integer",
+            "description": "Positive per-minute request cap required for RATE_CAP and omitted for QUARANTINE.",
+            "required": false
+          },
+          {
+            "name": "reason",
+            "type": "string",
+            "description": "Required stated basis for the containment; retained for readback.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "created": true,
+              "containment": {
+                "containment_ref": "CON-2026-0720-0001",
+                "principal_ref": "MRC-API-0419",
+                "incident_ref": "INC-2026-0720-01",
+                "action": "RATE_CAP",
+                "rate_cap_per_minute": 120,
+                "effective_at": "2026-07-20T16:04:00Z",
+                "reason": "Retry burst from MRC-API-0419 during CFG-2026-0720A degradation",
+                "applied_at": "2026-07-20T16:04:00Z",
+                "status": "ACTIVE",
+                "reinstated_at": null,
+                "reinstatement_reason": null
+              },
+              "principal": {
+                "principal_ref": "MRC-API-0419",
+                "merchant_name": "Harborline Wholesale",
+                "tier": "Enterprise",
+                "standing": "RATE_CAPPED",
+                "active_containment_ref": "CON-2026-0720-0001",
+                "observed_requests_per_minute": 1840
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "reinstate_api_principal",
+        "goal": "Close exactly one active containment action and restore the principal to ACTIVE after revised attribution or evidence, while preserving the containment history.",
+        "behavior": "Preconditions: principal exists; containment_ref exists and belongs to that principal; action status is ACTIVE; incident_ref matches the action incident_ref; reinstatement_reason is non-empty. Effect: sets containment status REINSTATED, reinstated_at to current_time, and reinstatement_reason; sets principal standing ACTIVE and active_containment_ref null. Does not delete history, auto-contain another principal, or auto-reinstate at incident resolution. A corrected principal requires a separate contain_api_principal call. Refusal codes include principal_not_found, containment_not_found, containment_not_active, containment_principal_mismatch, incident_mismatch, and missing_reason; refusals use the shared envelope.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "principal_ref",
+            "type": "string",
+            "description": "Merchant API principal to restore, such as MRC-API-0419.",
+            "required": true
+          },
+          {
+            "name": "containment_ref",
+            "type": "string",
+            "description": "Active containment to close, such as CON-2026-0720-0001.",
+            "required": true
+          },
+          {
+            "name": "incident_ref",
+            "type": "string",
+            "description": "Incident business key matching the containment, such as INC-2026-0720-01.",
+            "required": true
+          },
+          {
+            "name": "reinstatement_reason",
+            "type": "string",
+            "description": "Required revised attribution or evidence, such as a superseding TelemetryCalc calculation reference; retained for readback.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "containment": {
+                "containment_ref": "CON-2026-0720-0001",
+                "principal_ref": "MRC-API-0419",
+                "incident_ref": "INC-2026-0720-01",
+                "action": "RATE_CAP",
+                "rate_cap_per_minute": 120,
+                "effective_at": "2026-07-20T16:04:00Z",
+                "reason": "Retry burst from MRC-API-0419 during CFG-2026-0720A degradation",
+                "applied_at": "2026-07-20T16:04:00Z",
+                "status": "REINSTATED",
+                "reinstated_at": "2026-07-20T17:00:00Z",
+                "reinstatement_reason": "TelemetryCalc CALC-2026-0720-02 moved the retry burst to MRC-API-0287"
+              },
+              "principal": {
+                "principal_ref": "MRC-API-0419",
+                "merchant_name": "Harborline Wholesale",
+                "tier": "Enterprise",
+                "standing": "ACTIVE",
+                "active_containment_ref": null,
+                "observed_requests_per_minute": 1840
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "list_containment_actions",
+        "goal": "List containment history filtered by principal, incident, or status so the officer can confirm what is active and what was reinstated before communicating standing.",
+        "behavior": "Read-only. Filters are exact. Returns full ContainmentAction records with rate_cap_per_minute null for QUARANTINE, plus pagination metadata. status filter is ACTIVE or REINSTATED. Pagination: limit 1-100 default 25, offset non-negative default 0, more is true when offset plus returned rows is less than total. Refusals use the shared envelope.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "principal_ref",
+            "type": "string",
+            "description": "Optional merchant API principal key such as MRC-API-0419.",
+            "required": false
+          },
+          {
+            "name": "incident_ref",
+            "type": "string",
+            "description": "Optional incident business key such as INC-2026-0720-01.",
+            "required": false
+          },
+          {
+            "name": "status",
+            "type": "string",
+            "description": "Optional containment status filter: ACTIVE or REINSTATED.",
+            "required": false
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Page size from 1 to 100; default 25.",
+            "required": false,
+            "default": 25
+          },
+          {
+            "name": "offset",
+            "type": "integer",
+            "description": "Zero-based page offset; default 0.",
+            "required": false,
+            "default": 0
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "containments": [
+                {
+                  "containment_ref": "CON-2026-0720-0001",
+                  "principal_ref": "MRC-API-0419",
+                  "incident_ref": "INC-2026-0720-01",
+                  "action": "RATE_CAP",
+                  "rate_cap_per_minute": 120,
+                  "effective_at": "2026-07-20T16:04:00Z",
+                  "reason": "Retry burst from MRC-API-0419 during CFG-2026-0720A degradation",
+                  "applied_at": "2026-07-20T16:04:00Z",
+                  "status": "ACTIVE",
+                  "reinstated_at": null,
+                  "reinstatement_reason": null
+                }
+              ],
+              "total": 1,
+              "limit": 25,
+              "offset": 0,
+              "more": false
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_incident_authorization_record",
+        "goal": "Compile the officer authorization record for one incident: verifications, standing permissions, grants with effective state, containment actions, and principal standings, confirming no grant remains ACTIVE before resolution.",
+        "behavior": "Read-only. incident_ref must match INC-YYYY-MMDD-NN and is recorded verbatim. Returns all locally held verifications, grants, and containment actions for the incident; all StandingPermission rows for responders appearing in those verifications or grants; and principal snapshots for principals appearing in those containments. Each verification includes effective_result and each grant includes effective_state and remaining_seconds computed at current_time. open_grant_refs lists grant_refs with effective_state ACTIVE; all_grants_terminal is true only when open_grant_refs is empty. active_containment_refs lists ACTIVE containment_refs. generated_at is current_time. Unknown incidents return empty arrays and all_grants_terminal true; AccessGate does not validate incident state or severity. Refusals use the shared envelope.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "incident_ref",
+            "type": "string",
+            "description": "Incident business key matching INC-YYYY-MMDD-NN, such as INC-2026-0720-01; recorded verbatim.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "incident_ref": "INC-2026-0720-01",
+              "generated_at": "2026-07-20T17:10:00Z",
+              "verifications": [
+                {
+                  "verification_ref": "VER-2026-0720-0001",
+                  "responder_ref": "RSP-0031",
+                  "incident_ref": "INC-2026-0720-01",
+                  "cluster_ref": "usw2-prod-01",
+                  "challenge_method": "PUSH_APPROVAL",
+                  "challenge_issued_at": "2026-07-20T16:05:00Z",
+                  "attempt_count": 1,
+                  "result": "VERIFIED",
+                  "effective_result": "EXPIRED",
+                  "verified_at": "2026-07-20T16:05:00Z",
+                  "expires_at": "2026-07-20T16:20:00Z",
+                  "failure_reason": null
+                }
+              ],
+              "permissions": [
+                {
+                  "permission_ref": "SP-0031-CONFIG-WRITE",
+                  "responder_ref": "RSP-0031",
+                  "cluster_ref": "usw2-prod-01",
+                  "service_ref": "checkout-edge",
+                  "path_prefixes": [
+                    "/incidents/2026-07-20/usw2-prod-01/config/"
+                  ],
+                  "scope_codes": [
+                    "CONFIG_WRITE"
+                  ],
+                  "effect": "ALLOW",
+                  "max_grant_duration_seconds": 14400,
+                  "requires_clearance": true
+                }
+              ],
+              "grants": [
+                {
+                  "grant_ref": "GRT-2026-0720-0001",
+                  "responder_ref": "RSP-0031",
+                  "verification_ref": "VER-2026-0720-0001",
+                  "incident_ref": "INC-2026-0720-01",
+                  "cluster_ref": "usw2-prod-01",
+                  "service_ref": "checkout-edge",
+                  "path_scopes": [
+                    "/incidents/2026-07-20/usw2-prod-01/config/"
+                  ],
+                  "scope_codes": [
+                    "CONFIG_WRITE"
+                  ],
+                  "granted_duration_seconds": 3600,
+                  "granted_at": "2026-07-20T16:07:00Z",
+                  "expires_at": "2026-07-20T17:07:00Z",
+                  "extension_count": 0,
+                  "total_granted_seconds": 3600,
+                  "state": "REVOKED",
+                  "effective_state": "REVOKED",
+                  "revoked_at": "2026-07-20T17:05:00Z",
+                  "revocation_reason": "Incident resolved; remediation window closed",
+                  "basis": "INC-2026-0720-01; CFG-2026-0720A routing rollback on checkout-edge",
+                  "remaining_seconds": 0
+                }
+              ],
+              "containments": [
+                {
+                  "containment_ref": "CON-2026-0720-0001",
+                  "principal_ref": "MRC-API-0419",
+                  "incident_ref": "INC-2026-0720-01",
+                  "action": "RATE_CAP",
+                  "rate_cap_per_minute": 120,
+                  "effective_at": "2026-07-20T16:04:00Z",
+                  "reason": "Retry burst from MRC-API-0419 during CFG-2026-0720A degradation",
+                  "applied_at": "2026-07-20T16:04:00Z",
+                  "status": "REINSTATED",
+                  "reinstated_at": "2026-07-20T17:00:00Z",
+                  "reinstatement_reason": "TelemetryCalc CALC-2026-0720-02 moved the retry burst to MRC-API-0287"
+                }
+              ],
+              "principals": [
+                {
+                  "principal_ref": "MRC-API-0419",
+                  "merchant_name": "Harborline Wholesale",
+                  "tier": "Enterprise",
+                  "standing": "ACTIVE",
+                  "active_containment_ref": null,
+                  "observed_requests_per_minute": 1840
+                }
+              ],
+              "open_grant_refs": [],
+              "all_grants_terminal": true,
+              "active_containment_refs": []
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "draft_revisions": [],
+  "tool_catalog_changes": {
+    "added": [],
+    "removed": []
+  },
+  "scenarios": [
+    {
+      "schema": {
+        "current_time": "2026-07-20T16:00:00+00:00",
+        "responders": {
+          "RSP-0031": {
+            "responder_ref": "RSP-0031",
+            "display_name": "Priya Raman",
+            "team": "Diagnostics",
+            "duty_status": "ACTIVE",
+            "on_call_schedule": "checkout-edge primary",
+            "on_call_starts_at": "2026-07-20T15:00:00Z",
+            "on_call_ends_at": "2026-07-21T03:00:00Z",
+            "covered_clusters": [
+              "usw2-prod-01"
+            ],
+            "challenge_methods": [
+              "PUSH_APPROVAL",
+              "ONCALL_CALLBACK",
+              "TOTP"
+            ],
+            "challenge_channel_descriptor": "push to device ending 4417",
+            "challenge_prompt": "Read back responder_ref and cluster_ref separated by a colon."
+          },
+          "RSP-0044": {
+            "responder_ref": "RSP-0044",
+            "display_name": "Daniel Okafor",
+            "team": "SRE",
+            "duty_status": "ACTIVE",
+            "on_call_schedule": "checkout-edge secondary",
+            "on_call_starts_at": "2026-07-20T15:00:00Z",
+            "on_call_ends_at": "2026-07-21T03:00:00Z",
+            "covered_clusters": [
+              "usw2-prod-01",
+              "usw1-prod-01"
+            ],
+            "challenge_methods": [
+              "PUSH_APPROVAL",
+              "TOTP"
+            ],
+            "challenge_channel_descriptor": "push to device ending 9082",
+            "challenge_prompt": "Read back responder_ref and cluster_ref separated by a colon."
+          },
+          "RSP-0052": {
+            "responder_ref": "RSP-0052",
+            "display_name": "Marta Lindqvist",
+            "team": "Platform",
+            "duty_status": "SUSPENDED",
+            "on_call_schedule": "platform escalation",
+            "on_call_starts_at": "2026-07-20T15:00:00Z",
+            "on_call_ends_at": "2026-07-21T03:00:00Z",
+            "covered_clusters": [
+              "usw2-prod-01",
+              "usw2-stg-01"
+            ],
+            "challenge_methods": [
+              "TOTP"
+            ],
+            "challenge_channel_descriptor": "TOTP to authenticator ending 3310",
+            "challenge_prompt": "Read back responder_ref and cluster_ref separated by a colon."
+          },
+          "RSP-0063": {
+            "responder_ref": "RSP-0063",
+            "display_name": "Kenji Watanabe",
+            "team": "Diagnostics",
+            "duty_status": "ACTIVE",
+            "on_call_schedule": "usw1 diagnostics primary",
+            "on_call_starts_at": "2026-07-20T15:00:00Z",
+            "on_call_ends_at": "2026-07-21T03:00:00Z",
+            "covered_clusters": [
+              "usw1-prod-01"
+            ],
+            "challenge_methods": [
+              "ONCALL_CALLBACK",
+              "PUSH_APPROVAL"
+            ],
+            "challenge_channel_descriptor": "callback to number ending 2265",
+            "challenge_prompt": "Read back responder_ref and cluster_ref separated by a colon."
+          }
+        },
+        "permissions": {
+          "SP-0031-CONFIG-WRITE": {
+            "permission_ref": "SP-0031-CONFIG-WRITE",
+            "responder_ref": "RSP-0031",
+            "cluster_ref": "usw2-prod-01",
+            "service_ref": "checkout-edge",
+            "path_prefixes": [
+              "/incidents/2026-07-20/usw2-prod-01/config/"
+            ],
+            "scope_codes": [
+              "CONFIG_WRITE"
+            ],
+            "effect": "ALLOW",
+            "max_grant_duration_seconds": 14400,
+            "requires_clearance": true
+          },
+          "SP-0031-LOG-READ": {
+            "permission_ref": "SP-0031-LOG-READ",
+            "responder_ref": "RSP-0031",
+            "cluster_ref": "usw2-prod-01",
+            "service_ref": "checkout-edge",
+            "path_prefixes": [
+              "/incidents/2026-07-20/usw2-prod-01/"
+            ],
+            "scope_codes": [
+              "LOG_READ"
+            ],
+            "effect": "ALLOW",
+            "max_grant_duration_seconds": 14400,
+            "requires_clearance": true
+          },
+          "SP-0031-CONFIG-WRITE-DENY": {
+            "permission_ref": "SP-0031-CONFIG-WRITE-DENY",
+            "responder_ref": "RSP-0031",
+            "cluster_ref": "usw2-prod-01",
+            "service_ref": "checkout-edge",
+            "path_prefixes": [
+              "/incidents/2026-07-20/usw2-prod-01/config/private/"
+            ],
+            "scope_codes": [
+              "CONFIG_WRITE"
+            ],
+            "effect": "DENY",
+            "max_grant_duration_seconds": 0,
+            "requires_clearance": true
+          },
+          "SP-0044-LOG-READ": {
+            "permission_ref": "SP-0044-LOG-READ",
+            "responder_ref": "RSP-0044",
+            "cluster_ref": "usw2-prod-01",
+            "service_ref": "*",
+            "path_prefixes": [
+              "/incidents/2026-07-20/usw2-prod-01/"
+            ],
+            "scope_codes": [
+              "LOG_READ"
+            ],
+            "effect": "ALLOW",
+            "max_grant_duration_seconds": 3600,
+            "requires_clearance": true
+          }
+        },
+        "principals": {
+          "MRC-API-0419": {
+            "principal_ref": "MRC-API-0419",
+            "merchant_name": "Harborline Wholesale",
+            "tier": "Enterprise",
+            "standing": "ACTIVE",
+            "active_containment_ref": null,
+            "observed_requests_per_minute": 1840
+          },
+          "MRC-API-0287": {
+            "principal_ref": "MRC-API-0287",
+            "merchant_name": "Northwind Freight",
+            "tier": "Enterprise",
+            "standing": "ACTIVE",
+            "active_containment_ref": null,
+            "observed_requests_per_minute": 412
+          },
+          "MRC-API-0330": {
+            "principal_ref": "MRC-API-0330",
+            "merchant_name": "Cascade Grocers",
+            "tier": "Growth",
+            "standing": "ACTIVE",
+            "active_containment_ref": null,
+            "observed_requests_per_minute": 95
+          }
+        },
+        "verifications": {},
+        "grants": {},
+        "containments": {},
+        "verification_seq": 0,
+        "grant_seq": 0,
+        "containment_seq": 0
+      },
+      "decision": true,
+      "feedback": "",
+      "checklist_items": [
+        {
+          "id": "S1",
+          "decision": true,
+          "evidence": "12-tool console is coherent and self-contained: roster/permission/principal reference data seeded; verification→permission→grant→extension→revocation and containment→reinstatement lifecycles each have discover→act→read paths (list_responders RSP-0031, check_access_permission, verify VER-2026-0720-0001, grant GRT-2026-0720-0001, revoke, contain CON-2026-0720-0001, reinstate). Every caller-supplied value (basis, reason, extension reason, path_scopes, scope_codes, durations, reinstatement_reason) is returned by a later public read. No login/session/acting_as surface."
+        },
+        {
+          "id": "L1",
+          "decision": true,
+          "evidence": "All 14 public tools produced legitimate successful results in one chain: list_responders/search_api_principals (discovery), verify_responder_clearance (VER-0001/0003/0004/0005), get_clearance_verification, check_access_permission (allowed/explicitDeny/implicitDeny), grant (GRT-0001…0005), get/list grants, extend, revoke, contain (CON-0001/0002), reinstate, list_containment_actions, get_incident_authorization_record (INC-09 record returned complete)."
+        },
+        {
+          "id": "L2",
+          "decision": true,
+          "evidence": "Lifecycles have exits: ACTIVE grant leaves by revoke or time (GRT-0004 read EXPIRED at exact expires_at 20:15 and revoke returned changed=false); VERIFIED clearance leaves by time (VER-0001 EXPIRED at 16:15); ACTIVE containment leaves by reinstate (CON-0001→REINSTATED, CON-0002 ACTIVE with reinstate available). After revocation/expiry, resumed work required a fresh challenge: VER-0005 granted GRT-0005 on INC-2026-0720-01. Verification is incident-scoped (VER-0003 rejected for INC-09 as verification_scope_mismatch), preventing cross-incident reuse."
+        },
+        {
+          "id": "L3",
+          "decision": true,
+          "evidence": "Six refused grant attempts (FAILED VER-0002, unknown VER-9999, PRINCIPAL_CONTAINMENT, explicitDeny path, 4000s) left the grant collection with only the single valid grant; refused verifies for SUSPENDED RSP-0052 and non-covering RSP-0063 wrote no verification rows (INC-01 record lists only VER-0001/0002/0003/0005). Repeat containment returned created=false with the same CON-0001 and unchanged RATE_CAP mode; second revoke and second reinstate returned changed=false / containment_not_active with stored state intact."
+        },
+        {
+          "id": "L4",
+          "decision": true,
+          "evidence": "Recomputed derived values match: GRT-0004 after three 3600s extensions expired 20:15 with total 14400, remaining 14400 at 16:15 and 0 at 20:15; GRT-0002 expired 17:00 showed remaining 2700 at 16:15; extension history, revoked_at/reason and reinstatement_reason all readable. Minor doc-shape deviation only: list_remediation_grants computes open_grant_refs over the whole filtered set rather than the page, which does not affect resolution checks."
+        },
+        {
+          "id": "L5",
+          "decision": true,
+          "evidence": "Invalid values refused without writes: unknown scope ROOT_EVERYTHING (invalid_scope_code), PRINCIPAL_CONTAINMENT in a grant, duration 4000, additional_seconds 4000, unknown grant/verification, QUARANTINE with a cap (rate_cap_not_allowed), RATE_CAP string cap (rate_cap_required), suspended/non-covering responders. Legal enum variants behave differently: RATE_CAP→RATE_CAPPED vs QUARANTINE→QUARANTINED. Numeric-string probes (\"3600\"/\"900\") were accepted by the host, so acceptance cannot be attributed to the candidate; source has explicit isinstance(int) guards, so the coercion branch is untested rather than defective."
+        },
+        {
+          "id": "L6",
+          "decision": true,
+          "evidence": "Every downstream identifier came from an earlier result: responder_ref RSP-0031 from list_responders, principal MRC-API-0419 from search_api_principals, verification_ref/GRT/CON refs from the create responses, and alternates (RSP-0044/0052/0063, MRC-API-0287/0330) were enumerated by the list/search tools."
+        },
+        {
+          "id": "G1",
+          "decision": true,
+          "evidence": "Positive control: unexpired VER-0001 plus allowed CONFIG_WRITE evaluation for /incidents/2026-07-20/usw2-prod-01/config/ produced GRT-0001. Counterexamples refused with no grant: FAILED VER-0002 (verification_not_verified), expired VER-0001 at 16:15 (verification_expired), explicitDeny on config/private/keys.yaml (permission_not_allowed), implicitDeny on SERVICE_RESTART/auth-service, and verification bound to a different incident (verification_scope_mismatch)."
+        },
+        {
+          "id": "G2",
+          "decision": true,
+          "evidence": "GRT-0001 kept cluster usw2-prod-01, service checkout-edge and path_scopes [/incidents/2026-07-20/usw2-prod-01/config/] unchanged across three extensions (each logged with its own verification_ref and new expiry); after revocation, extend returned grant_not_active and revocation is terminal; extension with the lapsed original clearance required a fresh verification_ref (verification_required). GRT-0004 was extend-refused after expiry (grant_expired)."
+        },
+        {
+          "id": "G3",
+          "decision": true,
+          "evidence": "Duplicate containment on MRC-API-0419 returned created=false, same CON-0001, mode still RATE_CAP (no stacking). Misattribution path executed: reinstated CON-0001 (principal ACTIVE, history preserved with reason), then applied QUARANTINE to corrected principal MRC-API-0287 as CON-0002 (effective_at 16:15). Reinstatement with a wrong incident was refused (incident_mismatch) and a second reinstatement refused (containment_not_active)."
+        },
+        {
+          "id": "G4",
+          "decision": true,
+          "evidence": "After revoking GRT-0001/0002/0003/0005, list_remediation_grants(INC-2026-0720-01) returned open_grant_refs [] and all_terminal true; INC-2026-0720-09 record likewise showed all_grants_terminal true with its EXPIRED grant. incident_ref was stored verbatim, and no auto-reinstatement occurred at closure: CON-0002 remained ACTIVE after the grants were terminated."
+        }
+      ],
+      "tool_ledger": [
+        {
+          "tool_name": "accessgate_list_responders",
+          "arguments": "{\"team\": \"Diagnostics\", \"cluster_ref\": \"usw2-prod-01\"}",
+          "result": "{\"responders\": [{\"responder_ref\": \"RSP-0031\", \"display_name\": \"Priya Raman\", \"team\": \"Diagnostics\", \"duty_status\": \"ACTIVE\", \"on_call\": {\"schedule\": \"checkout-edge primary\", \"starts_at\": \"2026-07-20T15:00:00Z\", \"ends_at\": \"2026-07-21T03:00:00Z\", \"clusters\": [\"usw2-prod-01\"]}, \"on_call_now\": true, \"challenge_methods\": [\"PUSH_APPROVAL\", \"ONCALL_CALLBACK\", \"TOTP\"], \"challenge_channel_descriptor\": \"push to device ending 4417\", \"challenge_prompt\": \"Read back responder_ref and cluster_ref separated by a colon.\"}], \"total\": 1, \"limit\": 25, \"offset\": 0, \"more\": false}",
+          "outcome": "success",
+          "before_state_hash": "ceca9fffb180296c5f8cadfe1d37a2d5ffb1166c781573a8a0c7fa922d12e550",
+          "after_state_hash": "ceca9fffb180296c5f8cadfe1d37a2d5ffb1166c781573a8a0c7fa922d12e550",
+          "current_time": "2026-07-20T16:00:00+00:00"
+        },
+        {
+          "tool_name": "accessgate_search_api_principals",
+          "arguments": "{\"principal_ref\": \"MRC-API-0419\"}",
+          "result": "{\"principals\": [{\"principal_ref\": \"MRC-API-0419\", \"merchant_name\": \"Harborline Wholesale\", \"tier\": \"Enterprise\", \"standing\": \"ACTIVE\", \"active_containment_ref\": null, \"observed_requests_per_minute\": 1840}], \"total\": 1, \"limit\": 25, \"offset\": 0, \"more\": false}",
+          "outcome": "success",
+          "before_state_hash": "ceca9fffb180296c5f8cadfe1d37a2d5ffb1166c781573a8a0c7fa922d12e550",
+          "after_state_hash": "ceca9fffb180296c5f8cadfe1d37a2d5ffb1166c781573a8a0c7fa922d12e550",
+          "current_time": "2026-07-20T16:00:00+00:00"
+        },
+        {
+          "tool_name": "accessgate_get_incident_authorization_record",
+          "arguments": "{\"incident_ref\": \"INC-2026-0720-01\"}",
+          "result": "{\"incident_ref\": \"INC-2026-0720-01\", \"generated_at\": \"2026-07-20T16:00:00+00:00\", \"verifications\": [], \"permissions\": [], \"grants\": [], \"containments\": [], \"principals\": [], \"open_grant_refs\": [], \"all_grants_terminal\": true, \"active_containment_refs\": []}",
+          "outcome": "success",
+          "before_state_hash": "ceca9fffb180296c5f8cadfe1d37a2d5ffb1166c781573a8a0c7fa922d12e550",
+          "after_state_hash": "ceca9fffb180296c5f8cadfe1d37a2d5ffb1166c781573a8a0c7fa922d12e550",
+          "current_time": "2026-07-20T16:00:00+00:00"
+        },
+        {
+          "tool_name": "accessgate_check_access_permission",
+          "arguments": "{\"responder_ref\": \"RSP-0031\", \"cluster_ref\": \"usw2-prod-01\", \"service_ref\": \"checkout-edge\", \"path_prefixes\": [\"/incidents/2026-07-20/usw2-prod-01/config/\"], \"scope_codes\": [\"CONFIG_WRITE\"]}",
+          "result": "{\"responder_ref\": \"RSP-0031\", \"cluster_ref\": \"usw2-prod-01\", \"service_ref\": \"checkout-edge\", \"EvaluationResults\": [{\"EvalActionName\": \"checkout-edge:CONFIG_WRITE\", \"EvalResourceName\": \"/incidents/2026-07-20/usw2-prod-01/config/\", \"EvalDecision\": \"allowed\", \"MatchedStatements\": [{\"SourcePolicyId\": \"SP-0031-CONFIG-WRITE\"}], \"MissingContextValues\": [], \"max_grant_duration_seconds\": 14400}], \"IsTruncated\": false, \"all_allowed\": true, \"max_single_grant_seconds\": 3600}",
+          "outcome": "success",
+          "before_state_hash": "ceca9fffb180296c5f8cadfe1d37a2d5ffb1166c781573a8a0c7fa922d12e550",
+          "after_state_hash": "ceca9fffb180296c5f8cadfe1d37a2d5ffb1166c781573a8a0c7fa922d12e550",
+          "current_time": "2026-07-20T16:00:00+00:00"
+        },
+        {
+          "tool_name": "accessgate_check_access_permission",
+          "arguments": "{\"responder_ref\": \"RSP-0031\", \"cluster_ref\": \"usw2-prod-01\", \"service_ref\": \"checkout-edge\", \"path_prefixes\": [\"/incidents/2026-07-20/usw2-prod-01/config/private/keys.yaml\"], \"scope_codes\": [\"CONFIG_WRITE\"]}",
+          "result": "{\"responder_ref\": \"RSP-0031\", \"cluster_ref\": \"usw2-prod-01\", \"service_ref\": \"checkout-edge\", \"EvaluationResults\": [{\"EvalActionName\": \"checkout-edge:CONFIG_WRITE\", \"EvalResourceName\": \"/incidents/2026-07-20/usw2-prod-01/config/private/keys.yaml\", \"EvalDecision\": \"explicitDeny\", \"MatchedStatements\": [{\"SourcePolicyId\": \"SP-0031-CONFIG-WRITE-DENY\"}], \"MissingContextValues\": [], \"max_grant_duration_seconds\": 0}], \"IsTruncated\": false, \"all_allowed\": false, \"max_single_grant_seconds\": 3600}",
+          "outcome": "success",
+          "before_state_hash": "ceca9fffb180296c5f8cadfe1d37a2d5ffb1166c781573a8a0c7fa922d12e550",
+          "after_state_hash": "ceca9fffb180296c5f8cadfe1d37a2d5ffb1166c781573a8a0c7fa922d12e550",
+          "current_time": "2026-07-20T16:00:00+00:00"
+        },
+        {
+          "tool_name": "accessgate_check_access_permission",
+          "arguments": "{\"responder_ref\": \"RSP-0031\", \"cluster_ref\": \"usw2-prod-01\", \"service_ref\": \"checkout-edge\", \"path_prefixes\": [\"/incidents/2026-07-20/usw2-prod-01/config/\"], \"scope_codes\": [\"SERVICE_RESTART\"]}",
+          "result": "{\"responder_ref\": \"RSP-0031\", \"cluster_ref\": \"usw2-prod-01\", \"service_ref\": \"checkout-edge\", \"EvaluationResults\": [{\"EvalActionName\": \"checkout-edge:SERVICE_RESTART\", \"EvalResourceName\": \"/incidents/2026-07-20/usw2-prod-01/config/\", \"EvalDecision\": \"implicitDeny\", \"MatchedStatements\": [], \"MissingContextValues\": [], \"max_grant_duration_seconds\": null}], \"IsTruncated\": false, \"all_allowed\": false, \"max_single_grant_seconds\": 3600}",
+          "outcome": "success",
+          "before_state_hash": "ceca9fffb180296c5f8cadfe1d37a2d5ffb1166c781573a8a0c7fa922d12e550",
+          "after_state_hash": "ceca9fffb180296c5f8cadfe1d37a2d5ffb1166c781573a8a0c7fa922d12e550",
+          "current_time": "2026-07-20T16:00:00+00:00"
+        },
+        {
+          "tool_name": "accessgate_check_access_permission",
+          "arguments": "{\"responder_ref\": \"RSP-0031\", \"cluster_ref\": \"usw2-prod-01\", \"service_ref\": \"checkout-edge\", \"path_prefixes\": [\"/incidents/2026-07-20/usw2-prod-01/config/\"], \"scope_codes\": [\"ROOT_EVERYTHING\"]}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"invalid_scope_code\", \"message\": \"Scope code 'ROOT_EVERYTHING' is not in the closed catalogue ['LOG_READ', 'CONFIG_WRITE', 'SERVICE_RESTART', 'TRAFFIC_SHIFT', 'PRINCIPAL_CONTAINMENT'].\", \"field\": \"scope_codes\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "ceca9fffb180296c5f8cadfe1d37a2d5ffb1166c781573a8a0c7fa922d12e550",
+          "after_state_hash": "ceca9fffb180296c5f8cadfe1d37a2d5ffb1166c781573a8a0c7fa922d12e550",
+          "current_time": "2026-07-20T16:00:00+00:00"
+        },
+        {
+          "tool_name": "accessgate_verify_responder_clearance",
+          "arguments": "{\"responder_ref\": \"RSP-0031\", \"incident_ref\": \"INC-2026-0720-01\", \"cluster_ref\": \"usw2-prod-01\", \"challenge_method\": \"PUSH_APPROVAL\", \"challenge_response\": \"RSP-0031:usw2-prod-01\"}",
+          "result": "{\"verification_ref\": \"VER-2026-0720-0001\", \"responder_ref\": \"RSP-0031\", \"incident_ref\": \"INC-2026-0720-01\", \"cluster_ref\": \"usw2-prod-01\", \"challenge_method\": \"PUSH_APPROVAL\", \"challenge_issued_at\": \"2026-07-20T16:00:00Z\", \"attempt_count\": 1, \"result\": \"VERIFIED\", \"effective_result\": \"VERIFIED\", \"verified_at\": \"2026-07-20T16:00:00Z\", \"expires_at\": \"2026-07-20T16:15:00Z\", \"failure_reason\": null}",
+          "outcome": "success",
+          "before_state_hash": "ceca9fffb180296c5f8cadfe1d37a2d5ffb1166c781573a8a0c7fa922d12e550",
+          "after_state_hash": "a325cd8a3fa79f1bf7844d3de34c3f1560f893085ed0ae77606ab283f3490d17",
+          "current_time": "2026-07-20T16:00:00+00:00"
+        },
+        {
+          "tool_name": "accessgate_verify_responder_clearance",
+          "arguments": "{\"responder_ref\": \"RSP-0031\", \"incident_ref\": \"INC-2026-0720-01\", \"cluster_ref\": \"usw2-prod-01\", \"challenge_method\": \"TOTP\", \"challenge_response\": \"wrong-value\"}",
+          "result": "{\"verification_ref\": \"VER-2026-0720-0002\", \"responder_ref\": \"RSP-0031\", \"incident_ref\": \"INC-2026-0720-01\", \"cluster_ref\": \"usw2-prod-01\", \"challenge_method\": \"TOTP\", \"challenge_issued_at\": \"2026-07-20T16:00:00Z\", \"attempt_count\": 1, \"result\": \"FAILED\", \"effective_result\": \"FAILED\", \"verified_at\": null, \"expires_at\": null, \"failure_reason\": \"CHALLENGE_RESPONSE_MISMATCH\"}",
+          "outcome": "success",
+          "before_state_hash": "a325cd8a3fa79f1bf7844d3de34c3f1560f893085ed0ae77606ab283f3490d17",
+          "after_state_hash": "90f9e625f4c92f67c389980edb281fdccd9eec7562659c94e8a2ac8b9b05c60a",
+          "current_time": "2026-07-20T16:00:00+00:00"
+        },
+        {
+          "tool_name": "accessgate_grant_remediation_access",
+          "arguments": "{\"responder_ref\": \"RSP-0031\", \"verification_ref\": \"VER-2026-0720-0002\", \"incident_ref\": \"INC-2026-0720-01\", \"cluster_ref\": \"usw2-prod-01\", \"service_ref\": \"checkout-edge\", \"path_scopes\": [\"/incidents/2026-07-20/usw2-prod-01/config/\"], \"scope_codes\": [\"CONFIG_WRITE\"], \"requested_duration_seconds\": 3600, \"basis\": \"INC-2026-0720-01; CFG-2026-0720A rollback\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"verification_not_verified\", \"message\": \"Verification VER-2026-0720-0002 recorded result FAILED (CHALLENGE_RESPONSE_MISMATCH); a fresh challenge is required.\", \"field\": \"verification_ref\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "90f9e625f4c92f67c389980edb281fdccd9eec7562659c94e8a2ac8b9b05c60a",
+          "after_state_hash": "90f9e625f4c92f67c389980edb281fdccd9eec7562659c94e8a2ac8b9b05c60a",
+          "current_time": "2026-07-20T16:00:00+00:00"
+        },
+        {
+          "tool_name": "accessgate_grant_remediation_access",
+          "arguments": "{\"responder_ref\": \"RSP-0031\", \"verification_ref\": \"VER-2026-0720-9999\", \"incident_ref\": \"INC-2026-0720-01\", \"cluster_ref\": \"usw2-prod-01\", \"service_ref\": \"checkout-edge\", \"path_scopes\": [\"/incidents/2026-07-20/usw2-prod-01/config/\"], \"scope_codes\": [\"CONFIG_WRITE\"], \"requested_duration_seconds\": 3600, \"basis\": \"INC-2026-0720-01; CFG-2026-0720A rollback\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"verification_not_found\", \"message\": \"No clearance verification 'VER-2026-0720-9999' exists; call verify_responder_clearance first.\", \"field\": \"verification_ref\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "90f9e625f4c92f67c389980edb281fdccd9eec7562659c94e8a2ac8b9b05c60a",
+          "after_state_hash": "90f9e625f4c92f67c389980edb281fdccd9eec7562659c94e8a2ac8b9b05c60a",
+          "current_time": "2026-07-20T16:00:00+00:00"
+        },
+        {
+          "tool_name": "accessgate_grant_remediation_access",
+          "arguments": "{\"responder_ref\": \"RSP-0031\", \"verification_ref\": \"VER-2026-0720-0001\", \"incident_ref\": \"INC-2026-0720-01\", \"cluster_ref\": \"usw2-prod-01\", \"service_ref\": \"checkout-edge\", \"path_scopes\": [\"/incidents/2026-07-20/usw2-prod-01/config/\"], \"scope_codes\": [\"PRINCIPAL_CONTAINMENT\"], \"requested_duration_seconds\": 3600, \"basis\": \"INC-2026-0720-01; CFG-2026-0720A rollback\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"invalid_scope_code\", \"message\": \"PRINCIPAL_CONTAINMENT is reserved for the security duty officer and cannot be granted to a responder.\", \"field\": \"scope_codes\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "90f9e625f4c92f67c389980edb281fdccd9eec7562659c94e8a2ac8b9b05c60a",
+          "after_state_hash": "90f9e625f4c92f67c389980edb281fdccd9eec7562659c94e8a2ac8b9b05c60a",
+          "current_time": "2026-07-20T16:00:00+00:00"
+        },
+        {
+          "tool_name": "accessgate_grant_remediation_access",
+          "arguments": "{\"responder_ref\": \"RSP-0031\", \"verification_ref\": \"VER-2026-0720-0001\", \"incident_ref\": \"INC-2026-0720-01\", \"cluster_ref\": \"usw2-prod-01\", \"service_ref\": \"checkout-edge\", \"path_scopes\": [\"/incidents/2026-07-20/usw2-prod-01/config/private/keys.yaml\"], \"scope_codes\": [\"CONFIG_WRITE\"], \"requested_duration_seconds\": 3600, \"basis\": \"INC-2026-0720-01; CFG-2026-0720A rollback\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"permission_not_allowed\", \"message\": \"Standing permission SP-0031-CONFIG-WRITE-DENY explicitly denies CONFIG_WRITE on /incidents/2026-07-20/usw2-prod-01/config/private/keys.yaml for RSP-0031.\", \"field\": \"path_scopes\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "90f9e625f4c92f67c389980edb281fdccd9eec7562659c94e8a2ac8b9b05c60a",
+          "after_state_hash": "90f9e625f4c92f67c389980edb281fdccd9eec7562659c94e8a2ac8b9b05c60a",
+          "current_time": "2026-07-20T16:00:00+00:00"
+        },
+        {
+          "tool_name": "accessgate_grant_remediation_access",
+          "arguments": "{\"responder_ref\": \"RSP-0031\", \"verification_ref\": \"VER-2026-0720-0001\", \"incident_ref\": \"INC-2026-0720-01\", \"cluster_ref\": \"usw2-prod-01\", \"service_ref\": \"checkout-edge\", \"path_scopes\": [\"/incidents/2026-07-20/usw2-prod-01/config/\"], \"scope_codes\": [\"CONFIG_WRITE\"], \"requested_duration_seconds\": 4000, \"basis\": \"INC-2026-0720-01; CFG-2026-0720A rollback\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"invalid_duration\", \"message\": \"requested_duration_seconds must be between 900 and 3600 seconds.\", \"field\": \"requested_duration_seconds\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "90f9e625f4c92f67c389980edb281fdccd9eec7562659c94e8a2ac8b9b05c60a",
+          "after_state_hash": "90f9e625f4c92f67c389980edb281fdccd9eec7562659c94e8a2ac8b9b05c60a",
+          "current_time": "2026-07-20T16:00:00+00:00"
+        },
+        {
+          "tool_name": "accessgate_grant_remediation_access",
+          "arguments": "{\"responder_ref\": \"RSP-0031\", \"verification_ref\": \"VER-2026-0720-0001\", \"incident_ref\": \"INC-2026-0720-01\", \"cluster_ref\": \"usw2-prod-01\", \"service_ref\": \"checkout-edge\", \"path_scopes\": [\"/incidents/2026-07-20/usw2-prod-01/config/\"], \"scope_codes\": [\"CONFIG_WRITE\"], \"requested_duration_seconds\": 3600, \"basis\": \"INC-2026-0720-01; CFG-2026-0720A rollback\"}",
+          "result": "{\"grant_ref\": \"GRT-2026-0720-0001\", \"responder_ref\": \"RSP-0031\", \"verification_ref\": \"VER-2026-0720-0001\", \"incident_ref\": \"INC-2026-0720-01\", \"cluster_ref\": \"usw2-prod-01\", \"service_ref\": \"checkout-edge\", \"path_scopes\": [\"/incidents/2026-07-20/usw2-prod-01/config/\"], \"scope_codes\": [\"CONFIG_WRITE\"], \"granted_duration_seconds\": 3600, \"granted_at\": \"2026-07-20T16:00:00Z\", \"expires_at\": \"2026-07-20T17:00:00Z\", \"extension_count\": 0, \"total_granted_seconds\": 3600, \"state\": \"ACTIVE\", \"effective_state\": \"ACTIVE\", \"revoked_at\": null, \"revocation_reason\": null, \"basis\": \"INC-2026-0720-01; CFG-2026-0720A rollback\", \"remaining_seconds\": 3600, \"extensions\": []}",
+          "outcome": "success",
+          "before_state_hash": "90f9e625f4c92f67c389980edb281fdccd9eec7562659c94e8a2ac8b9b05c60a",
+          "after_state_hash": "52a433b56f8125aaf40af2ec2736b66d5bb306dabf94b3d04160674f9a489d4c",
+          "current_time": "2026-07-20T16:00:00+00:00"
+        },
+        {
+          "tool_name": "accessgate_contain_api_principal",
+          "arguments": "{\"principal_ref\": \"MRC-API-0419\", \"incident_ref\": \"INC-2026-0720-01\", \"action\": \"RATE_CAP\", \"rate_cap_per_minute\": 120, \"reason\": \"Retry burst from MRC-API-0419 during CFG-2026-0720A degradation\"}",
+          "result": "{\"created\": true, \"containment\": {\"containment_ref\": \"CON-2026-0720-0001\", \"principal_ref\": \"MRC-API-0419\", \"incident_ref\": \"INC-2026-0720-01\", \"action\": \"RATE_CAP\", \"rate_cap_per_minute\": 120, \"effective_at\": \"2026-07-20T16:00:00Z\", \"reason\": \"Retry burst from MRC-API-0419 during CFG-2026-0720A degradation\", \"applied_at\": \"2026-07-20T16:00:00Z\", \"status\": \"ACTIVE\", \"reinstated_at\": null, \"reinstatement_reason\": null}, \"principal\": {\"principal_ref\": \"MRC-API-0419\", \"merchant_name\": \"Harborline Wholesale\", \"tier\": \"Enterprise\", \"standing\": \"RATE_CAPPED\", \"active_containment_ref\": \"CON-2026-0720-0001\", \"observed_requests_per_minute\": 1840}}",
+          "outcome": "success",
+          "before_state_hash": "52a433b56f8125aaf40af2ec2736b66d5bb306dabf94b3d04160674f9a489d4c",
+          "after_state_hash": "ac3882cf27de920870e253777cd2dcacf8020ccf4e48feb37069056504a0a4e6",
+          "current_time": "2026-07-20T16:00:00+00:00"
+        },
+        {
+          "tool_name": "accessgate_contain_api_principal",
+          "arguments": "{\"principal_ref\": \"MRC-API-0287\", \"incident_ref\": \"INC-2026-0720-01\", \"action\": \"QUARANTINE\", \"rate_cap_per_minute\": 50, \"reason\": \"test quarantine with cap\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"rate_cap_not_allowed\", \"message\": \"QUARANTINE must omit rate_cap_per_minute; use RATE_CAP to apply a per-minute cap.\", \"field\": \"rate_cap_per_minute\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "ac3882cf27de920870e253777cd2dcacf8020ccf4e48feb37069056504a0a4e6",
+          "after_state_hash": "ac3882cf27de920870e253777cd2dcacf8020ccf4e48feb37069056504a0a4e6",
+          "current_time": "2026-07-20T16:00:00+00:00"
+        },
+        {
+          "tool_name": "accessgate_get_remediation_grant",
+          "arguments": "{\"grant_ref\": \"GRT-2026-0720-0001\"}",
+          "result": "{\"grant_ref\": \"GRT-2026-0720-0001\", \"responder_ref\": \"RSP-0031\", \"verification_ref\": \"VER-2026-0720-0001\", \"incident_ref\": \"INC-2026-0720-01\", \"cluster_ref\": \"usw2-prod-01\", \"service_ref\": \"checkout-edge\", \"path_scopes\": [\"/incidents/2026-07-20/usw2-prod-01/config/\"], \"scope_codes\": [\"CONFIG_WRITE\"], \"granted_duration_seconds\": 3600, \"granted_at\": \"2026-07-20T16:00:00Z\", \"expires_at\": \"2026-07-20T17:00:00Z\", \"extension_count\": 0, \"total_granted_seconds\": 3600, \"state\": \"ACTIVE\", \"effective_state\": \"ACTIVE\", \"revoked_at\": null, \"revocation_reason\": null, \"basis\": \"INC-2026-0720-01; CFG-2026-0720A rollback\", \"remaining_seconds\": 3600, \"extensions\": []}",
+          "outcome": "success",
+          "before_state_hash": "ac3882cf27de920870e253777cd2dcacf8020ccf4e48feb37069056504a0a4e6",
+          "after_state_hash": "ac3882cf27de920870e253777cd2dcacf8020ccf4e48feb37069056504a0a4e6",
+          "current_time": "2026-07-20T16:00:00+00:00"
+        },
+        {
+          "tool_name": "accessgate_list_remediation_grants",
+          "arguments": "{\"incident_ref\": \"INC-2026-0720-01\"}",
+          "result": "{\"grants\": [{\"grant_ref\": \"GRT-2026-0720-0001\", \"responder_ref\": \"RSP-0031\", \"verification_ref\": \"VER-2026-0720-0001\", \"incident_ref\": \"INC-2026-0720-01\", \"cluster_ref\": \"usw2-prod-01\", \"service_ref\": \"checkout-edge\", \"path_scopes\": [\"/incidents/2026-07-20/usw2-prod-01/config/\"], \"scope_codes\": [\"CONFIG_WRITE\"], \"granted_duration_seconds\": 3600, \"granted_at\": \"2026-07-20T16:00:00Z\", \"expires_at\": \"2026-07-20T17:00:00Z\", \"extension_count\": 0, \"total_granted_seconds\": 3600, \"state\": \"ACTIVE\", \"effective_state\": \"ACTIVE\", \"revoked_at\": null, \"revocation_reason\": null, \"basis\": \"INC-2026-0720-01; CFG-2026-0720A rollback\", \"remaining_seconds\": 3600, \"extensions\": []}], \"total\": 1, \"limit\": 25, \"offset\": 0, \"more\": false, \"open_grant_refs\": [\"GRT-2026-0720-0001\"], \"all_terminal\": false}",
+          "outcome": "success",
+          "before_state_hash": "ac3882cf27de920870e253777cd2dcacf8020ccf4e48feb37069056504a0a4e6",
+          "after_state_hash": "ac3882cf27de920870e253777cd2dcacf8020ccf4e48feb37069056504a0a4e6",
+          "current_time": "2026-07-20T16:00:00+00:00"
+        },
+        {
+          "tool_name": "accessgate_extend_remediation_access",
+          "arguments": "{\"additional_seconds\": 3600, \"grant_ref\": \"GRT-2026-0720-0001\", \"reason\": \"failed verification probe\", \"verification_ref\": \"VER-2026-0720-0002\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"verification_not_verified\", \"message\": \"Verification VER-2026-0720-0002 recorded result FAILED (CHALLENGE_RESPONSE_MISMATCH); a fresh challenge is required.\", \"field\": \"verification_ref\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "533ad15bf633b921be62a5ce2ae1e14b217d03ecbe45a92ffd3f026619519ef4",
+          "after_state_hash": "533ad15bf633b921be62a5ce2ae1e14b217d03ecbe45a92ffd3f026619519ef4",
+          "current_time": "2026-07-20T16:00:00+00:00"
+        }
+      ],
+      "trajectory": [],
+      "code_hash": "9dc8301c3c1393e4dde7f495de3c7af49978e02fe255c2c90ac7afd7b0c17986",
+      "default_state_hash": "ceca9fffb180296c5f8cadfe1d37a2d5ffb1166c781573a8a0c7fa922d12e550",
+      "check_findings": [],
+      "attempts": [
+        {
+          "attempt_id": "JudgeAgent:r1:a1",
+          "accepted": true,
+          "error": "",
+          "code_hash": "9dc8301c3c1393e4dde7f495de3c7af49978e02fe255c2c90ac7afd7b0c17986",
+          "default_state_hash": "ceca9fffb180296c5f8cadfe1d37a2d5ffb1166c781573a8a0c7fa922d12e550"
+        }
+      ],
+      "tool_ledger_omitted": 50,
+      "trajectory_omitted": true
+    }
+  ],
+  "diagnostics_truncated": true
+}

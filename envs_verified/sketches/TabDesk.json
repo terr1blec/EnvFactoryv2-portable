@@ -1,0 +1,2096 @@
+{
+  "name": "TabDesk",
+  "description": "TabDesk is Tilden Survey's analyst tabulation desk for study case CVT-2026-07. It mirrors the field coordinator's numbered response-set versions and the site reference-table versions, joins them on the shared site code, reports unmatched sites instead of dropping them, and saves numbered SHA-256-checksummed zone counts, question frequencies and 1-5 rating means, each with the base count of respondents who actually answered.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "StudyCase",
+      "role": "Fixed study context for CVT-2026-07, used to validate recorded versions and expose the catalog values the analyst may choose.",
+      "visibility": "direct",
+      "lifecycle": "Seeded at environment start; read by get_catalog and used as validation context by record_response_set_version and record_reference_table_version; never mutated.",
+      "fields": [
+        {
+          "name": "study_case",
+          "type": "string",
+          "description": "Stable study identifier; always CVT-2026-07 in this environment."
+        },
+        {
+          "name": "client_organization",
+          "type": "string",
+          "description": "Client organization; Crescent Valley Transit."
+        },
+        {
+          "name": "brief_version",
+          "type": "integer",
+          "description": "Current brief version fixed for the study; 2."
+        },
+        {
+          "name": "brief_issued_at",
+          "type": "string",
+          "description": "Brief issue date in YYYY-MM-DD form; 2026-07-02."
+        },
+        {
+          "name": "fieldwork_start",
+          "type": "string",
+          "description": "First fieldwork date in YYYY-MM-DD form; 2026-07-06."
+        },
+        {
+          "name": "fieldwork_end",
+          "type": "string",
+          "description": "Last fieldwork date in YYYY-MM-DD form; 2026-07-17."
+        },
+        {
+          "name": "form_version",
+          "type": "integer",
+          "description": "Form version whose question codes and answer types are expected in a response set; 4."
+        },
+        {
+          "name": "question_codes",
+          "type": "array",
+          "description": "Closed question-code list Q1 through Q8, each a string."
+        },
+        {
+          "name": "site_scope",
+          "type": "array",
+          "description": "Closed site-code list S01 through S12, each a string."
+        },
+        {
+          "name": "zone_codes",
+          "type": "array",
+          "description": "Objects {code, label} for Z1 North, Z2 Central and Z3 South; the only permitted grouping labels."
+        }
+      ]
+    },
+    {
+      "name": "ResponseSetVersion",
+      "role": "Read-only local mirror of one FieldDesk response-set version; the only source of response IDs, site codes and Q1-Q8 answers used by tabulations.",
+      "visibility": "direct",
+      "lifecycle": "Version 2 is seeded as current. record_response_set_version creates later versions; a new version supersedes the prior current version. Read by list_response_set_versions and get_response_set_version; consumed by run and rerun tools. TabDesk never edits, corrects, withdraws or excludes a response.",
+      "fields": [
+        {
+          "name": "study_case",
+          "type": "string",
+          "description": "Study identifier the version belongs to; CVT-2026-07."
+        },
+        {
+          "name": "set_version",
+          "type": "integer",
+          "description": "Published response-set version number; 2 at opening, then 3 after a correction or withdrawal."
+        },
+        {
+          "name": "brief_version",
+          "type": "integer",
+          "description": "Brief version cited by the response set; 2."
+        },
+        {
+          "name": "form_version",
+          "type": "integer",
+          "description": "Form version under which answers were recorded; 4."
+        },
+        {
+          "name": "window_start",
+          "type": "string",
+          "description": "First fieldwork date covered, YYYY-MM-DD; 2026-07-06."
+        },
+        {
+          "name": "window_end",
+          "type": "string",
+          "description": "Last fieldwork date covered, YYYY-MM-DD; 2026-07-17."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "Issue timestamp with timezone; 2026-07-18 for version 2."
+        },
+        {
+          "name": "counts",
+          "type": "object",
+          "description": "Object {usable, withdrawn, excluded, total} of integers; invariant usable + withdrawn + excluded = total, with 412 usable and 6 withdrawn at version 2."
+        },
+        {
+          "name": "questions",
+          "type": "array",
+          "description": "Objects {question_code, question_type, answer_options?, scale_min?, scale_max?}; question_type is categorical, rating_1_5 or text, categorical options are objects {code, label}, and rating questions use integer 1-5."
+        },
+        {
+          "name": "usable_responses",
+          "type": "array",
+          "description": "Objects {response_id, site_code, captured_at, answers}; answers maps Q1-Q8 to an option code, an integer 1-5 for rating questions, exact text for text questions within max_length, or null/absent when unanswered."
+        },
+        {
+          "name": "withdrawn_response_ids",
+          "type": "array",
+          "description": "Response IDs the field coordinator reports as withdrawn; six IDs at version 2, including R-2308 only after version 3 if withdrawn."
+        },
+        {
+          "name": "excluded_response_ids",
+          "type": "array",
+          "description": "Response IDs the field coordinator reports as excluded; empty at version 2 under the chosen opening fixture."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "current or superseded; a new set version supersedes the prior current version."
+        },
+        {
+          "name": "superseded_by_set_version",
+          "type": "integer",
+          "description": "Successor set_version when status is superseded; null otherwise."
+        },
+        {
+          "name": "content_digest",
+          "type": "string",
+          "description": "Producer-supplied digest string for the published response-set payload."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Local mirror timestamp with timezone, set from current_time when recorded."
+        }
+      ]
+    },
+    {
+      "name": "ReferenceTableVersion",
+      "role": "Read-only local mirror of one SiteIndex reference-table version; supplies the site_code to zone_code mapping and site attributes used for the join.",
+      "visibility": "direct",
+      "lifecycle": "Version 3 is seeded as current. record_reference_table_version creates later versions; a new version supersedes the prior current version. Read by list_reference_table_versions and get_reference_table_version; consumed by run and rerun tools.",
+      "fields": [
+        {
+          "name": "study_case",
+          "type": "string",
+          "description": "Study identifier the table version belongs to; CVT-2026-07."
+        },
+        {
+          "name": "reference_table_version",
+          "type": "integer",
+          "description": "Published reference-table version number; 3 at opening."
+        },
+        {
+          "name": "published_at",
+          "type": "string",
+          "description": "Publication timestamp with timezone; 2026-07-15 for version 3."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "current or superseded; a new reference-table version supersedes the prior current version."
+        },
+        {
+          "name": "superseded_by_reference_table_version",
+          "type": "integer",
+          "description": "Successor version when status is superseded; null otherwise."
+        },
+        {
+          "name": "columns",
+          "type": "array",
+          "description": "Objects {name, type, description} documenting site_code, zone_code, site_type and boarding_band; site_code is the only join key."
+        },
+        {
+          "name": "rows",
+          "type": "array",
+          "description": "Objects {site_code, zone_code, site_type, boarding_band}; site_code is unique within the version and zone_code is Z1, Z2 or Z3."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Local mirror timestamp with timezone, set from current_time when recorded."
+        }
+      ]
+    },
+    {
+      "name": "ResultSetVersion",
+      "role": "Immutable, numbered, checksummed execution of one tabulation reference against a named pair of pinned versions; the only object SheetDesk and SlideDesk cite for figures, bases and group labels.",
+      "visibility": "direct",
+      "lifecycle": "Created only by run_zone_tabulation, run_question_frequency and run_rating_summary, which append the next version_number to the named tabulation_reference and supersede the prior current version with a stated reason. Read by list_result_set_versions, get_result_set_version and verify_result_checksum; retired by void_result_set_version. Rows and checksum are never edited in place; a changed pin, question, grouping or filter produces a new version. Standing is derived at read time: pins_current is true only while both named pins are the current upstream versions, and citeable is true only when status is current and pins_current is true.",
+      "fields": [
+        {
+          "name": "study_case",
+          "type": "string",
+          "description": "Study identifier; CVT-2026-07."
+        },
+        {
+          "name": "tabulation_reference",
+          "type": "string",
+          "description": "Stable analyst-chosen question identity, e.g. CVT-2026-07-Q5-by-zone; a reference keeps one tabulation_kind, question_code and group_dimension for its whole life and accumulates versions."
+        },
+        {
+          "name": "tabulation_kind",
+          "type": "string",
+          "description": "zone_grouped, question_frequency or rating_summary."
+        },
+        {
+          "name": "question_code",
+          "type": "string",
+          "description": "Question tabulated, Q1-Q8 as published in the pinned response-set version."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "Execution number within the tabulation reference, starting at 1 and increasing by 1 per run."
+        },
+        {
+          "name": "response_set_version",
+          "type": "integer",
+          "description": "Pinned response-set version the rows were computed from; never re-pointed."
+        },
+        {
+          "name": "reference_table_version",
+          "type": "integer",
+          "description": "Pinned reference-table version the join used; never re-pointed."
+        },
+        {
+          "name": "form_version",
+          "type": "integer",
+          "description": "Form version inherited from the pinned response-set version; 4."
+        },
+        {
+          "name": "spec",
+          "type": "object",
+          "description": "Stored computation spec: group_dimension, site_codes filter, captured_from, captured_to, sort, percent_precision, mean_precision, percentage_direction (always valid_answers)."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "current, superseded or voided."
+        },
+        {
+          "name": "superseded_by_version_number",
+          "type": "integer",
+          "description": "Later version of the same tabulation_reference that replaced this one; null when not superseded."
+        },
+        {
+          "name": "superseded_reason",
+          "type": "string",
+          "description": "The revision_reason the superseding run supplied."
+        },
+        {
+          "name": "revision_reason",
+          "type": "string",
+          "description": "Reason this version was run as a revision of the reference; null for a first version."
+        },
+        {
+          "name": "void_reason_code",
+          "type": "string",
+          "description": "wrong_response_set_version, wrong_reference_table_version, wrong_question_code or mistaken_filter; null unless voided."
+        },
+        {
+          "name": "voided_at",
+          "type": "string",
+          "description": "Timestamp with offset when the version was voided; null otherwise."
+        },
+        {
+          "name": "executed_at",
+          "type": "string",
+          "description": "Timestamp with America/Los_Angeles offset when the run completed."
+        },
+        {
+          "name": "row_count",
+          "type": "integer",
+          "description": "Number of result rows stored."
+        },
+        {
+          "name": "columns",
+          "type": "array",
+          "description": "Ordered objects {name, type, unit} describing the row fields, including count, base, percent, mean, min, max and distribution units."
+        },
+        {
+          "name": "base_counts",
+          "type": "object",
+          "description": "{question_base, by_group:[{group_label, base}]} where each base is the usable matched responses in that group that gave a non-missing answer to the question."
+        },
+        {
+          "name": "unmatched",
+          "type": "object",
+          "description": "{response_count, site_codes:[...], response_ids:[...]} for usable filtered responses whose site_code has no row in the pinned reference version; reported, never dropped or re-zoned."
+        },
+        {
+          "name": "rows",
+          "type": "array",
+          "description": "Ordered result rows; group rows carry group_label, answer_code, answer_label, count, base, percent, missing_count; rating rows carry group_label, response_count, base, mean, min, max, distribution:[{value, count}]. Percent and mean are null when base is 0."
+        },
+        {
+          "name": "overall",
+          "type": "object",
+          "description": "rating_summary only: {response_count, base, mean, min, max, distribution} across all matched filtered responses."
+        },
+        {
+          "name": "checksum_algorithm",
+          "type": "string",
+          "description": "Always SHA-256."
+        },
+        {
+          "name": "checksum_value",
+          "type": "string",
+          "description": "Lowercase hex SHA-256 over the canonical rendering of the stored result: UTF-8 JSON with keys in the order study_case, tabulation_reference, version_number, tabulation_kind, question_code, response_set_version, reference_table_version, form_version, spec, column names, base_counts, unmatched, rows, separators ',' and ':' with no whitespace, numbers at stored precision."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_catalog",
+      "goal": "Give the analyst the fixed study context, the closed grouping and status vocabularies, the precision and checksum rules, and the question codes with their types so a tabulation can be specified before any run.",
+      "behavior": "Pure read. Returns the study case with brief version and fieldwork window, zone codes, site scope, tabulation kinds, result statuses, void reason codes, checksum algorithm and canonical rendering rule, precision ranges with defaults, the maximum page size, the currently current response-set and reference-table version numbers, and the questions (code, type, options) read from the current response-set version. Refuses only when the study case is unknown. The question types come from the mirrored response set, so the analyst never asserts them.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study identifier; only CVT-2026-07 is served.",
+          "name": "study_case",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "study_case": "CVT-2026-07",
+            "client_organization": "Crescent Valley Transit",
+            "brief_version": 2,
+            "fieldwork_window": {
+              "start": "2026-07-06",
+              "end": "2026-07-17"
+            },
+            "form_version": 4,
+            "zone_codes": [
+              {
+                "code": "Z1",
+                "label": "North"
+              },
+              {
+                "code": "Z2",
+                "label": "Central"
+              },
+              {
+                "code": "Z3",
+                "label": "South"
+              }
+            ],
+            "site_scope": [
+              "S01",
+              "S12"
+            ],
+            "tabulation_kinds": [
+              "zone_grouped",
+              "question_frequency",
+              "rating_summary"
+            ],
+            "result_statuses": [
+              "current",
+              "superseded",
+              "voided"
+            ],
+            "void_reason_codes": [
+              "wrong_response_set_version",
+              "wrong_reference_table_version",
+              "wrong_question_code",
+              "mistaken_filter"
+            ],
+            "checksum_algorithm": "SHA-256",
+            "canonical_rendering": "UTF-8 JSON, keys in stored field order, no whitespace, rows in stored order, numbers at stored precision",
+            "percent_precision": {
+              "min": 0,
+              "max": 4,
+              "default": 1
+            },
+            "mean_precision": {
+              "min": 0,
+              "max": 4,
+              "default": 1
+            },
+            "max_page_size": 200,
+            "current_response_set_version": 2,
+            "current_reference_table_version": 3,
+            "questions": [
+              {
+                "question_code": "Q3",
+                "question_type": "categorical",
+                "answer_options": [
+                  {
+                    "code": "1",
+                    "label": "Rode daily"
+                  },
+                  {
+                    "code": "2",
+                    "label": "Rode weekly"
+                  }
+                ]
+              },
+              {
+                "question_code": "Q5",
+                "question_type": "rating_1_5",
+                "scale_min": 1,
+                "scale_max": 5
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "unknown_study_case",
+              "message": "No study case with that identifier.",
+              "field": "study_case"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_table_version",
+      "goal": "Discover the reference table's documented columns and read its site rows, optionally filtered to chosen site codes or zone codes, so the analyst can confirm the join key and grouping vocabulary before pinning.",
+      "behavior": "Pure read. Requires the version to be recorded. Returns the version header, the full documented columns list (name, type, description) including site_code as the only join key, and one page of rows. Optional site_codes and zone_codes filter rows and must be lists of valid codes; an unknown zone code is refused. page_size defaults to 50 and is capped at 200; next_page_token is null on the last page. A site code absent from the table simply yields no row — the tool never invents or re-maps a site.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study identifier; only CVT-2026-07 is served.",
+          "name": "study_case",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Recorded version from list_reference_table_versions.",
+          "name": "reference_table_version",
+          "required": true
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional site codes (e.g. [\"S04\",\"S09\"]) selecting rows.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "site_codes",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional zone codes from Z1, Z2, Z3 selecting rows.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "zone_codes",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows per page, 1 to 200; default 50.",
+          "name": "page_size",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "next_page_token from the previous page; omit for the first page.",
+          "nullable": true,
+          "name": "page_token",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "study_case": "CVT-2026-07",
+            "reference_table_version": 3,
+            "published_at": "2026-07-15T09:00:00-07:00",
+            "status": "current",
+            "superseded_by_reference_table_version": null,
+            "columns": [
+              {
+                "name": "site_code",
+                "type": "string",
+                "description": "Shared site code S01-S12; the only join key."
+              },
+              {
+                "name": "zone_code",
+                "type": "string",
+                "description": "Zone code Z1, Z2 or Z3; the only downstream grouping label."
+              },
+              {
+                "name": "site_type",
+                "type": "string",
+                "description": "Site type attribute."
+              },
+              {
+                "name": "boarding_band",
+                "type": "string",
+                "description": "Boarding band attribute."
+              }
+            ],
+            "rows": {
+              "total_rows": 12,
+              "page_size": 50,
+              "next_page_token": null,
+              "rows": [
+                {
+                  "site_code": "S04",
+                  "zone_code": "Z2",
+                  "site_type": "park_and_ride",
+                  "boarding_band": "high"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "unknown_zone_code",
+              "message": "Zone codes are limited to Z1, Z2 and Z3.",
+              "field": "zone_codes"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_response_set_version",
+      "goal": "Read one recorded response-set version — counts, window, question types, withdrawn and excluded IDs, and a paged read of the usable enumeration — so the analyst can inspect the exact rows a tabulation will use.",
+      "behavior": "Pure read. Requires the version to be recorded. Returns the version header with questions, withdrawn and excluded ID lists in full, and one page of usable responses (response_id, site_code, captured_at, answers keyed Q1-Q8, null or absent when unanswered). page_size defaults to 50 and is capped at 200; next_page_token is null on the last page and the opaque token is passed back to continue. Optional site_codes narrows the enumeration to those sites. An unknown version number is refused and names the recorded versions.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study identifier; only CVT-2026-07 is served.",
+          "name": "study_case",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Recorded response-set version number from list_response_set_versions.",
+          "name": "set_version",
+          "required": true
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional site codes (e.g. [\"S04\"]) narrowing the usable enumeration.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "site_codes",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Usable responses per page, 1 to 200; default 50.",
+          "name": "page_size",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "next_page_token from the previous page; omit for the first page.",
+          "nullable": true,
+          "name": "page_token",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "study_case": "CVT-2026-07",
+            "set_version": 2,
+            "brief_version": 2,
+            "form_version": 4,
+            "window_start": "2026-07-06",
+            "window_end": "2026-07-17",
+            "issued_at": "2026-07-18T10:00:00-07:00",
+            "counts": {
+              "usable": 412,
+              "withdrawn": 6,
+              "excluded": 0,
+              "total": 418
+            },
+            "questions": [
+              {
+                "question_code": "Q5",
+                "question_type": "rating_1_5",
+                "scale_min": 1,
+                "scale_max": 5
+              }
+            ],
+            "withdrawn_response_ids": [
+              "R-2001"
+            ],
+            "excluded_response_ids": [],
+            "status": "current",
+            "superseded_by_set_version": null,
+            "usable_responses": {
+              "total_rows": 412,
+              "page_size": 50,
+              "next_page_token": "c2V0MnA=",
+              "rows": [
+                {
+                  "response_id": "R-2214",
+                  "site_code": "S04",
+                  "captured_at": "2026-07-11T14:22:00-07:00",
+                  "answers": {
+                    "Q1": "1",
+                    "Q2": "2",
+                    "Q3": "2",
+                    "Q4": "3",
+                    "Q5": 2,
+                    "Q6": "1",
+                    "Q7": "2",
+                    "Q8": "1"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "unknown_set_version",
+              "message": "No response-set version recorded with that number; recorded versions: 2.",
+              "field": "set_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_result_set_version",
+      "goal": "Read one exact result-set version — spec, both pins, columns with units, per-group and per-question base counts, unmatched report, overall rating figures, standing and checksum — so a downstream sheet or slide cites the right version and the right base.",
+      "behavior": "Pure read. Requires the reference and version_number to exist. Returns the stored metadata without row bodies (row bodies are paged by read_result_set_rows), including status, superseded_by_version_number, superseded_reason, revision_reason, void_reason_code, pins_current and citeable computed against the currently recorded upstream versions, and unmatched in full. An unknown reference or version number is refused and names the recorded version numbers of that reference.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study identifier; only CVT-2026-07 is served.",
+          "name": "study_case",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact reference, discovered from list_result_set_versions.",
+          "name": "tabulation_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version number within that reference.",
+          "name": "version_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "study_case": "CVT-2026-07",
+            "tabulation_reference": "CVT-2026-07-Q5-by-zone",
+            "tabulation_kind": "rating_summary",
+            "question_code": "Q5",
+            "version_number": 1,
+            "response_set_version": 2,
+            "reference_table_version": 3,
+            "form_version": 4,
+            "spec": {
+              "group_dimension": "zone_code",
+              "site_codes": null,
+              "captured_from": null,
+              "captured_to": null,
+              "sort": "group_label",
+              "mean_precision": 1,
+              "percentage_direction": "valid_answers"
+            },
+            "status": "current",
+            "superseded_by_version_number": null,
+            "superseded_reason": null,
+            "revision_reason": null,
+            "void_reason_code": null,
+            "voided_at": null,
+            "executed_at": "2026-07-20T09:18:31-07:00",
+            "row_count": 3,
+            "columns": [
+              {
+                "name": "group_label",
+                "type": "string",
+                "unit": "zone_code"
+              },
+              {
+                "name": "base",
+                "type": "integer",
+                "unit": "valid_responses"
+              },
+              {
+                "name": "mean",
+                "type": "number",
+                "unit": "rating_1_5"
+              }
+            ],
+            "base_counts": {
+              "question_base": 401,
+              "by_group": [
+                {
+                  "group_label": "Z2",
+                  "base": 149
+                }
+              ]
+            },
+            "unmatched": {
+              "response_count": 0,
+              "site_codes": [],
+              "response_ids": []
+            },
+            "overall": {
+              "response_count": 412,
+              "base": 401,
+              "mean": 3.3,
+              "min": 1,
+              "max": 5,
+              "distribution": [
+                {
+                  "value": 1,
+                  "count": 21
+                }
+              ]
+            },
+            "checksum_algorithm": "SHA-256",
+            "checksum_value": "4c8a2f6d0b1e93c75a2d8f0b6c4e1a9d7f3b5c0e2a8d6f4b1c9e7a3d5f0b2c86",
+            "pins_current": true,
+            "citeable": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "unknown_result_set_version",
+              "message": "No version recorded for that tabulation reference; recorded versions: 1.",
+              "field": "version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_reference_table_versions",
+      "goal": "Let the analyst see which SiteIndex reference-table versions are recorded and which one is current before pinning a join.",
+      "behavior": "Pure read. Returns every recorded reference-table version for the study case, newest first, with published_at, site_count, status and superseded_by_reference_table_version; optional status filter accepts current, superseded or all (default all). Empty items array when nothing is recorded.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study identifier; only CVT-2026-07 is served.",
+          "name": "study_case",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Filter on standing: current, superseded, or all (default).",
+          "enum": [
+            "current",
+            "superseded",
+            "all"
+          ],
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "reference_table_version": 3,
+                "published_at": "2026-07-15T09:00:00-07:00",
+                "site_count": 12,
+                "status": "current",
+                "superseded_by_reference_table_version": null
+              }
+            ],
+            "item_count": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "unknown_study_case",
+              "message": "No study case with that identifier.",
+              "field": "study_case"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_response_set_versions",
+      "goal": "Let the analyst see which FieldDesk response-set versions are recorded, which one is current, and which have been superseded, so a run pins the right version and a revision is noticed.",
+      "behavior": "Pure read. Returns every recorded response-set version for the study case, newest first, with counts, window, issue timestamp, status and superseded_by_set_version; optional status filter accepts current, superseded or all (default all). Returns an empty items array when nothing is recorded yet.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study identifier; only CVT-2026-07 is served.",
+          "name": "study_case",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Filter on standing: current, superseded, or all (default).",
+          "enum": [
+            "current",
+            "superseded",
+            "all"
+          ],
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "set_version": 2,
+                "brief_version": 2,
+                "form_version": 4,
+                "window_start": "2026-07-06",
+                "window_end": "2026-07-17",
+                "issued_at": "2026-07-18T10:00:00-07:00",
+                "counts": {
+                  "usable": 412,
+                  "withdrawn": 6,
+                  "excluded": 0,
+                  "total": 418
+                },
+                "status": "current",
+                "superseded_by_set_version": null
+              }
+            ],
+            "item_count": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "unknown_study_case",
+              "message": "No study case with that identifier.",
+              "field": "study_case"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_result_set_versions",
+      "goal": "Let the analyst discover which tabulation references exist, which version of each is current, which are superseded or voided, and whether a version is still citeable against current pins before handing a reference to SheetDesk or SlideDesk.",
+      "behavior": "Pure read. Returns every stored result-set version for the study case, newest reference version first, each with tabulation_reference, tabulation_kind, question_code, version_number, both pins, status, superseded_by_version_number, checksum_value, pins_current (true only while both named pins are still the current upstream versions) and citeable (status current and pins_current). Optional filters: tabulation_reference, question_code, status (current, superseded, voided or all, default all). Returns an empty items array when nothing has been tabulated.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study identifier; only CVT-2026-07 is served.",
+          "name": "study_case",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact reference to list all of its versions.",
+          "nullable": true,
+          "name": "tabulation_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional question code filter, Q1-Q8.",
+          "nullable": true,
+          "name": "question_code",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Filter on standing: current, superseded, voided, or all (default).",
+          "enum": [
+            "current",
+            "superseded",
+            "voided",
+            "all"
+          ],
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "tabulation_reference": "CVT-2026-07-Q5-by-zone",
+                "tabulation_kind": "rating_summary",
+                "question_code": "Q5",
+                "version_number": 1,
+                "response_set_version": 2,
+                "reference_table_version": 3,
+                "status": "current",
+                "superseded_by_version_number": null,
+                "checksum_value": "4c8a2f6d0b1e93c75a2d8f0b6c4e1a9d7f3b5c0e2a8d6f4b1c9e7a3d5f0b2c86",
+                "pins_current": true,
+                "citeable": true,
+                "executed_at": "2026-07-20T09:18:31-07:00"
+              }
+            ],
+            "item_count": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "unknown_study_case",
+              "message": "No study case with that identifier.",
+              "field": "study_case"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_result_set_rows",
+      "goal": "Page the stored result rows of one exact version so SheetDesk can copy exact figures with their bases and a reviewer can confirm the numbers behind a cited checksum.",
+      "behavior": "Pure read. Returns one page of stored rows in stored order with the column list, total row count and a next_page_token that is null on the last page; page_size defaults to 50 and is capped at 200. Optional group_labels filter returns only those rows, e.g. Z2, and must be values present in the stored rows. Rows are returned exactly as stored, including null percent or mean with no_answers true where the base is 0. A voided or superseded version still pages its rows unchanged.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study identifier; only CVT-2026-07 is served.",
+          "name": "study_case",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact tabulation reference.",
+          "name": "tabulation_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version number within that reference.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional group labels to return, e.g. [\"Z2\"] or [\"all\"].",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "group_labels",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows per page, 1 to 200; default 50.",
+          "name": "page_size",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "next_page_token from the previous page; omit for the first page.",
+          "nullable": true,
+          "name": "page_token",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "tabulation_reference": "CVT-2026-07-Q5-by-zone",
+            "version_number": 1,
+            "columns": [
+              {
+                "name": "group_label",
+                "type": "string",
+                "unit": "zone_code"
+              },
+              {
+                "name": "base",
+                "type": "integer",
+                "unit": "valid_responses"
+              },
+              {
+                "name": "mean",
+                "type": "number",
+                "unit": "rating_1_5"
+              }
+            ],
+            "rows": {
+              "total_rows": 3,
+              "page_size": 50,
+              "next_page_token": null,
+              "rows": [
+                {
+                  "group_label": "Z2",
+                  "response_count": 151,
+                  "base": 149,
+                  "mean": 3.1,
+                  "min": 1,
+                  "max": 5,
+                  "distribution": [
+                    {
+                      "value": 1,
+                      "count": 8
+                    },
+                    {
+                      "value": 2,
+                      "count": 24
+                    },
+                    {
+                      "value": 3,
+                      "count": 51
+                    },
+                    {
+                      "value": 4,
+                      "count": 45
+                    },
+                    {
+                      "value": 5,
+                      "count": 21
+                    }
+                  ],
+                  "no_answers": false
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "unknown_group_label",
+              "message": "No stored row carries that group label.",
+              "field": "group_labels"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_reference_table_version",
+      "goal": "Record a SiteIndex-published reference-table version as a read-only local mirror so tabulations can pin the site-code to zone-code join.",
+      "behavior": "Validates and stores the payload: columns must document site_code and zone_code, every row must carry a non-empty site_code and a zone_code of Z1, Z2 or Z3, site_code must be unique within the version, and published_at must not be after the current clock. reference_table_version must exceed every recorded version; on success the prior current version becomes superseded and existing result sets pinned to it are flagged pins_current false at read time. Re-submitting an already recorded version with identical content returns the stored record; with different content it is refused. Returns the stored header with its columns and site rows.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study identifier; only CVT-2026-07 is served.",
+          "name": "study_case",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Published version number, greater than the recorded maximum.",
+          "name": "reference_table_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Producer publication timestamp with offset, e.g. 2026-07-15T09:00:00-07:00.",
+          "name": "published_at",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Objects {name, type, description} documenting at least site_code and zone_code.",
+          "items": {
+            "type": "object"
+          },
+          "name": "columns",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Objects {site_code, zone_code, site_type, boarding_band}; site_code unique, zone_code one of Z1, Z2, Z3.",
+          "items": {
+            "type": "object"
+          },
+          "name": "rows",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "study_case": "CVT-2026-07",
+            "reference_table_version": 4,
+            "published_at": "2026-07-21T09:00:00-07:00",
+            "status": "current",
+            "superseded_by_reference_table_version": null,
+            "columns": [
+              {
+                "name": "site_code",
+                "type": "string",
+                "description": "Shared site code; the only join key."
+              },
+              {
+                "name": "zone_code",
+                "type": "string",
+                "description": "Zone code Z1, Z2 or Z3."
+              }
+            ],
+            "rows": [
+              {
+                "site_code": "S09",
+                "zone_code": "Z3",
+                "site_type": "downtown_stop",
+                "boarding_band": "medium"
+              }
+            ],
+            "site_count": 12,
+            "recorded_at": "2026-07-21T09:04:11-07:00",
+            "supersedes": {
+              "reference_table_version": 3
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "duplicate_site_code",
+              "message": "Each site_code may appear only once in a reference-table version.",
+              "field": "rows"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_response_set_version",
+      "goal": "Record a FieldDesk-published response-set version as a read-only local mirror so tabulations can pin it; a later version supersedes the prior one and forces reruns.",
+      "behavior": "Validates the supplied payload and stores it: counts must satisfy usable + withdrawn + excluded = total, the enumeration lengths must equal the declared counts, no response_id may appear twice across usable, withdrawn and excluded, window_start and window_end must fall inside the brief fieldwork window 2026-07-06..2026-07-17, issued_at must be on or after window_end and not after the current clock, every answer key must be a Q1-Q8 code, rating answers must be integers 1-5, and categorical answers must match a declared answer option. set_version must exceed every recorded version; on success the prior current version becomes superseded with superseded_by_set_version set, and existing result sets pinned to it are flagged pins_current false at read time. Re-submitting an already recorded set_version with identical content returns the stored record unchanged; with different content it is refused. Returns the stored version header with its counts and questions. Text questions preserve original strings (including whitespace and Unicode), optionally bound by positive max_length; non-string or overlong text refuses before storing. The questions belong to the imported response-set version.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study identifier; only CVT-2026-07 is served.",
+          "name": "study_case",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Published version number, strictly greater than the recorded maximum.",
+          "name": "set_version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Brief version the response set cites; 2.",
+          "name": "brief_version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Form version the answers were recorded under; 4.",
+          "name": "form_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "First fieldwork date covered, YYYY-MM-DD, inside 2026-07-06..2026-07-17.",
+          "name": "window_start",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Last fieldwork date covered, YYYY-MM-DD, on or after window_start.",
+          "name": "window_end",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Producer issue timestamp with offset, e.g. 2026-07-18T10:00:00-07:00.",
+          "name": "issued_at",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Integers usable, withdrawn, excluded, total; usable+withdrawn+excluded=total.",
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "name": "counts",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Objects {question_code, question_type, answer_options?|scale_min?,scale_max?}; question_type is categorical (options as {code,label}), rating_1_5 (scale 1-5), or text with optional positive max_length. Copy the producer question definitions for the imported version, not the old snapshot's answer vocabulary.",
+          "items": {
+            "type": "object"
+          },
+          "name": "questions",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Objects {response_id, site_code, captured_at, answers}; answers maps a declared question code to an option code, an integer 1-5, or null/absent when unanswered.",
+          "items": {
+            "type": "object"
+          },
+          "name": "usable_responses",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "IDs withdrawn on the respondent's instruction.",
+          "items": {
+            "type": "string"
+          },
+          "name": "withdrawn_response_ids",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "IDs excluded by the field coordinator.",
+          "items": {
+            "type": "string"
+          },
+          "name": "excluded_response_ids",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Digest string supplied by the producer; stored verbatim.",
+          "name": "content_digest",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "study_case": "CVT-2026-07",
+            "set_version": 3,
+            "brief_version": 2,
+            "form_version": 4,
+            "window_start": "2026-07-06",
+            "window_end": "2026-07-17",
+            "issued_at": "2026-07-20T11:30:00-07:00",
+            "counts": {
+              "usable": 411,
+              "withdrawn": 7,
+              "excluded": 0,
+              "total": 418
+            },
+            "questions": [
+              {
+                "question_code": "Q5",
+                "question_type": "rating_1_5",
+                "scale_min": 1,
+                "scale_max": 5
+              }
+            ],
+            "withdrawn_response_ids": [
+              "R-2001",
+              "R-2308"
+            ],
+            "excluded_response_ids": [],
+            "status": "current",
+            "superseded_by_set_version": null,
+            "recorded_at": "2026-07-20T11:31:02-07:00",
+            "supersedes": {
+              "set_version": 2
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "counts_do_not_reconcile",
+              "message": "usable + withdrawn + excluded must equal total.",
+              "field": "counts"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "run_question_frequency",
+      "goal": "Compute the answer-option frequency of one categorical question over its valid base for the whole study, with the unselected/missing count reported separately, and save it as the next numbered, checksummed result-set version.",
+      "behavior": "Preconditions as for run_zone_tabulation except that tabulation_kind must be question_frequency and group_dimension is fixed to none. Effect: usable filtered responses of the pinned set are LEFT-joined on site_code to the pinned reference rows; only matched responses enter the frequency, and unmatched responses are reported in unmatched rather than counted. Rows are stored per answer option in the question's declared option order with count, base = usable matched responses that answered the question, percent = count/base*100 at percent_precision, and one final summary row is reported in base_counts and missing_count on each row carrying the responses with no answer; a base of 0 stores percent null with a no_answers marker. The run appends version_number max+1, supersedes the prior current version with superseded_reason = revision_reason, and returns the stored version. revision_reason is required when the reference already has a version.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study identifier; only CVT-2026-07 is served.",
+          "name": "study_case",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Stable question identity, e.g. CVT-2026-07-Q3-frequency; reused for revisions.",
+          "name": "tabulation_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Pinned response-set version; must be the current version.",
+          "name": "response_set_version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Pinned reference-table version; must be the current version.",
+          "name": "reference_table_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Categorical question whose options are counted, e.g. Q3.",
+          "name": "question_code",
+          "required": true
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional site codes restricting rows before the join.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "site_codes",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional inclusive lower capture date, YYYY-MM-DD, inside the set's window.",
+          "nullable": true,
+          "name": "captured_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional inclusive upper capture date, YYYY-MM-DD, inside the set's window.",
+          "nullable": true,
+          "name": "captured_to",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Decimal places for percent, 0 to 4; default 1.",
+          "name": "percent_precision",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why this revision replaces the current version; required when the reference already has a current version, refused on a first run.",
+          "nullable": true,
+          "name": "revision_reason",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "study_case": "CVT-2026-07",
+            "tabulation_reference": "CVT-2026-07-Q3-frequency",
+            "tabulation_kind": "question_frequency",
+            "question_code": "Q3",
+            "version_number": 1,
+            "response_set_version": 2,
+            "reference_table_version": 3,
+            "form_version": 4,
+            "spec": {
+              "group_dimension": "none",
+              "site_codes": null,
+              "captured_from": null,
+              "captured_to": null,
+              "sort": "option_order",
+              "percent_precision": 1,
+              "percentage_direction": "valid_answers"
+            },
+            "status": "current",
+            "superseded_by_version_number": null,
+            "revision_reason": null,
+            "executed_at": "2026-07-20T09:15:02-07:00",
+            "row_count": 4,
+            "columns": [
+              {
+                "name": "answer_code",
+                "type": "string",
+                "unit": "option_code"
+              },
+              {
+                "name": "answer_label",
+                "type": "string",
+                "unit": "option_label"
+              },
+              {
+                "name": "count",
+                "type": "integer",
+                "unit": "responses"
+              },
+              {
+                "name": "base",
+                "type": "integer",
+                "unit": "valid_responses"
+              },
+              {
+                "name": "percent",
+                "type": "number",
+                "unit": "percent_of_base"
+              },
+              {
+                "name": "missing_count",
+                "type": "integer",
+                "unit": "responses"
+              }
+            ],
+            "base_counts": {
+              "question_base": 398,
+              "by_group": [
+                {
+                  "group_label": "all",
+                  "base": 398
+                }
+              ]
+            },
+            "unmatched": {
+              "response_count": 0,
+              "site_codes": [],
+              "response_ids": []
+            },
+            "rows": [
+              {
+                "group_label": "all",
+                "answer_code": "1",
+                "answer_label": "Rode daily",
+                "count": 148,
+                "base": 398,
+                "percent": 37.2,
+                "missing_count": 14
+              }
+            ],
+            "checksum_algorithm": "SHA-256",
+            "checksum_value": "1b7d0c4a9e2f68d35c0a1b7e4d9f2c68a3b5e0d7c1f94a2b6e8d0c3f5a7b1e94"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "question_not_categorical",
+              "message": "Q5 is a rating_1_5 question; use run_rating_summary.",
+              "field": "question_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "run_rating_summary",
+      "goal": "Compute the 1-5 rating mean, min, max and answer distribution per zone code and overall from the pinned versions, so a mean is always reported with the count of respondents who actually answered, and save it as the next numbered, checksummed result-set version.",
+      "behavior": "Preconditions as for run_zone_tabulation except that tabulation_kind must be rating_summary, group_dimension is fixed to zone_code, mean_precision is 0-4, and the question must be rating_1_5 in the pinned response set; a categorical question code is refused. Effect: usable filtered responses are LEFT-joined to the pinned reference rows on site_code; unmatched responses are reported and excluded from zone rows. For each zone code and for the overall object, base = usable matched responses with an integer 1-5 answer, mean = unweighted arithmetic mean of those answers computed at full precision and stored rounded half-up to mean_precision, min and max of the answered values, response_count = matched responses in the group, and distribution = count per value 1-5 summing exactly to base. A base of 0 stores mean, min and max null with a no_answers marker. Rows are sorted Z1, Z2, Z3. The run appends version_number max+1, supersedes the prior current version with superseded_reason = revision_reason, and returns the stored version. revision_reason is required when the reference already has a version.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study identifier; only CVT-2026-07 is served.",
+          "name": "study_case",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Stable question identity, e.g. CVT-2026-07-Q5-by-zone; reused for revisions.",
+          "name": "tabulation_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Pinned response-set version; must be the current version.",
+          "name": "response_set_version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Pinned reference-table version; must be the current version.",
+          "name": "reference_table_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Rating question, e.g. Q5; must be rating_1_5 in the pinned response set.",
+          "name": "question_code",
+          "required": true
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional site codes restricting rows before the join.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "site_codes",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional inclusive lower capture date, YYYY-MM-DD, inside the set's window.",
+          "nullable": true,
+          "name": "captured_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional inclusive upper capture date, YYYY-MM-DD, inside the set's window.",
+          "nullable": true,
+          "name": "captured_to",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Decimal places for mean, 0 to 4; default 1.",
+          "name": "mean_precision",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why this revision replaces the current version; required when the reference already has a current version, refused on a first run.",
+          "nullable": true,
+          "name": "revision_reason",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "study_case": "CVT-2026-07",
+            "tabulation_reference": "CVT-2026-07-Q5-by-zone",
+            "tabulation_kind": "rating_summary",
+            "question_code": "Q5",
+            "version_number": 1,
+            "response_set_version": 2,
+            "reference_table_version": 3,
+            "form_version": 4,
+            "spec": {
+              "group_dimension": "zone_code",
+              "site_codes": null,
+              "captured_from": null,
+              "captured_to": null,
+              "sort": "group_label",
+              "mean_precision": 1,
+              "percentage_direction": "valid_answers"
+            },
+            "status": "current",
+            "superseded_by_version_number": null,
+            "revision_reason": null,
+            "executed_at": "2026-07-20T09:18:31-07:00",
+            "row_count": 3,
+            "columns": [
+              {
+                "name": "group_label",
+                "type": "string",
+                "unit": "zone_code"
+              },
+              {
+                "name": "response_count",
+                "type": "integer",
+                "unit": "responses"
+              },
+              {
+                "name": "base",
+                "type": "integer",
+                "unit": "valid_responses"
+              },
+              {
+                "name": "mean",
+                "type": "number",
+                "unit": "rating_1_5"
+              },
+              {
+                "name": "min",
+                "type": "integer",
+                "unit": "rating_1_5"
+              },
+              {
+                "name": "max",
+                "type": "integer",
+                "unit": "rating_1_5"
+              },
+              {
+                "name": "distribution",
+                "type": "array",
+                "unit": "counts_per_value_1_5"
+              }
+            ],
+            "base_counts": {
+              "question_base": 401,
+              "by_group": [
+                {
+                  "group_label": "Z2",
+                  "base": 149
+                }
+              ]
+            },
+            "unmatched": {
+              "response_count": 0,
+              "site_codes": [],
+              "response_ids": []
+            },
+            "rows": [
+              {
+                "group_label": "Z2",
+                "response_count": 151,
+                "base": 149,
+                "mean": 3.1,
+                "min": 1,
+                "max": 5,
+                "distribution": [
+                  {
+                    "value": 1,
+                    "count": 8
+                  },
+                  {
+                    "value": 2,
+                    "count": 24
+                  },
+                  {
+                    "value": 3,
+                    "count": 51
+                  },
+                  {
+                    "value": 4,
+                    "count": 45
+                  },
+                  {
+                    "value": 5,
+                    "count": 21
+                  }
+                ],
+                "no_answers": false
+              }
+            ],
+            "overall": {
+              "response_count": 412,
+              "base": 401,
+              "mean": 3.3,
+              "min": 1,
+              "max": 5,
+              "distribution": [
+                {
+                  "value": 1,
+                  "count": 21
+                },
+                {
+                  "value": 2,
+                  "count": 58
+                },
+                {
+                  "value": 3,
+                  "count": 140
+                },
+                {
+                  "value": 4,
+                  "count": 122
+                },
+                {
+                  "value": 5,
+                  "count": 60
+                }
+              ]
+            },
+            "checksum_algorithm": "SHA-256",
+            "checksum_value": "4c8a2f6d0b1e93c75a2d8f0b6c4e1a9d7f3b5c0e2a8d6f4b1c9e7a3d5f0b2c86"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "question_not_rating",
+              "message": "Q3 is categorical; rating summaries require a rating_1_5 question.",
+              "field": "question_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "run_zone_tabulation",
+      "goal": "Compute the categorical cross-tab of one question's answer options by zone code from a pinned response-set version joined to a pinned reference-table version, and save it as the next numbered, checksummed result-set version of the named tabulation reference.",
+      "behavior": "Preconditions: both pins are recorded and are the current versions (a superseded pin is refused, naming the current version); tabulation_reference is new or already exists with the same tabulation_kind zone_grouped, question_code and group_dimension zone_code; the question is categorical in the pinned response set; captured_from/captured_to, when given, lie inside the response set's fieldwork window with from <= to and not after the current clock; percent_precision is 0-4. Effect: usable responses of the pinned set, narrowed by site_codes and capture-date filters, are LEFT-joined to the pinned reference rows on exact site_code string equality. Unmatched responses are counted and listed by site code and response ID, excluded from zone groups, never dropped and never re-mapped. For each zone code (Z1, Z2, Z3) present in the filtered rows, rows are stored per answer option of the question: count, base = that zone's usable matched responses with a non-missing answer to the question, percent = count/base*100 at percent_precision, and missing_count = zone responses - base; a base of 0 stores percent null with a no_answers marker rather than 0. Rows are sorted by group_label then by the question's declared option order. The run appends version_number max+1 to the reference, supersedes the previous current version with superseded_reason = revision_reason, and returns the stored version. revision_reason is required when the reference already has a version and refused as unexpected on a first run.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study identifier; only CVT-2026-07 is served.",
+          "name": "study_case",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Stable question identity, e.g. CVT-2026-07-Q3-by-zone; reused for revisions.",
+          "name": "tabulation_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Pinned response-set version; must be the current version.",
+          "name": "response_set_version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Pinned reference-table version; must be the current version.",
+          "name": "reference_table_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Categorical question to cross-tabulate, e.g. Q3, declared by the pinned set.",
+          "name": "question_code",
+          "required": true
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional site codes restricting rows before the join; omit for all sites.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "site_codes",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional inclusive lower capture date, YYYY-MM-DD, inside the set's window.",
+          "nullable": true,
+          "name": "captured_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional inclusive upper capture date, YYYY-MM-DD, inside the set's window.",
+          "nullable": true,
+          "name": "captured_to",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Decimal places for percent, 0 to 4; default 1.",
+          "name": "percent_precision",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why this revision replaces the current version; required when the reference already has a current version, refused on a first run.",
+          "nullable": true,
+          "name": "revision_reason",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "study_case": "CVT-2026-07",
+            "tabulation_reference": "CVT-2026-07-Q3-by-zone",
+            "tabulation_kind": "zone_grouped",
+            "question_code": "Q3",
+            "version_number": 1,
+            "response_set_version": 2,
+            "reference_table_version": 3,
+            "form_version": 4,
+            "spec": {
+              "group_dimension": "zone_code",
+              "site_codes": null,
+              "captured_from": null,
+              "captured_to": null,
+              "sort": "group_label,option_order",
+              "percent_precision": 1,
+              "percentage_direction": "valid_answers"
+            },
+            "status": "current",
+            "superseded_by_version_number": null,
+            "revision_reason": null,
+            "executed_at": "2026-07-20T09:12:40-07:00",
+            "row_count": 3,
+            "columns": [
+              {
+                "name": "group_label",
+                "type": "string",
+                "unit": "zone_code"
+              },
+              {
+                "name": "answer_code",
+                "type": "string",
+                "unit": "option_code"
+              },
+              {
+                "name": "count",
+                "type": "integer",
+                "unit": "responses"
+              },
+              {
+                "name": "base",
+                "type": "integer",
+                "unit": "valid_responses"
+              },
+              {
+                "name": "percent",
+                "type": "number",
+                "unit": "percent_of_base"
+              },
+              {
+                "name": "missing_count",
+                "type": "integer",
+                "unit": "responses"
+              }
+            ],
+            "base_counts": {
+              "question_base": 398,
+              "by_group": [
+                {
+                  "group_label": "Z1",
+                  "base": 140
+                }
+              ]
+            },
+            "unmatched": {
+              "response_count": 0,
+              "site_codes": [],
+              "response_ids": []
+            },
+            "rows": [
+              {
+                "group_label": "Z1",
+                "answer_code": "1",
+                "answer_label": "Rode daily",
+                "count": 52,
+                "base": 140,
+                "percent": 37.1,
+                "missing_count": 2
+              }
+            ],
+            "checksum_algorithm": "SHA-256",
+            "checksum_value": "9f2c1d7b0a6e4c58b3d1f0a2e7c94b6d5a8e1f3c2b7d0a9e4c6f1b8d3a5e7c02"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "pinned_version_superseded",
+              "message": "Response-set version 2 has been superseded by version 3; pin the current version.",
+              "field": "response_set_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "verify_result_checksum",
+      "goal": "Recompute the SHA-256 digest over the stored canonical rendering of a result-set version and compare it with the recorded checksum so a downstream citation can be trusted.",
+      "behavior": "Pure read. Recomputes SHA-256 over the stored result exactly as recorded (keys in stored field order, rows in stored order, numbers at stored precision, both pins, question code and spec) and compares it with checksum_value. Returns matched true with both digests when they agree; when they differ it returns matched false, reports the stored and recomputed digests, and leaves the record and its status untouched — a mismatch is reported, never repaired. Works for current, superseded and voided versions.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study identifier; only CVT-2026-07 is served.",
+          "name": "study_case",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact tabulation reference.",
+          "name": "tabulation_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version number within that reference.",
+          "name": "version_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "tabulation_reference": "CVT-2026-07-Q5-by-zone",
+            "version_number": 1,
+            "checksum_algorithm": "SHA-256",
+            "stored_checksum_value": "4c8a2f6d0b1e93c75a2d8f0b6c4e1a9d7f3b5c0e2a8d6f4b1c9e7a3d5f0b2c86",
+            "recomputed_checksum_value": "4c8a2f6d0b1e93c75a2d8f0b6c4e1a9d7f3b5c0e2a8d6f4b1c9e7a3d5f0b2c86",
+            "matched": true,
+            "status": "current",
+            "verified_at": "2026-07-20T09:31:10-07:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "unknown_result_set_version",
+              "message": "No version recorded for that tabulation reference.",
+              "field": "version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_result_set_version",
+      "goal": "Retire a result-set version that was computed against the wrong response-set version, the wrong reference-table version, the wrong question or a mistaken filter, so it can no longer be cited while its rows and checksum stay readable, and then re-run the tabulation to restore a current version.",
+      "behavior": "Requires the reference and version_number to exist and the version not to be voided already. Sets status voided with void_reason_code from wrong_response_set_version, wrong_reference_table_version, wrong_question_code or mistaken_filter, records voided_at from the current clock, and keeps spec, pins, rows, base counts, unmatched and checksum readable through get_result_set_version, read_result_set_rows and verify_result_checksum. Voiding a current version leaves the tabulation reference with no current version, so the next run of that reference appends the next version number and becomes current without needing a revision_reason for a voided predecessor. Returns the voided header. Refuses an already voided version and an unknown version number.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study identifier; only CVT-2026-07 is served.",
+          "name": "study_case",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact tabulation reference of the version to retire.",
+          "name": "tabulation_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version number within that reference.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of wrong_response_set_version, wrong_reference_table_version, wrong_question_code, mistaken_filter.",
+          "enum": [
+            "wrong_response_set_version",
+            "wrong_reference_table_version",
+            "wrong_question_code",
+            "mistaken_filter"
+          ],
+          "name": "void_reason_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "tabulation_reference": "CVT-2026-07-Q5-by-zone",
+            "version_number": 1,
+            "status": "voided",
+            "void_reason_code": "wrong_reference_table_version",
+            "voided_at": "2026-07-20T10:04:55-07:00",
+            "response_set_version": 2,
+            "reference_table_version": 3,
+            "checksum_value": "4c8a2f6d0b1e93c75a2d8f0b6c4e1a9d7f3b5c0e2a8d6f4b1c9e7a3d5f0b2c86",
+            "citeable": false,
+            "next_version_number": 2
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "version_already_voided",
+              "message": "That result-set version is already voided.",
+              "field": "version_number"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

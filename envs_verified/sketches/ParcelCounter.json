@@ -1,0 +1,2042 @@
+{
+  "name": "ParcelCounter",
+  "description": "The Hollis Street parcel-shop counter clerk's quote-and-label desk in Linden Hill, Dayton, Ohio: it records a local seller's parcel against the seller order reference, verifies the recipient address, prices contracted UPS/USPS services in USD, prints versioned 4x6 labels carrying the shop shipment reference and the carrier tracking number, and voids or replaces printed labels without erasing them.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "ParcelDraft",
+      "role": "The counter's working case record for one seller parcel: it holds the seller order citation, the typed recipient address and its verification, the counter measurements, packaging and declared contents from intake until a label is printed, and stays readable afterwards as the case's intake evidence and correction history.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_parcel_draft in status draft. update_parcel_draft edits it only while draft or quoted and returns it to draft with all active quotes superseded; validate_recipient_address writes address_verification; quote_shipment moves it to quoted; print_label moves it to labeled and sets shipment_reference; revise_parcel_draft reopens a labeled draft to draft with revision incremented once its latest label version is void-submitted or voided; discard_parcel_draft sets discarded, only for a draft that has never printed a label. Read back by get_parcel_draft and list_parcel_drafts.",
+      "fields": [
+        {
+          "name": "draft_reference",
+          "type": "string",
+          "description": "Shop-issued draft identifier, DR-000001 upward; never reused or reissued."
+        },
+        {
+          "name": "revision",
+          "type": "integer",
+          "description": "1 on creation, incremented by each revise_parcel_draft so the label printed against a revision can be identified."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "draft | quoted | labeled | discarded. draft and quoted are editable; labeled means a label version exists under shipment_reference; discarded is terminal and stays readable."
+        },
+        {
+          "name": "order_reference",
+          "type": "string",
+          "description": "Seller-issued order citation quoted at the counter, e.g. FC-2291; ParcelCounter cites it only and never holds or changes the order's status or money. Correctable by update_parcel_draft before printing."
+        },
+        {
+          "name": "seller_name",
+          "type": "string",
+          "description": "Seller name as given at the counter, e.g. Fernwood Ceramics."
+        },
+        {
+          "name": "recipient_address",
+          "type": "object",
+          "description": "The typed destination exactly as entered: name, company (nullable), street1, street2 (nullable), city, state, postal_code, country (always US), phone (nullable), email (nullable). Never silently rewritten; corrections are typed by the clerk through update_parcel_draft."
+        },
+        {
+          "name": "address_verification",
+          "type": "object",
+          "description": "{status: unverified | verified | corrected | failed, messages: [{code, message}], resolved_address: object|null, checked_at: ISO-8601 string|null}. Starts unverified, resets to unverified whenever recipient_address changes, and is written only by validate_recipient_address."
+        },
+        {
+          "name": "packaging_code",
+          "type": "string",
+          "description": "OWN_BOX | SHOP_BOX_S | SHOP_BOX_M | SHOP_BOX_L | PADDED_ENVELOPE; fixed-size codes derive dimensions from the packaging catalog."
+        },
+        {
+          "name": "weight_lb",
+          "type": "number",
+          "description": "Actual counter scale weight in pounds to 0.1 lb; greater than 0 and at most 150."
+        },
+        {
+          "name": "dimensions_in",
+          "type": "object",
+          "description": "{length, width, height} in inches to 0.25 in. Caller-supplied only for OWN_BOX; for every other packaging code the values come from the packaging catalog."
+        },
+        {
+          "name": "volume_in3",
+          "type": "number",
+          "description": "Derived length x width x height in cubic inches, used for dimensional weight and the USPS dimensional-weight threshold."
+        },
+        {
+          "name": "girth_in",
+          "type": "number",
+          "description": "Derived length + 2 x (width + height) in inches, compared against the selected service's length-plus-girth cap."
+        },
+        {
+          "name": "declared_contents",
+          "type": "object",
+          "description": "{description, quantity (nullable integer), declared_value_usd (number, greater than 0 and at most 5000)}; copied into the label version at print and immutable from then on. This is the fact the claims member resolves from the shipment reference."
+        },
+        {
+          "name": "shipment_reference",
+          "type": "string",
+          "description": "Shop shipment reference issued at the first print_label (LH-000001 upward); retained across revisions and never equal to a carrier tracking number. Null until a label is printed."
+        },
+        {
+          "name": "quotes",
+          "type": "array",
+          "description": "Quote references produced for this draft, newest first; each quote's stored status is active, used, withdrawn or superseded."
+        },
+        {
+          "name": "revisions",
+          "type": "array",
+          "description": "[{revision, correction_reason_code, reason_note, revised_at}] - one entry per revise_parcel_draft call, recording why the case was reopened."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO-8601 UTC instant the draft was created."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "ISO-8601 UTC instant of the last change to the draft record."
+        }
+      ]
+    },
+    {
+      "name": "Quote",
+      "role": "A priced offer for one service over one exact draft revision, storing the snapshot that produced the price so a stale price can never be printed.",
+      "visibility": "direct",
+      "lifecycle": "Created active by quote_shipment with expires_at = the earlier of created_at + 24 hours and the next 18:00 America/New_York counter close. Superseded when the draft is edited, revised, discarded or re-quoted; used when print_label consumes it; withdrawn by withdraw_quote. Expiry is computed from current_time on read and is never persisted; an expired quote can be neither printed nor withdrawn. Read back through get_parcel_draft.",
+      "fields": [
+        {
+          "name": "quote_reference",
+          "type": "string",
+          "description": "Shop-issued quote identifier, QT-000001 upward; never reused."
+        },
+        {
+          "name": "draft_reference",
+          "type": "string",
+          "description": "The draft this quote prices."
+        },
+        {
+          "name": "revision",
+          "type": "integer",
+          "description": "The draft revision whose snapshot was priced; a quote from an earlier revision is superseded and cannot print."
+        },
+        {
+          "name": "service_code",
+          "type": "string",
+          "description": "One of the service catalog codes: GROUND, TWO_DAY, NEXT_DAY, PRIORITY_MAIL, GROUND_ADVANTAGE."
+        },
+        {
+          "name": "carrier",
+          "type": "string",
+          "description": "Carrier that would issue the label for this service: UPS or USPS."
+        },
+        {
+          "name": "postage_amount_usd",
+          "type": "string",
+          "description": "Postage in USD as a 2-decimal string: round(base_fee_usd + per_lb_usd x billable_weight_lb, 2)."
+        },
+        {
+          "name": "insurance_premium_usd",
+          "type": "string",
+          "description": "Additional insurance premium in USD as a 2-decimal string, 0.00 when not requested."
+        },
+        {
+          "name": "amount_usd",
+          "type": "string",
+          "description": "Total quoted charge in USD as a 2-decimal string: postage plus insurance premium."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Always USD."
+        },
+        {
+          "name": "estimated_days",
+          "type": "integer",
+          "description": "Estimated transit days for the service (the upper bound of its range), or null when the service publishes no estimate."
+        },
+        {
+          "name": "guaranteed_delivery",
+          "type": "boolean",
+          "description": "True only for services with a money-back delivery guarantee (TWO_DAY, NEXT_DAY)."
+        },
+        {
+          "name": "insurance_amount_usd",
+          "type": "string",
+          "description": "Insured amount as a 2-decimal string, equal to the declared value when insurance was requested, otherwise null."
+        },
+        {
+          "name": "billable_weight_lb",
+          "type": "number",
+          "description": "Greater of actual weight and dimensional weight used for the price, to 0.1 lb."
+        },
+        {
+          "name": "dim_weight_lb",
+          "type": "number",
+          "description": "volume_in3 divided by the service dim divisor, rounded up to 0.1 lb, or the actual weight when the service does not apply dimensional weight to this parcel."
+        },
+        {
+          "name": "priced_snapshot",
+          "type": "object",
+          "description": "{weight_lb, dimensions_in, packaging_code, recipient_address (the resolved address when verification was verified or corrected, otherwise the typed address), declared_contents, service_code} - print_label refuses a quote whose snapshot no longer matches the draft."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "active | used | withdrawn | superseded; expired is computed at read time from expires_at and current_time and is never stored."
+        },
+        {
+          "name": "withdrawal_reason_code",
+          "type": "string",
+          "description": "SERVICE_UNAVAILABLE | CLERK_ERROR | CUSTOMER_DECLINED, set by withdraw_quote; null otherwise."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO-8601 UTC instant the quote was priced."
+        },
+        {
+          "name": "expires_at",
+          "type": "string",
+          "description": "ISO-8601 UTC instant the quote stops being printable."
+        }
+      ]
+    },
+    {
+      "name": "Shipment",
+      "role": "The shop's own identity for a labelled parcel: it owns the shipment reference that the claims member resolves and points at the ordered label versions and their carrier tracking numbers.",
+      "visibility": "direct",
+      "lifecycle": "Created by the first print_label for a draft and given the shipment reference; each later print_label after revise_parcel_draft adds a version under the same reference. Status is labeled while a current (unsuperseded, unvoided) version exists and becomes voided when record_void_outcome voids the latest version with no replacement; it returns to labeled when a replacement version is printed. Read back by get_shipment and list_shipments.",
+      "fields": [
+        {
+          "name": "shipment_reference",
+          "type": "string",
+          "description": "Shop-issued shipment identifier LH-000001 upward, issued at the first print and never reused; distinct from and never equal to any carrier tracking number."
+        },
+        {
+          "name": "order_reference",
+          "type": "string",
+          "description": "Seller order citation copied from the draft at first print, e.g. FC-2291."
+        },
+        {
+          "name": "seller_name",
+          "type": "string",
+          "description": "Seller name copied from the draft at first print."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "labeled | voided."
+        },
+        {
+          "name": "active_label_version",
+          "type": "integer",
+          "description": "Version number of the current label (highest version, not superseded, not voided), or null when the shipment is voided."
+        },
+        {
+          "name": "tracking_number",
+          "type": "string",
+          "description": "Carrier tracking number of the current label version, or null when the shipment is voided. This is the only key the carrier member works with."
+        },
+        {
+          "name": "label_versions",
+          "type": "array",
+          "description": "Ordered list of label version numbers printed under this shipment reference, oldest first."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO-8601 UTC instant of the first label print."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "ISO-8601 UTC instant of the last version or void change."
+        }
+      ]
+    },
+    {
+      "name": "LabelVersion",
+      "role": "One immutable printed label under a shipment reference: it carries the carrier-assigned tracking number, the frozen label facts the claims member resolves, and the asynchronous void history that justifies a replacement version.",
+      "visibility": "direct",
+      "lifecycle": "Created by print_label (version 1, then 2, 3... under the same shipment_reference), never edited afterwards. void_label sets void.status from none or rejected to submitted with a reason; record_void_outcome resolves it to voided or rejected. A version stops being the shipment's active label when a later version is printed or when its own void resolves as voided with no later version; a rejected void with no later version leaves that version active. Read back through list_label_versions and get_shipment.",
+      "fields": [
+        {
+          "name": "shipment_reference",
+          "type": "string",
+          "description": "The shop shipment reference this version was printed under."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "1-based print sequence under the shipment reference; the highest non-voided version is the shipment's active label."
+        },
+        {
+          "name": "draft_revision",
+          "type": "integer",
+          "description": "The draft revision this label was printed from, so a label can be traced to the intake facts it froze."
+        },
+        {
+          "name": "tracking_number",
+          "type": "string",
+          "description": "Carrier-assigned tracking number created at print: 1Z plus 16 uppercase alphanumerics for UPS services, 22 digits beginning 9400 for USPS services. Never entered by the clerk and never equal to the shipment reference."
+        },
+        {
+          "name": "carrier",
+          "type": "string",
+          "description": "UPS or USPS, from the quoted service."
+        },
+        {
+          "name": "service_code",
+          "type": "string",
+          "description": "The service catalog code that was printed."
+        },
+        {
+          "name": "quote_reference",
+          "type": "string",
+          "description": "The quote consumed to buy this label."
+        },
+        {
+          "name": "quoted_amount_usd",
+          "type": "string",
+          "description": "Total charge paid for this label in USD as a 2-decimal string, copied from the used quote."
+        },
+        {
+          "name": "label_facts",
+          "type": "object",
+          "description": "Frozen snapshot: {recipient_name, recipient_address (resolved address when verification was verified or corrected), declared_contents {description, quantity, declared_value_usd}, weight_lb, dimensions_in, packaging_code, billable_weight_lb}. This is what the claims member resolves from the shipment reference."
+        },
+        {
+          "name": "label_artifact",
+          "type": "object",
+          "description": "{format: PDF | PNG | ZPL, size: 4x6, file_reference: shop://labels/<shipment_reference>-v<version>.<ext>, sha256, printed_at: ISO-8601 UTC}."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Version number this label replaces, or null for version 1."
+        },
+        {
+          "name": "correction_reason_code",
+          "type": "string",
+          "description": "WRONG_WEIGHT | WRONG_DIMENSIONS | WRONG_ADDRESS | WRONG_SERVICE | DUPLICATE_LABEL | LABEL_UNUSABLE | OTHER for versions after the first; null for version 1."
+        },
+        {
+          "name": "void",
+          "type": "object",
+          "description": "{status: none | submitted | voided | rejected, reason_code, reason_note, requested_at, resolved_at}. Status none until void_label; submitted until record_void_outcome; voided or rejected is terminal for that version."
+        }
+      ]
+    },
+    {
+      "name": "ServiceCatalog",
+      "role": "The counter's fixed contracted service table: it supplies each service's carrier, price components, weight and size caps, dimensional-weight divisor and address-verification tolerance, so quotes and limit refusals are computed rather than caller-supplied.",
+      "visibility": "internal",
+      "lifecycle": "Read-only reference data shipped with the environment and exposed by get_reference_data; consumed by quote_shipment and print_label. No tool creates or changes an entry.",
+      "fields": [
+        {
+          "name": "service_code",
+          "type": "string",
+          "description": "GROUND | TWO_DAY | NEXT_DAY | PRIORITY_MAIL | GROUND_ADVANTAGE."
+        },
+        {
+          "name": "carrier",
+          "type": "string",
+          "description": "UPS for GROUND, TWO_DAY, NEXT_DAY; USPS for PRIORITY_MAIL, GROUND_ADVANTAGE."
+        },
+        {
+          "name": "service_name",
+          "type": "string",
+          "description": "Counter-facing name, e.g. UPS Ground, USPS Priority Mail."
+        },
+        {
+          "name": "base_fee_usd",
+          "type": "number",
+          "description": "Flat component of the postage price."
+        },
+        {
+          "name": "per_lb_usd",
+          "type": "number",
+          "description": "Per-billable-pound component of the postage price."
+        },
+        {
+          "name": "max_weight_lb",
+          "type": "number",
+          "description": "Service weight cap: 150 for the UPS services, 70 for the USPS services."
+        },
+        {
+          "name": "dim_divisor",
+          "type": "number",
+          "description": "Cubic inches per pound for dimensional weight: 139 for the UPS services, 166 for the USPS services."
+        },
+        {
+          "name": "dim_applies_above_in3",
+          "type": "number",
+          "description": "Volume above which dimensional weight applies: 0 for the UPS services, 1728 (1 cubic foot) for the USPS services."
+        },
+        {
+          "name": "max_length_in",
+          "type": "number",
+          "description": "Longest side cap: 108 for GROUND, TWO_DAY and NEXT_DAY; 36 for the USPS services."
+        },
+        {
+          "name": "max_length_plus_girth_in",
+          "type": "number",
+          "description": "Length-plus-girth cap: 165 for the UPS services, 130 for the USPS services."
+        },
+        {
+          "name": "estimated_days",
+          "type": "integer",
+          "description": "Published transit estimate in days: GROUND 5, TWO_DAY 2, NEXT_DAY 1, PRIORITY_MAIL 3, GROUND_ADVANTAGE 5."
+        },
+        {
+          "name": "guaranteed_delivery",
+          "type": "boolean",
+          "description": "True for TWO_DAY and NEXT_DAY only."
+        },
+        {
+          "name": "accepts_unverified_address",
+          "type": "boolean",
+          "description": "True for GROUND and GROUND_ADVANTAGE, false for TWO_DAY, NEXT_DAY and PRIORITY_MAIL; a service that does not accept an unverified address cannot print against one."
+        }
+      ]
+    },
+    {
+      "name": "PackagingCatalog",
+      "role": "The counter's packaging table: it supplies the inner dimensions used when the parcel is packed in a shop box or envelope, so the clerk supplies dimensions only for the customer's own box.",
+      "visibility": "internal",
+      "lifecycle": "Read-only reference data shipped with the environment and exposed by get_reference_data; consumed by create_parcel_draft and update_parcel_draft when they derive dimensions_in and by print_label for limit checks. No tool creates or changes an entry.",
+      "fields": [
+        {
+          "name": "packaging_code",
+          "type": "string",
+          "description": "OWN_BOX | SHOP_BOX_S | SHOP_BOX_M | SHOP_BOX_L | PADDED_ENVELOPE."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Counter-facing name, e.g. Shop box, medium."
+        },
+        {
+          "name": "dimensions_required",
+          "type": "boolean",
+          "description": "True only for OWN_BOX; every other code derives its dimensions from this table."
+        },
+        {
+          "name": "inner_length_in",
+          "type": "number",
+          "description": "Inner length in inches: SHOP_BOX_S 8, SHOP_BOX_M 12, SHOP_BOX_L 18, PADDED_ENVELOPE 12; null for OWN_BOX."
+        },
+        {
+          "name": "inner_width_in",
+          "type": "number",
+          "description": "Inner width in inches: SHOP_BOX_S 6, SHOP_BOX_M 10, SHOP_BOX_L 14, PADDED_ENVELOPE 9; null for OWN_BOX."
+        },
+        {
+          "name": "inner_height_in",
+          "type": "number",
+          "description": "Inner height in inches: SHOP_BOX_S 4, SHOP_BOX_M 8, SHOP_BOX_L 12, PADDED_ENVELOPE 1; null for OWN_BOX."
+        },
+        {
+          "name": "dim_weight_applies",
+          "type": "boolean",
+          "description": "False for PADDED_ENVELOPE, so an envelope is priced on actual weight alone; true otherwise."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "create_parcel_draft",
+      "goal": "Starts the counter case for a seller's boxed parcel by recording the seller order citation, the typed recipient address, the packaging, the counter weight, the dimensions and the declared contents, producing the draft that quote_shipment and print_label work from.",
+      "behavior": "Creates a ParcelDraft in status draft with revision 1, address_verification.status unverified, shipment_reference null and no quotes. country must be US (any other value is refused 422 unsupported_destination, field recipient.country). weight_lb must be greater than 0 and at most 150 (refused 422 weight_over_counter_limit). dimensions_in is required only for packaging_code OWN_BOX, must be positive on all three sides, and is rounded to the nearest 0.25 in; for any other packaging code the dimensions are taken from the packaging catalog and a caller-supplied dimensions_in is ignored. declared_contents.description is required, quantity is a nullable integer of at least 1, declared_value_usd must be greater than 0 and at most 5000. The draft is refused 409 duplicate_open_draft when another draft in status draft or quoted has the same order_reference and the same recipient name, street1 and postal_code. Returns the full draft as get_parcel_draft returns it.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Seller order citation quoted at the counter, e.g. FC-2291.",
+          "name": "order_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Seller name as given at the counter.",
+          "name": "seller_name",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Typed destination with required name, street1, city, state, postal_code and optional company, street2, phone, email, country (default US; US destinations only).",
+          "additionalProperties": {
+            "type": [
+              "integer",
+              "number",
+              "string",
+              "null"
+            ],
+            "nullable": true
+          },
+          "name": "recipient",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "OWN_BOX | SHOP_BOX_S | SHOP_BOX_M | SHOP_BOX_L | PADDED_ENVELOPE.",
+          "enum": [
+            "OWN_BOX",
+            "SHOP_BOX_S",
+            "SHOP_BOX_M",
+            "SHOP_BOX_L",
+            "PADDED_ENVELOPE"
+          ],
+          "name": "packaging_code",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Counter scale weight in pounds, greater than 0 and at most 150, rounded to 0.1 lb.",
+          "name": "weight_lb",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "description (required), quantity (integer >= 1 or null) and declared_value_usd (greater than 0, at most 5000).",
+          "additionalProperties": {
+            "type": [
+              "integer",
+              "number",
+              "string",
+              "null"
+            ],
+            "nullable": true
+          },
+          "name": "declared_contents",
+          "required": true
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "length, width, height in inches to 0.25 in; required only for OWN_BOX, ignored for catalog packaging.",
+          "additionalProperties": {
+            "type": "number"
+          },
+          "nullable": true,
+          "name": "dimensions_in",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_reference": "DR-000001",
+            "revision": 1,
+            "status": "draft",
+            "order_reference": "FC-2291",
+            "seller_name": "Fernwood Ceramics",
+            "recipient_address": {
+              "name": "Dana Whitfield",
+              "street1": "88 Marconi Boulevard",
+              "city": "Columbus",
+              "state": "OH",
+              "postal_code": "43215",
+              "country": "US"
+            },
+            "address_verification": {
+              "status": "unverified",
+              "messages": [],
+              "resolved_address": null,
+              "checked_at": null
+            },
+            "packaging_code": "SHOP_BOX_M",
+            "weight_lb": 12.4,
+            "dimensions_in": {
+              "length": 12,
+              "width": 10,
+              "height": 8
+            },
+            "volume_in3": 960,
+            "girth_in": 48,
+            "declared_contents": {
+              "description": "six-piece stoneware mug set",
+              "quantity": 6,
+              "declared_value_usd": 145
+            },
+            "shipment_reference": null,
+            "quotes": [],
+            "revisions": [],
+            "created_at": "2026-07-20T14:06:00Z",
+            "updated_at": "2026-07-20T14:06:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unsupported_destination",
+              "message": "The counter ships to US destinations only.",
+              "field": "recipient.country"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_parcel_draft",
+      "goal": "Closes a counter case that was opened by mistake or will not be shipped, keeping the intake record readable as discarded instead of deleting it.",
+      "behavior": "Allowed only for a draft in status draft or quoted that has never printed a label; a labeled draft is refused 409 draft_locked (a printed label is retired with void_label, not with this tool). Sets status discarded, supersedes every quote still active, advances updated_at, and is terminal - a discarded draft cannot be edited, quoted or printed. Returns the draft record with status discarded. Unknown draft_reference is refused 404 not_found.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft to close, e.g. DR-000001.",
+          "name": "draft_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_reference": "DR-000002",
+            "revision": 1,
+            "status": "discarded",
+            "order_reference": "FC-2292",
+            "shipment_reference": null,
+            "quotes": [
+              {
+                "quote_reference": "QT-000004",
+                "service_code": "TWO_DAY",
+                "amount_usd": "31.20",
+                "status": "superseded",
+                "effective_status": "superseded"
+              }
+            ],
+            "updated_at": "2026-07-20T14:22:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "draft_locked",
+              "message": "Draft DR-000001 has a printed label; void the label instead.",
+              "field": "draft_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_parcel_draft",
+      "goal": "Reads one counter case in full - typed address beside its verification result, measurements, declared contents, every quote with its effective status, and the correction history - so the clerk can decide whether to re-quote, print, or reopen the case.",
+      "behavior": "Read-only by draft_reference. Returns the draft record plus quotes (each with quote_reference, revision, service_code, carrier, postage_amount_usd, insurance_premium_usd, amount_usd, currency, estimated_days, guaranteed_delivery, insurance_amount_usd, billable_weight_lb, dim_weight_lb, priced_snapshot, status, effective_status, withdrawal_reason_code, created_at, expires_at) where effective_status is expired when the stored status is active and current_time is at or past expires_at, otherwise the stored status; plus revisions. Unknown draft_reference is refused 404 not_found.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft identifier from create_parcel_draft or list_parcel_drafts, e.g. DR-000001.",
+          "name": "draft_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_reference": "DR-000001",
+            "revision": 1,
+            "status": "quoted",
+            "order_reference": "FC-2291",
+            "seller_name": "Fernwood Ceramics",
+            "recipient_address": {
+              "name": "Dana Whitfield",
+              "street1": "88 Marconi Boulevard",
+              "city": "Columbus",
+              "state": "OH",
+              "postal_code": "43215",
+              "country": "US"
+            },
+            "address_verification": {
+              "status": "verified",
+              "messages": [],
+              "resolved_address": {
+                "name": "Dana Whitfield",
+                "street1": "88 Marconi Boulevard",
+                "city": "Columbus",
+                "state": "OH",
+                "postal_code": "43215",
+                "country": "US"
+              },
+              "checked_at": "2026-07-20T14:07:00Z"
+            },
+            "packaging_code": "SHOP_BOX_M",
+            "weight_lb": 12.4,
+            "dimensions_in": {
+              "length": 12,
+              "width": 10,
+              "height": 8
+            },
+            "volume_in3": 960,
+            "girth_in": 48,
+            "declared_contents": {
+              "description": "six-piece stoneware mug set",
+              "quantity": 6,
+              "declared_value_usd": 145
+            },
+            "shipment_reference": null,
+            "quotes": [
+              {
+                "quote_reference": "QT-000001",
+                "revision": 1,
+                "service_code": "GROUND",
+                "carrier": "UPS",
+                "postage_amount_usd": "19.04",
+                "insurance_premium_usd": "0.00",
+                "amount_usd": "19.04",
+                "currency": "USD",
+                "estimated_days": 5,
+                "guaranteed_delivery": false,
+                "insurance_amount_usd": null,
+                "billable_weight_lb": 12.4,
+                "dim_weight_lb": 6.9,
+                "status": "active",
+                "effective_status": "active",
+                "withdrawal_reason_code": null,
+                "created_at": "2026-07-20T14:09:00Z",
+                "expires_at": "2026-07-20T22:00:00Z"
+              }
+            ],
+            "revisions": [],
+            "created_at": "2026-07-20T14:06:00Z",
+            "updated_at": "2026-07-20T14:09:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "not_found",
+              "message": "No parcel draft DR-009999.",
+              "field": "draft_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Gives the clerk the counter's fixed reference tables - shop profile, contracted service catalog, packaging catalog, void and withdrawal reason codes, address-verification codes and the counter's size, weight and insurance limits - so service codes, packaging codes and reason codes used by the other tools are discoverable instead of guessed.",
+      "behavior": "Pure read of the shipped reference data; optional section filter. Returns shop (name, street1, city, region, postal_code, country, phone, time_zone, open_hours, current_local_time computed from current_time), service_catalog (array of ServiceCatalog rows), packaging_catalog (array of PackagingCatalog rows), void_reason_codes, withdrawal_reason_codes, verification_message_codes, insurance {rate_percent: 0.75, max_declared_value_usd: 5000}, limits {max_weight_lb: 150, quote_lifetime_hours: 24}. When section is supplied only that key is returned; an unknown section is refused 400 validation_error.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional single section to return: shop | service_catalog | packaging_catalog | void_reason_codes | withdrawal_reason_codes | verification_message_codes | insurance | limits. Omit for every section.",
+          "nullable": true,
+          "name": "section",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "shop": {
+              "name": "Hollis Street Parcel Shop",
+              "street1": "1418 Hollis Street",
+              "city": "Dayton",
+              "region": "OH",
+              "postal_code": "45402",
+              "country": "US",
+              "time_zone": "America/New_York",
+              "open_hours": "09:00-18:00 Mon-Sat",
+              "current_local_time": "2026-07-20T10:00:00-04:00"
+            },
+            "service_catalog": [
+              {
+                "service_code": "GROUND",
+                "carrier": "UPS",
+                "service_name": "UPS Ground",
+                "base_fee_usd": 8.5,
+                "per_lb_usd": 0.85,
+                "max_weight_lb": 150,
+                "dim_divisor": 139,
+                "dim_applies_above_in3": 0,
+                "max_length_in": 108,
+                "max_length_plus_girth_in": 165,
+                "estimated_days": 5,
+                "guaranteed_delivery": false,
+                "accepts_unverified_address": true
+              }
+            ],
+            "packaging_catalog": [
+              {
+                "packaging_code": "SHOP_BOX_M",
+                "description": "Shop box, medium",
+                "dimensions_required": false,
+                "inner_length_in": 12,
+                "inner_width_in": 10,
+                "inner_height_in": 8,
+                "dim_weight_applies": true
+              }
+            ],
+            "void_reason_codes": [
+              "WRONG_WEIGHT",
+              "WRONG_DIMENSIONS",
+              "WRONG_ADDRESS",
+              "WRONG_SERVICE",
+              "DUPLICATE_LABEL",
+              "LABEL_UNUSABLE",
+              "OTHER"
+            ],
+            "insurance": {
+              "rate_percent": 0.75,
+              "max_declared_value_usd": 5000
+            },
+            "limits": {
+              "max_weight_lb": 150,
+              "quote_lifetime_hours": 24
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "validation_error",
+              "message": "Unknown section: postage_rates",
+              "field": "section"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_shipment",
+      "goal": "Reads a labelled case by its shop shipment reference - the key the claims member resolves - and returns the active label's tracking number, carrier, service, quoted USD amount, declared contents, printed artifact and version/void history, so downstream members can act on the case without a tracking number alone.",
+      "behavior": "Read-only by shipment_reference. Returns the shipment record with active_label_version, active tracking_number (null when voided) and the full ordered version history, each entry carrying version, tracking_number, draft_revision, carrier, service_code, quote_reference, quoted_amount_usd, label_facts (recipient_name, recipient_address, declared_contents, weight_lb, dimensions_in, packaging_code, billable_weight_lb), label_artifact, supersedes_version, correction_reason_code, void block, is_active and printed_at. Unknown shipment_reference is refused 404 not_found.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Shop shipment reference, e.g. LH-000001, from print_label, list_shipments or the counter receipt.",
+          "name": "shipment_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "shipment_reference": "LH-000001",
+            "order_reference": "FC-2291",
+            "seller_name": "Fernwood Ceramics",
+            "status": "labeled",
+            "active_label_version": 2,
+            "tracking_number": "1Z9LH001000000002",
+            "label_versions": [
+              {
+                "version": 1,
+                "tracking_number": "1Z9LH001000000001",
+                "service_code": "GROUND",
+                "quoted_amount_usd": "19.04",
+                "is_active": false,
+                "supersedes_version": null,
+                "correction_reason_code": null,
+                "void": {
+                  "status": "voided",
+                  "reason_code": "WRONG_WEIGHT",
+                  "reason_note": "Counter scale re-read 13.2 lb.",
+                  "requested_at": "2026-07-20T14:40:00Z",
+                  "resolved_at": "2026-07-20T15:00:00Z"
+                }
+              },
+              {
+                "version": 2,
+                "tracking_number": "1Z9LH001000000002",
+                "draft_revision": 2,
+                "carrier": "UPS",
+                "service_code": "GROUND",
+                "quote_reference": "QT-000005",
+                "quoted_amount_usd": "19.72",
+                "label_facts": {
+                  "recipient_name": "Dana Whitfield",
+                  "recipient_address": {
+                    "name": "Dana Whitfield",
+                    "street1": "88 Marconi BLVD",
+                    "city": "Columbus",
+                    "state": "OH",
+                    "postal_code": "43215",
+                    "country": "US"
+                  },
+                  "declared_contents": {
+                    "description": "six-piece stoneware mug set",
+                    "quantity": 6,
+                    "declared_value_usd": 145
+                  },
+                  "weight_lb": 13.2,
+                  "dimensions_in": {
+                    "length": 12,
+                    "width": 10,
+                    "height": 8
+                  },
+                  "packaging_code": "SHOP_BOX_M",
+                  "billable_weight_lb": 13.2
+                },
+                "label_artifact": {
+                  "format": "PDF",
+                  "size": "4x6",
+                  "file_reference": "shop://labels/LH-000001-v2.pdf",
+                  "sha256": "3b7d09f1c4e2a68b0d5f9c1e3a7b2d4f6c8e0a1b3d5f7c9e1a2b4d6f8c0e1a3b",
+                  "printed_at": "2026-07-20T15:20:00Z"
+                },
+                "is_active": true,
+                "supersedes_version": 1,
+                "correction_reason_code": "WRONG_WEIGHT",
+                "void": {
+                  "status": "none",
+                  "reason_code": null,
+                  "reason_note": null,
+                  "requested_at": null,
+                  "resolved_at": null
+                }
+              }
+            ],
+            "created_at": "2026-07-20T14:12:00Z",
+            "updated_at": "2026-07-20T15:20:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "not_found",
+              "message": "No shipment LH-009999.",
+              "field": "shipment_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_label_versions",
+      "goal": "Reads every label version printed under one shipment reference with its frozen label facts, artifact and void outcome, so the clerk can prove what was printed, which version is in force and which tracking number belongs to which print.",
+      "behavior": "Read-only by shipment_reference, ordered by version ascending. Each entry carries version, tracking_number, draft_reference, draft_revision, carrier, service_code, quote_reference, quoted_amount_usd, label_facts, label_artifact, supersedes_version, correction_reason_code, is_active, printed_at and void {status, reason_code, reason_note, carrier_reference, requested_at, resolved_at}. An optional version returns just that version. Unknown shipment_reference or version is refused 404 not_found.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Shop shipment reference, e.g. LH-000001.",
+          "name": "shipment_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Optional single version number to read, e.g. 1; omit for all.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "shipment_reference": "LH-000001",
+            "versions": [
+              {
+                "version": 1,
+                "tracking_number": "1Z9LH001000000001",
+                "draft_reference": "DR-000001",
+                "draft_revision": 1,
+                "carrier": "UPS",
+                "service_code": "GROUND",
+                "quote_reference": "QT-000001",
+                "quoted_amount_usd": "19.04",
+                "is_active": false,
+                "printed_at": "2026-07-20T14:12:00Z",
+                "void": {
+                  "status": "voided",
+                  "reason_code": "WRONG_WEIGHT",
+                  "reason_note": "Counter scale re-read 13.2 lb.",
+                  "carrier_reference": "VDP-77120",
+                  "requested_at": "2026-07-20T14:40:00Z",
+                  "resolved_at": "2026-07-20T15:00:00Z"
+                }
+              }
+            ],
+            "total": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "not_found",
+              "message": "Shipment LH-000001 has no version 3.",
+              "field": "version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_parcel_drafts",
+      "goal": "Lets the clerk find the counter case for a seller order or recipient so a draft can be quoted, corrected or read back without knowing its draft reference.",
+      "behavior": "Read-only, newest first. Filters combine with AND: status (draft | quoted | labeled | discarded), order_reference (exact), recipient_name (case-insensitive substring). Paginated with page (1-based, default 1) and per_page (default 20, maximum 100). Each row carries draft_reference, revision, status, order_reference, seller_name, recipient_name, recipient_city, recipient_state, packaging_code, weight_lb, shipment_reference, active_quote_count (quotes whose effective status is active at current_time), created_at and updated_at. Empty result is a successful page with items [] and total 0.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter by draft status: draft | quoted | labeled | discarded.",
+          "enum": [
+            "draft",
+            "quoted",
+            "labeled",
+            "discarded",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact seller order citation, e.g. FC-2291.",
+          "nullable": true,
+          "name": "order_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Case-insensitive substring of the typed recipient name.",
+          "nullable": true,
+          "name": "recipient_name",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "1-based page number; default 1.",
+          "nullable": true,
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows per page; default 20, maximum 100.",
+          "nullable": true,
+          "name": "per_page",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "draft_reference": "DR-000001",
+                "revision": 1,
+                "status": "quoted",
+                "order_reference": "FC-2291",
+                "seller_name": "Fernwood Ceramics",
+                "recipient_name": "Dana Whitfield",
+                "recipient_city": "Columbus",
+                "recipient_state": "OH",
+                "packaging_code": "SHOP_BOX_M",
+                "weight_lb": 12.4,
+                "shipment_reference": null,
+                "active_quote_count": 3,
+                "created_at": "2026-07-20T14:06:00Z",
+                "updated_at": "2026-07-20T14:09:00Z"
+              }
+            ],
+            "page": 1,
+            "per_page": 20,
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_shipments",
+      "goal": "Lets the clerk find a labelled case by seller order, carrier tracking number, recipient or printed date so the shipment reference and active tracking number can be handed to the carrier or claims member.",
+      "behavior": "Read-only, newest first. Filters combine with AND: order_reference (exact), tracking_number (exact; matches a version's tracking number, including a voided or superseded one, and the row then reports that version), recipient_name (case-insensitive substring of the label facts' recipient name), status (labeled | voided), printed_from and printed_to (inclusive ISO-8601 date-times compared with the first label's printed_at). Paginated with page (default 1) and per_page (default 20, maximum 100). Each row carries shipment_reference, order_reference, seller_name, status, active_label_version, tracking_number (active version only, null when voided), version_count, first_printed_at, updated_at. Empty result is a successful page with items [] and total 0.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact seller order citation, e.g. FC-2291.",
+          "nullable": true,
+          "name": "order_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact carrier tracking number from any printed version.",
+          "nullable": true,
+          "name": "tracking_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Case-insensitive substring of the printed recipient name.",
+          "nullable": true,
+          "name": "recipient_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "labeled | voided.",
+          "enum": [
+            "labeled",
+            "voided",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive lower bound on the first label's printed_at, ISO-8601 date-time.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "printed_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive upper bound on the first label's printed_at, ISO-8601 date-time.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "printed_to",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "1-based page number; default 1.",
+          "nullable": true,
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows per page; default 20, maximum 100.",
+          "nullable": true,
+          "name": "per_page",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "shipment_reference": "LH-000001",
+                "order_reference": "FC-2291",
+                "seller_name": "Fernwood Ceramics",
+                "status": "labeled",
+                "active_label_version": 2,
+                "tracking_number": "1Z9LH001000000002",
+                "version_count": 2,
+                "first_printed_at": "2026-07-20T14:12:00Z",
+                "updated_at": "2026-07-20T15:20:00Z"
+              }
+            ],
+            "page": 1,
+            "per_page": 20,
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "print_label",
+      "goal": "Buys the postage from an active quote and prints the first label for the case, issuing the shop shipment reference that the claims member resolves and recording the carrier-assigned tracking number that the carrier member works with.",
+      "behavior": "Preconditions, each with its own refusal: the draft must be in status quoted with no shipment_reference (a labeled draft uses reprint_label, refused 409 draft_locked); the quote must belong to the draft, be in status active and not be past expires_at (refused 409 quote_not_printable); the quote revision must equal the draft's current revision and its priced_snapshot must equal the draft's current address, weight, dimensions, packaging, declared contents and service (refused 422 quote_snapshot_stale); address_verification must be verified or corrected, or unverified only when the service's accepts_unverified_address is true, and failed is never printable (refused 422 address_verification_failed or 422 service_requires_verified_address); the parcel must be inside the service's weight, length and length-plus-girth limits (refused 422 parcel_over_service_limits). Effects: issues the next shop shipment_reference (LH-000001 upward, never reused and never equal to a tracking number), creates the Shipment, buys the postage by creating label version 1 with a carrier-assigned tracking_number (1Z plus 16 uppercase alphanumerics for UPS services, 22 digits beginning 9400 for USPS services) derived from the shipment reference and version and never accepted from the caller, freezes label_facts from the draft's current resolved-or-typed address and measurements, writes label_artifact with a sha256 and printed_at, consumes the quote (status used), and sets the draft to labeled. Returns the shipment with the new version.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Quoted draft to label, e.g. DR-000001.",
+          "name": "draft_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The active quote to buy, e.g. QT-000001.",
+          "name": "quote_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Artifact format PDF | PNG | ZPL; default PDF. Size is 4x6.",
+          "enum": [
+            "PDF",
+            "PNG",
+            "ZPL",
+            null
+          ],
+          "nullable": true,
+          "name": "label_format",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "shipment_reference": "LH-000001",
+            "order_reference": "FC-2291",
+            "seller_name": "Fernwood Ceramics",
+            "status": "labeled",
+            "active_label_version": 1,
+            "tracking_number": "1Z9LH001000000001",
+            "created_at": "2026-07-20T14:12:00Z",
+            "updated_at": "2026-07-20T14:12:00Z",
+            "label_version": {
+              "shipment_reference": "LH-000001",
+              "version": 1,
+              "draft_reference": "DR-000001",
+              "draft_revision": 1,
+              "tracking_number": "1Z9LH001000000001",
+              "carrier": "UPS",
+              "service_code": "GROUND",
+              "quote_reference": "QT-000001",
+              "quoted_amount_usd": "19.04",
+              "label_facts": {
+                "recipient_name": "Dana Whitfield",
+                "recipient_address": {
+                  "name": "Dana Whitfield",
+                  "street1": "88 Marconi BLVD",
+                  "city": "Columbus",
+                  "state": "OH",
+                  "postal_code": "43215",
+                  "country": "US"
+                },
+                "declared_contents": {
+                  "description": "six-piece stoneware mug set",
+                  "quantity": 6,
+                  "declared_value_usd": 145
+                },
+                "weight_lb": 12.4,
+                "dimensions_in": {
+                  "length": 12,
+                  "width": 10,
+                  "height": 8
+                },
+                "packaging_code": "SHOP_BOX_M",
+                "billable_weight_lb": 12.4
+              },
+              "label_artifact": {
+                "format": "PDF",
+                "size": "4x6",
+                "file_reference": "shop://labels/LH-000001-v1.pdf",
+                "sha256": "9f2c41e7b8a05d3c6e1f4a7b2d9c8e0f1a3b5c7d9e1f2a4b6c8d0e2f4a6b8c0d",
+                "printed_at": "2026-07-20T14:12:00Z"
+              },
+              "supersedes_version": null,
+              "correction_reason_code": null,
+              "void": {
+                "status": "none",
+                "reason_code": null,
+                "reason_note": null,
+                "requested_at": null,
+                "resolved_at": null
+              }
+            },
+            "draft_status": "labeled",
+            "quote_status": "used"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "quote_not_printable",
+              "message": "Quote QT-000001 expired at 2026-07-20T22:00:00Z; quote the draft again.",
+              "field": "quote_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "quote_shipment",
+      "goal": "Prices a draft in USD for one contracted service or for every eligible service, storing the exact address, measurement, packaging and declared-value snapshot behind each price so the clerk can show the seller the amount and the label can later be printed from a price that still matches the parcel.",
+      "behavior": "Allowed only while the draft is draft or quoted and only once the draft is structurally complete (always true after create_parcel_draft); a labeled or discarded draft is refused 409 draft_locked. service_code may be supplied for one service or omitted to price every catalog service eligible for this parcel; an unknown service_code is refused 422 unknown_service. Per service: billable_weight_lb = max(weight_lb, dim_weight_lb) where dim_weight_lb = ceil_to_0.1(volume_in3 / dim_divisor) when volume_in3 is greater than dim_applies_above_in3 and the packaging applies dim weight, otherwise weight_lb. The service is ineligible and reported in ineligible_services (not as an error) when weight_lb exceeds max_weight_lb, length exceeds max_length_in, or girth_in exceeds max_length_plus_girth_in. postage_amount_usd = round(base_fee_usd + per_lb_usd x billable_weight_lb, 2); insurance, when requested, adds insurance_premium_usd = round(declared_value_usd x 0.75%, 2) and sets insurance_amount_usd. Each quote gets a new quote_reference, revision = the draft's current revision, expires_at = the earlier of created_at + 24 hours and the next 18:00 America/New_York counter close (a quote made after 18:00 local expires at 09:00 the next counter day; the Saturday close expires at 09:00 Monday). Quoting supersedes any quote still active on the draft, sets the draft to quoted, and returns the new quotes. If every requested service is ineligible the call is refused 422 parcel_over_service_limits with the offending limits.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft to price, e.g. DR-000001.",
+          "name": "draft_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Price only this service; omit to price every eligible service.",
+          "enum": [
+            "GROUND",
+            "TWO_DAY",
+            "NEXT_DAY",
+            "PRIORITY_MAIL",
+            "GROUND_ADVANTAGE",
+            null
+          ],
+          "nullable": true,
+          "name": "service_code",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "When true, add the additional insurance premium for the declared value; default false.",
+          "nullable": true,
+          "name": "include_insurance",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_reference": "DR-000001",
+            "revision": 1,
+            "status": "quoted",
+            "quotes": [
+              {
+                "quote_reference": "QT-000001",
+                "revision": 1,
+                "service_code": "GROUND",
+                "carrier": "UPS",
+                "postage_amount_usd": "19.04",
+                "insurance_premium_usd": "0.00",
+                "amount_usd": "19.04",
+                "currency": "USD",
+                "estimated_days": 5,
+                "guaranteed_delivery": false,
+                "insurance_amount_usd": null,
+                "billable_weight_lb": 12.4,
+                "dim_weight_lb": 6.9,
+                "status": "active",
+                "effective_status": "active",
+                "created_at": "2026-07-20T14:09:00Z",
+                "expires_at": "2026-07-20T22:00:00Z"
+              }
+            ],
+            "ineligible_services": [
+              {
+                "service_code": "PRIORITY_MAIL",
+                "reason_code": "OVER_SERVICE_WEIGHT_LIMIT",
+                "max_weight_lb": 70
+              }
+            ],
+            "superseded_quote_references": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "parcel_over_service_limits",
+              "message": "The parcel exceeds the limits of every requested service.",
+              "field": "service_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_void_outcome",
+      "goal": "Records the carrier account's answer to a submitted void request so the case knows whether the old label was really cancelled or is still in force, and so the clerk knows whether a replacement may be printed.",
+      "behavior": "Allowed only for a version whose void.status is submitted; any other state is refused 409 void_not_submitted. outcome voided requires the carrier's confirmation code in carrier_reference; outcome rejected requires reason_code REJECTED_BY_CARRIER | REFUND_WINDOW_CLOSED | LABEL_IN_USE. Sets void.status, void.resolved_at = current_time, stores carrier_reference and reason. Side effects on the shipment: when the resolved version is the highest version and the outcome is voided, the shipment becomes status voided with active_label_version and tracking_number null; when the outcome is rejected, that version stays active and the shipment stays labeled; when a later version already exists, the shipment keeps that later version as active either way. Terminal for that version: a voided version is never revived, and a later answer for the same version is refused. Returns the label version and the shipment status.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Shop shipment reference, e.g. LH-000001.",
+          "name": "shipment_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Label version whose submitted void is being resolved.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "voided | rejected.",
+          "enum": [
+            "voided",
+            "rejected"
+          ],
+          "name": "outcome",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The carrier's void confirmation code; required when the outcome is voided.",
+          "nullable": true,
+          "name": "carrier_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "For outcome rejected: REJECTED_BY_CARRIER | REFUND_WINDOW_CLOSED | LABEL_IN_USE; ignored for voided.",
+          "enum": [
+            "REJECTED_BY_CARRIER",
+            "REFUND_WINDOW_CLOSED",
+            "LABEL_IN_USE",
+            null
+          ],
+          "nullable": true,
+          "name": "reason_code",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "shipment_reference": "LH-000001",
+            "shipment_status": "voided",
+            "active_label_version": null,
+            "tracking_number": null,
+            "label_version": {
+              "version": 1,
+              "tracking_number": "1Z9LH001000000001",
+              "void": {
+                "status": "voided",
+                "reason_code": "WRONG_WEIGHT",
+                "reason_note": "Counter scale re-read 13.2 lb.",
+                "carrier_reference": "VDP-77120",
+                "requested_at": "2026-07-20T14:40:00Z",
+                "resolved_at": "2026-07-20T15:00:00Z"
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "void_not_submitted",
+              "message": "Version 1 of LH-000001 has no submitted void request.",
+              "field": "version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "reprint_label",
+      "goal": "Prints a replacement label version under the same shop shipment reference after the earlier label was voided or submitted for void, giving the case a new carrier tracking number while keeping every earlier version and its tracking number readable.",
+      "behavior": "Preconditions: the draft must carry a shipment_reference and be in status quoted after a revise_parcel_draft (revision of at least 2); the draft's latest label version must have void.status submitted or voided (refused 409 void_required when the previous label is still in force); and the quote must pass exactly the print_label checks (active, unexpired, same revision, matching snapshot, address gate, service limits). Effects: creates the next label version (highest version + 1) with a new carrier-assigned tracking number derived from the shipment reference and the new version, supersedes_version set to the previous highest version, correction_reason_code copied from the draft's latest revisions entry, label_facts frozen from the current draft, and consumes the quote. The shipment stays labeled with the new version active and the new tracking_number. Earlier versions, their tracking numbers and their void blocks are unchanged. The case's shop shipment reference is never reissued. Returns the shipment with the new version.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Reopened and re-quoted draft, e.g. DR-000001.",
+          "name": "draft_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Active quote for the draft's current revision.",
+          "name": "quote_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Artifact format PDF | PNG | ZPL; default PDF. Size is 4x6.",
+          "enum": [
+            "PDF",
+            "PNG",
+            "ZPL",
+            null
+          ],
+          "nullable": true,
+          "name": "label_format",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "shipment_reference": "LH-000001",
+            "order_reference": "FC-2291",
+            "status": "labeled",
+            "active_label_version": 2,
+            "tracking_number": "1Z9LH001000000002",
+            "label_versions": [
+              1,
+              2
+            ],
+            "updated_at": "2026-07-20T15:20:00Z",
+            "label_version": {
+              "shipment_reference": "LH-000001",
+              "version": 2,
+              "draft_reference": "DR-000001",
+              "draft_revision": 2,
+              "tracking_number": "1Z9LH001000000002",
+              "carrier": "UPS",
+              "service_code": "GROUND",
+              "quote_reference": "QT-000005",
+              "quoted_amount_usd": "19.72",
+              "label_facts": {
+                "recipient_name": "Dana Whitfield",
+                "declared_contents": {
+                  "description": "six-piece stoneware mug set",
+                  "quantity": 6,
+                  "declared_value_usd": 145
+                },
+                "weight_lb": 13.2,
+                "billable_weight_lb": 13.2
+              },
+              "label_artifact": {
+                "format": "PDF",
+                "size": "4x6",
+                "file_reference": "shop://labels/LH-000001-v2.pdf",
+                "sha256": "3b7d09f1c4e2a68b0d5f9c1e3a7b2d4f6c8e0a1b3d5f7c9e1a2b4d6f8c0e1a3b",
+                "printed_at": "2026-07-20T15:20:00Z"
+              },
+              "supersedes_version": 1,
+              "correction_reason_code": "WRONG_WEIGHT",
+              "void": {
+                "status": "none",
+                "reason_code": null,
+                "reason_note": null,
+                "requested_at": null,
+                "resolved_at": null
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "void_required",
+              "message": "Version 1 of LH-000001 is still in force; void it before printing a replacement.",
+              "field": "draft_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "revise_parcel_draft",
+      "goal": "Reopens a labelled counter case whose printed label has been submitted for void so the clerk can correct the parcel facts or service and print a replacement version under the same shipment reference.",
+      "behavior": "Allowed only for a draft in status labeled whose latest label version has void.status submitted or voided; any other state is refused 409 revision_not_allowed (a label still in force must be voided first with void_label, and an unprinted draft is edited with update_parcel_draft). Sets the draft back to status draft, increments revision, appends a revisions entry {revision, correction_reason_code, reason_note, revised_at}, and clears address_verification to unverified so the new facts must be re-verified before printing. The shipment_reference, the earlier label versions and their tracking numbers stay unchanged and readable. Returns the reopened draft.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Labelled draft to reopen, e.g. DR-000001.",
+          "name": "draft_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the printed label is being replaced.",
+          "enum": [
+            "WRONG_WEIGHT",
+            "WRONG_DIMENSIONS",
+            "WRONG_ADDRESS",
+            "WRONG_SERVICE",
+            "DUPLICATE_LABEL",
+            "LABEL_UNUSABLE",
+            "OTHER"
+          ],
+          "name": "correction_reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Free-text detail; required when correction_reason_code is OTHER.",
+          "nullable": true,
+          "name": "reason_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_reference": "DR-000001",
+            "revision": 2,
+            "status": "draft",
+            "order_reference": "FC-2291",
+            "shipment_reference": "LH-000001",
+            "weight_lb": 12.4,
+            "address_verification": {
+              "status": "unverified",
+              "messages": [],
+              "resolved_address": null,
+              "checked_at": null
+            },
+            "quotes": [
+              {
+                "quote_reference": "QT-000001",
+                "revision": 1,
+                "service_code": "GROUND",
+                "status": "used",
+                "effective_status": "used"
+              }
+            ],
+            "revisions": [
+              {
+                "revision": 2,
+                "correction_reason_code": "WRONG_WEIGHT",
+                "reason_note": "Scale re-read after re-boxing.",
+                "revised_at": "2026-07-20T15:02:00Z"
+              }
+            ],
+            "updated_at": "2026-07-20T15:02:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "revision_not_allowed",
+              "message": "Label version 1 of LH-000001 is still in force; void it before revising.",
+              "field": "draft_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_parcel_draft",
+      "goal": "Corrects the counter's intake facts before anything is printed - a mis-typed address, the wrong weight or dimensions, the wrong packaging, a corrected order reference or declared contents - and retires every quote priced from the old facts so a stale price can never be printed.",
+      "behavior": "Allowed only while the draft is draft or quoted; a labeled draft is refused 409 draft_locked (use revise_parcel_draft). Supplied fields replace the stored values; omitted fields keep their current value. The same validation as create_parcel_draft applies (US-only destination, weight greater than 0 and at most 150, OWN_BOX dimensions required and rounded to 0.25 in, declared_value_usd greater than 0 and at most 5000). Side effects: the draft returns to status draft; every quote still in status active becomes superseded; if recipient changed, address_verification resets to {status: unverified, messages: [], resolved_address: null, checked_at: null}; if packaging_code changes away from OWN_BOX the dimensions come from the catalog. updated_at advances. Returns the full draft as get_parcel_draft returns it.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft to edit, e.g. DR-000001.",
+          "name": "draft_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement seller order citation; omit to keep the current.",
+          "nullable": true,
+          "name": "order_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement seller name; omit to keep the current.",
+          "nullable": true,
+          "name": "seller_name",
+          "required": false
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Full replacement typed destination in the create_parcel_draft shape.",
+          "additionalProperties": {
+            "type": [
+              "integer",
+              "number",
+              "string",
+              "null"
+            ],
+            "nullable": true
+          },
+          "nullable": true,
+          "name": "recipient",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement packaging code.",
+          "enum": [
+            "OWN_BOX",
+            "SHOP_BOX_S",
+            "SHOP_BOX_M",
+            "SHOP_BOX_L",
+            "PADDED_ENVELOPE",
+            null
+          ],
+          "nullable": true,
+          "name": "packaging_code",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Replacement weight in pounds, greater than 0 and at most 150.",
+          "nullable": true,
+          "name": "weight_lb",
+          "required": false
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "length, width, height in inches to 0.25 in; required when the resulting packaging_code is OWN_BOX.",
+          "additionalProperties": {
+            "type": "number"
+          },
+          "nullable": true,
+          "name": "dimensions_in",
+          "required": false
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Full replacement {description, quantity, declared_value_usd}.",
+          "additionalProperties": {
+            "type": [
+              "integer",
+              "number",
+              "string",
+              "null"
+            ],
+            "nullable": true
+          },
+          "nullable": true,
+          "name": "declared_contents",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_reference": "DR-000001",
+            "revision": 1,
+            "status": "draft",
+            "order_reference": "FC-2291",
+            "weight_lb": 13.2,
+            "declared_contents": {
+              "description": "six-piece stoneware mug set",
+              "quantity": 6,
+              "declared_value_usd": 145
+            },
+            "shipment_reference": null,
+            "quotes": [
+              {
+                "quote_reference": "QT-000001",
+                "service_code": "GROUND",
+                "amount_usd": "19.04",
+                "status": "superseded",
+                "effective_status": "superseded"
+              }
+            ],
+            "address_verification": {
+              "status": "verified",
+              "messages": [],
+              "resolved_address": {
+                "city": "Columbus",
+                "state": "OH",
+                "postal_code": "43215"
+              },
+              "checked_at": "2026-07-20T14:07:00Z"
+            },
+            "updated_at": "2026-07-20T14:16:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "draft_locked",
+              "message": "Draft DR-000001 has a printed label; reopen it with revise_parcel_draft to change the parcel.",
+              "field": "draft_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "validate_recipient_address",
+      "goal": "Runs the carrier-style verification on the draft's typed destination so the clerk knows whether a label may be printed and, when the carrier resolves a corrected address, sees that resolved address beside the typed one.",
+      "behavior": "Re-checks the draft's current typed address and writes address_verification {status, messages, resolved_address, checked_at}. Structural failures set failed with E.* codes: missing house number -> E.HOUSE_NUMBER.MISSING; blank or very short street -> E.STREET.MISSING; blank city -> E.ADDRESS.NOT_FOUND; unknown or missing state -> E.CITY.STATE.MISMATCH; postal_code not 5 digits or ZIP+4 -> E.ZIP.NOT_FOUND; country other than US -> E.COUNTRY.NOT_SUPPORTED. When structurally sound, the typed address is corrected (status corrected, resolved_address populated) if the state was spelled out as a full name, if the street suffix is spelled out (Street/Boulevard/Avenue/Road/Drive/Lane become ST/BLVD/AVE/RD/DR/LN in the resolved street1), or if street1 carried doubled spaces; otherwise the typed address is accepted unchanged as verified. A structurally sound address whose postal_code prefix falls outside the depot's verification coverage (Ohio ZIP prefixes 430-459) is unverified with message ADDRESS.OUTSIDE_COVERAGE, which only services accepting unverified addresses may print. The typed recipient_address is never rewritten. Failed or unverified drafts may still be quoted; print_label applies the gate. Unknown draft_reference is refused 404 not_found; a labeled or discarded draft is refused 409 draft_locked.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft whose current typed address should be verified.",
+          "name": "draft_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_reference": "DR-000001",
+            "recipient_address": {
+              "name": "Dana Whitfield",
+              "street1": "88 Marconi Boulevard",
+              "city": "Columbus",
+              "state": "Ohio",
+              "postal_code": "43215",
+              "country": "US"
+            },
+            "address_verification": {
+              "status": "corrected",
+              "messages": [
+                {
+                  "code": "ADDRESS.STATE_ABBREVIATED",
+                  "message": "State name normalized to OH."
+                },
+                {
+                  "code": "ADDRESS.STREET_ABBREVIATED",
+                  "message": "Street suffix normalized to BLVD."
+                }
+              ],
+              "resolved_address": {
+                "name": "Dana Whitfield",
+                "street1": "88 Marconi BLVD",
+                "city": "Columbus",
+                "state": "OH",
+                "postal_code": "43215",
+                "country": "US"
+              },
+              "checked_at": "2026-07-20T14:07:00Z"
+            },
+            "updated_at": "2026-07-20T14:07:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "draft_locked",
+              "message": "Draft DR-000001 has a printed label; verification is frozen at print.",
+              "field": "draft_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_label",
+      "goal": "Submits the carrier void/refund request for a printed label that no longer matches the parcel or was bought twice, starting the correction path while leaving the printed version and its tracking number readable.",
+      "behavior": "Allowed only for a version whose void.status is none or rejected; a version already submitted, voided or with a later version printed is refused 409 void_not_allowed. Requires a reason_code from the void reason list and, for OTHER, a reason_note. Sets void.status submitted, records reason_code, reason_note and requested_at = current_time; the version and its tracking number stay readable and the version remains the shipment's active label until a replacement is printed or the carrier answers voided. The carrier's answer arrives through record_void_outcome. Returns the label version with its void block and the shipment's current status.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Shop shipment reference, e.g. LH-000001.",
+          "name": "shipment_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Label version number to void, e.g. 1.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "WRONG_WEIGHT | WRONG_DIMENSIONS | WRONG_ADDRESS | WRONG_SERVICE | DUPLICATE_LABEL | LABEL_UNUSABLE | OTHER.",
+          "enum": [
+            "WRONG_WEIGHT",
+            "WRONG_DIMENSIONS",
+            "WRONG_ADDRESS",
+            "WRONG_SERVICE",
+            "DUPLICATE_LABEL",
+            "LABEL_UNUSABLE",
+            "OTHER"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Free-text detail; required when reason_code is OTHER.",
+          "nullable": true,
+          "name": "reason_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "shipment_reference": "LH-000001",
+            "shipment_status": "labeled",
+            "active_label_version": 1,
+            "tracking_number": "1Z9LH001000000001",
+            "label_version": {
+              "version": 1,
+              "tracking_number": "1Z9LH001000000001",
+              "service_code": "GROUND",
+              "quoted_amount_usd": "19.04",
+              "void": {
+                "status": "submitted",
+                "reason_code": "WRONG_WEIGHT",
+                "reason_note": "Counter scale re-read 13.2 lb.",
+                "requested_at": "2026-07-20T14:40:00Z",
+                "resolved_at": null
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "void_not_allowed",
+              "message": "Version 1 of LH-000001 already has a void outcome of voided.",
+              "field": "version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_quote",
+      "goal": "Retires a quote the clerk no longer wants to offer - the seller declined, the service is unavailable, or the price was issued in error - so it can never be printed while the quote record stays readable.",
+      "behavior": "Allowed only for a quote whose stored status is active and whose expires_at is later than current_time; an expired, used, withdrawn or superseded quote is refused 409 quote_not_withdrawable. Sets status withdrawn and withdrawal_reason_code; the quote stays readable on the draft and on any label version that consumed it. Withdrawing the last active quote leaves the draft in status quoted with no printable price, so a new quote_shipment call is needed before print_label. Returns the updated quote with effective_status withdrawn.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Quote to retire, e.g. QT-000002, from quote_shipment or get_parcel_draft.",
+          "name": "quote_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SERVICE_UNAVAILABLE | CLERK_ERROR | CUSTOMER_DECLINED.",
+          "enum": [
+            "SERVICE_UNAVAILABLE",
+            "CLERK_ERROR",
+            "CUSTOMER_DECLINED"
+          ],
+          "name": "reason_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "quote_reference": "QT-000002",
+            "draft_reference": "DR-000001",
+            "revision": 1,
+            "service_code": "TWO_DAY",
+            "amount_usd": "31.20",
+            "currency": "USD",
+            "status": "withdrawn",
+            "effective_status": "withdrawn",
+            "withdrawal_reason_code": "CUSTOMER_DECLINED",
+            "created_at": "2026-07-20T14:09:00Z",
+            "expires_at": "2026-07-20T22:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "quote_not_withdrawable",
+              "message": "Quote QT-000001 is used and cannot be withdrawn.",
+              "field": "quote_reference"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

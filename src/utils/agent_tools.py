@@ -3,14 +3,12 @@
 import asyncio
 import json
 import os
-import subprocess
-import sys
+import re
 from pathlib import Path
-from typing import Annotated, Any, Dict, List, Optional
+from typing import Annotated, Any, Dict, List, Literal, Optional
 
 import requests
 from agents import function_tool, RunContextWrapper
-from ddgs import DDGS
 from dotenv import load_dotenv
 from pydantic import Field
 
@@ -21,7 +19,20 @@ load_dotenv()
 
 ANYSEARCH_API_BASE = "https://api.anysearch.com"
 ANYSEARCH_API_KEY = os.environ.get("ANYSEARCH_API_KEY")
-SKETCHES_DIR = Path("envs/sketches")
+SKETCHES_DIR = Path("envs_verified/sketches")
+SEARCH_SNIPPET_CHARS = 1200
+SEARCH_PREVIEW_CHARS = 12000
+EXTRACT_CHARS = 50000
+
+
+def web_enabled() -> bool:
+    """Web tools need a search key; GEN_DISABLE_WEB_TOOLS turns them off (air-gapped clusters)."""
+    return bool(ANYSEARCH_API_KEY) and not os.environ.get("GEN_DISABLE_WEB_TOOLS")
+
+
+def web_tools(*tools) -> list:
+    """The given web tools when the run can reach the web, else none (failing calls only burn turns)."""
+    return list(tools) if web_enabled() else []
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -52,10 +63,14 @@ async def _call_api(tool_name: str, arguments: dict, timeout: float = 15.0) -> s
         raise Exception(data["error"].get("message", str(data["error"])))
     result = data.get("result", {})
     content = result.get("content", [])
-    for item in content:
-        if item.get("type") == "text":
-            return item.get("text", "")
+    texts = [item.get("text", "") for item in content if item.get("type") == "text"]
+    if texts:
+        return "\n\n".join(texts)
     return json.dumps(result, indent=2, ensure_ascii=False)
+
+def _excerpt(text: str, limit: int, note: str) -> str:
+    return text if len(text) <= limit else text[:limit] + f"\n[Truncated: {note}]"
+
 
 def _format_search_results(results: list, query: str) -> str:
     if not results:
@@ -63,10 +78,46 @@ def _format_search_results(results: list, query: str) -> str:
     formatted = []
     for i, result in enumerate(results, 1):
         title = result.get("title", "No title")
-        snippet = result.get("snippet") or result.get("description") or "No description"
+        snippet = result.get("snippet") or result.get("description") or result.get("content") or "No description"
+        snippet = _excerpt(str(snippet), SEARCH_SNIPPET_CHARS, "search excerpt; use extract(URL) for the page")
         url = result.get("url") or result.get("link") or result.get("href") or ""
         formatted.append(f"{i}. {title}\n   {snippet}\n   URL: {url}")
     return f"Found {len(results)} results for '{query}':\n\n" + "\n\n".join(formatted)
+
+
+_SEARCH_RESULT = r"^### \d+\. [^\n]+\n(?:[ \t]*\n)*- \*\*URL\*\*: [^\n]+(?:\n|\Z)"
+_SEARCH_BLOCK = re.compile(
+    rf"({_SEARCH_RESULT})(.*?)(?={_SEARCH_RESULT}|^## Query \d+:|^```yaml\nrequest_id:|\Z)",
+    re.MULTILINE | re.DOTALL,
+)
+
+
+def _search_response(raw: str, query: str) -> str:
+    """AnySearch supplies either JSON results or Markdown with full scraped pages per hit."""
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError:
+        data = None
+    if isinstance(data, dict):
+        if err := _check_error(data):
+            return err
+        payload = data.get("data", data)
+        if (isinstance(payload, dict) and isinstance(payload.get("results"), list)
+                and all(isinstance(row, dict) for row in payload["results"])):
+            return _format_search_results(payload["results"], query)
+
+    # Preserve every query heading, title and source URL; trim only scraped page snippets.
+    # A whole-response prefix would hide later queries and their independent sources.
+    def compact(match):
+        snippet = _excerpt(match[2].strip(), SEARCH_SNIPPET_CHARS, "search excerpt; use extract(URL) for the page")
+        return match[1] + snippet + "\n\n"
+
+    if raw.startswith(("## Search Results", "## Query ")):
+        result, count = _SEARCH_BLOCK.subn(compact, raw)
+        if count:
+            return result
+    # Unknown formats remain visible for diagnosis, without replaying an unbounded payload.
+    return _excerpt(raw, SEARCH_PREVIEW_CHARS, "unrecognized search response preview; refine the query")
 
 def _check_error(data: dict) -> str | None:
     code = data.get("code", 0)
@@ -113,15 +164,7 @@ async def search(
 
     try:
         raw = await _call_api("search", arguments, timeout=15.0)
-        data = json.loads(raw)
-        if err := _check_error(data):
-            return err
-        results = data.get("data", {}).get("results", [])
-        if not results:
-            return raw  # Don't hide payload on response-shape drift.
-        return _format_search_results(results, query)
-    except json.JSONDecodeError:
-        return raw
+        return _search_response(raw, query)
     except requests.exceptions.HTTPError as e:
         return f"Search failed: HTTP {e.response.status_code}"
     except Exception as e:
@@ -149,15 +192,7 @@ async def batch_search(
 
     try:
         raw = await _call_api("batch_search", {"queries": queries}, timeout=15.0)
-        data = json.loads(raw)
-        if err := _check_error(data):
-            return err
-        results = data.get("data", {}).get("results", [])
-        if not results:
-            return raw  # Don't hide payload on response-shape drift.
-        return _format_search_results(results, "batch search")
-    except json.JSONDecodeError:
-        return raw
+        return _search_response(raw, "batch search")
     except requests.exceptions.HTTPError as e:
         return f"Batch search failed: HTTP {e.response.status_code}"
     except Exception as e:
@@ -169,7 +204,7 @@ async def extract(
 ) -> str:
     """This is Anysearch's URL extraction tool. Use whenever you need to open, read, fetch, or retrieve the content
     of a web page — including when the user provides a URL, or when search snippets are too short to answer the
-    question. Fetches the URL and returns its full content as clean Markdown.
+    question. Fetches the URL and returns its content as clean Markdown, up to 50,000 characters.
 
     Constraints: url must start with http:// or https://; only HTML pages are supported (PDF/binary files return an
     error); content is truncated at 50,000 characters.
@@ -178,14 +213,16 @@ async def extract(
         raw = await _call_api("extract", {"url": url}, timeout=15.0)
         try:
             data = json.loads(raw)
-            if err := _check_error(data):
-                return err
-            content = data.get("data", {}).get("content", "")
-            if content:
-                return content
+            if isinstance(data, dict):
+                if err := _check_error(data):
+                    return err
+                payload = data.get("data", data)
+                content = payload.get("content") if isinstance(payload, dict) else None
+                if isinstance(content, str):
+                    return f"Source: {url}\n\n" + _excerpt(content, EXTRACT_CHARS, "page excerpt reached 50,000 characters")
         except json.JSONDecodeError:
             pass
-        return raw
+        return f"Source: {url}\n\n" + _excerpt(raw, EXTRACT_CHARS, "page response excerpt reached 50,000 characters")
     except requests.exceptions.HTTPError as e:
         return f"Extract failed: HTTP {e.response.status_code}"
     except Exception as e:
@@ -193,10 +230,10 @@ async def extract(
 
 @function_tool(timeout=10.0, strict_mode=False)
 async def get_sub_domains(
-    domain: Annotated[str, Field(
+    domain: Annotated[Optional[str], Field(
         description="Filter by a single domain. Mutually exclusive with domains array. "
                     f"Available: {', '.join(AVAILABLE_DOMAINS)}"
-    )],
+    )] = None,
     domains: Annotated[List[str], Field(
         description="Batch query for multiple domains in a single call (max 5). Takes priority over domain. "
                     "Each item must be a valid domain value."
@@ -232,188 +269,58 @@ async def get_sub_domains(
     except Exception as e:
         return f"Get sub-domains failed: {e}"
 
-get_sub_domains.params_json_schema.setdefault("required", [])
 
 # ═══════════════════════════════════════════════════════════════════════════
 # Environment Sketch Tools
 # ═══════════════════════════════════════════════════════════════════════════
 
+SKETCH_READ_LIMIT = 60_000 # Characters per read_sketch call; a full sketch is ~130k, four filled a 131k-token context
+
+
+def outline_sketch(sketch: dict) -> dict:
+    """Entities with their roles and field names, tools with goals and parameters; no behaviors or examples."""
+    return {
+        **{key: sketch.get(key) for key in ("name", "domain", "description")},
+        "entities": [
+            {"name": entity.get("name"), "role": entity.get("role"),
+             "fields": [field.get("name") for field in entity.get("fields") or [] if isinstance(field, dict)]}
+            for entity in sketch.get("entities") or [] if isinstance(entity, dict)
+        ],
+        "tools": [
+            {"name": tool.get("name"), "goal": tool.get("goal"),
+             "parameters": [param.get("name") for param in tool.get("parameters") or [] if isinstance(param, dict)]}
+            for tool in sketch.get("tools") or [] if isinstance(tool, dict)
+        ],
+    }
+
+
 @function_tool(timeout=10.0)
 async def read_sketch(
+    ctx: RunContextWrapper,
     sketch_names: Annotated[list[str], Field(description="List of environment names.")],
 ) -> str:
-    """Read the full sketch of one or more existing environments.
+    """Read the outline of one or more existing environments: entities with fields, tools with goals and parameters.
 
     Args:
         sketch_names: Environment names.
     """
     results = []
+    folder = Path(getattr(getattr(ctx.context, "config", None), "sketch_folder", SKETCHES_DIR))
     for name in sketch_names:
-        path = SKETCHES_DIR / f"{name}.json"
+        path = folder / f"{name}.json"
         if not path.exists():
             results.append(f'<sketch name="{name}">\nError: Sketch not found\n</sketch>')
             continue
         try:
-            content = path.read_text(encoding="utf-8")
+            content = json.dumps(outline_sketch(json.loads(path.read_text(encoding="utf-8"))), ensure_ascii=False)
             results.append(f'<sketch name="{name}">\n{content}\n</sketch>')
         except Exception as e:
             results.append(f'<sketch name="{name}">\nError: {e}\n</sketch>')
 
-    return "\n\n".join(results)
-
-# ═══════════════════════════════════════════════════════════════════════════
-# File I/O Tools
-# ═══════════════════════════════════════════════════════════════════════════
-
-@function_tool(timeout=10.0)
-async def read_file(
-    file_path: Annotated[str, Field(description="Path to the file to read.")],
-) -> str:
-    """Read the content of a file.
-
-    Args:
-        file_path: Absolute or relative path of the file to read.
-    """
-    path = Path(file_path)
-    if not path.exists():
-        return f"Error: File not found: {file_path}"
-    if not path.is_file():
-        return f"Error: Path is not a file: {file_path}"
-    try:
-        content = path.read_text(encoding="utf-8")
-        return content
-    except Exception as e:
-        return f"Error reading {file_path}: {e}"
-
-@function_tool(timeout=10.0)
-async def write_file(
-    file_path: Annotated[str, Field(description="Path to write to.")],
-    content: Annotated[str, Field(description="Content to write to.")],
-) -> str:
-    """Write content to a file. Creates the file if it doesn't exist, overwrites if it does.
-
-    Args:
-        file_path: Absolute or relative path of the file to write.
-        content: The content to write.
-    """
-    try:
-        path = Path(file_path)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(content, encoding="utf-8")
-        return f"Successfully wrote to {file_path}"
-    except Exception as e:
-        return f"Error writing to {file_path}: {e}"
-
-# ═══════════════════════════════════════════════════════════════════════════
-# Web Search Tools
-# ═══════════════════════════════════════════════════════════════════════════
-
-@function_tool(timeout=10.0)
-async def ddgs_search(
-    query: Annotated[str, Field(description="The search query")],
-    max_results: Annotated[int, Field(description="Maximum number of results to return", ge=1, le=10)] = 3,
-) -> str:
-    """Search the web using DuckDuckGo.
-
-    Args:
-        query: The search query.
-        max_results: Maximum number of search results to return (default 3).
-    """
-    try:
-        with DDGS() as ddgs:
-            results = list(ddgs.text(query, max_results=max_results))
-
-            if not results:
-                return f"No results found for: '{query}'"
-
-            formatted = []
-            for i, result in enumerate(results, 1):
-                title = result.get("title", "No title")
-                body = result.get("body", "No description")
-                href = result.get("href", "")
-                formatted.append(f"{i}. {title}\n   {body}\n   URL: {href}")
-
-            return f"Found {len(results)} results for '{query}':\n\n" + "\n\n".join(formatted)
-
-    except Exception as e:
-        return f"Search failed for '{query}': {e}"
-
-# ═══════════════════════════════════════════════════════════════════════════
-# Code Execution Tools
-# ═══════════════════════════════════════════════════════════════════════════
-
-# Force child Python processes to emit UTF-8 on stdio
-_SUBPROCESS_ENV = {**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}
-
-async def _run_python(cmd: List[str], stdin: Optional[str] = None) -> subprocess.CompletedProcess:
-    """Run a Python child process off the event loop and capture its output.
-
-    Child stdio is pinned to UTF-8 and decoded with `errors="replace"`, so output
-    is consistent and a stray non-UTF-8 byte can never crash a reader thread —
-    identical behavior on Windows, macOS, and Linux.
-    """
-    return await asyncio.to_thread(
-        subprocess.run,
-        cmd,
-        input=stdin,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        env=_SUBPROCESS_ENV,
-    )
-
-@function_tool(timeout=60.0)
-async def execute_python(
-    code: Annotated[str, Field(description="The Python source code to execute.")],
-) -> str:
-    """Execute Python code in an isolated subprocess and return its output.
-    The code runs in a fresh Python interpreter, so it cannot read or mutate the agent's own process state.
-    Standard output, standard error, and the process exit code are captured and returned.
-    Use this to run scripts, check computations, or validate code.
-    """
-    try:
-        result = await _run_python([sys.executable, "-c", code])
-    except Exception as e:
-        return f'<execution>\nError: {e}\n</execution>'
-
-    stdout = result.stdout.strip() or "(no standard output)"
-    stderr = result.stderr.strip() or "(no standard error)"
-    return (
-        f'<execution exit_code="{result.returncode}">\n'
-        f'<stdout>\n{stdout}\n</stdout>\n'
-        f'<stderr>\n{stderr}\n</stderr>\n'
-        f'</execution>'
-    )
-
-@function_tool(timeout=60.0)
-async def execute_python_file(
-    file_path: Annotated[str, Field(description="Path to the Python file to execute.")],
-) -> str:
-    """Execute a Python file in an isolated subprocess and return its output.
-
-    Args:
-        file_path: Absolute or relative path of the Python file to execute.
-    """
-    path = Path(file_path)
-    if not path.exists():
-        return f'<execution>\nError: File not found: {file_path}\n</execution>'
-    if not path.is_file():
-        return f'<execution>\nError: Path is not a file: {file_path}\n</execution>'
-
-    try:
-        result = await _run_python([sys.executable, str(path)])
-    except Exception as e:
-        return f'<execution>\nError: {e}\n</execution>'
-
-    stdout = result.stdout.strip() or "(no standard output)"
-    stderr = result.stderr.strip() or "(no standard error)"
-    return (
-        f'<execution exit_code="{result.returncode}">\n'
-        f'<stdout>\n{stdout}\n</stdout>\n'
-        f'<stderr>\n{stderr}\n</stderr>\n'
-        f'</execution>'
-    )
+    text = "\n\n".join(results)
+    if len(text) > SKETCH_READ_LIMIT:
+        text = text[:SKETCH_READ_LIMIT] + "\n[Truncated: read fewer environments per call]"
+    return text
 
 # ═══════════════════════════════════════════════════════════════════════════
 # Agent Helper Tools
@@ -421,14 +328,13 @@ async def execute_python_file(
 
 _TOOL_BUDGET = {
     "write_code": 1,
-    "edit_code": 5,
+    "edit_code": 8,
     "read_code": 3,
 }
 
 def _code_path(ctx: RunContextWrapper) -> Path:
     """Resolve the code file path for the env under construction."""
-    context = ctx.context
-    return context.config.temp_folder / f"{context.env_name}_code.py"
+    return ctx.context.code_path # The per-run path EnvGen validates
 
 def _over_budget(ctx: RunContextWrapper, tool: str, guidance: str) -> Optional[str]:
     """Return a refusal message if `tool`'s per-round budget is spent, else None (never records the call itself)."""
@@ -637,12 +543,90 @@ def _apply_edits(
 # Code Agent Tools
 # ═══════════════════════════════════════════════════════════════════════════
 
+_JSON_SCHEMA_TYPES = {"string", "integer", "number", "boolean", "array", "object"}
+_JSON_SCHEMA_DATE_ALIASES = {"date", "datetime", "date-time", "timestamp", "time"}
+
+
+def normalize_sketch_tool_types(tool: dict) -> None:
+    """Normalize ISO date/time type names (e.g. date/datetime) to JSON Schema string."""
+    parameters = tool.get("parameters")
+    if not isinstance(parameters, list):
+        return
+    for parameter in parameters:
+        if isinstance(parameter, dict) and isinstance(parameter.get("type"), str):
+            if parameter["type"].strip().lower() in _JSON_SCHEMA_DATE_ALIASES:
+                parameter["type"] = "string"
+
+
+def validate_sketch_tool_entry(tool: dict) -> list[str]:
+    """Return all structural schema errors for one Draft tool entry."""
+    errors: list[str] = []
+    name = tool.get("name", "<unnamed>")
+    normalize_sketch_tool_types(tool)
+    if type(tool.get("writes")) is not bool:
+        errors.append(f"{name} must declare a boolean writes (true or false).")
+    if not isinstance(tool.get("outputs", []), list):
+        errors.append(f"{name} outputs must be an array.")
+    parameters = tool.get("parameters", [])
+    if not isinstance(parameters, list):
+        errors.append(f"{name} parameters must be an array.")
+        return errors
+    names = [p.get("name") for p in parameters if isinstance(p, dict)]
+    if len(names) != len(parameters) or not all(isinstance(n, str) and n for n in names):
+        errors.append(f"{name} parameters need non-empty names.")
+        return errors
+    if len(names) != len(set(names)):
+        errors.append(f"{name} parameter names must be unique.")
+    for parameter in parameters:
+        label = f"{name}.{parameter['name']}"
+        if type(parameter.get("required")) is not bool:
+            errors.append(f"{label} must declare a boolean required.")
+        if not isinstance(parameter.get("type"), str) or parameter["type"] not in _JSON_SCHEMA_TYPES:
+            errors.append(
+                f"{label} must use a JSON Schema type (string, integer, number, boolean, array, object; "
+                "use string for dates/timestamps)."
+            )
+        if "nullable" in parameter and type(parameter["nullable"]) is not bool:
+            errors.append(f"{label} nullable must be boolean.")
+        if parameter.get("required") is True and "default" in parameter:
+            errors.append(f"{label} is required; omit default.")
+    return errors
+
+
+@function_tool
+async def save_draft_items(ctx: RunContextWrapper, section: Literal["entities", "tools"], items_json: str) -> str:
+    """Save a JSON array of complete, named Draft entries. Repeat a name to correct its definition."""
+    try:
+        entries = json.loads(items_json)
+    except ValueError as exc:
+        return f"Invalid JSON array: {exc}"
+    if not isinstance(entries, list) or not entries:
+        return "Supply a nonempty JSON array."
+    saved = {}
+    tool_errors = []
+    for entry in entries:
+        name = entry.get("name") if isinstance(entry, dict) else None
+        if not isinstance(name, str) or not name.strip() or name in saved:
+            return "Each entry in this batch needs a unique nonempty name. No changes saved."
+        if section == "tools":
+            tool_errors.extend(validate_sketch_tool_entry(entry))
+        saved[name] = entry
+    if tool_errors:
+        return (
+            "Invalid tool definition(s) — no changes saved:\n- "
+            + "\n- ".join(tool_errors)
+            + "\nFix and call save_draft_items again."
+        )
+    ctx.context.draft_parts[section].update(saved)
+    return f"Saved {section}: {', '.join(saved)}"
+
+
 @function_tool(timeout=10.0)
 async def write_code(
     ctx: RunContextWrapper,
-    code: Annotated[str, Field(description="The complete Python implementation — the database schema and the tool class — as one self-contained module.")],
+    code: Annotated[str, Field(description="The current text of the Python module. When working in stages, save the schema and class declarations first, then add methods with edit_code.")],
 ) -> str:
-    """Write and save the complete Python implementation, replacing any previous version."""
+    """Save a syntactically valid Python module, replacing the file. Finish the implementation before submitting it."""
     guard = _over_budget(ctx, "write_code", "The implementation is already saved this round; make further changes with a targeted edit, or finalize your output.")
     if guard:
         return guard
@@ -657,6 +641,27 @@ async def write_code(
     except Exception as e:
         return f"Error saving implementation: {e}"
     return "Implementation saved; syntax is valid." + _record_call(ctx, "write_code")
+
+@function_tool(strict_mode=False, is_enabled=lambda ctx, _agent: ctx.context.member_cases_used < ctx.context.config.member_case_limit)
+async def run_member_case(ctx: RunContextWrapper, calls: list[dict], assertions: list[dict]) -> str:
+    """Try the saved candidate from its opening state. Use 1–6 calls {tool,arguments} with runtime names like inventory_get_item
+    and 1–6 checks {target:"result",call:0,path:["field"],equals:value}. Forward an earlier result with
+    {"$result":0,"path":[]}. Returns the first discrepancy or the last public result. Stop testing when runs_left is zero."""
+    from src.gen.env_gen.validation import try_member_case
+
+    state = ctx.context
+    if state.member_cases_used >= state.config.member_case_limit:
+        return "This member's self-test budget is spent. Use the previous result and finish the implementation."
+    # 先扣额度再执行，失败和同一轮并发调用也计入同一个成员的预算。
+    state.member_cases_used += 1
+    try:
+        path = state.code_path
+        result = await asyncio.to_thread(try_member_case, state.env_name, path, path.read_bytes(), calls, assertions)
+    except Exception as exc:
+        result = {"passed": False, "error": f"Self-test failed: {type(exc).__name__}: {exc}"}
+    return json.dumps({"runs_left": state.config.member_case_limit - state.member_cases_used, **result},
+                      ensure_ascii=False, default=str)[:1200]
+
 
 @function_tool(timeout=10.0)
 async def read_code(

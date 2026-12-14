@@ -1,0 +1,795 @@
+{
+  "name": "LakeEffectDeicing",
+  "description": "LakeEffectDeicing is the contract deicing provider's operations console at Frost Ridge Regional Airport. The signed-in supervisor records per-aircraft Type I and Type IV fluid applications, manages local drafts, exports versioned deicing events to the airport, and reads full event history and reference data.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "DeicingEvent",
+      "role": "Provider-owned immutable snapshot of one fluid application to one aircraft, exported to the airport compliance file.",
+      "visibility": "direct",
+      "lifecycle": "Created only by export_deicing_event from a NEW, CORRECTION, or VOID EventDraft. NEW stores version 1 with status SENT and null predecessor; CORRECTION stores the next consecutive SENT version with the immediate predecessor and only fluid fields changed; VOID stores the next consecutive VOID version with the immediate predecessor and is terminal. Versions are immutable; get_deicing_event and list_deicing_events read them; currentness is the highest non-VOID version; no update or delete.",
+      "fields": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Exact provider business identifier in DE-2026-#### form; assigned at first export and shared by every version."
+        },
+        {
+          "name": "event_version",
+          "type": "integer",
+          "description": "Positive consecutive integer snapshot number for the event_id; version 1 is the first sent version."
+        },
+        {
+          "name": "airport_id",
+          "type": "string",
+          "description": "Fixed FRR-2026 for every event."
+        },
+        {
+          "name": "pad_id",
+          "type": "string",
+          "description": "Reference pad code PAD-A or PAD-B; immutable across versions."
+        },
+        {
+          "name": "carrier_id",
+          "type": "string",
+          "description": "Reference carrier code CARRIER-NW-07; immutable across versions."
+        },
+        {
+          "name": "aircraft_tail",
+          "type": "string",
+          "description": "Exact non-empty aircraft registration treated; mutable business value but immutable within an event_id."
+        },
+        {
+          "name": "fluid_type",
+          "type": "string",
+          "description": "Applied fluid product, exactly Type I or Type IV; may change only by same-ID correction."
+        },
+        {
+          "name": "fluid_gallons",
+          "type": "number",
+          "description": "Decimal gallons of fluid applied, greater than 0; no liter conversion, dilution adjustment, rounding, or available-ADF computation."
+        },
+        {
+          "name": "event_started_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant when application started; preserved across correction and void."
+        },
+        {
+          "name": "event_ended_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant when application ended; later than event_started_at; preserved across correction and void."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Wire status of this version: SENT or VOID. DRAFT is never stored here. A VOID version is terminal for the event_id."
+        },
+        {
+          "name": "supersedes_event_version",
+          "type": "integer",
+          "description": "Integer immediate predecessor version; null only on version 1."
+        }
+      ]
+    },
+    {
+      "name": "EventDraft",
+      "role": "Local unsent work-in-progress for a new application, an event correction, or an event void; never exported as DRAFT.",
+      "visibility": "direct",
+      "lifecycle": "create_event_draft creates NEW; prepare_event_correction creates CORRECTION against the current non-VOID version; prepare_event_void creates VOID against the current non-VOID version. update_event_draft edits NEW fields, or only fluid fields on CORRECTION; discard_event_draft removes any unsent draft. export_deicing_event validates and consumes a draft into a DeicingEvent version; a failed export leaves the draft unchanged. VOID drafts are not editable.",
+      "fields": [
+        {
+          "name": "draft_id",
+          "type": "string",
+          "description": "Local unique identifier, e.g. DFT-0001; not exported."
+        },
+        {
+          "name": "draft_kind",
+          "type": "string",
+          "description": "NEW, CORRECTION, or VOID."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Always DRAFT locally; never exported."
+        },
+        {
+          "name": "target_event_id",
+          "type": "string",
+          "description": "Null for NEW; event_id being corrected or voided for CORRECTION/VOID."
+        },
+        {
+          "name": "target_event_version",
+          "type": "integer",
+          "description": "Null for NEW; current non-VOID event version at preparation for CORRECTION/VOID."
+        },
+        {
+          "name": "airport_id",
+          "type": "string",
+          "description": "Fixed FRR-2026."
+        },
+        {
+          "name": "pad_id",
+          "type": "string",
+          "description": "PAD-A or PAD-B for NEW; null for CORRECTION/VOID, which inherit the target."
+        },
+        {
+          "name": "carrier_id",
+          "type": "string",
+          "description": "CARRIER-NW-07 for NEW; null for CORRECTION/VOID."
+        },
+        {
+          "name": "aircraft_tail",
+          "type": "string",
+          "description": "Exact tail for NEW; null for CORRECTION/VOID."
+        },
+        {
+          "name": "fluid_type",
+          "type": "string",
+          "description": "Type I or Type IV for NEW; proposed correction value or null to inherit for CORRECTION; null for VOID."
+        },
+        {
+          "name": "fluid_gallons",
+          "type": "number",
+          "description": "Decimal gallons greater than 0 for NEW; proposed correction value or null to inherit for CORRECTION; null for VOID."
+        },
+        {
+          "name": "event_started_at",
+          "type": "string",
+          "description": "Timezone-aware start instant for NEW; null for CORRECTION/VOID."
+        },
+        {
+          "name": "event_ended_at",
+          "type": "string",
+          "description": "Timezone-aware end instant for NEW; null for CORRECTION/VOID."
+        }
+      ]
+    },
+    {
+      "name": "Airport",
+      "role": "Read-only reference row for the airport context and program season used to validate exports.",
+      "visibility": "direct",
+      "lifecycle": "Read-only reference row returned by list_reference_data; validates airport_id and season window. No create, update, or delete.",
+      "fields": [
+        {
+          "name": "airport_id",
+          "type": "string",
+          "description": "FRR-2026."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Frost Ridge Regional Airport."
+        },
+        {
+          "name": "time_zone",
+          "type": "string",
+          "description": "America/New_York for local season and application-date interpretation."
+        },
+        {
+          "name": "season_start",
+          "type": "string",
+          "description": "2026-11-01, inclusive local season start."
+        },
+        {
+          "name": "season_end",
+          "type": "string",
+          "description": "2027-03-31, inclusive local season end."
+        }
+      ]
+    },
+    {
+      "name": "Pad",
+      "role": "Read-only reference row for a valid deicing pad used on event drafts and exported events.",
+      "visibility": "direct",
+      "lifecycle": "Read-only reference row returned by list_reference_data; validates pad_id on drafts and events. No create, update, or delete.",
+      "fields": [
+        {
+          "name": "pad_id",
+          "type": "string",
+          "description": "PAD-A or PAD-B."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Pad A or Pad B."
+        }
+      ]
+    },
+    {
+      "name": "Carrier",
+      "role": "Read-only reference row for a valid aircraft carrier used on event drafts and exported events.",
+      "visibility": "direct",
+      "lifecycle": "Read-only reference row returned by list_reference_data; validates carrier_id on drafts and events. No create, update, or delete.",
+      "fields": [
+        {
+          "name": "carrier_id",
+          "type": "string",
+          "description": "CARRIER-NW-07."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Northwind Airways."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "create_event_draft",
+      "goal": "Capture a new unsent application for one aircraft, pad, carrier, fluid product, gallon quantity, and interval; returns the local draft_id used by update_event_draft, discard_event_draft, and export_deicing_event.",
+      "behavior": "Validates pad_id is PAD-A or PAD-B, carrier_id is CARRIER-NW-07, aircraft_tail is non-empty, fluid_type is Type I or Type IV, fluid_gallons is greater than 0 decimal gallons with no rounding or conversion, both timestamps are timezone-aware, and event_ended_at is later than event_started_at. airport_id is fixed to FRR-2026. Creates a local NEW DRAFT with status DRAFT; does not assign event_id or event_version and does not export. The draft may be future-dated; ended-before-export and season gates apply only at export. Returns the full draft. Refuses invalid references or values with the shared refusal envelope and writes nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Deicing pad code from list_reference_data: PAD-A or PAD-B.",
+          "enum": [
+            "PAD-A",
+            "PAD-B"
+          ],
+          "name": "pad_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Aircraft operator code from list_reference_data: CARRIER-NW-07.",
+          "enum": [
+            "CARRIER-NW-07"
+          ],
+          "name": "carrier_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact non-empty aircraft registration treated; not a reference lookup.",
+          "name": "aircraft_tail",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Applied fluid product: Type I or Type IV.",
+          "enum": [
+            "Type I",
+            "Type IV"
+          ],
+          "name": "fluid_type",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Decimal gallons applied, greater than 0; no dilution or conversion.",
+          "name": "fluid_gallons",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant the application started.",
+          "format": "date-time",
+          "name": "event_started_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant the application ended; later than the start.",
+          "format": "date-time",
+          "name": "event_ended_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DFT-0001",
+            "draft_kind": "NEW",
+            "status": "DRAFT",
+            "target_event_id": null,
+            "target_event_version": null,
+            "airport_id": "FRR-2026",
+            "pad_id": "PAD-A",
+            "carrier_id": "CARRIER-NW-07",
+            "aircraft_tail": "N742NW",
+            "fluid_type": "Type I",
+            "fluid_gallons": 42.0,
+            "event_started_at": "2026-11-16T12:45:00-05:00",
+            "event_ended_at": "2026-11-16T13:02:00-05:00"
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_event_draft",
+      "goal": "Remove an erroneous or unneeded unsent NEW, CORRECTION, or VOID draft without creating a wire version or changing any sent event.",
+      "behavior": "Requires draft_id to exist. Deletes the local draft. No DeicingEvent record or version is created or changed, and no peer state is touched. Returns the discarded draft_id and true. An already exported draft no longer exists and is refused with the shared envelope.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Local draft identifier from create_event_draft, prepare_event_correction, prepare_event_void or list_event_drafts.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DFT-0001",
+            "discarded": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_deicing_event",
+      "goal": "The declared producer edge to FrostRidgeAirport: consume a local draft and emit exactly one normal, corrected, or void deicing-event wire version, returning the emitted twelve-key object.",
+      "behavior": "Requires draft_id to exist. For NEW: validate airport_id FRR-2026, pad and carrier references, non-empty aircraft_tail, Type I/IV fluid_type, positive decimal fluid_gallons, event_ended_at later than event_started_at, event_ended_at at or before current_time, and both application local dates within the inclusive 2026-11-01 through 2027-03-31 America/New_York season. Assign the next unused DE-2026-#### event_id, event_version 1, status SENT, and supersedes_event_version null; store the immutable version and delete the draft. For CORRECTION: require the target event to exist, no VOID version, target_event_version equal to the current non-VOID version, and valid proposed fluid values; create the next consecutive version with the same event_id, status SENT, immediate predecessor in supersedes_event_version, copy airport_id, pad_id, carrier_id, aircraft_tail, event_started_at, and event_ended_at exactly, apply proposed fluid fields with omitted values inherited; delete the draft. For VOID: require the same current and non-terminal checks; create the next consecutive version with status VOID, immediate predecessor, and all other fields copied exactly; delete the draft. On any validation failure no write occurs and the draft remains. Returns the exact wire object. Duplicate emission is prevented because drafts are consumed and stale successors are refused.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Local draft identifier from create_event_draft, prepare_event_correction, prepare_event_void or list_event_drafts.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "event_id": "DE-2026-0007",
+            "event_version": 1,
+            "airport_id": "FRR-2026",
+            "pad_id": "PAD-A",
+            "carrier_id": "CARRIER-NW-07",
+            "aircraft_tail": "N742NW",
+            "fluid_type": "Type I",
+            "fluid_gallons": 42.0,
+            "event_started_at": "2026-11-16T12:45:00-05:00",
+            "event_ended_at": "2026-11-16T13:02:00-05:00",
+            "status": "SENT",
+            "supersedes_event_version": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "EXPORT_NOT_ELIGIBLE",
+              "message": "Event has not ended at current_time.",
+              "field": "event_ended_at"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_deicing_event",
+      "goal": "Read every wire field and every historical version for one business event, showing the current non-VOID version and whether the event is terminal.",
+      "behavior": "Requires event_id to exist. With event_version omitted, returns all versions in ascending order; with event_version supplied, returns only that exact version in the versions array. current_version is the highest version whose status is not VOID; terminal is true if any version has status VOID. Each versions item is the exact twelve-key wire object. Does not collapse history, does not export, and does not change state. Unknown event or version is refused with the shared envelope.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Business event ID from export_deicing_event or list_deicing_events.",
+          "name": "event_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Optional exact version to return; omitted returns every version.",
+          "nullable": true,
+          "name": "event_version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "event_id": "DE-2026-0006",
+            "current_version": 1,
+            "terminal": false,
+            "versions": [
+              {
+                "event_id": "DE-2026-0006",
+                "event_version": 1,
+                "airport_id": "FRR-2026",
+                "pad_id": "PAD-B",
+                "carrier_id": "CARRIER-NW-07",
+                "aircraft_tail": "N742NW",
+                "fluid_type": "Type I",
+                "fluid_gallons": 38.5,
+                "event_started_at": "2026-11-16T06:10:00-05:00",
+                "event_ended_at": "2026-11-16T06:28:00-05:00",
+                "status": "SENT",
+                "supersedes_event_version": null
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_deicing_events",
+      "goal": "Discover event IDs and summarize the latest wire snapshot by pad, carrier, tail, latest status, and application-date range; use get_deicing_event for full version history.",
+      "behavior": "Returns events whose latest version matches pad_id, carrier_id, aircraft_tail, and status filters when supplied. status matches the highest event_version's status: SENT or VOID. event_date_from and event_date_to are inclusive local America/New_York dates compared with event_started_at. Each result includes event_id, current_version, terminal, and latest, where latest is the exact twelve-key wire object of the highest event_version. Reads only and never changes drafts or events.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional pad filter: PAD-A or PAD-B.",
+          "enum": [
+            "PAD-A",
+            "PAD-B"
+          ],
+          "nullable": true,
+          "name": "pad_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional carrier filter: CARRIER-NW-07.",
+          "enum": [
+            "CARRIER-NW-07"
+          ],
+          "nullable": true,
+          "name": "carrier_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional exact aircraft tail filter.",
+          "nullable": true,
+          "name": "aircraft_tail",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional latest-version status filter: SENT or VOID.",
+          "enum": [
+            "SENT",
+            "VOID"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional inclusive local application date YYYY-MM-DD.",
+          "nullable": true,
+          "format": "date",
+          "name": "event_date_from",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional inclusive local application date YYYY-MM-DD.",
+          "nullable": true,
+          "format": "date",
+          "name": "event_date_to",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "events": [
+              {
+                "event_id": "DE-2026-0006",
+                "current_version": 1,
+                "terminal": false,
+                "latest": {
+                  "event_id": "DE-2026-0006",
+                  "event_version": 1,
+                  "airport_id": "FRR-2026",
+                  "pad_id": "PAD-B",
+                  "carrier_id": "CARRIER-NW-07",
+                  "aircraft_tail": "N742NW",
+                  "fluid_type": "Type I",
+                  "fluid_gallons": 38.5,
+                  "event_started_at": "2026-11-16T06:10:00-05:00",
+                  "event_ended_at": "2026-11-16T06:28:00-05:00",
+                  "status": "SENT",
+                  "supersedes_event_version": null
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_event_drafts",
+      "goal": "Discover local draft IDs and inspect unsent NEW, CORRECTION, or VOID work before updating, discarding, or exporting it.",
+      "behavior": "Returns all local drafts, or filters by draft_kind and target_event_id. No pagination is used for this local small set. Each item includes all EventDraft fields; status is always DRAFT. Reads only and never exports or changes sent events.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional filter: NEW, CORRECTION or VOID.",
+          "enum": [
+            "NEW",
+            "CORRECTION",
+            "VOID"
+          ],
+          "nullable": true,
+          "name": "draft_kind",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional filter for CORRECTION/VOID drafts targeting that event_id.",
+          "nullable": true,
+          "name": "target_event_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "drafts": [
+              {
+                "draft_id": "DFT-0001",
+                "draft_kind": "NEW",
+                "status": "DRAFT",
+                "target_event_id": null,
+                "target_event_version": null,
+                "airport_id": "FRR-2026",
+                "pad_id": "PAD-A",
+                "carrier_id": "CARRIER-NW-07",
+                "aircraft_tail": "N742NW",
+                "fluid_type": "Type I",
+                "fluid_gallons": 42.0,
+                "event_started_at": "2026-11-16T12:45:00-05:00",
+                "event_ended_at": "2026-11-16T13:02:00-05:00"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_reference_data",
+      "goal": "Read the valid airport, pad, carrier, fluid-type, time-zone, and season values needed to create drafts and interpret event records.",
+      "behavior": "Returns the static local reference rows and program constants used by this provider console. Reads only and never changes state.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "airports": [
+              {
+                "airport_id": "FRR-2026",
+                "name": "Frost Ridge Regional Airport",
+                "time_zone": "America/New_York",
+                "season_start": "2026-11-01",
+                "season_end": "2027-03-31"
+              }
+            ],
+            "pads": [
+              {
+                "pad_id": "PAD-A",
+                "name": "Pad A"
+              },
+              {
+                "pad_id": "PAD-B",
+                "name": "Pad B"
+              }
+            ],
+            "carriers": [
+              {
+                "carrier_id": "CARRIER-NW-07",
+                "name": "Northwind Airways"
+              }
+            ],
+            "fluid_types": [
+              "Type I",
+              "Type IV"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "prepare_event_correction",
+      "goal": "Create an unsent CORRECTION draft against the current non-VOID version of an existing event so the operator can change only fluid type and/or gallons before exporting a new SENT version.",
+      "behavior": "Requires event_id to exist, no VOID version to exist for it, expected_current_version to equal the current non-VOID version, and no other successor draft for the event. Accepts at least one of fluid_type or fluid_gallons; provided values must be valid, and an omitted value inherits the predecessor at export. Creates a local CORRECTION DRAFT with target_event_id, target_event_version, and next version implied as target plus 1; status DRAFT. Subject, pad, carrier, tail, and original interval are not parameters and cannot be changed. Does not export. Returns the full draft. Refuses stale versions, terminal VOID events, missing changes, or an existing successor draft with the shared envelope.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Business event ID from get_deicing_event or list_deicing_events.",
+          "name": "event_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Current non-VOID event_version the operator observed; a different value is refused as stale.",
+          "name": "expected_current_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Proposed corrected product: Type I or Type IV; omitted inherits the predecessor.",
+          "enum": [
+            "Type I",
+            "Type IV"
+          ],
+          "nullable": true,
+          "name": "fluid_type",
+          "required": false
+        },
+        {
+          "type": "number",
+          "description": "Proposed corrected decimal gallons greater than 0; omitted inherits the predecessor.",
+          "nullable": true,
+          "name": "fluid_gallons",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DFT-0002",
+            "draft_kind": "CORRECTION",
+            "status": "DRAFT",
+            "target_event_id": "DE-2026-0006",
+            "target_event_version": 1,
+            "airport_id": "FRR-2026",
+            "pad_id": null,
+            "carrier_id": null,
+            "aircraft_tail": null,
+            "fluid_type": "Type I",
+            "fluid_gallons": 40.0,
+            "event_started_at": null,
+            "event_ended_at": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "prepare_event_void",
+      "goal": "Create an unsent VOID draft against the current non-VOID version so the operator can terminally withdraw that event_id through export.",
+      "behavior": "Requires event_id to exist, no VOID version to exist for it, expected_current_version to equal the current non-VOID version, and no other successor draft for the event. Creates a local VOID DRAFT with target_event_id, target_event_version, and next version implied as target plus 1; status DRAFT. At export all wire fields copy the predecessor except version, status VOID, and immediate predecessor supersedes value. Does not export. Returns the full draft. Refuses stale versions, already terminal events, or an existing successor draft with the shared envelope.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Business event ID from get_deicing_event or list_deicing_events.",
+          "name": "event_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Current non-VOID event_version the operator observed; a different value is refused as stale.",
+          "name": "expected_current_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DFT-0003",
+            "draft_kind": "VOID",
+            "status": "DRAFT",
+            "target_event_id": "DE-2026-0006",
+            "target_event_version": 1,
+            "airport_id": "FRR-2026",
+            "pad_id": null,
+            "carrier_id": null,
+            "aircraft_tail": null,
+            "fluid_type": null,
+            "fluid_gallons": null,
+            "event_started_at": null,
+            "event_ended_at": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_event_draft",
+      "goal": "Correct an unsent NEW draft or the fluid fields of an unsent CORRECTION draft without consuming an event version or changing peer state.",
+      "behavior": "Requires draft_id to exist. For a NEW draft, accepts any subset of pad_id, carrier_id, aircraft_tail, fluid_type, fluid_gallons, event_started_at, and event_ended_at; applies changes and revalidates the complete draft. For a CORRECTION draft, accepts only fluid_type and/or fluid_gallons; subject, location, and interval parameters are refused. VOID drafts are not editable. At least one allowed field must be supplied. The update does not export, does not assign a version, and never alters sent event versions. Returns the updated full draft. Invalid resulting values are refused with the shared envelope and leave the draft unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Local draft identifier from create_event_draft, prepare_event_correction, prepare_event_void or list_event_drafts.",
+          "name": "draft_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Replacement pad for a NEW draft: PAD-A or PAD-B.",
+          "enum": [
+            "PAD-A",
+            "PAD-B"
+          ],
+          "nullable": true,
+          "name": "pad_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Replacement carrier for a NEW draft: CARRIER-NW-07.",
+          "enum": [
+            "CARRIER-NW-07"
+          ],
+          "nullable": true,
+          "name": "carrier_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Replacement exact aircraft tail for a NEW draft.",
+          "nullable": true,
+          "name": "aircraft_tail",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Replacement fluid product for a NEW or CORRECTION draft: Type I or Type IV.",
+          "enum": [
+            "Type I",
+            "Type IV"
+          ],
+          "nullable": true,
+          "name": "fluid_type",
+          "required": false
+        },
+        {
+          "type": "number",
+          "description": "Replacement decimal gallons greater than 0 for a NEW or CORRECTION draft.",
+          "nullable": true,
+          "name": "fluid_gallons",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Replacement start instant for a NEW draft.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "event_started_at",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Replacement end instant for a NEW draft; later than the resulting start.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "event_ended_at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DFT-0001",
+            "draft_kind": "NEW",
+            "status": "DRAFT",
+            "target_event_id": null,
+            "target_event_version": null,
+            "airport_id": "FRR-2026",
+            "pad_id": "PAD-A",
+            "carrier_id": "CARRIER-NW-07",
+            "aircraft_tail": "N742NW",
+            "fluid_type": "Type I",
+            "fluid_gallons": 43.5,
+            "event_started_at": "2026-11-16T12:45:00-05:00",
+            "event_ended_at": "2026-11-16T13:02:00-05:00"
+          }
+        }
+      ]
+    }
+  ]
+}

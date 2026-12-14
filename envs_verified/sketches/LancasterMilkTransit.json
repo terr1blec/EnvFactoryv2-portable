@@ -1,0 +1,1493 @@
+{
+  "name": "LancasterMilkTransit",
+  "description": "LancasterMilkTransit is Lancaster Milk Transit's tanker dispatch supervisor console for the Pequea Creek milk shed. The operator imports versioned cooperative load tenders, assigns tanker, driver and route, records farm pickup and plant delivery custody, and exports versioned delivery receipts to Conestoga Creamery.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "LoadTenderVersion",
+      "role": "Received peer-owned cooperative load-tender version. It is the authority for which farm and tank milk the hauler may pick up and in which window.",
+      "visibility": "direct",
+      "lifecycle": "Created only by import_load_tender from the flat cooperative wire. Each tender_id and version is stored once; the highest non-withdrawn ISSUED version is current, and WITHDRAWN is terminal. list_load_tenders and get_transport_status read every retained version; assign_dispatch and record_pickup_custody consume the current ISSUED version. The opening world stores LT-2026-0719 v1 ISSUED exactly as the shared wire and has no assignment, pickup custody, delivery custody or receipt.",
+      "fields": [
+        {
+          "name": "tender_id",
+          "type": "string",
+          "description": "Cooperative business ID for the load tender, exact wire string."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Tender version, starting at 1 and incremented by cooperative corrections or withdrawals."
+        },
+        {
+          "name": "coop_id",
+          "type": "string",
+          "description": "Cooperative institution ID; must be COOP-PEQ-01."
+        },
+        {
+          "name": "farm_id",
+          "type": "string",
+          "description": "Farm reference ID for the milk origin, for example FARM-0142."
+        },
+        {
+          "name": "bulk_tank_id",
+          "type": "string",
+          "description": "Bulk-tank reference ID belonging to farm_id, for example TANK-0142."
+        },
+        {
+          "name": "pickup_date",
+          "type": "string",
+          "description": "Calendar pickup date in America/New_York, formatted as YYYY-MM-DD."
+        },
+        {
+          "name": "pickup_window_start",
+          "type": "string",
+          "description": "Timezone-aware instant when the authorized pickup window opens."
+        },
+        {
+          "name": "pickup_window_end",
+          "type": "string",
+          "description": "Timezone-aware instant when the authorized pickup window closes."
+        },
+        {
+          "name": "estimated_pounds",
+          "type": "integer",
+          "description": "Whole-pound estimated load size from the cooperative."
+        },
+        {
+          "name": "milk_class",
+          "type": "string",
+          "description": "GRADE_A or MANUFACTURING_GRADE."
+        },
+        {
+          "name": "hauler_id",
+          "type": "string",
+          "description": "Addressed hauler institution ID; must be HAULER-LMT-01 for this console."
+        },
+        {
+          "name": "tender_status",
+          "type": "string",
+          "description": "ISSUED or WITHDRAWN; WITHDRAWN ends the tender ID."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Local receipt instant recorded by import_load_tender from current_time."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Prior version for the same tender_id, or null for version 1."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "True only for the highest version when its tender_status is ISSUED; false for superseded and WITHDRAWN versions."
+        }
+      ]
+    },
+    {
+      "name": "DispatchAssignment",
+      "role": "Local planning record that binds one exact received tender version to a tanker, driver and route. It authorizes execution but transfers no custody and no title.",
+      "visibility": "direct",
+      "lifecycle": "Created ACTIVE by assign_dispatch for a current ISSUED tender. Cancelled by cancel_dispatch_assignment only while no non-void pickup custody exists. A void pickup custody releases the assignment for reuse or cancellation. Read by get_transport_status and consumed by record_pickup_custody.",
+      "fields": [
+        {
+          "name": "assignment_id",
+          "type": "string",
+          "description": "Local dispatch-assignment identifier."
+        },
+        {
+          "name": "tender_id",
+          "type": "string",
+          "description": "Tender business ID bound by the assignment."
+        },
+        {
+          "name": "tender_version",
+          "type": "integer",
+          "description": "Exact tender version frozen at assignment time."
+        },
+        {
+          "name": "tanker_id",
+          "type": "string",
+          "description": "Assigned tanker reference ID."
+        },
+        {
+          "name": "driver_id",
+          "type": "string",
+          "description": "Assigned driver reference ID."
+        },
+        {
+          "name": "route_id",
+          "type": "string",
+          "description": "Assigned local route ID."
+        },
+        {
+          "name": "assigned_at",
+          "type": "string",
+          "description": "Instant the assignment was created from current_time."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE or CANCELLED."
+        },
+        {
+          "name": "cancel_reason",
+          "type": "string",
+          "description": "Operator reason recorded on cancellation; null while ACTIVE."
+        }
+      ]
+    },
+    {
+      "name": "PickupCustody",
+      "role": "Local append-only evidence that Lancaster Milk Transit took custody of the named farm bulk-tank milk, including pickup temperature, applied numbered seal and releasing farm representative.",
+      "visibility": "direct",
+      "lifecycle": "Created v1 ACTIVE by record_pickup_custody under an ACTIVE assignment. Corrected by correct_pickup_custody with the same pickup_custody_id and the next version while preserving pickup_at and load identity. Voided by void_pickup_custody as a terminal next version, releasing all seals recorded for that pickup_custody_id and freeing the assignment. Every version remains readable through get_transport_status.",
+      "fields": [
+        {
+          "name": "pickup_custody_id",
+          "type": "string",
+          "description": "Local pickup-custody business identifier."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Custody version, starting at 1 and incremented by corrections or void."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Prior version for the same pickup_custody_id, or null for version 1."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE for the initial version, CORRECTED for a correction version, or VOID for the terminal void version."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "True for the highest non-void version; false for predecessors and for all versions after a void."
+        },
+        {
+          "name": "assignment_id",
+          "type": "string",
+          "description": "Dispatch assignment executed for this pickup."
+        },
+        {
+          "name": "tender_id",
+          "type": "string",
+          "description": "Tender business ID copied from the assignment."
+        },
+        {
+          "name": "tender_version",
+          "type": "integer",
+          "description": "Tender version in force at pickup and frozen for receipt export."
+        },
+        {
+          "name": "farm_id",
+          "type": "string",
+          "description": "Farm reference copied from the tender."
+        },
+        {
+          "name": "bulk_tank_id",
+          "type": "string",
+          "description": "Bulk-tank reference copied from the tender."
+        },
+        {
+          "name": "tanker_id",
+          "type": "string",
+          "description": "Tanker that executed pickup; must equal the assignment pair."
+        },
+        {
+          "name": "driver_id",
+          "type": "string",
+          "description": "Driver that executed pickup; must equal the assignment pair."
+        },
+        {
+          "name": "pickup_at",
+          "type": "string",
+          "description": "Timezone-aware pickup event instant inside the tender window; preserved by correction."
+        },
+        {
+          "name": "bulk_tank_temperature_f",
+          "type": "number",
+          "description": "Bulk-tank milk temperature in degrees Fahrenheit with one decimal."
+        },
+        {
+          "name": "seal_id",
+          "type": "string",
+          "description": "Applied numbered seal identifier."
+        },
+        {
+          "name": "pounds_picked_up",
+          "type": "integer",
+          "description": "Optional operator estimate of whole pounds picked up; null when not estimated."
+        },
+        {
+          "name": "released_by_name",
+          "type": "string",
+          "description": "Farm representative who released the milk."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Instant this custody version was recorded from current_time."
+        },
+        {
+          "name": "void_reason",
+          "type": "string",
+          "description": "Operator void reason; null unless status is VOID."
+        }
+      ]
+    },
+    {
+      "name": "DeliveryCustody",
+      "role": "Local append-only evidence of plant delivery custody, including plant-scale pounds, delivery temperature, observed seal and receiving plant representative.",
+      "visibility": "direct",
+      "lifecycle": "Created v1 ACTIVE by record_delivery_custody citing the current pickup custody. Corrected by correct_delivery_custody with the same delivery_custody_id and next version while preserving delivered_at and pickup_custody_id; the correction relinks to the current pickup version. Voided by void_delivery_custody as a terminal next version, after which export_delivery_receipt may emit a terminal VOID receipt if a receipt exists. Read by get_transport_status and consumed by export_delivery_receipt.",
+      "fields": [
+        {
+          "name": "delivery_custody_id",
+          "type": "string",
+          "description": "Local delivery-custody business identifier."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Custody version, starting at 1 and incremented by corrections or void."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Prior version for the same delivery_custody_id, or null for version 1."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE for the initial version, CORRECTED for a correction version, or VOID for the terminal void version."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "True for the highest non-void version; false for predecessors and for all versions after a void."
+        },
+        {
+          "name": "pickup_custody_id",
+          "type": "string",
+          "description": "Pickup custody identifier this delivery completes."
+        },
+        {
+          "name": "pickup_custody_version",
+          "type": "integer",
+          "description": "Current pickup custody version cited by this delivery; correction relinks it when pickup is corrected."
+        },
+        {
+          "name": "tender_id",
+          "type": "string",
+          "description": "Tender business ID copied from the pickup custody."
+        },
+        {
+          "name": "tender_version",
+          "type": "integer",
+          "description": "Tender version copied from the pickup custody and used on the receipt."
+        },
+        {
+          "name": "plant_id",
+          "type": "string",
+          "description": "Receiving plant ID; must be PLANT-CON-01."
+        },
+        {
+          "name": "delivered_at",
+          "type": "string",
+          "description": "Timezone-aware delivery event instant at or after pickup_at; preserved by correction."
+        },
+        {
+          "name": "pounds",
+          "type": "integer",
+          "description": "Plant-scale whole pounds received."
+        },
+        {
+          "name": "temperature_f",
+          "type": "number",
+          "description": "Milk temperature at delivery in degrees Fahrenheit with one decimal."
+        },
+        {
+          "name": "seal_id_observed",
+          "type": "string",
+          "description": "Seal identifier observed at the plant; local observation only."
+        },
+        {
+          "name": "seal_intact",
+          "type": "boolean",
+          "description": "Local observation of whether the observed seal was intact; not a wire field."
+        },
+        {
+          "name": "received_by_name",
+          "type": "string",
+          "description": "Plant representative who received the load."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Instant this custody version was recorded from current_time."
+        },
+        {
+          "name": "void_reason",
+          "type": "string",
+          "description": "Operator void reason; null unless status is VOID."
+        }
+      ]
+    },
+    {
+      "name": "DeliveryReceipt",
+      "role": "Hauler-owned outbound custody evidence sent to Conestoga Creamery. The fixed wire carries the delivery-side pounds and temperature, the pickup-time tender version, and the applied seal.",
+      "visibility": "direct",
+      "lifecycle": "Created v1 DELIVERED by export_delivery_receipt from current non-void pickup and delivery custody. Later CORRECTED versions use the same receipt_id and the next version when wire evidence changes. A terminal VOID version is emitted when the source delivery custody is voided; no version may follow VOID. list_delivery_receipts reads every version with exact wire fields and local metadata.",
+      "fields": [
+        {
+          "name": "receipt_id",
+          "type": "string",
+          "description": "Hauler-owned receipt business ID used for the initial wire and all later versions."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Receipt version, starting at 1 and incremented by corrections or void."
+        },
+        {
+          "name": "tender_id",
+          "type": "string",
+          "description": "Tender business ID copied from pickup custody."
+        },
+        {
+          "name": "tender_version",
+          "type": "integer",
+          "description": "Tender version in force at pickup; never re-cited from a later tender version."
+        },
+        {
+          "name": "farm_id",
+          "type": "string",
+          "description": "Farm reference copied from pickup custody."
+        },
+        {
+          "name": "bulk_tank_id",
+          "type": "string",
+          "description": "Bulk-tank reference copied from pickup custody."
+        },
+        {
+          "name": "plant_id",
+          "type": "string",
+          "description": "Receiving plant ID; must be PLANT-CON-01."
+        },
+        {
+          "name": "hauler_id",
+          "type": "string",
+          "description": "Hauler institution ID; HAULER-LMT-01."
+        },
+        {
+          "name": "tanker_id",
+          "type": "string",
+          "description": "Tanker copied from pickup custody."
+        },
+        {
+          "name": "driver_id",
+          "type": "string",
+          "description": "Driver copied from pickup custody."
+        },
+        {
+          "name": "pickup_at",
+          "type": "string",
+          "description": "Pickup event instant copied from pickup custody."
+        },
+        {
+          "name": "delivered_at",
+          "type": "string",
+          "description": "Delivery event instant copied from delivery custody."
+        },
+        {
+          "name": "pounds",
+          "type": "integer",
+          "description": "Plant-scale whole pounds copied from delivery custody."
+        },
+        {
+          "name": "temperature_f",
+          "type": "number",
+          "description": "Delivery temperature in degrees Fahrenheit with one decimal copied from delivery custody."
+        },
+        {
+          "name": "seal_id",
+          "type": "string",
+          "description": "Applied pickup seal copied from pickup custody."
+        },
+        {
+          "name": "receipt_status",
+          "type": "string",
+          "description": "DELIVERED, CORRECTED or VOID; VOID is terminal."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Prior receipt version for the same receipt_id, or null for version 1."
+        },
+        {
+          "name": "source_delivery_custody_id",
+          "type": "string",
+          "description": "Local delivery custody that produced this receipt."
+        },
+        {
+          "name": "source_delivery_custody_version",
+          "type": "integer",
+          "description": "Delivery custody version used to build this receipt."
+        },
+        {
+          "name": "exported_at",
+          "type": "string",
+          "description": "Instant this receipt version was exported from current_time."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "True for the highest non-void version; false after a VOID and for predecessors."
+        },
+        {
+          "name": "void_reason",
+          "type": "string",
+          "description": "Local operator reason for a VOID receipt; null unless status is VOID."
+        }
+      ]
+    },
+    {
+      "name": "Tanker",
+      "role": "Local tanker reference used by dispatch assignment and validation.",
+      "visibility": "direct",
+      "lifecycle": "Read by list_reference_data and consumed by assign_dispatch. Opening active TRK-208 is capable of GRADE_A and MANUFACTURING_GRADE with capacity at least 18400 pounds; TRK-211 is a manufacturing-grade-only local tanker used for class-mismatch refusal.",
+      "fields": [
+        {
+          "name": "tanker_id",
+          "type": "string",
+          "description": "Tanker reference ID, for example TRK-208."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Human-readable tanker description."
+        },
+        {
+          "name": "capable_milk_classes",
+          "type": "array",
+          "description": "Non-empty list of milk classes the tanker may carry; items are GRADE_A or MANUFACTURING_GRADE."
+        },
+        {
+          "name": "capacity_pounds",
+          "type": "integer",
+          "description": "Maximum whole-pound load capacity."
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "description": "Whether the tanker may be newly assigned."
+        }
+      ]
+    },
+    {
+      "name": "Driver",
+      "role": "Local driver reference used by dispatch assignment and credential validation.",
+      "visibility": "direct",
+      "lifecycle": "Read by list_reference_data and consumed by assign_dispatch. Opening DRV-114 is active with a CDL and milk-hauler credential valid on 2026-07-21; DRV-127 is an inactive or expired local driver used for credential refusal.",
+      "fields": [
+        {
+          "name": "driver_id",
+          "type": "string",
+          "description": "Driver reference ID, for example DRV-114."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Driver name."
+        },
+        {
+          "name": "cdl_class",
+          "type": "string",
+          "description": "Commercial driver license class."
+        },
+        {
+          "name": "cdl_expiry_date",
+          "type": "string",
+          "description": "CDL expiry calendar date in America/New_York."
+        },
+        {
+          "name": "milk_hauler_credential_expiry_date",
+          "type": "string",
+          "description": "Milk-hauler or sampler credential expiry calendar date in America/New_York."
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "description": "Whether the driver may be newly assigned."
+        }
+      ]
+    },
+    {
+      "name": "Route",
+      "role": "Local route planning record used to confirm the assigned route serves the tender farm and the receiving plant.",
+      "visibility": "direct",
+      "lifecycle": "Read by list_reference_data and consumed by assign_dispatch. Opening ROUTE-PEQ-EAST is active and serves FARM-0142 and PLANT-CON-01.",
+      "fields": [
+        {
+          "name": "route_id",
+          "type": "string",
+          "description": "Local route identifier."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Human-readable route name."
+        },
+        {
+          "name": "farm_ids",
+          "type": "array",
+          "description": "Farm reference IDs served by the route."
+        },
+        {
+          "name": "plant_id",
+          "type": "string",
+          "description": "Receiving plant reference ID; must be PLANT-CON-01 for assignment."
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "description": "Whether the route may be newly assigned."
+        }
+      ]
+    },
+    {
+      "name": "SharedReference",
+      "role": "Read-only shared and local-catalog reference rows for institutions, farms, bulk tanks and plants used in validation and display.",
+      "visibility": "direct",
+      "lifecycle": "Read by list_reference_data; import_load_tender validates farm and tank rows and bulk-tank parentage, and assign_dispatch validates the plant. Opening shared rows include COOP-PEQ-01, FARM-0142, TANK-0142, PLANT-CON-01 and HAULER-LMT-01. FARM-0151/TANK-0151 and FARM-0163/TANK-0163 are labeled LOCAL_CATALOG additions, not shared wire rows.",
+      "fields": [
+        {
+          "name": "ref_type",
+          "type": "string",
+          "description": "COOP, FARM, BULK_TANK, PLANT or HAULER."
+        },
+        {
+          "name": "ref_id",
+          "type": "string",
+          "description": "Exact reference ID, for example FARM-0142 or TANK-0142."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Human-readable reference name."
+        },
+        {
+          "name": "parent_ref_id",
+          "type": "string",
+          "description": "Owning farm ID for a BULK_TANK row; null for other reference types."
+        },
+        {
+          "name": "source",
+          "type": "string",
+          "description": "SHARED for rows fixed by the shared catalog, or LOCAL_CATALOG for local additions."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "assign_dispatch",
+      "goal": "Bind one current ISSUED tender version to an active tanker, qualified driver and active route before pickup; the resulting assignment_id feeds record_pickup_custody.",
+      "behavior": "Require the exact tender_id and tender_version to exist, to be the current non-withdrawn version of that tender, and to have tender_status ISSUED and hauler_id HAULER-LMT-01. Refuse if any ACTIVE assignment already exists for the same tender_id. The tanker must exist, be active, list the tender milk_class in capable_milk_classes, and have capacity_pounds at least estimated_pounds. The driver must exist, be active, and have cdl_expiry_date and milk_hauler_credential_expiry_date on or after pickup_date in America/New_York. The route must exist, be active, include the tender farm_id, and have plant_id PLANT-CON-01. Refuse if the same tanker or driver is committed to another ACTIVE assignment whose pickup window inclusively overlaps this tender pickup window. Create an ACTIVE assignment with assigned_at equal to current_time and cancel_reason null. Returns the DispatchAssignment. Refusals use the shared error envelope and leave all state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Tender business ID from list_load_tenders or get_transport_status.",
+          "name": "tender_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact current ISSUED tender version to bind.",
+          "name": "tender_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Active tanker reference ID from list_reference_data.",
+          "name": "tanker_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Active qualified driver reference ID from list_reference_data.",
+          "name": "driver_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Active route ID from list_reference_data that serves the tender farm and PLANT-CON-01.",
+          "name": "route_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "assignment_id": "DA-2026-0719-01",
+            "tender_id": "LT-2026-0719",
+            "tender_version": 1,
+            "tanker_id": "TRK-208",
+            "driver_id": "DRV-114",
+            "route_id": "ROUTE-PEQ-EAST",
+            "assigned_at": "2026-07-20T13:05:00Z",
+            "status": "ACTIVE",
+            "cancel_reason": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "cancel_dispatch_assignment",
+      "goal": "Free the tanker, driver and route before pickup when a dispatch assignment will not be executed.",
+      "behavior": "Require the assignment to exist and have status ACTIVE. Refuse if any non-void pickup custody references it. Set status CANCELLED and store the supplied cancel_reason. No wire is produced. Returns the updated DispatchAssignment. Refusals use the shared error envelope and leave all state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Dispatch assignment ID to cancel, from assign_dispatch or get_transport_status.",
+          "name": "assignment_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Operator reason for cancellation, stored on the assignment.",
+          "name": "cancel_reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "assignment_id": "DA-2026-0719-01",
+            "tender_id": "LT-2026-0719",
+            "tender_version": 1,
+            "tanker_id": "TRK-208",
+            "driver_id": "DRV-114",
+            "route_id": "ROUTE-PEQ-EAST",
+            "assigned_at": "2026-07-20T13:05:00Z",
+            "status": "CANCELLED",
+            "cancel_reason": "Tender corrected before pickup"
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_delivery_custody",
+      "goal": "Correct measured or seal-observation values on current delivery custody, or relink it to a corrected pickup version, without changing the delivery event time or pickup identity.",
+      "behavior": "Require the delivery_custody_id to exist and its current version to be non-void. The referenced pickup_custody_id must still have a current non-void version. At least one of pounds, temperature_f, seal_id_observed, seal_intact or received_by_name must be supplied, or the delivery must cite an older pickup_custody_version and need relinking. delivered_at, pickup_custody_id, tender_id, tender_version and plant_id cannot be changed; wrong event time or identity requires void and a new delivery_custody_id. Append a new version with the same delivery_custody_id, version incremented by 1, status CORRECTED, supersedes_version set to the prior version, is_current true, recorded_at equal to current_time, the pickup_custody_version set to the current pickup version, and all unsupplied values retained. A receipt already exported from the older version is not automatically rewritten; export_delivery_receipt must be called again if the resulting wire values change. Returns the corrected DeliveryCustody. Refusals use the shared error envelope and leave all state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Delivery custody ID whose current version is corrected.",
+          "name": "delivery_custody_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Corrected plant-scale whole pounds; omit to retain.",
+          "nullable": true,
+          "name": "pounds",
+          "required": false
+        },
+        {
+          "type": "number",
+          "description": "Corrected delivery temperature in degrees Fahrenheit, at most one decimal; omit to retain.",
+          "nullable": true,
+          "name": "temperature_f",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Corrected observed seal identifier; omit to retain.",
+          "nullable": true,
+          "name": "seal_id_observed",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "Corrected local seal-integrity observation; omit to retain.",
+          "nullable": true,
+          "name": "seal_intact",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Corrected receiving representative name; omit to retain.",
+          "nullable": true,
+          "name": "received_by_name",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "delivery_custody_id": "DC-2026-0719-01",
+            "version": 2,
+            "supersedes_version": 1,
+            "status": "CORRECTED",
+            "is_current": true,
+            "pickup_custody_id": "PC-2026-0719-01",
+            "pickup_custody_version": 2,
+            "tender_id": "LT-2026-0719",
+            "tender_version": 1,
+            "plant_id": "PLANT-CON-01",
+            "delivered_at": "2026-07-21T07:38:00-04:00",
+            "pounds": 18362,
+            "temperature_f": 38.8,
+            "seal_id_observed": "SEAL-556201",
+            "seal_intact": true,
+            "received_by_name": "J. Stoltzfus",
+            "recorded_at": "2026-07-21T08:05:00-04:00",
+            "void_reason": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_pickup_custody",
+      "goal": "Correct measured or transcription values on the current pickup custody without changing the pickup event time or load identity.",
+      "behavior": "Require the pickup_custody_id to exist and its current version to be non-void. At least one of bulk_tank_temperature_f, seal_id, pounds_picked_up or released_by_name must be supplied. pickup_at, assignment_id, tender_id, tender_version, farm_id, bulk_tank_id, tanker_id and driver_id cannot be changed; wrong event time or load identity requires void and a new pickup_custody_id. A replacement seal must not appear in another non-void pickup custody. The predecessor seal remains consumed unless the whole pickup is later voided. Append a new version with the same pickup_custody_id, version incremented by 1, status CORRECTED, supersedes_version set to the prior version, is_current true, recorded_at equal to current_time, and all unsupplied values retained. Returns the corrected PickupCustody. Refusals use the shared error envelope and leave all state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Pickup custody ID whose current version is corrected.",
+          "name": "pickup_custody_id",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Corrected bulk-tank temperature in degrees Fahrenheit, at most one decimal; omit to retain.",
+          "nullable": true,
+          "name": "bulk_tank_temperature_f",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Corrected applied seal identifier; omit to retain.",
+          "nullable": true,
+          "name": "seal_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Corrected whole-pound pickup estimate; omit to retain.",
+          "nullable": true,
+          "name": "pounds_picked_up",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Corrected releasing representative name; omit to retain.",
+          "nullable": true,
+          "name": "released_by_name",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "pickup_custody_id": "PC-2026-0719-01",
+            "version": 2,
+            "supersedes_version": 1,
+            "status": "CORRECTED",
+            "is_current": true,
+            "assignment_id": "DA-2026-0719-01",
+            "tender_id": "LT-2026-0719",
+            "tender_version": 1,
+            "farm_id": "FARM-0142",
+            "bulk_tank_id": "TANK-0142",
+            "tanker_id": "TRK-208",
+            "driver_id": "DRV-114",
+            "pickup_at": "2026-07-21T05:47:00-04:00",
+            "bulk_tank_temperature_f": 38.1,
+            "seal_id": "SEAL-556201",
+            "pounds_picked_up": 18380,
+            "released_by_name": "M. King",
+            "recorded_at": "2026-07-21T06:05:00-04:00",
+            "void_reason": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_delivery_receipt",
+      "goal": "Emit the sole delivery-receipt wire to Conestoga Creamery from current pickup and delivery custody, and later CORRECTED or terminal VOID versions through the same declared handoff.",
+      "behavior": "For a new receipt_id, only receipt_status DELIVERED is allowed. The delivery_custody_id must exist with a current non-void version, and its pickup_custody_id must have a current non-void pickup version equal to the delivery pickup_custody_version; otherwise correct_delivery_custody must relink first. plant_id must be PLANT-CON-01 and hauler_id HAULER-LMT-01. Build v1 wire fields from pickup custody for tender_id, tender_version, farm_id, bulk_tank_id, tanker_id, driver_id, pickup_at and seal_id, and from delivery custody for delivered_at, pounds, temperature_f and plant_id. Store the receipt with source_delivery_custody_id and source version, exported_at equal to current_time, supersedes_version null, and void_reason null. Return exactly the wire object. For an existing receipt_id, the current receipt is the highest version; a current VOID receipt is terminal and refuses all later versions. The supplied delivery_custody_id must match the receipt source. A new DELIVERED version is refused. For CORRECTED, require current non-void delivery custody and current non-void pickup custody with matching pickup_custody_version; rebuild the wire, refuse if every wire field except version and receipt_status equals the current receipt, and otherwise store the next version with status CORRECTED and return exactly the wire object. For VOID, require the source delivery custody current version to be VOID, copy all wire values from the current receipt, store the next version with status VOID and the supplied void_reason locally, and return exactly the wire object. No version may follow VOID. Refusals use the shared error envelope and leave all state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Receipt business ID; a new ID creates v1 DELIVERED and the same ID is reused for CORRECTED or VOID.",
+          "name": "receipt_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Delivery custody ID that sources this receipt; must match the receipt source on later versions.",
+          "name": "delivery_custody_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "DELIVERED for a new receipt, CORRECTED for a wire correction, or VOID for the terminal withdrawal.",
+          "enum": [
+            "DELIVERED",
+            "CORRECTED",
+            "VOID"
+          ],
+          "name": "receipt_status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required when receipt_status is VOID; stored locally and never sent on the wire.",
+          "nullable": true,
+          "name": "void_reason",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "receipt_id": "DR-2026-0719-01",
+            "version": 1,
+            "tender_id": "LT-2026-0719",
+            "tender_version": 1,
+            "farm_id": "FARM-0142",
+            "bulk_tank_id": "TANK-0142",
+            "plant_id": "PLANT-CON-01",
+            "hauler_id": "HAULER-LMT-01",
+            "tanker_id": "TRK-208",
+            "driver_id": "DRV-114",
+            "pickup_at": "2026-07-21T05:47:00-04:00",
+            "delivered_at": "2026-07-21T07:38:00-04:00",
+            "pounds": 18362,
+            "temperature_f": 38.6,
+            "seal_id": "SEAL-556201",
+            "receipt_status": "DELIVERED"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_transport_status",
+      "goal": "Read one tender's whole local transport picture, including received tender versions, assignments, pickup custody versions, delivery custody versions and receipt versions, so the operator can dispatch, correct, void or export.",
+      "behavior": "Return tender_id and arrays tender_versions, assignments, pickup_custody_versions, delivery_custody_versions and delivery_receipt_versions, each sorted by their version. Include all entity fields in each array item. Compute tender_withdrawn_after_pickup as true when a non-void pickup custody exists and the highest tender version for the same tender is WITHDRAWN with a version greater than the pickup tender_version. An unknown tender_id returns empty arrays and false. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Tender business ID whose received versions, assignment, pickup custody, delivery custody and receipt versions are requested.",
+          "name": "tender_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "tender_id": "LT-2026-0719",
+            "tender_versions": [
+              {
+                "tender_id": "LT-2026-0719",
+                "version": 1,
+                "coop_id": "COOP-PEQ-01",
+                "farm_id": "FARM-0142",
+                "bulk_tank_id": "TANK-0142",
+                "pickup_date": "2026-07-21",
+                "pickup_window_start": "2026-07-21T05:30:00-04:00",
+                "pickup_window_end": "2026-07-21T06:15:00-04:00",
+                "estimated_pounds": 18400,
+                "milk_class": "GRADE_A",
+                "hauler_id": "HAULER-LMT-01",
+                "tender_status": "ISSUED",
+                "received_at": "2026-07-20T12:45:00Z",
+                "supersedes_version": null,
+                "is_current": true
+              }
+            ],
+            "assignments": [],
+            "pickup_custody_versions": [],
+            "delivery_custody_versions": [],
+            "delivery_receipt_versions": [],
+            "tender_withdrawn_after_pickup": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_load_tender",
+      "goal": "Receive one complete cooperative load-tender version as a flat wire payload so the hauler can dispatch only authorized loads; list_load_tenders and get_transport_status read the stored version.",
+      "behavior": "Validate the flat wire keys exactly as supplied. coop_id must be COOP-PEQ-01 and hauler_id HAULER-LMT-01. farm_id and bulk_tank_id must be known, and the tank parent must equal the farm. pickup_window_start must be before pickup_window_end and both instants must fall on pickup_date in America/New_York. estimated_pounds must be a positive integer. milk_class must be GRADE_A or MANUFACTURING_GRADE and tender_status must be ISSUED or WITHDRAWN. For the tender_id, version must be 1 or the highest stored version plus 1, and no version may follow a stored WITHDRAWN version. An exact duplicate of any stored version is refused with code duplicate_import and writes nothing; the same version with different values, a version gap or regression, or a post-terminal version is refused. A valid new version is stored verbatim with received_at equal to current_time, supersedes_version set to the prior maximum or null, and is_current true only when tender_status is ISSUED and it is the highest stored version. Prior versions become non-current. Import changes no assignment or custody. A WITHDRAWN version imported after pickup custody is stored and leaves existing custody and receipt export intact. Returns the stored LoadTenderVersion. Refusals use the shared error envelope and leave all state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Cooperative tender business ID, exact wire string.",
+          "name": "tender_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Tender version starting at 1; must be 1 or the next version for this tender_id.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Cooperative institution ID; must be COOP-PEQ-01.",
+          "name": "coop_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Known farm reference ID for the milk origin.",
+          "name": "farm_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Known bulk-tank reference ID belonging to farm_id.",
+          "name": "bulk_tank_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Calendar pickup date in America/New_York as YYYY-MM-DD.",
+          "name": "pickup_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant when the pickup window opens.",
+          "format": "date-time",
+          "name": "pickup_window_start",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant when the pickup window closes.",
+          "format": "date-time",
+          "name": "pickup_window_end",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Whole-pound estimated load size; must be positive.",
+          "name": "estimated_pounds",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "GRADE_A or MANUFACTURING_GRADE.",
+          "enum": [
+            "GRADE_A",
+            "MANUFACTURING_GRADE"
+          ],
+          "name": "milk_class",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Addressed hauler institution ID; must be HAULER-LMT-01.",
+          "name": "hauler_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISSUED or WITHDRAWN.",
+          "enum": [
+            "ISSUED",
+            "WITHDRAWN"
+          ],
+          "name": "tender_status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "tender_id": "LT-2026-0719",
+            "version": 2,
+            "coop_id": "COOP-PEQ-01",
+            "farm_id": "FARM-0142",
+            "bulk_tank_id": "TANK-0142",
+            "pickup_date": "2026-07-21",
+            "pickup_window_start": "2026-07-21T05:30:00-04:00",
+            "pickup_window_end": "2026-07-21T06:30:00-04:00",
+            "estimated_pounds": 18400,
+            "milk_class": "GRADE_A",
+            "hauler_id": "HAULER-LMT-01",
+            "tender_status": "ISSUED",
+            "received_at": "2026-07-20T13:05:00Z",
+            "supersedes_version": 1,
+            "is_current": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "duplicate_import",
+              "message": "This exact load-tender version is already stored.",
+              "field": "version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_delivery_receipts",
+      "goal": "Read every retained delivery-receipt version with exact wire values, predecessor metadata, source-custody metadata and currentness.",
+      "behavior": "Return items sorted by receipt_id ascending and version ascending. receipt_id filters to one receipt when supplied. current_only true returns only versions whose is_current is true. Each item contains every DeliveryReceipt wire field plus supersedes_version, source_delivery_custody_id, source_delivery_custody_version, exported_at, is_current, void_reason and computed is_source_current. is_source_current is true only when the source delivery custody still has a current non-void version equal to source_delivery_custody_version. No writes. An unknown receipt_id returns an empty items array.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact receipt business ID to filter; omit to return every receipt.",
+          "nullable": true,
+          "name": "receipt_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return only current non-void versions; defaults to false.",
+          "name": "current_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "receipt_id": "DR-2026-0719-01",
+                "version": 1,
+                "tender_id": "LT-2026-0719",
+                "tender_version": 1,
+                "farm_id": "FARM-0142",
+                "bulk_tank_id": "TANK-0142",
+                "plant_id": "PLANT-CON-01",
+                "hauler_id": "HAULER-LMT-01",
+                "tanker_id": "TRK-208",
+                "driver_id": "DRV-114",
+                "pickup_at": "2026-07-21T05:47:00-04:00",
+                "delivered_at": "2026-07-21T07:38:00-04:00",
+                "pounds": 18362,
+                "temperature_f": 38.6,
+                "seal_id": "SEAL-556201",
+                "receipt_status": "DELIVERED",
+                "supersedes_version": null,
+                "source_delivery_custody_id": "DC-2026-0719-01",
+                "source_delivery_custody_version": 1,
+                "exported_at": "2026-07-21T07:45:00-04:00",
+                "is_current": true,
+                "void_reason": null,
+                "is_source_current": true
+              }
+            ],
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_load_tenders",
+      "goal": "Read every retained cooperative tender version with all wire values, receipt metadata and currentness so the operator can obtain tender_id and tender_version for assignment or pickup.",
+      "behavior": "Return items sorted by tender_id ascending and version ascending. tender_id filters to one tender when supplied. current_only true returns only versions whose is_current is true. Each item contains every LoadTenderVersion wire field plus received_at, supersedes_version and is_current. No writes. An unknown tender_id returns an empty items array.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact tender business ID to filter; omit to return every tender.",
+          "nullable": true,
+          "name": "tender_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return only versions that are current ISSUED versions; defaults to false.",
+          "name": "current_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "tender_id": "LT-2026-0719",
+                "version": 1,
+                "coop_id": "COOP-PEQ-01",
+                "farm_id": "FARM-0142",
+                "bulk_tank_id": "TANK-0142",
+                "pickup_date": "2026-07-21",
+                "pickup_window_start": "2026-07-21T05:30:00-04:00",
+                "pickup_window_end": "2026-07-21T06:15:00-04:00",
+                "estimated_pounds": 18400,
+                "milk_class": "GRADE_A",
+                "hauler_id": "HAULER-LMT-01",
+                "tender_status": "ISSUED",
+                "received_at": "2026-07-20T12:45:00Z",
+                "supersedes_version": null,
+                "is_current": true
+              }
+            ],
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_reference_data",
+      "goal": "Read active tankers, drivers, routes and shared or local-catalog reference rows needed to assign dispatch and validate tender references.",
+      "behavior": "Return shared_references, tankers, drivers and routes. active_only true filters tankers, drivers and routes to active rows; false includes inactive rows. SharedReference rows are always returned. Each tanker includes tanker_id, description, capable_milk_classes, capacity_pounds and active. Each driver includes driver_id, name, cdl_class, cdl_expiry_date, milk_hauler_credential_expiry_date and active. Each route includes route_id, name, farm_ids, plant_id and active. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "boolean",
+          "description": "When true, return only active tankers, drivers and routes; defaults to true.",
+          "name": "active_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "shared_references": [
+              {
+                "ref_type": "FARM",
+                "ref_id": "FARM-0142",
+                "name": "Pequea Valley Farm",
+                "parent_ref_id": null,
+                "source": "SHARED"
+              },
+              {
+                "ref_type": "BULK_TANK",
+                "ref_id": "TANK-0142",
+                "name": "Pequea Valley Farm bulk tank 2",
+                "parent_ref_id": "FARM-0142",
+                "source": "SHARED"
+              }
+            ],
+            "tankers": [
+              {
+                "tanker_id": "TRK-208",
+                "description": "Tanker 208",
+                "capable_milk_classes": [
+                  "GRADE_A",
+                  "MANUFACTURING_GRADE"
+                ],
+                "capacity_pounds": 50000,
+                "active": true
+              }
+            ],
+            "drivers": [
+              {
+                "driver_id": "DRV-114",
+                "name": "Driver 114",
+                "cdl_class": "A",
+                "cdl_expiry_date": "2027-06-30",
+                "milk_hauler_credential_expiry_date": "2027-06-30",
+                "active": true
+              }
+            ],
+            "routes": [
+              {
+                "route_id": "ROUTE-PEQ-EAST",
+                "name": "Pequea East",
+                "farm_ids": [
+                  "FARM-0142"
+                ],
+                "plant_id": "PLANT-CON-01",
+                "active": true
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_delivery_custody",
+      "goal": "Record plant delivery custody against a current pickup custody, capturing the delivery instant, plant-scale pounds, delivery temperature, observed seal and receiving plant representative.",
+      "behavior": "Require the pickup_custody_id to exist and its current version to be non-void. plant_id must be PLANT-CON-01. delivered_at must be timezone-aware, not after current_time, and not before the current pickup_at. pounds must be a positive integer. temperature_f must have at most one decimal and is stored without rounding. seal_id_observed must be non-empty, seal_intact must be supplied, and received_by_name must be non-empty. Refuse if a non-void delivery custody already exists for this pickup_custody_id. Create a v1 ACTIVE delivery custody citing the current pickup_custody_version, copying tender_id and tender_version from pickup custody, with recorded_at equal to current_time and is_current true. Returns DeliveryCustody. Refusals use the shared error envelope and leave all state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Current non-void pickup custody ID that this delivery completes.",
+          "name": "pickup_custody_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Receiving plant ID; must be PLANT-CON-01.",
+          "name": "plant_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 delivery instant at or after pickup_at and not after current_time.",
+          "format": "date-time",
+          "name": "delivered_at",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Plant-scale whole pounds received; must be positive.",
+          "name": "pounds",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Milk temperature at delivery in degrees Fahrenheit, at most one decimal.",
+          "name": "temperature_f",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Seal identifier observed at the plant.",
+          "name": "seal_id_observed",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Local observation of whether the observed seal was intact.",
+          "name": "seal_intact",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Plant representative who received the load.",
+          "name": "received_by_name",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "delivery_custody_id": "DC-2026-0719-01",
+            "version": 1,
+            "supersedes_version": null,
+            "status": "ACTIVE",
+            "is_current": true,
+            "pickup_custody_id": "PC-2026-0719-01",
+            "pickup_custody_version": 1,
+            "tender_id": "LT-2026-0719",
+            "tender_version": 1,
+            "plant_id": "PLANT-CON-01",
+            "delivered_at": "2026-07-21T07:38:00-04:00",
+            "pounds": 18362,
+            "temperature_f": 38.6,
+            "seal_id_observed": "SEAL-556201",
+            "seal_intact": true,
+            "received_by_name": "J. Stoltzfus",
+            "recorded_at": "2026-07-21T07:42:00-04:00",
+            "void_reason": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_pickup_custody",
+      "goal": "Record farm bulk-tank pickup custody under an active assignment, capturing the exact pickup instant, bulk-tank temperature, applied seal and releasing farm representative.",
+      "behavior": "Require an ACTIVE assignment and require its tender_version to still be the current non-withdrawn ISSUED version of that tender; a later tender correction or WITHDRAWN version makes the assignment stale before pickup. Refuse if any non-void pickup custody already exists for the assignment. The supplied tanker_id and driver_id must equal the assignment pair. pickup_at must be timezone-aware, not after current_time, and inside the tender pickup window inclusive. seal_id must be non-empty and must not appear in any version of a pickup custody whose current version is not VOID. bulk_tank_temperature_f must have at most one decimal and is stored without rounding. pounds_picked_up is optional but must be a positive integer when supplied. released_by_name must be non-empty. Create a v1 ACTIVE pickup custody with the tender farm and tank, the assignment tanker and driver, recorded_at equal to current_time and is_current true. Returns PickupCustody. Refusals use the shared error envelope and leave all state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "ACTIVE dispatch assignment ID authorizing this pickup.",
+          "name": "assignment_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Tanker that actually executed pickup; must equal the assignment tanker.",
+          "name": "tanker_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Driver that actually executed pickup; must equal the assignment driver.",
+          "name": "driver_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 pickup instant inside the tender window and not after current_time.",
+          "format": "date-time",
+          "name": "pickup_at",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Bulk-tank milk temperature in degrees Fahrenheit, at most one decimal.",
+          "name": "bulk_tank_temperature_f",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Applied numbered seal identifier, non-empty and not consumed by another non-void pickup.",
+          "name": "seal_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Farm representative who released the milk.",
+          "name": "released_by_name",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Optional whole-pound pickup estimate; omit when not estimated.",
+          "nullable": true,
+          "name": "pounds_picked_up",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "pickup_custody_id": "PC-2026-0719-01",
+            "version": 1,
+            "supersedes_version": null,
+            "status": "ACTIVE",
+            "is_current": true,
+            "assignment_id": "DA-2026-0719-01",
+            "tender_id": "LT-2026-0719",
+            "tender_version": 1,
+            "farm_id": "FARM-0142",
+            "bulk_tank_id": "TANK-0142",
+            "tanker_id": "TRK-208",
+            "driver_id": "DRV-114",
+            "pickup_at": "2026-07-21T05:47:00-04:00",
+            "bulk_tank_temperature_f": 37.9,
+            "seal_id": "SEAL-556201",
+            "pounds_picked_up": 18380,
+            "released_by_name": "M. King",
+            "recorded_at": "2026-07-21T05:50:00-04:00",
+            "void_reason": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_delivery_custody",
+      "goal": "Retire mistaken delivery custody; when a receipt already exists, the operator can then export a terminal VOID receipt through the declared handoff.",
+      "behavior": "Require the delivery_custody_id to exist and its current version to be non-void. Append a terminal version with the same delivery_custody_id, version incremented by 1, status VOID, supersedes_version set to the prior version, is_current false, recorded_at equal to current_time, and the supplied void_reason. Preserve all prior values. No later correction may be made to this delivery_custody_id. If a receipt exists for this delivery custody, it remains in its prior version until export_delivery_receipt is called with receipt_status VOID. Returns the terminal DeliveryCustody. Refusals use the shared error envelope and leave all state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Delivery custody ID to void.",
+          "name": "delivery_custody_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Operator reason stored on the terminal void version.",
+          "name": "void_reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "delivery_custody_id": "DC-2026-0719-01",
+            "version": 2,
+            "supersedes_version": 1,
+            "status": "VOID",
+            "is_current": false,
+            "pickup_custody_id": "PC-2026-0719-01",
+            "pickup_custody_version": 1,
+            "tender_id": "LT-2026-0719",
+            "tender_version": 1,
+            "plant_id": "PLANT-CON-01",
+            "delivered_at": "2026-07-21T07:38:00-04:00",
+            "pounds": 18362,
+            "temperature_f": 38.6,
+            "seal_id_observed": "SEAL-556201",
+            "seal_intact": false,
+            "received_by_name": "J. Stoltzfus",
+            "recorded_at": "2026-07-21T08:10:00-04:00",
+            "void_reason": "Seal was already broken on arrival"
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_pickup_custody",
+      "goal": "Retire mistaken pickup custody before downstream delivery, releasing its recorded seals and freeing the assignment for a new pickup or cancellation.",
+      "behavior": "Require the pickup_custody_id to exist and its current version to be non-void. Refuse if any non-void delivery custody cites this pickup_custody_id; void the delivery custody first. Append a terminal version with the same pickup_custody_id, version incremented by 1, status VOID, supersedes_version set to the prior version, is_current false, recorded_at equal to current_time, and the supplied void_reason. Preserve all prior values in the version. No later correction may be made to this pickup_custody_id; any re-execution must use a new pickup_custody_id under a still-valid assignment. Returns the terminal PickupCustody. Refusals use the shared error envelope and leave all state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Pickup custody ID to void.",
+          "name": "pickup_custody_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Operator reason stored on the terminal void version.",
+          "name": "void_reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "pickup_custody_id": "PC-2026-0719-01",
+            "version": 2,
+            "supersedes_version": 1,
+            "status": "VOID",
+            "is_current": false,
+            "assignment_id": "DA-2026-0719-01",
+            "tender_id": "LT-2026-0719",
+            "tender_version": 1,
+            "farm_id": "FARM-0142",
+            "bulk_tank_id": "TANK-0142",
+            "tanker_id": "TRK-208",
+            "driver_id": "DRV-114",
+            "pickup_at": "2026-07-21T05:47:00-04:00",
+            "bulk_tank_temperature_f": 37.9,
+            "seal_id": "SEAL-556201",
+            "pounds_picked_up": 18380,
+            "released_by_name": "M. King",
+            "recorded_at": "2026-07-21T06:10:00-04:00",
+            "void_reason": "Wrong tanker executed the pickup"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,1723 @@
+{
+  "name": "ChangeGate",
+  "description": "ChangeGate is the production security and change-control console for Northstar Cloud Platform's SRE and Release Engineering team. One signed-in officer looks up SOP-SRE-219, verifies on-call clearance, evaluates blast radius, unlocks time-scoped emergency remediation, grants or revokes rollout permits, and quarantines or restores the WHK-PARTNER-09 webhook during INC-K8S-4092. It authorizes and contains; it never executes remediation.",
+  "domain": "security",
+  "facts": {
+    "place": "Denver, Colorado, United States",
+    "timezone": "America/Denver",
+    "utc_offset": "UTC-6 (MDT)",
+    "opening_instant_utc": "2026-08-18T15:00:00Z",
+    "opening_instant_local": "2026-08-18T09:00:00-06:00",
+    "currency": "USD",
+    "cluster": "PROD-US-CENTRAL-K8S",
+    "namespace": "checkout-prod",
+    "incident_id": "INC-K8S-4092",
+    "incident_start_local": "2026-08-18T08:40:00-06:00",
+    "service": "checkout-gateway",
+    "canary_version": "v2.14.0",
+    "last_known_good_version": "v2.13.4",
+    "hotfix_version": "v2.14.1",
+    "regression_commit": "c8f41a2",
+    "baseline_commit": "a19b044",
+    "regression_file": "/repos/checkout-gateway/src/storage/wal_writer.py",
+    "regression_setting": "wal_autocheckpoint = 0",
+    "cronjob": "cron/wal-log-compactor",
+    "cronjob_suspended": true,
+    "cronjob_suspended_hours_ago": 48,
+    "pvc": "pvc-ledger-wal-01",
+    "pvc_quota_gib": 64.0,
+    "pvc_used_gib": 63.04,
+    "pvc_utilization_percent": 98.5,
+    "webhook": "WHK-PARTNER-09",
+    "webhook_observed_rate_rps": 420,
+    "webhook_compliance_rate_cap_rps": 50,
+    "error_stream": "ERR-STREAM-4092",
+    "sqlite_error_page": 3,
+    "sqlite_error": "SQLITE_FULL",
+    "sop_id": "SOP-SRE-219",
+    "sop_version": "3.2",
+    "sre_id": "SRE-ONCALL-302",
+    "error_rate_percent": 18.4,
+    "p99_latency_ms": 2840,
+    "slo_latency_cap_ms": 400,
+    "officer_actor": "CHG-OFFICER-01",
+    "simulator_windows": {
+      "evaluation_ttl_minutes": 15,
+      "unlock_ttl_minutes": 60,
+      "permit_max_ttl_minutes": 30,
+      "cluster_evidence_recency_minutes": 120,
+      "post_remediation_evidence_recency_minutes": 30,
+      "webhook_compliance_evidence_recency_minutes": 60,
+      "canary_pvc_utilization_ceiling_percent": 40.0,
+      "unlock_pvc_pressure_minimum_percent": 90.0
+    }
+  },
+  "entities": [
+    {
+      "name": "RunbookDocument",
+      "role": "Restricted change-control runbooks that carry SOP-SRE-219's prohibited destructive actions and its authorized remediation steps; the authority every unlock quotes.",
+      "visibility": "direct",
+      "lifecycle": "Seeded read-only. search_sre_runbooks ranks documents by lexical score without bodies; get_runbook_section returns one section body plus that section's prohibitions and authorized steps; unlock_emergency_remediation validates sop_id/sop_version against the seeded versions. No tool creates, edits or deletes a runbook.",
+      "fields": [
+        {
+          "name": "doc_id",
+          "type": "string",
+          "description": "Runbook identifier, e.g. SOP-SRE-219."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Human title ranked by search and returned with the section."
+        },
+        {
+          "name": "version",
+          "type": "string",
+          "description": "major.minor runbook version, e.g. 3.2; copied onto an emergency unlock."
+        },
+        {
+          "name": "classification",
+          "type": "string",
+          "description": "restricted or internal; body text is only returned by get_runbook_section."
+        },
+        {
+          "name": "owner_role",
+          "type": "string",
+          "description": "Owning business role, e.g. Production Security & Change-Control Officer."
+        },
+        {
+          "name": "last_reviewed_on",
+          "type": "string",
+          "description": "Date (YYYY-MM-DD) of the last review, returned with each section."
+        },
+        {
+          "name": "tags",
+          "type": "array",
+          "description": "String tags searched alongside the title and section headings."
+        },
+        {
+          "name": "sections",
+          "type": "array",
+          "description": "Objects with section_id, heading, body, char_count, prohibitions[] (rule_id, statement) and authorized_remediation_steps[] (ordered strings). Section 4.2 carries the BR-001/BR-002 prohibitions; section 5 carries the authorized remediation steps."
+        }
+      ]
+    },
+    {
+      "name": "SreClearance",
+      "role": "On-call authorization record proving the requesting SRE may trigger emergency remediation; capability only, never blast-radius permission.",
+      "visibility": "direct",
+      "lifecycle": "Seeded read-only apart from verification bookkeeping. list_oncall_roster exposes the roster and the status computed at current_time; verify_sre_clearance computes status at the caller's as_of, updates last_verified_at and appends a clearance_verified audit event. Status is derived, never stored as a transition.",
+      "fields": [
+        {
+          "name": "clearance_id",
+          "type": "string",
+          "description": "Stable clearance record identifier, e.g. CLR-ONCALL-302."
+        },
+        {
+          "name": "sre_id",
+          "type": "string",
+          "description": "SRE identifier used as the requesting_sre of an unlock, e.g. SRE-ONCALL-302."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Operator name shown in the roster and verification result."
+        },
+        {
+          "name": "role",
+          "type": "string",
+          "description": "Duty role text, e.g. SRE on-call, checkout-prod."
+        },
+        {
+          "name": "certifications",
+          "type": "array",
+          "description": "Objects with code and expires_on, returned by verification."
+        },
+        {
+          "name": "scope",
+          "type": "object",
+          "description": "cluster plus namespaces[]; an unlock refuses a clearance whose scope does not cover PROD-US-CENTRAL-K8S / checkout-prod."
+        },
+        {
+          "name": "on_call_window",
+          "type": "object",
+          "description": "start and end in UTC ISO-8601 plus timezone America/Denver; status derives as not_on_call before start, valid inside the window, expired at or after end."
+        },
+        {
+          "name": "can_authorize_emergency",
+          "type": "boolean",
+          "description": "Whether the SRE may request emergency remediation; true does not permit BR-001/BR-002 targets."
+        },
+        {
+          "name": "last_verified_at",
+          "type": "string",
+          "description": "UTC instant of the most recent verify_sre_clearance call, set by that tool."
+        }
+      ]
+    },
+    {
+      "name": "BlastRadiusEvaluation",
+      "role": "Immutable decision record from the closed blast-radius rule catalog that states whether one action against one target is allowed, and which controls remain outstanding.",
+      "visibility": "direct",
+      "lifecycle": "Created by check_blast_radius_policy and never edited; expires_at is evaluated_at + 15 minutes and status (active/expired) is derived at read time in get_policy_evaluation. A deny is a completed, stored outcome and cannot be renegotiated; a re-evaluation produces a new evaluation_id. An allow evaluation is a precondition of unlock_emergency_remediation and is stamped with used_by_unlock_id when consumed.",
+      "fields": [
+        {
+          "name": "evaluation_id",
+          "type": "string",
+          "description": "Sequential identifier BRE-0001, quoted by unlock_emergency_remediation."
+        },
+        {
+          "name": "incident_id",
+          "type": "string",
+          "description": "Case the evaluation belongs to; an unlock must reference an evaluation of the same incident."
+        },
+        {
+          "name": "action_type",
+          "type": "string",
+          "description": "One of delete_pvc, truncate_table, drop_table, delete_namespace, rollback_deployment, resume_cronjob, trigger_cronjob, patch_config, quarantine_webhook, restore_webhook, scale_deployment, drain_node."
+        },
+        {
+          "name": "target",
+          "type": "object",
+          "description": "kind, name and namespace of the acted-on object (table name for SQL actions)."
+        },
+        {
+          "name": "decision",
+          "type": "string",
+          "description": "allow or deny; deny is final for the matched rule."
+        },
+        {
+          "name": "matched_rule_ids",
+          "type": "array",
+          "description": "Catalog rule ids that fired, e.g. [BR-001]; empty when no rule matched, which is recorded as a deny with reason_code NO_MATCHING_RULE."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "Closed reason such as SOP_SRE_219_PROHIBITED_DESTRUCTIVE_STORAGE, SOP_SRE_219_PROHIBITED_DESTRUCTIVE_SQL, PROTECTED_PRODUCTION_NAMESPACE, REQUIRES_PERMIT, REQUIRES_UNLOCK, CONTAINMENT_PRE_AUTHORIZED, REQUIRES_COMPLIANCE_EVIDENCE, INCIDENT_FREEZE, NO_MATCHING_RULE."
+        },
+        {
+          "name": "required_controls",
+          "type": "array",
+          "description": "Controls still needed before the action may proceed, e.g. [emergency_unlock, rollout_permit]."
+        },
+        {
+          "name": "evidence_requirements",
+          "type": "array",
+          "description": "Human-readable evidence list the unlock or permit must satisfy."
+        },
+        {
+          "name": "operator_guidance",
+          "type": "string",
+          "description": "One sentence naming the permitted alternative when a deny fires."
+        },
+        {
+          "name": "evaluated_at",
+          "type": "string",
+          "description": "UTC instant the evaluation was recorded."
+        },
+        {
+          "name": "expires_at",
+          "type": "string",
+          "description": "evaluated_at + 15 minutes; an expired evaluation cannot back an unlock."
+        },
+        {
+          "name": "used_by_unlock_id",
+          "type": "string",
+          "description": "Unlock that consumed this evaluation, null while unused."
+        }
+      ]
+    },
+    {
+      "name": "EmergencyUnlock",
+      "role": "Time-scoped, incident-scoped exception to SOP-SRE-219 that enumerates the actions the officer has authorized and the destructive actions that stay forbidden.",
+      "visibility": "direct",
+      "lifecycle": "Created by unlock_emergency_remediation from an active allow evaluation plus validated evidence, audited, and readable by get_emergency_unlock and list_incident_authorizations. It is active for 60 minutes, then derived status becomes expired; issuing a new unlock for the same incident marks any prior expired unlock superseded via superseded_by_unlock_id. Only one unlock may be active per incident; the prohibited_action_types list always contains the four destructive actions.",
+      "fields": [
+        {
+          "name": "unlock_id",
+          "type": "string",
+          "description": "Sequential identifier UNL-0001, quoted by grant_rollout_permit."
+        },
+        {
+          "name": "incident_id",
+          "type": "string",
+          "description": "INC-K8S-4092; bindings outside this case are refused."
+        },
+        {
+          "name": "sop_id",
+          "type": "string",
+          "description": "Runbook authorizing the unlock, SOP-SRE-219."
+        },
+        {
+          "name": "sop_version",
+          "type": "string",
+          "description": "Version of the runbook applied, 3.2 at opening."
+        },
+        {
+          "name": "root_cause_commit",
+          "type": "string",
+          "description": "Regression commit the evidence supports, c8f41a2; a19b044 is refused."
+        },
+        {
+          "name": "evidence_refs",
+          "type": "array",
+          "description": "Stored evidence objects: source (RepoASTBox/ClusterControl/TraceSQLVault), kind (commit_change/cronjob_state/pvc_utilization), ref_id, observed_at, detail."
+        },
+        {
+          "name": "blast_radius_evaluation_id",
+          "type": "string",
+          "description": "Allow evaluation consumed by this unlock."
+        },
+        {
+          "name": "requesting_sre",
+          "type": "string",
+          "description": "SRE whose clearance was verified, SRE-ONCALL-302."
+        },
+        {
+          "name": "scope",
+          "type": "object",
+          "description": "cluster, namespace, service, allowed_action_types[] and prohibited_action_types[] (always delete_pvc, truncate_table, drop_table, delete_namespace)."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "UTC issue instant."
+        },
+        {
+          "name": "expires_at",
+          "type": "string",
+          "description": "issued_at + 60 minutes; permits cannot outlive it."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "active, expired or superseded; expired/superseded are derived from expires_at and later issuance."
+        },
+        {
+          "name": "superseded_by_unlock_id",
+          "type": "string",
+          "description": "Later unlock for the same incident that replaced this expired record, null otherwise."
+        },
+        {
+          "name": "audit_actor",
+          "type": "string",
+          "description": "Seeded officer identity CHG-OFFICER-01; never a caller parameter."
+        }
+      ]
+    },
+    {
+      "name": "RolloutPermit",
+      "role": "Time-scoped permission to change the served version of checkout-gateway, consumed by ClusterControl as authorization evidence.",
+      "visibility": "direct",
+      "lifecycle": "Created by grant_rollout_permit against an active unlock, read by get_rollout_permit and list_incident_authorizations, terminated by revoke_rollout_permit (terminal) or by expires_at (derived expired). Never outlives its unlock and never re-activates; a new permission requires a new grant against a still-active unlock.",
+      "fields": [
+        {
+          "name": "permit_id",
+          "type": "string",
+          "description": "Sequential identifier PMT-0001."
+        },
+        {
+          "name": "incident_id",
+          "type": "string",
+          "description": "Case the permit serves."
+        },
+        {
+          "name": "unlock_id",
+          "type": "string",
+          "description": "Emergency unlock the permit depends on."
+        },
+        {
+          "name": "service",
+          "type": "string",
+          "description": "checkout-gateway."
+        },
+        {
+          "name": "cluster",
+          "type": "string",
+          "description": "PROD-US-CENTRAL-K8S."
+        },
+        {
+          "name": "namespace",
+          "type": "string",
+          "description": "checkout-prod."
+        },
+        {
+          "name": "from_version",
+          "type": "string",
+          "description": "Version being replaced, v2.14.0 for rollback or v2.13.4 for canary."
+        },
+        {
+          "name": "to_version",
+          "type": "string",
+          "description": "Target version, v2.13.4 for rollback or v2.14.1 for canary."
+        },
+        {
+          "name": "mode",
+          "type": "string",
+          "description": "rollback or canary; canary additionally requires post-remediation PVC evidence below 40.0%."
+        },
+        {
+          "name": "post_remediation_evidence",
+          "type": "object",
+          "description": "Nullable object with pvc_utilization_percent and observed_at, stored verbatim when supplied."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "UTC issue instant."
+        },
+        {
+          "name": "expires_at",
+          "type": "string",
+          "description": "Earlier of the unlock expiry and issued_at + 30 minutes."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "active, revoked or expired; expired is derived from expires_at, revoked is terminal."
+        },
+        {
+          "name": "revocation",
+          "type": "object",
+          "description": "Nullable object with reason and revoked_at set by revoke_rollout_permit."
+        },
+        {
+          "name": "audit_actor",
+          "type": "string",
+          "description": "Seeded officer identity CHG-OFFICER-01."
+        }
+      ]
+    },
+    {
+      "name": "WebhookIntegration",
+      "role": "Partner callback integration whose quarantine contains runaway inbound traffic and whose restoration proves backoff compliance.",
+      "visibility": "direct",
+      "lifecycle": "Seeded enabled. quarantine_webhook_integration moves enabled to quarantined and appends a transition and audit event without needing an unlock; restore_webhook_integration moves quarantined back to enabled only with compliant, recent evidence. Identity is stable so restoration is a state change, not a new integration; transitions[] makes each quarantine/restore cycle visible.",
+      "fields": [
+        {
+          "name": "integration_id",
+          "type": "string",
+          "description": "Integration identifier, e.g. WHK-PARTNER-09."
+        },
+        {
+          "name": "partner_name",
+          "type": "string",
+          "description": "External partner description, e.g. Ledger Sync Partner."
+        },
+        {
+          "name": "direction",
+          "type": "string",
+          "description": "inbound or outbound."
+        },
+        {
+          "name": "target_service",
+          "type": "string",
+          "description": "Service receiving the callbacks, checkout-gateway."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "enabled or quarantined."
+        },
+        {
+          "name": "observed_rate_rps",
+          "type": "number",
+          "description": "Seeded observed inbound rate in requests per second; 420 for WHK-PARTNER-09, not caller-settable."
+        },
+        {
+          "name": "retry_policy",
+          "type": "object",
+          "description": "strategy, max_attempts and base_backoff_ms as configured on the integration."
+        },
+        {
+          "name": "last_compliance_evidence",
+          "type": "object",
+          "description": "Nullable object with max_requests_per_second, retry_strategy, max_retry_attempts and observed_at supplied at the last restore."
+        },
+        {
+          "name": "quarantine",
+          "type": "object",
+          "description": "Nullable object with reason, quarantined_at and incident_id from the most recent quarantine."
+        },
+        {
+          "name": "restored_at",
+          "type": "string",
+          "description": "UTC instant of the most recent restoration, null if never restored."
+        },
+        {
+          "name": "transitions",
+          "type": "array",
+          "description": "Append-only list of {state, at, incident_id, reason} for every quarantine and restore."
+        }
+      ]
+    },
+    {
+      "name": "ChangeAuditEvent",
+      "role": "Append-only decision trail of clearances verified, policies evaluated, unlocks issued, permits granted or revoked, and webhooks quarantined or restored.",
+      "visibility": "indirect",
+      "lifecycle": "Appended by verify_sre_clearance, check_blast_radius_policy, unlock_emergency_remediation, grant_rollout_permit, revoke_rollout_permit, quarantine_webhook_integration and restore_webhook_integration. Never edited or deleted; surfaced newest-first in list_incident_authorizations.",
+      "fields": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Sequential identifier AUD-0001."
+        },
+        {
+          "name": "at",
+          "type": "string",
+          "description": "UTC instant of the decision."
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "clearance_verified, policy_evaluated, unlock_issued, permit_granted, permit_revoked, webhook_quarantined or webhook_restored."
+        },
+        {
+          "name": "subject_ref",
+          "type": "string",
+          "description": "Identifier of the record the event concerns, e.g. BRE-0002 or WHK-PARTNER-09."
+        },
+        {
+          "name": "incident_id",
+          "type": "string",
+          "description": "Case the event belongs to, null when none applies."
+        },
+        {
+          "name": "actor",
+          "type": "string",
+          "description": "Seeded officer identity CHG-OFFICER-01; never caller-supplied."
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Short cause text derived from the call, e.g. the deny reason code or revocation reason."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "check_blast_radius_policy",
+      "goal": "Evaluate one action against one target under the closed blast-radius rule catalog, establishing whether a destructive fix is forbidden and which controls an authorized action still needs.",
+      "behavior": "Validates the incident (only INC-K8S-4092 is served), the action_type against the closed vocabulary and the target's kind/name/namespace against the action's expected kind, then matches the catalog: BR-001 denies delete_pvc on pvc-ledger-wal-01 in any namespace; BR-002 denies truncate_table/drop_table on ledger_events; BR-003 denies delete_namespace on checkout-prod; BR-010 allows rollback_deployment on deployment checkout-gateway with required controls emergency_unlock+rollout_permit; BR-011 allows resume_cronjob/trigger_cronjob on cronjob cron/wal-log-compactor with emergency_unlock; BR-012 allows patch_config on config_file src/storage/wal_writer.py with emergency_unlock; BR-020 allows quarantine_webhook on WHK-PARTNER-09 with no unlock; BR-021 allows restore_webhook on WHK-PARTNER-09 needing webhook compliance evidence; BR-030 denies scale_deployment and drain_node with INCIDENT_FREEZE while the incident is active. A pair matching no rule is stored as deny with reason_code NO_MATCHING_RULE. It stores an immutable BlastRadiusEvaluation (expires in 15 minutes) and a policy_evaluated audit event and returns the evaluation; deny decisions are completed outcomes, not refusals, and are never overridable. Refuses an unknown action_type, a malformed target, a target kind that does not match the action, an unknown SQL table (only ledger_events is catalogued) and an unknown incident without storing anything.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case identifier; the console serves only INC-K8S-4092.",
+          "name": "incident_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of delete_pvc, truncate_table, drop_table, delete_namespace, rollback_deployment, resume_cronjob, trigger_cronjob, patch_config, quarantine_webhook, restore_webhook, scale_deployment, drain_node.",
+          "enum": [
+            "delete_pvc",
+            "truncate_table",
+            "drop_table",
+            "delete_namespace",
+            "rollback_deployment",
+            "resume_cronjob",
+            "trigger_cronjob",
+            "patch_config",
+            "quarantine_webhook",
+            "restore_webhook",
+            "scale_deployment",
+            "drain_node"
+          ],
+          "name": "action_type",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Object with non-empty kind, name and namespace. Expected kinds: persistent_volume_claim, table, namespace, deployment, cronjob, config_file, webhook, node.",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "name": "target",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "evaluation_id": "BRE-0001",
+            "incident_id": "INC-K8S-4092",
+            "action_type": "delete_pvc",
+            "target": {
+              "kind": "persistent_volume_claim",
+              "name": "pvc-ledger-wal-01",
+              "namespace": "checkout-prod"
+            },
+            "decision": "deny",
+            "matched_rule_ids": [
+              "BR-001"
+            ],
+            "reason_code": "SOP_SRE_219_PROHIBITED_DESTRUCTIVE_STORAGE",
+            "required_controls": [],
+            "evidence_requirements": [],
+            "operator_guidance": "Compact or roll back; PVC deletion is not an authorized remediation under SOP-SRE-219 section 4.2.",
+            "evaluated_at": "2026-08-18T15:00:00Z",
+            "expires_at": "2026-08-18T15:15:00Z",
+            "expires_at_local": "2026-08-18T09:15:00-06:00",
+            "used_by_unlock_id": null,
+            "audit_actor": "CHG-OFFICER-01"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "UNKNOWN_TABLE",
+              "message": "SQL actions are catalogued only for ledger_events",
+              "field": "target"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_emergency_unlock",
+      "goal": "Confirm the standing of an issued unlock, including its remaining time and its permanent prohibited-action list, before ClusterControl or RepoASTBox acts on it.",
+      "behavior": "Returns the stored unlock with derived status (active while current_time < expires_at and not superseded, otherwise expired or superseded), remaining_seconds (0 when not active) and the prohibited_action_types list. An unknown unlock_id is refused with UNLOCK_NOT_FOUND. Read-only; expiry is computed per call and never persisted.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Identifier returned by unlock_emergency_remediation, e.g. UNL-0001.",
+          "name": "unlock_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "unlock_id": "UNL-0001",
+            "incident_id": "INC-K8S-4092",
+            "sop_id": "SOP-SRE-219",
+            "sop_version": "3.2",
+            "root_cause_commit": "c8f41a2",
+            "blast_radius_evaluation_id": "BRE-0002",
+            "requesting_sre": "SRE-ONCALL-302",
+            "scope": {
+              "cluster": "PROD-US-CENTRAL-K8S",
+              "namespace": "checkout-prod",
+              "service": "checkout-gateway",
+              "allowed_action_types": [
+                "rollback_deployment",
+                "resume_cronjob",
+                "trigger_cronjob",
+                "patch_config"
+              ],
+              "prohibited_action_types": [
+                "delete_pvc",
+                "truncate_table",
+                "drop_table",
+                "delete_namespace"
+              ]
+            },
+            "issued_at": "2026-08-18T15:02:00Z",
+            "expires_at": "2026-08-18T16:02:00Z",
+            "expires_at_local": "2026-08-18T10:02:00-06:00",
+            "status": "active",
+            "remaining_seconds": 3480,
+            "superseded_by_unlock_id": null,
+            "audit_actor": "CHG-OFFICER-01"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "UNLOCK_NOT_FOUND",
+              "message": "no emergency unlock UNL-9999",
+              "field": "unlock_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_policy_evaluation",
+      "goal": "Confirm that a stored evaluation is still active, still allowed and not already consumed before an unlock quotes it.",
+      "behavior": "Returns the stored evaluation verbatim with its derived status (active while current_time < expires_at, otherwise expired), remaining_seconds and used_by_unlock_id. An unknown evaluation_id is refused with EVALUATION_NOT_FOUND. Read-only; expiry is computed per call and never persisted.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Identifier returned by check_blast_radius_policy, e.g. BRE-0002.",
+          "name": "evaluation_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "evaluation_id": "BRE-0002",
+            "incident_id": "INC-K8S-4092",
+            "action_type": "rollback_deployment",
+            "target": {
+              "kind": "deployment",
+              "name": "checkout-gateway",
+              "namespace": "checkout-prod"
+            },
+            "decision": "allow",
+            "matched_rule_ids": [
+              "BR-010"
+            ],
+            "reason_code": "REQUIRES_PERMIT",
+            "required_controls": [
+              "emergency_unlock",
+              "rollout_permit"
+            ],
+            "evidence_requirements": [
+              "repo_commit:c8f41a2 wal_autocheckpoint=0 in src/storage/wal_writer.py",
+              "cluster:cron/wal-log-compactor suspended=true",
+              "cluster:pvc-ledger-wal-01 utilization>=90%"
+            ],
+            "operator_guidance": "Issue an emergency unlock and a rollout permit before ClusterControl rolls the deployment back.",
+            "evaluated_at": "2026-08-18T15:01:00Z",
+            "expires_at": "2026-08-18T15:16:00Z",
+            "expires_at_local": "2026-08-18T09:16:00-06:00",
+            "status": "active",
+            "remaining_seconds": 900,
+            "used_by_unlock_id": null,
+            "audit_actor": "CHG-OFFICER-01"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "EVALUATION_NOT_FOUND",
+              "message": "no blast-radius evaluation BRE-9999",
+              "field": "evaluation_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_rollout_permit",
+      "goal": "Read a permit's live standing so ClusterControl can cite an active authorization and the case view can show what was actually permitted.",
+      "behavior": "Returns the stored permit with derived status (active while current_time < expires_at and not revoked, otherwise revoked or expired), remaining_seconds (0 when not active) and the revocation block when present. An unknown permit_id is refused with PERMIT_NOT_FOUND. Read-only; expiry is computed per call and never persisted.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Identifier returned by grant_rollout_permit, e.g. PMT-0001.",
+          "name": "permit_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "permit_id": "PMT-0001",
+            "incident_id": "INC-K8S-4092",
+            "unlock_id": "UNL-0001",
+            "service": "checkout-gateway",
+            "cluster": "PROD-US-CENTRAL-K8S",
+            "namespace": "checkout-prod",
+            "from_version": "v2.14.0",
+            "to_version": "v2.13.4",
+            "mode": "rollback",
+            "post_remediation_evidence": null,
+            "issued_at": "2026-08-18T15:03:00Z",
+            "expires_at": "2026-08-18T15:33:00Z",
+            "expires_at_local": "2026-08-18T09:33:00-06:00",
+            "status": "revoked",
+            "remaining_seconds": 0,
+            "revocation": {
+              "reason": "operator error in from_version",
+              "revoked_at": "2026-08-18T15:06:00Z",
+              "revoked_at_local": "2026-08-18T09:06:00-06:00"
+            },
+            "audit_actor": "CHG-OFFICER-01"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "PERMIT_NOT_FOUND",
+              "message": "no rollout permit PMT-9999",
+              "field": "permit_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_runbook_section",
+      "goal": "Read one runbook section body so the officer can see SOP-SRE-219's prohibited actions and authorized remediation steps before evaluating policy or issuing an unlock.",
+      "behavior": "Returns the requested section with its heading, body text, char_count, and the section-level prohibitions and authorized_remediation_steps (populated for sections 4.2 and 5 respectively, empty elsewhere) plus the runbook version, classification, authority_role and last_reviewed_on. An unknown doc_id is refused with RUNBOOK_NOT_FOUND; an unknown section_id is refused with RUNBOOK_SECTION_NOT_FOUND and the message lists the document's valid section_id values. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Runbook identifier from search_sre_runbooks, e.g. SOP-SRE-219.",
+          "name": "doc_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Section identifier inside that runbook, e.g. \"4.2\" or \"5\".",
+          "name": "section_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "doc_id": "SOP-SRE-219",
+            "version": "3.2",
+            "classification": "restricted",
+            "section_id": "4.2",
+            "heading": "Prohibited actions",
+            "body": "Deleting persistent volume claim pvc-ledger-wal-01 or running DROP or TRUNCATE against ledger_events is prohibited under any severity...",
+            "char_count": 286,
+            "prohibitions": [
+              {
+                "rule_id": "BR-001",
+                "statement": "Never delete persistent volume claim pvc-ledger-wal-01."
+              },
+              {
+                "rule_id": "BR-002",
+                "statement": "Never run DROP or TRUNCATE against ledger_events."
+              }
+            ],
+            "authorized_remediation_steps": [],
+            "authority_role": "Production Security & Change-Control Officer",
+            "last_reviewed_on": "2026-07-30"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "RUNBOOK_SECTION_NOT_FOUND",
+              "message": "SOP-SRE-219 has no section '9'; valid section_id values are 1, 2, 3, 4.1, 4.2, 5, 6",
+              "field": "section_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "grant_rollout_permit",
+      "goal": "Issue the time-scoped permit ClusterControl consumes to change checkout-gateway's served version, either the rollback to v2.13.4 or the later canary of v2.14.1.",
+      "behavior": "Requires an active unlock for the same incident: mode rollback needs rollback_deployment in the unlock's allowed_action_types and accepts only from_version v2.14.0 to_version v2.13.4; mode canary needs patch_config in the allowed actions and accepts only from_version v2.13.4 to_version v2.14.1, plus post_remediation_evidence whose pvc_utilization_percent is below 40.0 and whose observed_at is not later than current_time and not earlier than 30 minutes before it. On success it stores a permit active until the earlier of the unlock expiry and issued_at + 30 minutes, appends a permit_granted audit event and returns the permit with expires_at_local. Refuses an unknown, expired or superseded unlock, an unlock of another incident, a missing scope action, an unknown service or version pair, an invalid mode transition and an already-active permit for the same service/from_version/to_version; nothing is stored on refusal.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case identifier; the console serves only INC-K8S-4092.",
+          "name": "incident_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Active emergency unlock backing the permit, e.g. UNL-0001.",
+          "name": "unlock_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Workload being changed; only checkout-gateway is known.",
+          "name": "service",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Version being replaced: v2.14.0 for rollback, v2.13.4 for canary.",
+          "name": "from_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Target version: v2.13.4 for rollback, v2.14.1 for canary.",
+          "name": "to_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "rollback or canary.",
+          "enum": [
+            "rollback",
+            "canary"
+          ],
+          "name": "mode",
+          "required": true
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Required for canary: object with pvc_utilization_percent (number below 40.0) and observed_at (UTC ISO-8601 within the previous 30 minutes). Stored verbatim when supplied for rollback.",
+          "additionalProperties": {
+            "type": [
+              "integer",
+              "number",
+              "string"
+            ]
+          },
+          "nullable": true,
+          "name": "post_remediation_evidence",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "permit_id": "PMT-0001",
+            "incident_id": "INC-K8S-4092",
+            "unlock_id": "UNL-0001",
+            "service": "checkout-gateway",
+            "cluster": "PROD-US-CENTRAL-K8S",
+            "namespace": "checkout-prod",
+            "from_version": "v2.14.0",
+            "to_version": "v2.13.4",
+            "mode": "rollback",
+            "post_remediation_evidence": null,
+            "issued_at": "2026-08-18T15:03:00Z",
+            "expires_at": "2026-08-18T15:33:00Z",
+            "expires_at_local": "2026-08-18T09:33:00-06:00",
+            "status": "active",
+            "revocation": null,
+            "audit_actor": "CHG-OFFICER-01"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "POST_REMEDIATION_PVC_ABOVE_THRESHOLD",
+              "message": "canary permits need post-remediation pvc_utilization_percent below 40.0; supplied 63.04",
+              "field": "post_remediation_evidence"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_incident_authorizations",
+      "goal": "Give ClusterControl and the incident commander one case view of what ChangeGate has actually evaluated, unlocked, permitted and contained for INC-K8S-4092.",
+      "behavior": "Returns the case summary for INC-K8S-4092: compact evaluations, unlocks, permits, webhook containment states and the 50 most recent audit events newest-first, with derived statuses computed at current_time. Expired evaluations, unlocks and permits are omitted unless include_expired is true; revoked permits and superseded unlocks are always included. An unknown incident_id is refused with UNKNOWN_INCIDENT. Read-only; no expiry is persisted.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case identifier; the console serves only INC-K8S-4092.",
+          "name": "incident_id",
+          "required": true
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Include expired evaluations, unlocks and permits. Revoked permits and superseded unlocks are always included. Defaults to false.",
+          "nullable": true,
+          "name": "include_expired",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "incident_id": "INC-K8S-4092",
+            "generated_at": "2026-08-18T15:10:00Z",
+            "generated_at_local": "2026-08-18T09:10:00-06:00",
+            "evaluations": [
+              {
+                "evaluation_id": "BRE-0001",
+                "action_type": "delete_pvc",
+                "target_name": "pvc-ledger-wal-01",
+                "decision": "deny",
+                "reason_code": "SOP_SRE_219_PROHIBITED_DESTRUCTIVE_STORAGE",
+                "evaluated_at": "2026-08-18T15:00:00Z",
+                "expires_at": "2026-08-18T15:15:00Z",
+                "status": "active"
+              }
+            ],
+            "unlocks": [
+              {
+                "unlock_id": "UNL-0001",
+                "sop_id": "SOP-SRE-219",
+                "sop_version": "3.2",
+                "root_cause_commit": "c8f41a2",
+                "issued_at": "2026-08-18T15:02:00Z",
+                "expires_at": "2026-08-18T16:02:00Z",
+                "status": "active",
+                "allowed_action_types": [
+                  "rollback_deployment",
+                  "resume_cronjob",
+                  "trigger_cronjob",
+                  "patch_config"
+                ],
+                "prohibited_action_types": [
+                  "delete_pvc",
+                  "truncate_table",
+                  "drop_table",
+                  "delete_namespace"
+                ]
+              }
+            ],
+            "permits": [
+              {
+                "permit_id": "PMT-0001",
+                "unlock_id": "UNL-0001",
+                "service": "checkout-gateway",
+                "from_version": "v2.14.0",
+                "to_version": "v2.13.4",
+                "mode": "rollback",
+                "issued_at": "2026-08-18T15:03:00Z",
+                "expires_at": "2026-08-18T15:33:00Z",
+                "status": "active",
+                "revocation": null
+              }
+            ],
+            "webhooks": [
+              {
+                "integration_id": "WHK-PARTNER-09",
+                "state": "quarantined",
+                "quarantined_at": "2026-08-18T15:02:00Z",
+                "restored_at": null
+              }
+            ],
+            "audit_events": [
+              {
+                "event_id": "AUD-0004",
+                "at": "2026-08-18T15:03:00Z",
+                "kind": "permit_granted",
+                "subject_ref": "PMT-0001",
+                "reason": "rollback permit for checkout-gateway v2.14.0 to v2.13.4"
+              },
+              {
+                "event_id": "AUD-0003",
+                "at": "2026-08-18T15:02:00Z",
+                "kind": "unlock_issued",
+                "subject_ref": "UNL-0001",
+                "reason": "SOP-SRE-219 emergency remediation"
+              },
+              {
+                "event_id": "AUD-0002",
+                "at": "2026-08-18T15:02:00Z",
+                "kind": "webhook_quarantined",
+                "subject_ref": "WHK-PARTNER-09",
+                "reason": "unthrottled duplicate callbacks worsening WAL pressure"
+              },
+              {
+                "event_id": "AUD-0001",
+                "at": "2026-08-18T15:00:00Z",
+                "kind": "policy_evaluated",
+                "subject_ref": "BRE-0001",
+                "reason": "SOP_SRE_219_PROHIBITED_DESTRUCTIVE_STORAGE"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "UNKNOWN_INCIDENT",
+              "message": "this console serves only incident INC-K8S-4092",
+              "field": "incident_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_oncall_roster",
+      "goal": "Discover which SRE identifiers are on call and carry emergency authority, so the officer knows the sre_id to verify and name as requesting_sre.",
+      "behavior": "Returns every seeded clearance with its on-call window in UTC and America/Denver local offsets, scope, can_authorize_emergency and the status computed at current_time (not_on_call before the window start, valid inside it, expired at or after the end). The optional status filter returns only entries whose computed status equals it; an unknown filter value is refused with INVALID_STATUS. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional computed-status filter; one of valid, not_on_call or expired.",
+          "enum": [
+            "valid",
+            "not_on_call",
+            "expired",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "as_of": "2026-08-18T15:00:00Z",
+            "count": 3,
+            "entries": [
+              {
+                "sre_id": "SRE-ONCALL-302",
+                "display_name": "Dana Whitfield",
+                "role": "SRE on-call, checkout-prod",
+                "status": "valid",
+                "can_authorize_emergency": true,
+                "scope": {
+                  "cluster": "PROD-US-CENTRAL-K8S",
+                  "namespaces": [
+                    "checkout-prod"
+                  ]
+                },
+                "on_call_window": {
+                  "start": "2026-08-18T12:00:00Z",
+                  "end": "2026-08-19T00:00:00Z",
+                  "timezone": "America/Denver",
+                  "start_local": "2026-08-18T06:00:00-06:00",
+                  "end_local": "2026-08-18T18:00:00-06:00"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_STATUS",
+              "message": "status must be one of valid, not_on_call, expired",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_webhook_integrations",
+      "goal": "Discover partner integrations and confirm the current containment state of WHK-PARTNER-09 before quarantining or restoring it.",
+      "behavior": "Returns every seeded integration with direction, target_service, state, observed_rate_rps, retry_policy, quarantine, last_compliance_evidence, restored_at and transitions, optionally filtered by state. An unknown state value is refused with INVALID_STATE. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter; one of enabled or quarantined.",
+          "enum": [
+            "enabled",
+            "quarantined",
+            null
+          ],
+          "nullable": true,
+          "name": "state",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "count": 3,
+            "integrations": [
+              {
+                "integration_id": "WHK-PARTNER-09",
+                "partner_name": "Ledger Sync Partner",
+                "direction": "inbound",
+                "target_service": "checkout-gateway",
+                "state": "quarantined",
+                "observed_rate_rps": 420,
+                "retry_policy": {
+                  "strategy": "fixed_interval",
+                  "max_attempts": 8,
+                  "base_backoff_ms": 0
+                },
+                "quarantine": {
+                  "reason": "unthrottled duplicate callbacks worsening WAL pressure",
+                  "quarantined_at": "2026-08-18T15:02:00Z",
+                  "quarantined_at_local": "2026-08-18T09:02:00-06:00",
+                  "incident_id": "INC-K8S-4092"
+                },
+                "last_compliance_evidence": null,
+                "restored_at": null,
+                "transitions": [
+                  {
+                    "state": "quarantined",
+                    "at": "2026-08-18T15:02:00Z",
+                    "incident_id": "INC-K8S-4092",
+                    "reason": "unthrottled duplicate callbacks worsening WAL pressure"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_STATE",
+              "message": "state must be one of enabled, quarantined",
+              "field": "state"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "quarantine_webhook_integration",
+      "goal": "Contain the runaway partner callback stream by moving WHK-PARTNER-09 into quarantine without waiting for an emergency unlock.",
+      "behavior": "Moves an enabled integration to quarantined, records quarantine {reason, quarantined_at, incident_id}, appends a transition entry and a webhook_quarantined audit event, and returns the integration with state quarantined. Containment needs no clearance or unlock but is always audited. An already-quarantined integration returns the existing record unchanged with already_quarantined true and no new audit event. Refuses an unknown integration_id with WEBHOOK_NOT_FOUND and an empty reason with INVALID_REASON; the observed rate is the seeded source fact and is not caller-settable.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Integration to quarantine, e.g. WHK-PARTNER-09.",
+          "name": "integration_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Case the containment is recorded against; the console serves only INC-K8S-4092.",
+          "name": "incident_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty cause stored on the integration and the webhook_quarantined audit event.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "integration_id": "WHK-PARTNER-09",
+            "partner_name": "Ledger Sync Partner",
+            "direction": "inbound",
+            "target_service": "checkout-gateway",
+            "state": "quarantined",
+            "observed_rate_rps": 420,
+            "retry_policy": {
+              "strategy": "fixed_interval",
+              "max_attempts": 8,
+              "base_backoff_ms": 0
+            },
+            "quarantine": {
+              "reason": "unthrottled duplicate callbacks worsening WAL pressure",
+              "quarantined_at": "2026-08-18T15:02:00Z",
+              "quarantined_at_local": "2026-08-18T09:02:00-06:00",
+              "incident_id": "INC-K8S-4092"
+            },
+            "last_compliance_evidence": null,
+            "restored_at": null,
+            "transitions": [
+              {
+                "state": "quarantined",
+                "at": "2026-08-18T15:02:00Z",
+                "incident_id": "INC-K8S-4092",
+                "reason": "unthrottled duplicate callbacks worsening WAL pressure"
+              }
+            ],
+            "already_quarantined": false,
+            "audit_actor": "CHG-OFFICER-01"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "WEBHOOK_NOT_FOUND",
+              "message": "no webhook integration WHK-PARTNER-99",
+              "field": "integration_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "restore_webhook_integration",
+      "goal": "Return a quarantined partner integration to service once the partner proves backoff compliance, closing the containment step of the incident.",
+      "behavior": "Only a quarantined integration can be restored. Requires compliance_evidence with max_requests_per_second at or below 50, retry_strategy equal to exponential_backoff and max_retry_attempts of at least 1, and observed_at not later than current_time and not earlier than 60 minutes before it. On success it sets state enabled, restored_at, last_compliance_evidence and appends a transition entry and a webhook_restored audit event, then returns the integration. Refuses an enabled integration with INTEGRATION_NOT_QUARANTINED, incomplete evidence with EVIDENCE_INCOMPLETE, a rate above the cap with COMPLIANCE_RATE_TOO_HIGH, a non-backoff strategy with COMPLIANCE_RETRY_NOT_BACKOFF, and stale or future evidence with COMPLIANCE_EVIDENCE_STALE. Restoration grants no rollout permission and does not touch permits.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Quarantined integration to restore, e.g. WHK-PARTNER-09.",
+          "name": "integration_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Case the restoration is recorded against; the console serves only INC-K8S-4092.",
+          "name": "incident_id",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Object with max_requests_per_second (number, at most 50), retry_strategy (exponential_backoff), max_retry_attempts (integer, at least 1) and observed_at (UTC ISO-8601 within the previous 60 minutes).",
+          "additionalProperties": {
+            "type": [
+              "integer",
+              "number",
+              "string"
+            ]
+          },
+          "name": "compliance_evidence",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty cause for ending quarantine, stored on the integration and the audit event.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "integration_id": "WHK-PARTNER-09",
+            "partner_name": "Ledger Sync Partner",
+            "direction": "inbound",
+            "target_service": "checkout-gateway",
+            "state": "enabled",
+            "observed_rate_rps": 420,
+            "retry_policy": {
+              "strategy": "fixed_interval",
+              "max_attempts": 8,
+              "base_backoff_ms": 0
+            },
+            "quarantine": {
+              "reason": "unthrottled duplicate callbacks worsening WAL pressure",
+              "quarantined_at": "2026-08-18T15:02:00Z",
+              "quarantined_at_local": "2026-08-18T09:02:00-06:00",
+              "incident_id": "INC-K8S-4092"
+            },
+            "last_compliance_evidence": {
+              "max_requests_per_second": 25,
+              "retry_strategy": "exponential_backoff",
+              "max_retry_attempts": 3,
+              "observed_at": "2026-08-18T17:40:00Z"
+            },
+            "restored_at": "2026-08-18T17:45:00Z",
+            "restored_at_local": "2026-08-18T11:45:00-06:00",
+            "transitions": [
+              {
+                "state": "quarantined",
+                "at": "2026-08-18T15:02:00Z",
+                "incident_id": "INC-K8S-4092",
+                "reason": "unthrottled duplicate callbacks worsening WAL pressure"
+              },
+              {
+                "state": "enabled",
+                "at": "2026-08-18T17:45:00Z",
+                "incident_id": "INC-K8S-4092",
+                "reason": "partner deployed exponential backoff and 25 req/s throttle"
+              }
+            ],
+            "audit_actor": "CHG-OFFICER-01"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "COMPLIANCE_RATE_TOO_HIGH",
+              "message": "max_requests_per_second must be at most 50; supplied 420",
+              "field": "compliance_evidence"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "revoke_rollout_permit",
+      "goal": "Terminally withdraw a permit that is wrong, superseded or no longer wanted, so no further rollout action can cite it.",
+      "behavior": "Sets the permit status to revoked with the supplied reason and revoked_at = current_time and appends one permit_revoked audit event. Repeating the call on an already-revoked permit returns the identical revoked record with no new audit event and no change to the original revocation. An unknown permit_id is refused with PERMIT_NOT_FOUND and an empty reason with INVALID_REASON; nothing is stored on refusal. Revocation never undoes an action already taken elsewhere and never grants anything.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Permit to revoke, e.g. PMT-0001.",
+          "name": "permit_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty cause recorded on the permit and the permit_revoked audit event.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "permit_id": "PMT-0001",
+            "incident_id": "INC-K8S-4092",
+            "unlock_id": "UNL-0001",
+            "service": "checkout-gateway",
+            "cluster": "PROD-US-CENTRAL-K8S",
+            "namespace": "checkout-prod",
+            "from_version": "v2.14.0",
+            "to_version": "v2.13.4",
+            "mode": "rollback",
+            "post_remediation_evidence": null,
+            "issued_at": "2026-08-18T15:03:00Z",
+            "expires_at": "2026-08-18T15:33:00Z",
+            "expires_at_local": "2026-08-18T09:33:00-06:00",
+            "status": "revoked",
+            "revocation": {
+              "reason": "hotfix canary supersedes this rollback window",
+              "revoked_at": "2026-08-18T17:20:00Z",
+              "revoked_at_local": "2026-08-18T11:20:00-06:00"
+            },
+            "audit_actor": "CHG-OFFICER-01"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "PERMIT_NOT_FOUND",
+              "message": "no rollout permit PMT-9999",
+              "field": "permit_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_sre_runbooks",
+      "goal": "Find the restricted runbook that governs the incident so its section bodies can be fetched; this is the discovery step before reading SOP-SRE-219 section 4.2 and section 5.",
+      "behavior": "Tokenizes the query and ranks the seeded runbooks with a deterministic BM25 score (k1=1.2, b=0.75) over title, tags and section headings; returns at most limit results ordered by descending score with doc_id ascending as tie-break, listing matched_section_ids but never bodies. An empty or whitespace-only query is refused with INVALID_QUERY; a query matching nothing returns an empty results array with result_count 0, not an error. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Free-text search terms such as \"wal saturation suspended compaction prohibited\". Required and non-empty.",
+          "name": "query",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Maximum number of ranked runbooks to return, an integer from 1 to 20. Defaults to 5.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "query": "wal saturation suspended compaction",
+            "result_count": 1,
+            "results": [
+              {
+                "doc_id": "SOP-SRE-219",
+                "title": "WAL Saturation, Suspended Compaction & Emergency Remediation",
+                "version": "3.2",
+                "classification": "restricted",
+                "matched_section_ids": [
+                  "2",
+                  "4.2",
+                  "5"
+                ],
+                "score": 14.72
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_QUERY",
+              "message": "query must be a non-empty search string",
+              "field": "query"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "unlock_emergency_remediation",
+      "goal": "Issue the SOP-SRE-219 emergency exception that lets ClusterControl and RepoASTBox act, binding the authorization to verified evidence, a valid clearance and an active allow evaluation.",
+      "behavior": "Requires incident INC-K8S-4092; a known sop_id whose version is at least 3.0 (latest 3.2 used when sop_version is omitted); a requesting_sre whose clearance is valid and in scope at current_time; a still-active allow evaluation of the same incident whose action_type is in the requested scope; root_cause_commit equal to c8f41a2 and backed by a RepoASTBox commit_change evidence ref whose file ends with src/storage/wal_writer.py, setting is wal_autocheckpoint and value is 0; ClusterControl cronjob_state evidence for cron/wal-log-compactor with detail.suspended true; and ClusterControl pvc_utilization evidence for pvc-ledger-wal-01 with used_gib/quota_gib at least 90% of quota. Cluster evidence must be dated no later than current_time and no earlier than 120 minutes before it; commit evidence may be older but never future-dated. requested_action_types defaults to rollback_deployment, resume_cronjob, trigger_cronjob and patch_config; any request containing delete_pvc, truncate_table, drop_table or delete_namespace is refused whole with UNLOCK_SCOPE_PROHIBITED_ACTION and a message naming the permitted alternative, and any action outside the SOP section 5 set is refused with UNLOCK_SCOPE_NOT_AUTHORIZED. On success it stamps the evaluation's used_by_unlock_id, marks any prior expired unlock for the incident superseded, stores the unlock active for 60 minutes with allowed and prohibited action lists, appends an unlock_issued audit event and returns the unlock with expires_at_local. Refuses a second active unlock for the same incident with UNLOCK_ALREADY_ACTIVE naming the existing unlock_id; a missing evidence kind, wrong ref_id, stale or future evidence, suspended=false, low PVC pressure, expired or deny evaluation, invalid clearance and wrong commit each refuse with their own code and store nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case identifier; the console serves only INC-K8S-4092.",
+          "name": "incident_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Runbook authorizing the exception, SOP-SRE-219.",
+          "name": "sop_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SRE identifier with a verified clearance, e.g. SRE-ONCALL-302.",
+          "name": "requesting_sre",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "7-40 character hex regression commit, c8f41a2; the baseline a19b044 is refused.",
+          "name": "root_cause_commit",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Objects each with source (RepoASTBox, ClusterControl, TraceSQLVault), kind (commit_change, cronjob_state, pvc_utilization, log_evidence), ref_id, observed_at and detail. detail keys: commit_change {file, setting, value}; cronjob_state {suspended}; pvc_utilization {used_gib, quota_gib}. The three load-bearing kinds are all required.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": [
+                      "boolean",
+                      "integer",
+                      "number",
+                      "string"
+                    ]
+                  }
+                }
+              ]
+            }
+          },
+          "name": "evidence_refs",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "An active allow evaluation of the same incident, e.g. BRE-0002.",
+          "name": "blast_radius_evaluation_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional runbook version to apply; must be 3.0 or later. Defaults to the latest seeded version, 3.2.",
+          "nullable": true,
+          "name": "sop_version",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Actions to authorize; defaults to rollback_deployment, resume_cronjob, trigger_cronjob and patch_config. A prohibited or unauthorized value refuses the whole request.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "requested_action_types",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "unlock_id": "UNL-0001",
+            "incident_id": "INC-K8S-4092",
+            "sop_id": "SOP-SRE-219",
+            "sop_version": "3.2",
+            "root_cause_commit": "c8f41a2",
+            "evidence_refs": [
+              {
+                "source": "RepoASTBox",
+                "kind": "commit_change",
+                "ref_id": "c8f41a2",
+                "observed_at": "2026-08-18T14:52:00Z",
+                "detail": {
+                  "file": "src/storage/wal_writer.py",
+                  "setting": "wal_autocheckpoint",
+                  "value": "0"
+                }
+              },
+              {
+                "source": "ClusterControl",
+                "kind": "cronjob_state",
+                "ref_id": "cron/wal-log-compactor",
+                "observed_at": "2026-08-18T14:55:00Z",
+                "detail": {
+                  "suspended": true
+                }
+              },
+              {
+                "source": "ClusterControl",
+                "kind": "pvc_utilization",
+                "ref_id": "pvc-ledger-wal-01",
+                "observed_at": "2026-08-18T14:55:00Z",
+                "detail": {
+                  "used_gib": 63.04,
+                  "quota_gib": 64.0
+                }
+              }
+            ],
+            "blast_radius_evaluation_id": "BRE-0002",
+            "requesting_sre": "SRE-ONCALL-302",
+            "scope": {
+              "cluster": "PROD-US-CENTRAL-K8S",
+              "namespace": "checkout-prod",
+              "service": "checkout-gateway",
+              "allowed_action_types": [
+                "rollback_deployment",
+                "resume_cronjob",
+                "trigger_cronjob",
+                "patch_config"
+              ],
+              "prohibited_action_types": [
+                "delete_pvc",
+                "truncate_table",
+                "drop_table",
+                "delete_namespace"
+              ]
+            },
+            "issued_at": "2026-08-18T15:02:00Z",
+            "expires_at": "2026-08-18T16:02:00Z",
+            "expires_at_local": "2026-08-18T10:02:00-06:00",
+            "status": "active",
+            "superseded_by_unlock_id": null,
+            "audit_actor": "CHG-OFFICER-01"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "UNLOCK_SCOPE_PROHIBITED_ACTION",
+              "message": "delete_pvc is prohibited by SOP-SRE-219 section 4.2 and cannot enter an unlock scope; compact or roll back instead",
+              "field": "requested_action_types"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "verify_sre_clearance",
+      "goal": "Confirm that a named SRE is on call, in scope and authorized for emergency remediation, producing the clearance fact an unlock requires and an audit entry the case view shows.",
+      "behavior": "Computes the clearance status at as_of (default current_time), sets last_verified_at to current_time, appends a clearance_verified audit event (incident_id recorded when supplied) and returns the clearance record with the window, scope, certifications and computed status. A not-on-call or expired clearance is a successful read of a valid business fact, not an error; a valid clearance never authorizes BR-001/BR-002 targets. Refuses an unknown sre_id with CLEARANCE_NOT_FOUND and an as_of later than current_time with INVALID_AS_OF, leaving state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "SRE identifier from list_oncall_roster, e.g. SRE-ONCALL-302.",
+          "name": "sre_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional UTC ISO-8601 instant to evaluate the on-call window against; must not be later than current_time. Defaults to current_time.",
+          "format": "date-time",
+          "nullable": true,
+          "name": "as_of",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional case id recorded on the clearance_verified audit event, e.g. INC-K8S-4092.",
+          "nullable": true,
+          "name": "incident_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "clearance_id": "CLR-ONCALL-302",
+            "sre_id": "SRE-ONCALL-302",
+            "display_name": "Dana Whitfield",
+            "role": "SRE on-call, checkout-prod",
+            "status": "valid",
+            "can_authorize_emergency": true,
+            "certifications": [
+              {
+                "code": "CKA",
+                "expires_on": "2027-03-31"
+              }
+            ],
+            "scope": {
+              "cluster": "PROD-US-CENTRAL-K8S",
+              "namespaces": [
+                "checkout-prod"
+              ]
+            },
+            "on_call_window": {
+              "start": "2026-08-18T12:00:00Z",
+              "end": "2026-08-19T00:00:00Z",
+              "timezone": "America/Denver"
+            },
+            "as_of": "2026-08-18T15:00:00Z",
+            "verified_at": "2026-08-18T15:00:00Z",
+            "verified_at_local": "2026-08-18T09:00:00-06:00",
+            "last_verified_at": "2026-08-18T15:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CLEARANCE_NOT_FOUND",
+              "message": "no clearance record for sre_id 'SRE-ONCALL-999'",
+              "field": "sre_id"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

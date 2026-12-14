@@ -1,0 +1,1666 @@
+{
+  "name": "TradingDesk",
+  "description": "TradingDesk is the simulated order desk of the Tidewater Investment Club: the trader registers PortfolioBook's approved instruction reference, places simulated limit orders no larger than the approved quantity, records partial fills as executions with fee and trade date, corrects or voids them, and cancels any unfilled remainder without ever moving cash or positions.",
+  "domain": "finance",
+  "entities": [
+    {
+      "name": "ApprovedInstructionRegistration",
+      "role": "The trader's local copy of PortfolioBook's approved instruction; it is the sole authority for placing simulated orders and tracks how much approved quantity remains placeable.",
+      "visibility": "direct",
+      "lifecycle": "Created by register_approved_instruction; corrected by correct_approved_instruction only while standing, unexpired and without live orders or live executions; effective standing is recomputed from ApprovalStandingNotice records; read by get_approved_instruction and list_approved_instructions; consumed by place_order.",
+      "fields": [
+        {
+          "name": "approval_ref",
+          "type": "string",
+          "description": "PortfolioBook approval reference supplied by the caller; stable for the registration's life and used by every order."
+        },
+        {
+          "name": "registration_version",
+          "type": "integer",
+          "description": "Starts at 1 and increments when correct_approved_instruction replaces the local transcription; prior_versions retains earlier values."
+        },
+        {
+          "name": "approved_quantity",
+          "type": "number",
+          "description": "Maximum total quantity the approval authorises, in the instrument's base unit; positive, fractional permitted."
+        },
+        {
+          "name": "approved_limit_price",
+          "type": "number",
+          "description": "Approval limit price in limit_currency per base unit; positive."
+        },
+        {
+          "name": "limit_currency",
+          "type": "string",
+          "description": "ISO 4217 currency of the approved limit price; must equal quote_currency."
+        },
+        {
+          "name": "validity_type",
+          "type": "string",
+          "description": "Approval validity style: day, gtc, ioc or fok."
+        },
+        {
+          "name": "valid_until",
+          "type": "string",
+          "description": "UTC ISO 8601 instant at which the approval expires; no order may be placed at or after it."
+        },
+        {
+          "name": "valid_until_local",
+          "type": "string",
+          "description": "America/New_York ISO 8601 rendering of valid_until; must represent the same instant."
+        },
+        {
+          "name": "symbol",
+          "type": "string",
+          "description": "Instrument symbol named by the approval, such as BTC/USD or EUR/USD."
+        },
+        {
+          "name": "quote_currency",
+          "type": "string",
+          "description": "ISO 4217 currency in which the instrument is quoted and orders are priced."
+        },
+        {
+          "name": "asset_class",
+          "type": "string",
+          "description": "Instrument class named by the approval: equity, currency_pair or digital_asset."
+        },
+        {
+          "name": "side",
+          "type": "string",
+          "description": "Approved direction: buy or sell."
+        },
+        {
+          "name": "registered_at",
+          "type": "string",
+          "description": "UTC instant when the trader first registered the approval."
+        },
+        {
+          "name": "approval_standing",
+          "type": "string",
+          "description": "Effective standing now: standing, withdrawn, superseded or expired; derived from non-superseded notices effective at or before current_time."
+        },
+        {
+          "name": "ordered_quantity",
+          "type": "number",
+          "description": "Sum of leaves_qty across open and partially_filled orders; derived, not caller-set."
+        },
+        {
+          "name": "filled_quantity",
+          "type": "number",
+          "description": "Sum of live execution quantities across all orders for this approval; derived, not caller-set."
+        },
+        {
+          "name": "placeable_quantity",
+          "type": "number",
+          "description": "approved_quantity minus ordered_quantity minus filled_quantity; derived and consumed by place_order."
+        },
+        {
+          "name": "last_order_ref",
+          "type": "string",
+          "description": "Most recently placed order_ref for this approval, or null before the first order."
+        },
+        {
+          "name": "prior_versions",
+          "type": "array",
+          "description": "Earlier registration snapshots retained after correct_approved_instruction; each entry carries registration_version and the replaced handoff fields."
+        }
+      ]
+    },
+    {
+      "name": "SimulatedOrder",
+      "role": "One simulated limit order placed against an approval; it tracks the order terms, partial or full fills, and any cancelled remainder without moving cash or positions.",
+      "visibility": "direct",
+      "lifecycle": "Created by place_order; corrected by correct_order while open and before any execution; updated by record_execution, correct_execution and void_execution; cancelled by cancel_order; read by get_order and list_orders.",
+      "fields": [
+        {
+          "name": "order_ref",
+          "type": "string",
+          "description": "Desk-assigned stable order identifier in the form ORD-YYYYMMDD-NNNN; never changes on correction."
+        },
+        {
+          "name": "approval_ref",
+          "type": "string",
+          "description": "The registered approval that authorises this order."
+        },
+        {
+          "name": "symbol",
+          "type": "string",
+          "description": "Instrument symbol copied from the approval registration."
+        },
+        {
+          "name": "quote_currency",
+          "type": "string",
+          "description": "ISO 4217 quote currency copied from the approval registration."
+        },
+        {
+          "name": "side",
+          "type": "string",
+          "description": "buy or sell, copied from the approval registration."
+        },
+        {
+          "name": "order_type",
+          "type": "string",
+          "description": "Always limit for this desk."
+        },
+        {
+          "name": "quantity",
+          "type": "number",
+          "description": "Order quantity in the instrument's base unit; positive and no greater than the approval's placeable quantity at placement or correction."
+        },
+        {
+          "name": "limit_price",
+          "type": "number",
+          "description": "Order limit price in limit_currency per base unit; a buy must be at or below the approved limit and a sell at or above it."
+        },
+        {
+          "name": "limit_currency",
+          "type": "string",
+          "description": "ISO 4217 currency of limit_price; must equal quote_currency."
+        },
+        {
+          "name": "validity_type",
+          "type": "string",
+          "description": "Validity style copied from the approval: day, gtc, ioc or fok."
+        },
+        {
+          "name": "valid_until",
+          "type": "string",
+          "description": "UTC ISO 8601 instant copied from the approval or corrected to no later than the approval's valid_until."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Current state: open, partially_filled, filled or cancelled."
+        },
+        {
+          "name": "filled_qty",
+          "type": "number",
+          "description": "Sum of live execution quantities for this order; recomputed after every execution mutation."
+        },
+        {
+          "name": "filled_avg_price",
+          "type": "number",
+          "description": "Quantity-weighted average price of live executions, or null when filled_qty is zero."
+        },
+        {
+          "name": "leaves_qty",
+          "type": "number",
+          "description": "quantity minus filled_qty minus cancelled_qty; the unfilled and uncancelled quantity."
+        },
+        {
+          "name": "cancelled_qty",
+          "type": "number",
+          "description": "Quantity removed by cancel_order; zero for an open or filled order and equal to the then-current leaves on cancellation."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "UTC instant when place_order created the order."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "UTC instant of the latest order state change."
+        },
+        {
+          "name": "cancelled_at",
+          "type": "string",
+          "description": "UTC instant when the unfilled remainder was cancelled, or null."
+        },
+        {
+          "name": "cancel_reason_code",
+          "type": "string",
+          "description": "Reason supplied to cancel_order: unfilled_remainder, validity_expired, approval_withdrawn or operator_correction; null before cancellation."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Starts at 1 and increments only when correct_order replaces order terms; prior_versions retains earlier terms."
+        },
+        {
+          "name": "prior_versions",
+          "type": "array",
+          "description": "Earlier order-term snapshots retained after correct_order, each with its version and replaced quantity, limit_price and valid_until."
+        }
+      ]
+    },
+    {
+      "name": "Execution",
+      "role": "One venue fill for one order and the unit SettlementDesk settles; it carries the stable execution reference, fill values, fee and trade date while remaining versioned for corrections.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_execution; corrected by correct_execution under the same execution_ref with the prior version marked superseded; retired by void_execution with a reason; read by get_execution and list_executions.",
+      "fields": [
+        {
+          "name": "execution_ref",
+          "type": "string",
+          "description": "Desk-assigned stable execution identifier in the form EXE-YYYYMMDD-NNNN; remains the same across correction versions and is the handoff reference for SettlementDesk."
+        },
+        {
+          "name": "order_ref",
+          "type": "string",
+          "description": "The order this fill belongs to."
+        },
+        {
+          "name": "approval_ref",
+          "type": "string",
+          "description": "The approval behind the order, copied from the order."
+        },
+        {
+          "name": "symbol",
+          "type": "string",
+          "description": "Instrument symbol copied from the order."
+        },
+        {
+          "name": "quote_currency",
+          "type": "string",
+          "description": "ISO 4217 quote currency copied from the order."
+        },
+        {
+          "name": "side",
+          "type": "string",
+          "description": "buy or sell, copied from the order."
+        },
+        {
+          "name": "filled_quantity",
+          "type": "number",
+          "description": "Filled quantity in the instrument's base unit; positive and no greater than the order's leaves at recording."
+        },
+        {
+          "name": "price",
+          "type": "number",
+          "description": "Execution price in quote_currency per base unit; must satisfy the order's limit."
+        },
+        {
+          "name": "fee_usd",
+          "type": "number",
+          "description": "Simulated venue fee in USD; zero or positive."
+        },
+        {
+          "name": "trade_date",
+          "type": "string",
+          "description": "ISO date of the fill in America/New_York; must equal the local date of executed_at and fall within the order's life."
+        },
+        {
+          "name": "executed_at",
+          "type": "string",
+          "description": "UTC ISO 8601 venue execution instant; at or after order.submitted_at and at or before current_time."
+        },
+        {
+          "name": "venue_trade_ref",
+          "type": "string",
+          "description": "Venue fill reference used to reject duplicate recordings; unique across the desk."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Current execution state: live, superseded or voided."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Starts at 1 and increments on each correct_execution; prior_versions retains earlier values."
+        },
+        {
+          "name": "prior_versions",
+          "type": "array",
+          "description": "Earlier execution snapshots retained after correction, each with its version, values and superseded_at."
+        },
+        {
+          "name": "void_reason",
+          "type": "string",
+          "description": "Reason supplied to void_execution: wrong_order, wrong_instrument, wrong_side, duplicate_fill or pricing_error; null unless voided."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "UTC instant when the execution was first recorded on the desk."
+        },
+        {
+          "name": "voided_at",
+          "type": "string",
+          "description": "UTC instant when the execution was voided, or null."
+        }
+      ]
+    },
+    {
+      "name": "ApprovalStandingNotice",
+      "role": "The trader's mirror of a PortfolioBook withdrawal, supersession or expiry of an approval; it changes the approval's effective standing and flags open orders without editing approval terms or voiding fills.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_approval_standing; read within get_approved_instruction; a later notice for the same approval supersedes the earlier notice, so only the latest notice is current; never deleted.",
+      "fields": [
+        {
+          "name": "notice_ref",
+          "type": "string",
+          "description": "Desk-assigned notice identifier in the form NOT-YYYYMMDD-NNN."
+        },
+        {
+          "name": "approval_ref",
+          "type": "string",
+          "description": "The registered approval this notice applies to."
+        },
+        {
+          "name": "standing",
+          "type": "string",
+          "description": "PortfolioBook's new standing: withdrawn, superseded or expired (standing is only the initial state, never recorded as a notice)."
+        },
+        {
+          "name": "effective_at",
+          "type": "string",
+          "description": "UTC ISO 8601 instant from which the new standing applies; at or before current_time and not before the registration's registered_at."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Optional free-text context copied from PortfolioBook's notice."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "UTC instant when the trader mirrored the notice."
+        },
+        {
+          "name": "superseded_by",
+          "type": "string",
+          "description": "notice_ref of the later notice that replaced this one, or null while it is the current notice."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "cancel_order",
+      "goal": "Cancels the unfilled remainder of an open or partially filled order with a reason code, preserving any filled quantity so the order reads as fully filled, partially filled and cancelled, or cancelled unfilled.",
+      "behavior": "Preconditions: order exists with status open or partially_filled; reason_code from the catalog (unfilled_remainder, validity_expired, approval_withdrawn, operator_correction); validity_expired is only accepted when current_time is at or after the order's valid_until, and approval_withdrawn only when the approval's effective standing is not standing. Effect: cancelled_qty becomes the then-current leaves_qty, leaves_qty becomes 0, status becomes cancelled, cancelled_at and updated_at become current_time, cancel_reason_code is stored, filled_qty and filled_avg_price are unchanged; the registration's ordered_quantity falls by the cancelled quantity and placeable_quantity rises by the same amount so a replacement order is possible inside the same approval. No execution is created for a cancelled remainder. Returns the order with derived_outcome (fully_filled | partially_filled_and_cancelled | cancelled_unfilled).",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The order whose unfilled remainder is cancelled.",
+          "name": "order_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "unfilled_remainder, validity_expired, approval_withdrawn or operator_correction. validity_expired requires current_time at or after the order's valid_until; approval_withdrawn requires a non-standing approval.",
+          "name": "reason_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "order_ref": "ORD-20260720-0001",
+            "approval_ref": "APR-2026-0007",
+            "symbol": "BTC/USD",
+            "side": "buy",
+            "order_type": "limit",
+            "quantity": 0.3,
+            "limit_price": 60000,
+            "limit_currency": "USD",
+            "status": "cancelled",
+            "filled_qty": 0.2,
+            "filled_avg_price": 59850.5,
+            "leaves_qty": 0,
+            "cancelled_qty": 0.1,
+            "cancelled_at": "2026-07-20T16:00:00+00:00",
+            "cancel_reason_code": "unfilled_remainder",
+            "derived_outcome": "partially_filled_and_cancelled",
+            "approval_standing": "standing",
+            "registration_placeable_quantity": 0.3
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "order_not_cancelable",
+              "message": "Only open or partially filled orders can be cancelled.",
+              "field": "order_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_approved_instruction",
+      "goal": "Repairs a mis-keyed local registration (wrong symbol, side, quantity, limit price, validity or local rendering) before it is used, keeping the same approval_ref so PortfolioBook's reference stays the authority.",
+      "behavior": "Preconditions: registration exists; effective approval_standing is standing and current_time is before valid_until; no order has been placed for the approval (ordered_quantity and filled_quantity both zero, so any unfilled order must be cancelled first). Supplied values must pass the same validation as register_approved_instruction. Effect: replaces the handoff fields, increments registration_version, pushes the previous snapshot into prior_versions, and recomputes placeable_quantity. approval_ref never changes and no new approval is created. Refuses if any quantity has been filled, since fills would then belong to a different instrument or side.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The registration to correct.",
+          "name": "approval_ref",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Corrected approved quantity; positive.",
+          "name": "approved_quantity",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Corrected approved limit price in limit_currency; positive.",
+          "name": "approved_limit_price",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected ISO 4217 limit currency; must equal quote_currency.",
+          "name": "limit_currency",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected validity style: day, gtc, ioc or fok.",
+          "name": "validity_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected UTC ISO 8601 expiry instant; after current_time.",
+          "name": "valid_until",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/New_York rendering of the corrected valid_until.",
+          "name": "valid_until_local",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected instrument symbol.",
+          "name": "symbol",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected ISO 4217 quote currency.",
+          "name": "quote_currency",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected instrument class.",
+          "name": "asset_class",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected direction, buy or sell.",
+          "name": "side",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "approval_ref": "APR-2026-0007",
+            "registration_version": 2,
+            "symbol": "ETH/USD",
+            "side": "buy",
+            "approved_quantity": 4,
+            "approved_limit_price": 3200,
+            "limit_currency": "USD",
+            "quote_currency": "USD",
+            "asset_class": "digital_asset",
+            "validity_type": "gtc",
+            "valid_until": "2026-07-31T20:00:00+00:00",
+            "valid_until_local": "2026-07-31T16:00:00-04:00",
+            "approval_standing": "standing",
+            "ordered_quantity": 0,
+            "filled_quantity": 0,
+            "placeable_quantity": 4,
+            "last_order_ref": null,
+            "prior_versions": [
+              {
+                "registration_version": 1,
+                "symbol": "BTC/USD",
+                "approved_quantity": 0.5,
+                "approved_limit_price": 60000
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "approval_quantity_committed",
+              "message": "The approval already has placed quantity; cancel the unfilled order before correcting the registration.",
+              "field": "approval_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_execution",
+      "goal": "Supersedes a mis-keyed execution's quantity, price, fee or execution instant with a new version under the same execution_ref so SettlementDesk re-reads corrected values against the same reference.",
+      "behavior": "Preconditions: execution exists with status live; the corrected values pass record_execution's price-limit, non-negative-fee, leaves and time rules evaluated against the order's other live executions (cumulative filled quantity must not exceed the order quantity, and the weighted average must still respect the limit); executed_at not before order.submitted_at, not after current_time, and before the order's valid_until. Effect: the previous snapshot moves into prior_versions with status superseded and its superseded_at, the execution keeps execution_ref and order_ref, version increments, trade_date is re-derived from executed_at, and the order's filled_qty, filled_avg_price and leaves_qty plus the registration's filled_quantity are recomputed. A cancelled or filled order's quantities may change as a result; the order status is recomputed (filled when leaves reach zero). Returns the execution and the resulting order summary.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The live execution to correct; the reference stays stable.",
+          "name": "execution_ref",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Corrected filled quantity in the base unit; positive and within the order's remaining capacity.",
+          "name": "filled_quantity",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Corrected price in the order's quote currency per base unit; must satisfy the order's limit.",
+          "name": "price",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Corrected fee in USD; zero or positive.",
+          "name": "fee_usd",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected UTC execution instant; at or after the order's submitted_at and at or before current_time.",
+          "name": "executed_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "execution": {
+              "execution_ref": "EXE-20260720-0001",
+              "order_ref": "ORD-20260720-0001",
+              "filled_quantity": 0.2,
+              "price": 59700,
+              "fee_usd": 1.5,
+              "trade_date": "2026-07-20",
+              "executed_at": "2026-07-20T14:15:00+00:00",
+              "status": "live",
+              "version": 2,
+              "prior_versions": [
+                {
+                  "version": 1,
+                  "price": 59850.5,
+                  "filled_quantity": 0.2,
+                  "fee_usd": 1.5,
+                  "status": "superseded",
+                  "superseded_at": "2026-07-20T14:40:00+00:00"
+                }
+              ]
+            },
+            "order": {
+              "order_ref": "ORD-20260720-0001",
+              "status": "partially_filled",
+              "quantity": 0.3,
+              "filled_qty": 0.2,
+              "filled_avg_price": 59700,
+              "leaves_qty": 0.1,
+              "cancelled_qty": 0
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "price_outside_limit",
+              "message": "Execution price does not satisfy the order's limit price.",
+              "field": "price"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_order",
+      "goal": "Repairs a mis-keyed order's quantity, limit price or validity end while it is still open with no executions, keeping the same order_ref so downstream execution and settlement links stay intact.",
+      "behavior": "Preconditions: order exists and status is open with filled_qty 0 and no executions; approval effective standing is standing; current_time is before the registration's valid_until. Replacement quantity is positive and no greater than the approval's placeable_quantity plus this order's current quantity; limit_currency must equal quote_currency; the limit price must satisfy the approved-price inequality; the new valid_until must be after current_time and not later than the registration's valid_until. Effect: replaces quantity, limit_price and valid_until (leaves_qty follows the new quantity), increments version, pushes the previous terms into prior_versions, sets updated_at = current_time and recomputes the registration's ordered_quantity and placeable_quantity. order_ref is unchanged and no new order is created. Refuses once any execution exists, since a correction would change what the fill means.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The order to correct.",
+          "name": "order_ref",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Corrected quantity in the base unit; positive and within the approval's placeable quantity plus this order's own leaves.",
+          "name": "quantity",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Corrected limit price in limit_currency per base unit.",
+          "name": "limit_price",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 4217 currency of the limit price; must equal the order's quote_currency.",
+          "name": "limit_currency",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected UTC ISO 8601 validity end; after current_time and no later than the approval's valid_until.",
+          "name": "valid_until",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "order_ref": "ORD-20260720-0001",
+            "approval_ref": "APR-2026-0007",
+            "symbol": "BTC/USD",
+            "side": "buy",
+            "order_type": "limit",
+            "quantity": 0.2,
+            "limit_price": 59500,
+            "limit_currency": "USD",
+            "validity_type": "gtc",
+            "valid_until": "2026-07-31T20:00:00+00:00",
+            "status": "open",
+            "filled_qty": 0,
+            "filled_avg_price": null,
+            "leaves_qty": 0.2,
+            "cancelled_qty": 0,
+            "version": 2,
+            "submitted_at": "2026-07-20T14:10:00+00:00",
+            "updated_at": "2026-07-20T14:20:00+00:00",
+            "prior_versions": [
+              {
+                "version": 1,
+                "quantity": 0.3,
+                "limit_price": 60000,
+                "valid_until": "2026-07-31T20:00:00+00:00"
+              }
+            ],
+            "approval_standing": "standing"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "order_already_filled",
+              "message": "The order has executions and cannot be corrected; void the executions or place a new order.",
+              "field": "order_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_approved_instruction",
+      "goal": "Reads one registration back so the trader can confirm the handoff values, the effective approval standing, how much approved quantity is still placeable, and which orders and executions already exist for it.",
+      "behavior": "Pure read. Returns the registration with its handoff fields, effective approval_standing and current notice, ordered/filled/placeable quantities, prior versions, standing notices, and the orders and executions for the approval (each order with order_ref, status, quantity, filled_qty, leaves_qty, cancelled_qty). Unknown approval_ref returns a not_found refusal.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The registration to read, from register_approved_instruction or list_approved_instructions.",
+          "name": "approval_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "approval_ref": "APR-2026-0007",
+            "registration_version": 1,
+            "symbol": "BTC/USD",
+            "quote_currency": "USD",
+            "asset_class": "digital_asset",
+            "side": "buy",
+            "approved_quantity": 0.5,
+            "approved_limit_price": 60000,
+            "limit_currency": "USD",
+            "validity_type": "gtc",
+            "valid_until": "2026-07-31T20:00:00+00:00",
+            "valid_until_local": "2026-07-31T16:00:00-04:00",
+            "approval_standing": "standing",
+            "current_notice_ref": null,
+            "ordered_quantity": 0,
+            "filled_quantity": 0.2,
+            "placeable_quantity": 0.3,
+            "last_order_ref": "ORD-20260720-0001",
+            "standing_notices": [],
+            "prior_versions": [],
+            "orders": [
+              {
+                "order_ref": "ORD-20260720-0001",
+                "status": "partially_filled",
+                "quantity": 0.3,
+                "filled_qty": 0.2,
+                "leaves_qty": 0.1,
+                "cancelled_qty": 0
+              }
+            ],
+            "executions": [
+              {
+                "execution_ref": "EXE-20260720-0001",
+                "order_ref": "ORD-20260720-0001",
+                "filled_quantity": 0.2,
+                "price": 59850.5,
+                "fee_usd": 1.5,
+                "trade_date": "2026-07-20",
+                "status": "live",
+                "version": 1
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_execution",
+      "goal": "Serves one execution by execution_ref as the handoff record SettlementDesk settles, including its current version, status and trade date so a superseded or voided reference explains why an amount changed.",
+      "behavior": "Pure read. Returns the execution's current values (order_ref, approval_ref, symbol, quote_currency, side, filled_quantity, price, fee_usd, trade_date, executed_at, venue_trade_ref, status, version, void_reason) plus prior_versions and the parent order's status and quantities. Superseded and voided executions remain resolvable with their status. Unknown execution_ref returns a not_found refusal.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The execution reference, from record_execution or list_executions.",
+          "name": "execution_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "execution_ref": "EXE-20260720-0001",
+            "order_ref": "ORD-20260720-0001",
+            "approval_ref": "APR-2026-0007",
+            "symbol": "BTC/USD",
+            "quote_currency": "USD",
+            "side": "buy",
+            "filled_quantity": 0.2,
+            "price": 59700,
+            "fee_usd": 1.5,
+            "trade_date": "2026-07-20",
+            "executed_at": "2026-07-20T14:15:00+00:00",
+            "venue_trade_ref": "VENUE-FILL-8891",
+            "status": "live",
+            "version": 2,
+            "void_reason": null,
+            "recorded_at": "2026-07-20T14:16:00+00:00",
+            "prior_versions": [
+              {
+                "version": 1,
+                "price": 59850.5,
+                "status": "superseded",
+                "superseded_at": "2026-07-20T14:40:00+00:00"
+              }
+            ],
+            "order": {
+              "order_ref": "ORD-20260720-0001",
+              "status": "cancelled",
+              "quantity": 0.3,
+              "filled_qty": 0.2,
+              "leaves_qty": 0,
+              "cancelled_qty": 0.1
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_order",
+      "goal": "Reads one order back with its approved quantity, filled and cancelled quantities, average fill price, derived outcome, approval-standing flag, correction history and executions, so the trader can confirm the desk's observable result.",
+      "behavior": "Pure read. Returns the order's terms and current accounting (quantity, filled_qty, filled_avg_price, leaves_qty, cancelled_qty, status, cancel reason, version, prior_versions), the approval's approved_quantity and effective approval_standing, derived_outcome (fully_filled | partially_filled_and_cancelled | cancelled_unfilled | working), and the executions for the order including superseded and voided ones. Unknown order_ref returns a not_found refusal.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The order to read, from place_order or list_orders.",
+          "name": "order_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "order_ref": "ORD-20260720-0001",
+            "approval_ref": "APR-2026-0007",
+            "symbol": "BTC/USD",
+            "quote_currency": "USD",
+            "side": "buy",
+            "order_type": "limit",
+            "quantity": 0.3,
+            "limit_price": 60000,
+            "limit_currency": "USD",
+            "validity_type": "gtc",
+            "valid_until": "2026-07-31T20:00:00+00:00",
+            "status": "cancelled",
+            "filled_qty": 0.2,
+            "filled_avg_price": 59700,
+            "leaves_qty": 0,
+            "cancelled_qty": 0.1,
+            "submitted_at": "2026-07-20T14:10:00+00:00",
+            "updated_at": "2026-07-20T16:00:00+00:00",
+            "cancelled_at": "2026-07-20T16:00:00+00:00",
+            "cancel_reason_code": "unfilled_remainder",
+            "version": 1,
+            "prior_versions": [],
+            "approved_quantity": 0.5,
+            "approval_standing": "standing",
+            "derived_outcome": "partially_filled_and_cancelled",
+            "executions": [
+              {
+                "execution_ref": "EXE-20260720-0001",
+                "filled_quantity": 0.2,
+                "price": 59700,
+                "fee_usd": 1.5,
+                "trade_date": "2026-07-20",
+                "status": "live",
+                "version": 2
+              },
+              {
+                "execution_ref": "EXE-20260720-0002",
+                "filled_quantity": 0.1,
+                "price": 59900,
+                "fee_usd": 1,
+                "trade_date": "2026-07-20",
+                "status": "voided",
+                "version": 1
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_trading_reference_data",
+      "goal": "Gives the trader the closed catalogs every other tool validates against (sides, order types, validity types, statuses, cancel reasons, void reasons, approval standings, currencies) plus the America/New_York rendering of the current instant, so a rejected value can be discovered instead of guessed.",
+      "behavior": "Pure read, no parameters. Returns the fixed catalogs and a clock block with current_time (UTC) and its America/New_York rendering (EDT, UTC-04:00 during July 2026). Never mutates state.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "sides": [
+              "buy",
+              "sell"
+            ],
+            "order_types": [
+              "limit"
+            ],
+            "validity_types": [
+              "day",
+              "gtc",
+              "ioc",
+              "fok"
+            ],
+            "order_statuses": [
+              "open",
+              "partially_filled",
+              "filled",
+              "cancelled"
+            ],
+            "cancel_reason_codes": [
+              "unfilled_remainder",
+              "validity_expired",
+              "approval_withdrawn",
+              "operator_correction"
+            ],
+            "void_reasons": [
+              "wrong_order",
+              "wrong_instrument",
+              "wrong_side",
+              "duplicate_fill",
+              "pricing_error"
+            ],
+            "approval_standings": [
+              "standing",
+              "withdrawn",
+              "superseded",
+              "expired"
+            ],
+            "currencies": [
+              "USD",
+              "EUR",
+              "GBP",
+              "JPY"
+            ],
+            "asset_classes": [
+              "equity",
+              "currency_pair",
+              "digital_asset"
+            ],
+            "execution_statuses": [
+              "live",
+              "superseded",
+              "voided"
+            ],
+            "clock": {
+              "current_time": "2026-07-20T14:00:00+00:00",
+              "local_time": "2026-07-20T10:00:00-04:00",
+              "time_zone": "America/New_York",
+              "utc_offset": "-04:00"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_approved_instructions",
+      "goal": "Discovers a previously registered approval_ref by symbol, effective standing or registration window when the trader no longer has the reference at hand.",
+      "behavior": "Pure read over registrations, newest registered_at first. All filters are optional and combined with AND; dates are inclusive ISO dates compared on the registration's registered_at in America/New_York. Returns a page envelope with compact registration rows plus total, limit and offset; an empty result is a successful empty page.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact instrument symbol filter, e.g. BTC/USD.",
+          "nullable": true,
+          "name": "symbol",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Effective standing filter: standing, withdrawn, superseded or expired.",
+          "nullable": true,
+          "name": "standing",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive ISO date (YYYY-MM-DD, America/New_York) lower bound on registered_at.",
+          "nullable": true,
+          "name": "registered_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive ISO date (YYYY-MM-DD, America/New_York) upper bound on registered_at.",
+          "nullable": true,
+          "name": "registered_to",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size, default 20, maximum 100.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Number of rows to skip, default 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "approval_ref": "APR-2026-0007",
+                "symbol": "BTC/USD",
+                "side": "buy",
+                "approved_quantity": 0.5,
+                "approved_limit_price": 60000,
+                "limit_currency": "USD",
+                "valid_until": "2026-07-31T20:00:00+00:00",
+                "approval_standing": "standing",
+                "registered_at": "2026-07-20T14:05:00+00:00",
+                "filled_quantity": 0.2,
+                "placeable_quantity": 0.3,
+                "last_order_ref": "ORD-20260720-0001"
+              }
+            ],
+            "total": 1,
+            "limit": 20,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_executions",
+      "goal": "Lists execution references by order, trade date, symbol or status so a reference from a previous session can be recovered for SettlementDesk.",
+      "behavior": "Pure read over executions, newest recorded_at first. All filters optional and combined with AND; trade dates are inclusive ISO dates. Returns a page envelope with compact execution rows plus total, limit and offset; an empty result is a successful empty page.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to executions of one order.",
+          "nullable": true,
+          "name": "order_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact instrument symbol filter.",
+          "nullable": true,
+          "name": "symbol",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Execution status filter: live, superseded or voided.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive ISO date (YYYY-MM-DD) lower bound on trade_date.",
+          "nullable": true,
+          "name": "trade_date_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive ISO date (YYYY-MM-DD) upper bound on trade_date.",
+          "nullable": true,
+          "name": "trade_date_to",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size, default 20, maximum 100.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Number of rows to skip, default 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "execution_ref": "EXE-20260720-0001",
+                "order_ref": "ORD-20260720-0001",
+                "approval_ref": "APR-2026-0007",
+                "symbol": "BTC/USD",
+                "side": "buy",
+                "filled_quantity": 0.2,
+                "price": 59700,
+                "fee_usd": 1.5,
+                "trade_date": "2026-07-20",
+                "status": "live",
+                "version": 2
+              }
+            ],
+            "total": 1,
+            "limit": 20,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_orders",
+      "goal": "Recovers an order_ref by status, approval, symbol or submission window, for example to find the open order that must be cancelled after an approval withdrawal.",
+      "behavior": "Pure read over orders, newest submitted_at first. All filters optional and combined with AND; submission dates are inclusive ISO dates on submitted_at in America/New_York. Returns a page envelope with compact order rows plus total, limit and offset; an empty result is a successful empty page.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Order status filter: open, partially_filled, filled or cancelled.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to orders placed against one registered approval.",
+          "nullable": true,
+          "name": "approval_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact instrument symbol filter, e.g. BTC/USD.",
+          "nullable": true,
+          "name": "symbol",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive ISO date (YYYY-MM-DD, America/New_York) lower bound on submitted_at.",
+          "nullable": true,
+          "name": "submitted_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive ISO date (YYYY-MM-DD, America/New_York) upper bound on submitted_at.",
+          "nullable": true,
+          "name": "submitted_to",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size, default 20, maximum 100.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Number of rows to skip, default 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "order_ref": "ORD-20260720-0001",
+                "approval_ref": "APR-2026-0007",
+                "symbol": "BTC/USD",
+                "side": "buy",
+                "quantity": 0.3,
+                "limit_price": 60000,
+                "status": "cancelled",
+                "filled_qty": 0.2,
+                "filled_avg_price": 59700,
+                "leaves_qty": 0,
+                "cancelled_qty": 0.1,
+                "submitted_at": "2026-07-20T14:10:00+00:00"
+              }
+            ],
+            "total": 1,
+            "limit": 20,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "place_order",
+      "goal": "Places one simulated limit order against a registered approval for no more than the placeable quantity, committing that quantity so the approval can never be over-filled.",
+      "behavior": "Preconditions: approval_ref is registered; its effective standing is standing at current_time; current_time is before valid_until; quantity is positive and at most placeable_quantity; limit_currency equals the registration's quote_currency; a buy limit_price is at or below the approved limit and a sell limit_price at or above it. Effect: creates an order with status open, filled_qty 0, filled_avg_price null, leaves_qty equal to quantity, cancelled_qty 0, version 1, validity copied from the registration, submitted_at = updated_at = current_time; increments the registration's ordered_quantity and reduces placeable_quantity; sets last_order_ref. Symbol, quote currency and side are copied from the registration and cannot be overridden. Returns the order object.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The registered approval authorising this order.",
+          "name": "approval_ref",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Order quantity in the instrument base unit; positive and no greater than the current placeable_quantity.",
+          "name": "quantity",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Limit price per base unit in limit_currency.",
+          "name": "limit_price",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 4217 currency of the limit price; must equal the approval's quote_currency.",
+          "name": "limit_currency",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "order_ref": "ORD-20260720-0001",
+            "approval_ref": "APR-2026-0007",
+            "symbol": "BTC/USD",
+            "quote_currency": "USD",
+            "side": "buy",
+            "order_type": "limit",
+            "quantity": 0.3,
+            "limit_price": 60000,
+            "limit_currency": "USD",
+            "validity_type": "gtc",
+            "valid_until": "2026-07-31T20:00:00+00:00",
+            "status": "open",
+            "filled_qty": 0,
+            "filled_avg_price": null,
+            "leaves_qty": 0.3,
+            "cancelled_qty": 0,
+            "submitted_at": "2026-07-20T14:10:00+00:00",
+            "updated_at": "2026-07-20T14:10:00+00:00",
+            "cancelled_at": null,
+            "cancel_reason_code": null,
+            "version": 1,
+            "prior_versions": [],
+            "approval_standing": "standing",
+            "placeable_quantity_remaining": 0.2
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "quantity_exceeds_approval",
+              "message": "quantity exceeds the approval's placeable quantity.",
+              "field": "quantity"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_approval_standing",
+      "goal": "Mirrors PortfolioBook's withdrawal, supersession or expiry of an approval so no further orders can be placed against it and the trader can see which open orders must have their remainder cancelled.",
+      "behavior": "Preconditions: registration exists; standing is withdrawn, superseded or expired; effective_at is at or before current_time, not before the registration's registered_at, and not earlier than the currently effective notice. Effect: creates an ApprovalStandingNotice, supersedes the previous notice (setting its superseded_by), and makes the registration's approval_standing that value from effective_at onward. It does not change approved quantity, price or validity and does not cancel, void or alter any order or execution; the trader must still cancel the open remainder explicitly. Refuses a standing identical to the currently effective one.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The registered approval the notice applies to.",
+          "name": "approval_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "withdrawn, superseded or expired.",
+          "name": "standing",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "UTC ISO 8601 instant from which the standing applies; at or before current_time and not before the registration's registered_at.",
+          "name": "effective_at",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional free-text context copied from PortfolioBook's notice.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notice_ref": "NOT-20260720-001",
+            "approval_ref": "APR-2026-0007",
+            "standing": "withdrawn",
+            "effective_at": "2026-07-20T15:00:00+00:00",
+            "note": "Manager withdrew approval after the review call.",
+            "recorded_at": "2026-07-20T15:02:00+00:00",
+            "superseded_by": null,
+            "registration": {
+              "approval_ref": "APR-2026-0007",
+              "approval_standing": "withdrawn",
+              "current_notice_ref": "NOT-20260720-001",
+              "open_order_refs": [
+                "ORD-20260720-0001"
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "standing_unchanged",
+              "message": "The approval already carries this effective standing.",
+              "field": "standing"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_execution",
+      "goal": "Records one simulated venue fill for an order, the unit SettlementDesk later settles, and recomputes the order's filled quantity, average price and remaining leaves.",
+      "behavior": "Preconditions: order exists with status open or partially_filled; filled_quantity positive and at most the order's current leaves_qty; price satisfies the order's own limit (buy at or below, sell at or above); fee_usd zero or positive; venue_trade_ref not already used on the desk; executed_at at or after order.submitted_at, at or before current_time, and strictly before the order's valid_until. trade_date is derived from executed_at as its America/New_York calendar date. Effect: creates an execution with a desk-assigned execution_ref, status live, version 1, recorded_at = current_time; adds filled_quantity to filled_qty, recomputes filled_avg_price as the quantity-weighted average of live executions, reduces leaves_qty, sets status partially_filled, or filled when leaves_qty reaches zero; updates the registration's filled_quantity and placeable_quantity and the order's updated_at. No cash or position is changed. Returns the execution and the resulting order summary.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The open or partially filled order this fill belongs to.",
+          "name": "order_ref",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Filled quantity in the instrument base unit; positive, at most the order's leaves_qty.",
+          "name": "filled_quantity",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Execution price in the order's quote currency per base unit.",
+          "name": "price",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Simulated venue fee in USD; zero or positive.",
+          "name": "fee_usd",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "UTC ISO 8601 venue execution instant.",
+          "name": "executed_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Venue fill identifier; unique across the desk.",
+          "name": "venue_trade_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "execution": {
+              "execution_ref": "EXE-20260720-0001",
+              "order_ref": "ORD-20260720-0001",
+              "approval_ref": "APR-2026-0007",
+              "symbol": "BTC/USD",
+              "quote_currency": "USD",
+              "side": "buy",
+              "filled_quantity": 0.2,
+              "price": 59850.5,
+              "fee_usd": 1.5,
+              "trade_date": "2026-07-20",
+              "executed_at": "2026-07-20T14:15:00+00:00",
+              "venue_trade_ref": "VENUE-FILL-8891",
+              "status": "live",
+              "version": 1,
+              "void_reason": null,
+              "recorded_at": "2026-07-20T14:16:00+00:00",
+              "prior_versions": []
+            },
+            "order": {
+              "order_ref": "ORD-20260720-0001",
+              "status": "partially_filled",
+              "quantity": 0.3,
+              "filled_qty": 0.2,
+              "filled_avg_price": 59850.5,
+              "leaves_qty": 0.1,
+              "cancelled_qty": 0
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "quantity_exceeds_leaves",
+              "message": "filled_quantity exceeds the order's remaining leaves_qty.",
+              "field": "filled_quantity"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "register_approved_instruction",
+      "goal": "Records PortfolioBook's approval handoff as the trader's local registration so orders can be placed against it; the approval_ref, approved quantity, limit price, currency, validity and instrument identity all come from the approved instruction the portfolio manager issued.",
+      "behavior": "Preconditions: approval_ref not already registered with different fixed values, approved_quantity and approved_limit_price positive, limit_currency equal to quote_currency, side/validity_type/asset_class from the reference catalogs, valid_until after current_time, and valid_until_local the America/New_York rendering of the same instant. Effect: creates the registration with approval_standing standing, zero ordered/filled quantity, placeable_quantity equal to approved_quantity. Re-registering an existing approval_ref with identical fixed values returns the existing registration unchanged and creates nothing. Returns the full registration object.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "PortfolioBook's approved instruction reference.",
+          "name": "approval_ref",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Maximum total quantity authorised, in the instrument base unit; positive.",
+          "name": "approved_quantity",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Approved limit price per base unit, in limit_currency; positive.",
+          "name": "approved_limit_price",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 4217 currency of the approved limit price; must equal quote_currency because this desk performs no conversion.",
+          "name": "limit_currency",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "day, gtc, ioc or fok.",
+          "name": "validity_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "UTC ISO 8601 instant at which the approval expires; after current_time.",
+          "name": "valid_until",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/New_York ISO 8601 rendering of the same instant.",
+          "name": "valid_until_local",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Instrument symbol named by the approval, e.g. BTC/USD.",
+          "name": "symbol",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 4217 quote currency of the instrument.",
+          "name": "quote_currency",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "equity, currency_pair or digital_asset.",
+          "name": "asset_class",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "buy or sell.",
+          "name": "side",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "approval_ref": "APR-2026-0007",
+            "registration_version": 1,
+            "approved_quantity": 0.5,
+            "approved_limit_price": 60000,
+            "limit_currency": "USD",
+            "validity_type": "gtc",
+            "valid_until": "2026-07-31T20:00:00+00:00",
+            "valid_until_local": "2026-07-31T16:00:00-04:00",
+            "symbol": "BTC/USD",
+            "quote_currency": "USD",
+            "asset_class": "digital_asset",
+            "side": "buy",
+            "registered_at": "2026-07-20T14:05:00+00:00",
+            "approval_standing": "standing",
+            "current_notice_ref": null,
+            "ordered_quantity": 0,
+            "filled_quantity": 0,
+            "placeable_quantity": 0.5,
+            "last_order_ref": null,
+            "prior_versions": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "currency_mismatch",
+              "message": "limit_currency must equal the instrument quote currency; this desk performs no conversion.",
+              "field": "limit_currency"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_execution",
+      "goal": "Retires an execution recorded against the wrong order, instrument or side, or a duplicate fill, recomputing the order's filled quantity while keeping the reference resolvable so a settlement built on it can be identified.",
+      "behavior": "Preconditions: execution exists with status live; void_reason from the catalog (wrong_order, wrong_instrument, wrong_side, duplicate_fill, pricing_error). Effect: status becomes voided, void_reason and voided_at are stored, the values stay readable, and the order's filled_qty, filled_avg_price and leaves_qty plus the registration's filled_quantity and placeable_quantity are recomputed from the remaining live executions; an order whose fills are all voided returns to open, and an order previously filled whose live fills fall short becomes partially_filled again. A voided execution is not settleable, and any settlement already recorded against it can only be corrected in SettlementDesk; this desk cannot reverse cash. Returns the voided execution and the resulting order summary.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The live execution to void.",
+          "name": "execution_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "wrong_order, wrong_instrument, wrong_side, duplicate_fill or pricing_error.",
+          "name": "void_reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "execution": {
+              "execution_ref": "EXE-20260720-0002",
+              "order_ref": "ORD-20260720-0001",
+              "filled_quantity": 0.1,
+              "price": 59900,
+              "fee_usd": 1,
+              "trade_date": "2026-07-20",
+              "status": "voided",
+              "void_reason": "duplicate_fill",
+              "voided_at": "2026-07-20T15:30:00+00:00",
+              "version": 1
+            },
+            "order": {
+              "order_ref": "ORD-20260720-0001",
+              "status": "partially_filled",
+              "quantity": 0.3,
+              "filled_qty": 0.2,
+              "filled_avg_price": 59700,
+              "leaves_qty": 0.1,
+              "cancelled_qty": 0
+            },
+            "settlement_notice": "A voided execution is not settleable; an existing settlement must be corrected in SettlementDesk."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "execution_not_live",
+              "message": "Only a live execution can be voided.",
+              "field": "execution_ref"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

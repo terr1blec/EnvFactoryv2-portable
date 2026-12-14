@@ -1,0 +1,1929 @@
+{
+  "name": "ConversionDesk",
+  "description": "Conversion-matching and deduplication desk for the tracking specialist at Camino Media, Santa Fe. It mirrors LeadForms submissions and SalesLedger authorized sales, matches them on email inside the campaign's attribution window, submits each conversion once per order and type to a channel account, records the channel receipt, corrects or voids attribution, and serves the counted-versus-voided conversion ledger.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "CampaignAttributionPolicy",
+      "role": "Cited mirror of the CampaignBoard plan version the specialist attributes against: flight window, attribution window and model, allowed conversion type codes, source-code-to-channel map and the pinned audience snapshot. It is the only legitimate source of channel and snapshot attribution.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_campaign_policy from a published plan version; a later plan version supersedes the current one (is_current false, superseded_by_policy_reference set). Read by get_campaign_policy, find_conversion_matches and submit_conversion. Historical versions stay readable forever, and every submission keeps the policy_reference and snapshot it was accepted under. The opening world already holds CAP-RGO-TRAIL26-1 (plan version 1, flight 2026-07-20 to 2026-08-16, 30-day last touch, source map TRAIL-SEARCH/TRAIL-SOCIAL/TRAIL-RADIO, pinned snapshot version 1 issued 2026-07-15).",
+      "fields": [
+        {
+          "name": "policy_reference",
+          "type": "string",
+          "description": "Minted here as CAP-<campaign_reference>-<plan_version_number>, e.g. CAP-RGO-TRAIL26-1; cited by every submission made under it."
+        },
+        {
+          "name": "campaign_reference",
+          "type": "string",
+          "description": "Campaign code the plan version covers, e.g. RGO-TRAIL26."
+        },
+        {
+          "name": "plan_version_number",
+          "type": "integer",
+          "description": "Version number of the CampaignBoard plan version this mirror copies; must increase per campaign."
+        },
+        {
+          "name": "client_organization",
+          "type": "string",
+          "description": "Client the campaign runs for, e.g. Rio Grande Outfitters."
+        },
+        {
+          "name": "flight_start_date",
+          "type": "string",
+          "description": "First day of the campaign flight as an America/Denver local date, YYYY-MM-DD."
+        },
+        {
+          "name": "flight_end_date",
+          "type": "string",
+          "description": "Last day of the campaign flight as an America/Denver local date, YYYY-MM-DD."
+        },
+        {
+          "name": "attribution_window_days",
+          "type": "integer",
+          "description": "Length in days of the attribution window measured from the lead submission, e.g. 30."
+        },
+        {
+          "name": "attribution_model",
+          "type": "string",
+          "description": "Attribution model code; only LAST_TOUCH is accepted."
+        },
+        {
+          "name": "allowed_conversion_type_codes",
+          "type": "array",
+          "description": "Conversion type codes that may be submitted under this plan, drawn from LEAD_SUBMIT and PURCHASE."
+        },
+        {
+          "name": "source_code_to_channel_map",
+          "type": "object",
+          "description": "Tracking source code to channel code map, e.g. {\"TRAIL-SEARCH\":\"PAID_SEARCH\",\"TRAIL-SOCIAL\":\"PAID_SOCIAL\",\"TRAIL-RADIO\":\"LOCAL_RADIO\"}; the only legitimate way a channel code is resolved."
+        },
+        {
+          "name": "pinned_audience_snapshot_reference",
+          "type": "string",
+          "description": "Reference of the AudienceBook snapshot version this plan pins, copied onto each submission accepted under it."
+        },
+        {
+          "name": "pinned_audience_snapshot_version_number",
+          "type": "integer",
+          "description": "Numbered snapshot version the plan pins, e.g. 1 for the 2026-07-15 issue."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "True for the plan version new submissions attribute under; set false when a newer plan version supersedes it."
+        },
+        {
+          "name": "superseded_by_policy_reference",
+          "type": "string",
+          "description": "Policy reference of the newer plan version that superseded this one, or null while current."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Instant this mirror was recorded, ISO 8601 UTC."
+        }
+      ]
+    },
+    {
+      "name": "LeadSubmissionRecord",
+      "role": "The specialist's mirror of one LeadForms handoff: the touch evidence (email, submission time, tracking source code, stated consent) used for last-touch matching.",
+      "visibility": "direct",
+      "lifecycle": "record_lead_submission creates it from the LeadForms handoff; withdraw_lead_submission retires a mistaken mirror and makes the source reference reusable; find_conversion_matches and submit_conversion read it as the only source of email, submission time, source code and consent. Source code and submitted_at are immutable once recorded — a wrong one is withdrawn and re-recorded, never edited.",
+      "fields": [
+        {
+          "name": "lead_submission_reference",
+          "type": "string",
+          "description": "Opaque reference minted by LeadForms and mirrored unchanged; the identity of the touch."
+        },
+        {
+          "name": "record_sequence",
+          "type": "integer",
+          "description": "Mirror revision for this source reference, starting at 1 and incrementing when a withdrawn reference is re-recorded."
+        },
+        {
+          "name": "form_code",
+          "type": "string",
+          "description": "Form the submission came from, e.g. TRAIL-GUIDE."
+        },
+        {
+          "name": "customer_email",
+          "type": "string",
+          "description": "Email address exactly as supplied on the LeadForms handoff."
+        },
+        {
+          "name": "customer_email_normalized",
+          "type": "string",
+          "description": "Trimmed and lowercased email; the join key against AuthorizedSalesEvent and the value used for last-touch matching."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "Instant the form was submitted, ISO 8601 UTC (08:12 MDT on 20 July 2026 is 2026-07-20T14:12:00Z)."
+        },
+        {
+          "name": "tracking_source_code",
+          "type": "string",
+          "description": "Tracking source code carried by the click, e.g. TRAIL-SEARCH; resolved to a channel code only through the policy map."
+        },
+        {
+          "name": "stated_consent",
+          "type": "boolean",
+          "description": "Whether the visitor stated the consent recorded on the form version at submission time."
+        },
+        {
+          "name": "campaign_reference",
+          "type": "string",
+          "description": "Campaign code carried on the handoff, or null when the handoff carries none; a non-null value must match the campaign a submission is made under."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE while the mirror is usable as a touch; WITHDRAWN once retired. Only ACTIVE records participate in matching."
+        },
+        {
+          "name": "withdrawal_reason_code",
+          "type": "string",
+          "description": "Coded reason the mirror was withdrawn, or null while active."
+        },
+        {
+          "name": "withdrawn_at",
+          "type": "string",
+          "description": "Instant the mirror was withdrawn, ISO 8601 UTC, or null while active."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Instant this mirror revision was recorded, ISO 8601 UTC."
+        }
+      ]
+    },
+    {
+      "name": "AuthorizedSalesEvent",
+      "role": "Mirror of one event served by SalesLedger's authorized read: order reference, event time, USD amount, customer email and the authorization standing that decides whether the sale may be converted at all.",
+      "visibility": "direct",
+      "lifecycle": "record_authorized_sales_event creates it from an authorized read (only AUTHORIZED standing is accepted at record time); record_consent_revocation flips standing to REVOKED, which blocks new submissions and requires an accepted conversion to be voided; withdraw_sales_event retires a mistaken mirror. find_conversion_matches and submit_conversion read amount, time, email and standing. No campaign, channel, audience-snapshot or conversion field is ever accepted on this record.",
+      "fields": [
+        {
+          "name": "event_reference",
+          "type": "string",
+          "description": "Opaque event reference minted by SalesLedger and mirrored unchanged."
+        },
+        {
+          "name": "record_sequence",
+          "type": "integer",
+          "description": "Mirror revision for this source reference, starting at 1 and incrementing when a withdrawn reference is re-recorded."
+        },
+        {
+          "name": "order_reference",
+          "type": "string",
+          "description": "The store's order reference for the sale; with conversion_type_code it forms the PURCHASE dedup key."
+        },
+        {
+          "name": "customer_email",
+          "type": "string",
+          "description": "Customer email exactly as served on the authorized read."
+        },
+        {
+          "name": "customer_email_normalized",
+          "type": "string",
+          "description": "Trimmed and lowercased email; the join key against LeadSubmissionRecord."
+        },
+        {
+          "name": "event_time",
+          "type": "string",
+          "description": "Instant the sale occurred, ISO 8601 UTC (08:47 MDT on 20 July 2026 is 2026-07-20T14:47:00Z)."
+        },
+        {
+          "name": "amount_usd",
+          "type": "number",
+          "description": "Sale amount in USD, two decimal places, copied onto a PURCHASE conversion; e.g. 214.6."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Currency of amount_usd; only USD is accepted."
+        },
+        {
+          "name": "authorization_standing",
+          "type": "string",
+          "description": "AUTHORIZED while the customer still permits sharing with the agency; REVOKED once consent is withdrawn, which makes the event unusable for conversion."
+        },
+        {
+          "name": "revoked_at",
+          "type": "string",
+          "description": "Instant the sharing consent was withdrawn, or null while authorized."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE while the mirror is usable; WITHDRAWN once the agency retires a mistaken mirror. Only ACTIVE records can back a submission."
+        },
+        {
+          "name": "withdrawal_reason_code",
+          "type": "string",
+          "description": "Coded reason the mirror was withdrawn, or null while active."
+        },
+        {
+          "name": "withdrawn_at",
+          "type": "string",
+          "description": "Instant the mirror was withdrawn, ISO 8601 UTC, or null while active."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Instant this mirror revision was recorded, ISO 8601 UTC."
+        }
+      ]
+    },
+    {
+      "name": "ConversionSubmission",
+      "role": "The single-use outbound conversion record: one row per attempt to send a conversion to a channel account, carrying its attribution and the channel answer.",
+      "visibility": "direct",
+      "lifecycle": "submit_conversion mints submission_reference and stores the row together with the simulated channel receipt; correct_conversion_attribution voids an accepted row and creates the replacement; void_conversion voids an accepted row in place. ACCEPTED rows are counted through ConversionLedgerEntry; DUPLICATE and REJECTED rows are terminal and never counted; VOIDED is reached only from ACCEPTED. The opening world contains no submission.",
+      "fields": [
+        {
+          "name": "submission_reference",
+          "type": "string",
+          "description": "Minted here as CVD-<5 digits>; the identity MediaDesk-style receipts echo back."
+        },
+        {
+          "name": "dedup_key",
+          "type": "string",
+          "description": "Exactly-once identity: <client_order_reference>|PURCHASE for purchases, <lead_submission_reference>|LEAD_SUBMIT for lead conversions."
+        },
+        {
+          "name": "client_order_reference",
+          "type": "string",
+          "description": "Store order reference the conversion is for, copied from the mirrored sales event; null for LEAD_SUBMIT."
+        },
+        {
+          "name": "conversion_type_code",
+          "type": "string",
+          "description": "LEAD_SUBMIT or PURCHASE, gated by the policy's allowed_conversion_type_codes."
+        },
+        {
+          "name": "conversion_event_at",
+          "type": "string",
+          "description": "Instant the conversion happened: the sale event_time for PURCHASE, the lead submitted_at for LEAD_SUBMIT."
+        },
+        {
+          "name": "conversion_local_date",
+          "type": "string",
+          "description": "America/Denver local date of conversion_event_at, YYYY-MM-DD; the date a campaign report buckets the conversion under."
+        },
+        {
+          "name": "value_usd",
+          "type": "number",
+          "description": "USD value copied from the sales event for PURCHASE, two decimal places; null for LEAD_SUBMIT."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "USD for PURCHASE; null for LEAD_SUBMIT."
+        },
+        {
+          "name": "customer_email_normalized",
+          "type": "string",
+          "description": "Normalized email the lead and the sale were matched on."
+        },
+        {
+          "name": "campaign_reference",
+          "type": "string",
+          "description": "Campaign the conversion was attributed to, e.g. RGO-TRAIL26."
+        },
+        {
+          "name": "channel_code",
+          "type": "string",
+          "description": "PAID_SEARCH, PAID_SOCIAL or LOCAL_RADIO, resolved from the lead's tracking source code through the policy map."
+        },
+        {
+          "name": "tracking_source_code",
+          "type": "string",
+          "description": "Tracking source code of the matched touch, retained as attribution evidence."
+        },
+        {
+          "name": "audience_snapshot_reference",
+          "type": "string",
+          "description": "Pinned audience snapshot reference copied from the policy current at submission; never rewritten afterwards."
+        },
+        {
+          "name": "audience_snapshot_version",
+          "type": "integer",
+          "description": "Numbered audience snapshot version the conversion was attributed under."
+        },
+        {
+          "name": "attribution_policy_reference",
+          "type": "string",
+          "description": "Policy reference the attribution was derived from."
+        },
+        {
+          "name": "matched_lead_submission_reference",
+          "type": "string",
+          "description": "The lead submission whose source code and submission time drove the attribution."
+        },
+        {
+          "name": "matched_sales_event_reference",
+          "type": "string",
+          "description": "The mirrored authorized sale the value and event time came from; null for LEAD_SUBMIT."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACCEPTED (counted), DUPLICATE, REJECTED (both terminal, uncounted) or VOIDED (was accepted, later retracted)."
+        },
+        {
+          "name": "receipt_reference",
+          "type": "string",
+          "description": "Channel receipt reference answering this submission, e.g. MDR-00001."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "Instant the submission crossed to the channel account, ISO 8601 UTC."
+        },
+        {
+          "name": "voided_at",
+          "type": "string",
+          "description": "Instant the accepted submission was retracted, or null."
+        },
+        {
+          "name": "void_reason_code",
+          "type": "string",
+          "description": "Coded reason for the void, or null."
+        },
+        {
+          "name": "void_receipt_reference",
+          "type": "string",
+          "description": "Channel-side retraction reference minted when the void is recorded, e.g. MDV-00001; null while not voided."
+        },
+        {
+          "name": "replaces_submission_reference",
+          "type": "string",
+          "description": "Submission this one replaces after a correction, or null."
+        },
+        {
+          "name": "superseded_by_submission_reference",
+          "type": "string",
+          "description": "Replacement submission reference once this one was corrected, or null."
+        }
+      ]
+    },
+    {
+      "name": "ChannelReceipt",
+      "role": "The channel-side answer to one submission, naming the channel account; ACCEPTED is the only outcome that ever counts.",
+      "visibility": "indirect",
+      "lifecycle": "Created by submit_conversion and correct_conversion_attribution when a submission crosses to the channel — the MediaDesk answer is simulated deterministically here and the receipt reference is minted locally. Read back through get_conversion_standing, list_conversion_submissions and list_conversion_ledger. Never edited: a retraction is recorded as void_receipt_reference on the submission.",
+      "fields": [
+        {
+          "name": "receipt_reference",
+          "type": "string",
+          "description": "Minted here as MDR-<5 digits>; the reference a duplicate names as the live holder of the dedup key."
+        },
+        {
+          "name": "submission_reference",
+          "type": "string",
+          "description": "Submission this receipt answers."
+        },
+        {
+          "name": "outcome",
+          "type": "string",
+          "description": "ACCEPTED, DUPLICATE or REJECTED."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "RETRACTED_KEY_ALREADY_USED for a REJECTED outcome — the order and conversion type were already submitted and later voided, so the channel will not count that key again; null for ACCEPTED and DUPLICATE."
+        },
+        {
+          "name": "duplicate_of_receipt_reference",
+          "type": "string",
+          "description": "For DUPLICATE, the receipt already holding the dedup key; null otherwise."
+        },
+        {
+          "name": "channel_account_reference",
+          "type": "string",
+          "description": "Channel account the answer names, in the local convention MDA-<channel_code>, e.g. MDA-PAID_SEARCH."
+        },
+        {
+          "name": "channel_code",
+          "type": "string",
+          "description": "PAID_SEARCH, PAID_SOCIAL or LOCAL_RADIO the submission was routed to."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Instant the channel answer was recorded, ISO 8601 UTC."
+        }
+      ]
+    },
+    {
+      "name": "ConversionLedgerEntry",
+      "role": "The counted conversion read model campaign reports aggregate: one entry per accepted submission with its full attribution, plus the voids that retracted it.",
+      "visibility": "indirect",
+      "lifecycle": "Created by submit_conversion on an ACCEPTED receipt; void_conversion and correct_conversion_attribution flip it to VOIDED with reason, void time and replacement link; list_conversion_ledger serves it to the campaign report owner. Entries are never deleted, so an issued report version and a later one can both be reproduced.",
+      "fields": [
+        {
+          "name": "conversion_reference",
+          "type": "string",
+          "description": "Minted here as CVL-<5 digits>; the identity a report cites."
+        },
+        {
+          "name": "submission_reference",
+          "type": "string",
+          "description": "Submission that produced this entry."
+        },
+        {
+          "name": "client_order_reference",
+          "type": "string",
+          "description": "Store order the conversion is for; null for LEAD_SUBMIT."
+        },
+        {
+          "name": "conversion_type_code",
+          "type": "string",
+          "description": "LEAD_SUBMIT or PURCHASE."
+        },
+        {
+          "name": "conversion_date",
+          "type": "string",
+          "description": "America/Denver local date the conversion is bucketed under, YYYY-MM-DD."
+        },
+        {
+          "name": "conversion_event_at",
+          "type": "string",
+          "description": "Instant the conversion happened, ISO 8601 UTC."
+        },
+        {
+          "name": "usd_value",
+          "type": "number",
+          "description": "USD value counted, two decimal places; null for LEAD_SUBMIT."
+        },
+        {
+          "name": "attributed_campaign_code",
+          "type": "string",
+          "description": "Campaign the conversion is attributed to."
+        },
+        {
+          "name": "attributed_channel_code",
+          "type": "string",
+          "description": "PAID_SEARCH, PAID_SOCIAL or LOCAL_RADIO the conversion is attributed to."
+        },
+        {
+          "name": "pinned_audience_snapshot_reference",
+          "type": "string",
+          "description": "Audience snapshot reference the conversion was attributed under."
+        },
+        {
+          "name": "pinned_audience_snapshot_version",
+          "type": "integer",
+          "description": "Numbered audience snapshot version the conversion was attributed under."
+        },
+        {
+          "name": "acceptance_receipt_reference",
+          "type": "string",
+          "description": "The ACCEPTED receipt that counted this entry."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACCEPTED while counted, VOIDED once retracted."
+        },
+        {
+          "name": "accepted_at",
+          "type": "string",
+          "description": "Instant the entry was counted, ISO 8601 UTC."
+        },
+        {
+          "name": "voided_at",
+          "type": "string",
+          "description": "Instant the entry was retracted, or null."
+        },
+        {
+          "name": "void_reason_code",
+          "type": "string",
+          "description": "Coded reason for the void, or null."
+        },
+        {
+          "name": "replaced_by_conversion_reference",
+          "type": "string",
+          "description": "Ledger entry created by the correcting replacement, or null."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "correct_conversion_attribution",
+      "goal": "Replace a conversion whose channel, campaign, audience snapshot, value, event time or matched evidence was wrong, by voiding it and submitting a replacement recomputed from corrected local evidence in one atomic step.",
+      "behavior": "Requires a ledger entry that is either ACCEPTED or VOIDED without a replacement yet (CONVERSION_NOT_FOUND, CONVERSION_ALREADY_REPLACED), and at least one correction input (NO_CORRECTION_SUPPLIED). Receipted submissions are never edited in place: the corrected attribution is recomputed exactly as submit_conversion derives it from the current policy, the named lead mirror and the named sale event, so a wrong channel is repaired by naming the corrected touch and a wrong snapshot by naming the corrected plan version (POLICY_NOT_CURRENT when superseded). If any submission check fails — withdrawn evidence, revoked standing, outside window, not the last touch, type not allowed, future time, order mismatch — the call refuses with that code and nothing changes. On success the prior entry and submission are VOIDED (reason, time, retraction reference MDV-#####) and linked through replaced_by_conversion_reference, and a new submission (CVD-#####) with receipt (MDR-#####) is stored carrying replaces_submission_reference; the replacement counts only when its receipt is ACCEPTED, and a REJECTED RETRACTED_KEY_ALREADY_USED replacement leaves the conversion uncounted.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Ledger entry to replace - accepted, or voided and not yet replaced, e.g. CVL-00001.",
+          "name": "conversion_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Closed reason: WRONG_CHANNEL, WRONG_CAMPAIGN, WRONG_SNAPSHOT, WRONG_VALUE, WRONG_EVENT_TIME or MISTAKEN_MATCH.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The corrected touch to attribute from, from a re-recorded lead mirror; omit to keep the existing touch.",
+          "nullable": true,
+          "name": "corrected_lead_submission_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The corrected authorized sale supplying value and event time, from a re-recorded sales mirror; omit to keep the existing sale.",
+          "nullable": true,
+          "name": "corrected_sales_event_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The campaign the replacement should be attributed to when the original attribution named the wrong campaign, e.g. RGO-TRAIL26; that campaign's current plan version supplies the source map and pinned snapshot. Required for reason_code WRONG_CAMPAIGN; omit to keep the existing campaign.",
+          "nullable": true,
+          "name": "corrected_campaign_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The current plan version of the attributed campaign whose pinned audience snapshot should apply instead, e.g. CAP-RGO-TRAIL26-2; it must belong to that campaign and be current.",
+          "nullable": true,
+          "name": "corrected_policy_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "reason_code": "WRONG_CHANNEL",
+            "voided_entry": {
+              "conversion_reference": "CVL-00001",
+              "submission_reference": "CVD-00001",
+              "status": "VOIDED",
+              "voided_at": "2026-07-20T16:40:00Z",
+              "void_reason_code": "WRONG_CHANNEL",
+              "void_receipt_reference": "MDV-00001",
+              "attributed_channel_code": "PAID_SOCIAL",
+              "replaced_by_conversion_reference": "CVL-00002"
+            },
+            "replacement": {
+              "submission_reference": "CVD-00002",
+              "replaces_submission_reference": "CVD-00001",
+              "dedup_key": "RGO-88213|PURCHASE",
+              "channel_code": "PAID_SEARCH",
+              "tracking_source_code": "TRAIL-SEARCH",
+              "audience_snapshot_reference": "ABS-RGO-20260715-1",
+              "audience_snapshot_version": 1,
+              "matched_lead_submission_reference": "LFS-20260720-0041",
+              "status": "ACCEPTED",
+              "receipt": {
+                "receipt_reference": "MDR-00002",
+                "outcome": "ACCEPTED",
+                "channel_account_reference": "MDA-PAID_SEARCH"
+              },
+              "ledger_entry": {
+                "conversion_reference": "CVL-00002",
+                "status": "ACCEPTED",
+                "usd_value": 214.6,
+                "conversion_date": "2026-07-20"
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NO_CORRECTION_SUPPLIED",
+              "message": "Supply corrected_lead_submission_reference, corrected_sales_event_reference or corrected_policy_reference to replace CVL-00001.",
+              "field": "conversion_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "find_conversion_matches",
+      "goal": "Dry-run eligibility before submitting: given an email or order reference, show the candidate touches, the candidate authorized sale, the window and flight arithmetic, and whether the order already holds a submission for that conversion type.",
+      "behavior": "Read-only; nothing is written, no dedup key is consumed and no receipt is produced. Matches ACTIVE lead mirrors and ACTIVE sales mirrors on the normalized email when customer_email is supplied, or starts from the order when order_reference is supplied. Returns every candidate touch for the email (newest first, with days_between_touch_and_sale, touch_inside_flight, sale_not_before_touch, inside_attribution_window and eligible flags), the governing last touch, the resolved channel_code when the source code maps in the current policy, the dedup-key state (existing_submission_reference and its status when the order and conversion type already hold a submission), and an overall eligible flag with the closed codes that block submission (NO_MATCHING_TOUCH, SALE_NOT_AUTHORIZED, CONVERSION_PRECEDES_TOUCH, OUTSIDE_ATTRIBUTION_WINDOW, TOUCH_OUTSIDE_FLIGHT, SOURCE_CODE_UNMAPPED, ALREADY_SUBMITTED, RETRACTED_KEY_ALREADY_USED, FUTURE_CONVERSION_TIME, CONVERSION_TYPE_NOT_ALLOWED). Refuses when neither selector is supplied (MATCH_QUERY_REQUIRED) or no ACTIVE record carries the email or order (NO_MATCHING_RECORD).",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Email to match on; compared after trimming and lowercasing against both lead submissions and authorized sales events.",
+          "nullable": true,
+          "name": "customer_email",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Store order reference to match on instead of or in addition to an email.",
+          "nullable": true,
+          "name": "order_reference",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Campaign whose current policy supplies the flight window, attribution window and source map; defaults to RGO-TRAIL26.",
+          "name": "campaign_reference",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Conversion type being considered, LEAD_SUBMIT or PURCHASE; defaults to PURCHASE and drives the dedup-key check.",
+          "name": "conversion_type_code",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "campaign_reference": "RGO-TRAIL26",
+            "policy_reference": "CAP-RGO-TRAIL26-1",
+            "customer_email_normalized": "marisol.quintana@example.com",
+            "conversion_type_code": "PURCHASE",
+            "candidate_touches": [
+              {
+                "lead_submission_reference": "LFS-20260720-0041",
+                "submitted_at": "2026-07-20T14:12:00Z",
+                "tracking_source_code": "TRAIL-SEARCH",
+                "resolved_channel_code": "PAID_SEARCH",
+                "touch_inside_flight": true,
+                "sale_not_before_touch": true,
+                "days_between_touch_and_sale": 0.0243,
+                "inside_attribution_window": true,
+                "eligible": true
+              }
+            ],
+            "governing_touch": {
+              "lead_submission_reference": "LFS-20260720-0041",
+              "tracking_source_code": "TRAIL-SEARCH",
+              "resolved_channel_code": "PAID_SEARCH"
+            },
+            "candidate_sales": [
+              {
+                "event_reference": "SLE-20260720-0117",
+                "order_reference": "RGO-88213",
+                "event_time": "2026-07-20T14:47:00Z",
+                "amount_usd": 214.6,
+                "authorization_standing": "AUTHORIZED",
+                "status": "ACTIVE"
+              }
+            ],
+            "attribution_window_days": 30,
+            "attribution_model": "LAST_TOUCH",
+            "pinned_audience_snapshot_reference": "ABS-RGO-20260715-1",
+            "pinned_audience_snapshot_version_number": 1,
+            "dedup_key": "RGO-88213|PURCHASE",
+            "existing_submission_reference": null,
+            "existing_submission_status": null,
+            "eligible": true,
+            "blocking_reason_codes": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "MATCH_QUERY_REQUIRED",
+              "message": "Supply customer_email or order_reference to search for matches.",
+              "field": "customer_email"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_campaign_policy",
+      "goal": "Read the mirrored campaign plan version the specialist attributes against — flight window, attribution window and model, allowed conversion types, source-code-to-channel map and pinned audience snapshot — before matching or submitting.",
+      "behavior": "Read-only. With only campaign_reference, returns the campaign's current policy plus every superseded history version when include_superseded is true; with policy_reference, returns that single version. Refuses with CAMPAIGN_POLICY_NOT_FOUND when the campaign has no recorded policy (and when policy_reference is unknown), and with POLICY_CAMPAIGN_MISMATCH when policy_reference belongs to another campaign. A superseded policy is always readable and keeps the snapshot it pinned.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Campaign code whose plan version is mirrored, e.g. RGO-TRAIL26.",
+          "name": "campaign_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional policy reference such as CAP-RGO-TRAIL26-1 to read one specific plan version instead of the current one.",
+          "nullable": true,
+          "name": "policy_reference",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, also return superseded plan versions for the campaign; defaults to false.",
+          "name": "include_superseded",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "campaign_reference": "RGO-TRAIL26",
+            "current_policy_reference": "CAP-RGO-TRAIL26-1",
+            "policies": [
+              {
+                "policy_reference": "CAP-RGO-TRAIL26-1",
+                "campaign_reference": "RGO-TRAIL26",
+                "plan_version_number": 1,
+                "client_organization": "Rio Grande Outfitters",
+                "flight_start_date": "2026-07-20",
+                "flight_end_date": "2026-08-16",
+                "attribution_window_days": 30,
+                "attribution_model": "LAST_TOUCH",
+                "allowed_conversion_type_codes": [
+                  "LEAD_SUBMIT",
+                  "PURCHASE"
+                ],
+                "source_code_to_channel_map": {
+                  "TRAIL-SEARCH": "PAID_SEARCH",
+                  "TRAIL-SOCIAL": "PAID_SOCIAL",
+                  "TRAIL-RADIO": "LOCAL_RADIO"
+                },
+                "pinned_audience_snapshot_reference": "ABS-RGO-20260715-1",
+                "pinned_audience_snapshot_version_number": 1,
+                "is_current": true,
+                "superseded_by_policy_reference": null,
+                "recorded_at": "2026-07-16T16:20:00Z"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CAMPAIGN_POLICY_NOT_FOUND",
+              "message": "No attribution policy is recorded for campaign RGO-TRAIL99.",
+              "field": "campaign_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_conversion_standing",
+      "goal": "Read one conversion end to end — submission, attribution, channel receipt, void state and correction chain — so the specialist can verify what a channel account holds and what a report will count.",
+      "behavior": "Read-only. Accepts conversion_reference (CVL-#####) or submission_reference (CVD-#####); at least one is required (CONVERSION_REFERENCE_REQUIRED) and an unknown value refuses with CONVERSION_NOT_FOUND. Returns the ledger entry when one exists, the full submission with its attribution and embedded receipt, the matched lead and sale evidence as stored at submission time, the void details with the channel retraction reference, and correction_chain listing earlier and later submissions in replacement order.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Ledger entry to read, e.g. CVL-00001.",
+          "nullable": true,
+          "name": "conversion_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Submission to read instead, e.g. CVD-00001, for a DUPLICATE or REJECTED attempt that has no ledger entry.",
+          "nullable": true,
+          "name": "submission_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "submission": {
+              "submission_reference": "CVD-00001",
+              "dedup_key": "RGO-88213|PURCHASE",
+              "client_order_reference": "RGO-88213",
+              "conversion_type_code": "PURCHASE",
+              "conversion_event_at": "2026-07-20T14:47:00Z",
+              "conversion_local_date": "2026-07-20",
+              "value_usd": 214.6,
+              "currency": "USD",
+              "customer_email_normalized": "marisol.quintana@example.com",
+              "campaign_reference": "RGO-TRAIL26",
+              "channel_code": "PAID_SEARCH",
+              "tracking_source_code": "TRAIL-SEARCH",
+              "audience_snapshot_reference": "ABS-RGO-20260715-1",
+              "audience_snapshot_version": 1,
+              "attribution_policy_reference": "CAP-RGO-TRAIL26-1",
+              "matched_lead_submission_reference": "LFS-20260720-0041",
+              "matched_sales_event_reference": "SLE-20260720-0117",
+              "status": "ACCEPTED",
+              "submitted_at": "2026-07-20T15:12:00Z",
+              "voided_at": null,
+              "void_reason_code": null,
+              "void_receipt_reference": null,
+              "replaces_submission_reference": null,
+              "superseded_by_submission_reference": null
+            },
+            "receipt": {
+              "receipt_reference": "MDR-00001",
+              "outcome": "ACCEPTED",
+              "reason_code": null,
+              "duplicate_of_receipt_reference": null,
+              "channel_account_reference": "MDA-PAID_SEARCH",
+              "channel_code": "PAID_SEARCH",
+              "received_at": "2026-07-20T15:12:00Z"
+            },
+            "ledger_entry": {
+              "conversion_reference": "CVL-00001",
+              "status": "ACCEPTED",
+              "usd_value": 214.6,
+              "conversion_date": "2026-07-20",
+              "voided_at": null,
+              "void_reason_code": null,
+              "replaced_by_conversion_reference": null
+            },
+            "matched_evidence": {
+              "lead": {
+                "lead_submission_reference": "LFS-20260720-0041",
+                "submitted_at": "2026-07-20T14:12:00Z",
+                "tracking_source_code": "TRAIL-SEARCH",
+                "status": "ACTIVE"
+              },
+              "sale": {
+                "event_reference": "SLE-20260720-0117",
+                "order_reference": "RGO-88213",
+                "event_time": "2026-07-20T14:47:00Z",
+                "amount_usd": 214.6,
+                "authorization_standing": "AUTHORIZED",
+                "status": "ACTIVE"
+              }
+            },
+            "correction_chain": [
+              "CVD-00001"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CONVERSION_NOT_FOUND",
+              "message": "No conversion or submission matches CVL-00099.",
+              "field": "conversion_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_conversion_ledger",
+      "goal": "Serve the counted-versus-voided conversion ledger a campaign report aggregates: accepted entries with their attribution, voided references with reasons, and per-channel totals for a date scope.",
+      "behavior": "Read-only. Requires campaign_reference and returns every ledger entry for it in the optional America/Denver conversion date range, filtered by status (ALL default, or ACCEPTED / VOIDED) and channel. Entries are ordered by conversion_date then conversion_reference. summary counts only ACCEPTED entries in accepted_count and accepted_value_usd (sum of usd_value, two decimals) and lists voided_count separately, so a report version can show a void beside the remaining counted conversion; by_channel breaks accepted count and value down per channel code. Voided entries remain readable with their void time, reason and replacement reference.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Campaign code whose ledger is read, e.g. RGO-TRAIL26.",
+          "name": "campaign_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Earliest America/Denver conversion date to include, YYYY-MM-DD; inclusive.",
+          "nullable": true,
+          "name": "conversion_date_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Latest America/Denver conversion date to include, YYYY-MM-DD; inclusive.",
+          "nullable": true,
+          "name": "conversion_date_to",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "ACCEPTED, VOIDED or ALL; defaults to ALL so voids stay visible.",
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to PAID_SEARCH, PAID_SOCIAL or LOCAL_RADIO.",
+          "nullable": true,
+          "name": "channel_code",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum entries to return, 1-100; defaults to 25.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of matching entries to skip; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "campaign_reference": "RGO-TRAIL26",
+            "summary": {
+              "accepted_count": 1,
+              "accepted_value_usd": 214.6,
+              "voided_count": 0,
+              "by_channel": [
+                {
+                  "channel_code": "PAID_SEARCH",
+                  "accepted_count": 1,
+                  "accepted_value_usd": 214.6
+                },
+                {
+                  "channel_code": "PAID_SOCIAL",
+                  "accepted_count": 0,
+                  "accepted_value_usd": 0
+                },
+                {
+                  "channel_code": "LOCAL_RADIO",
+                  "accepted_count": 0,
+                  "accepted_value_usd": 0
+                }
+              ]
+            },
+            "total_count": 1,
+            "limit": 25,
+            "offset": 0,
+            "entries": [
+              {
+                "conversion_reference": "CVL-00001",
+                "submission_reference": "CVD-00001",
+                "client_order_reference": "RGO-88213",
+                "conversion_type_code": "PURCHASE",
+                "conversion_date": "2026-07-20",
+                "conversion_event_at": "2026-07-20T14:47:00Z",
+                "usd_value": 214.6,
+                "attributed_campaign_code": "RGO-TRAIL26",
+                "attributed_channel_code": "PAID_SEARCH",
+                "pinned_audience_snapshot_reference": "ABS-RGO-20260715-1",
+                "pinned_audience_snapshot_version": 1,
+                "acceptance_receipt_reference": "MDR-00001",
+                "status": "ACCEPTED",
+                "accepted_at": "2026-07-20T15:12:00Z",
+                "voided_at": null,
+                "void_reason_code": null,
+                "replaced_by_conversion_reference": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CAMPAIGN_POLICY_NOT_FOUND",
+              "message": "No conversions are recorded for campaign RGO-TRAIL99.",
+              "field": "campaign_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_conversion_submissions",
+      "goal": "Answer \"has this order or lead already been submitted?\" by listing submissions with their status, attribution and channel receipt, including duplicate and rejected attempts.",
+      "behavior": "Read-only list over every submission ever made, filtered by campaign, conversion type, status, order reference or conversion local date. Status ALL (default) includes DUPLICATE, REJECTED and VOIDED attempts so the exactly-once history stays visible. Returns rows newest submitted_at first with limit/offset paging and total_count, each row carrying its full attribution and its embedded receipt; no matches is a successful empty page.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter by attributed campaign code, e.g. RGO-TRAIL26.",
+          "nullable": true,
+          "name": "campaign_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter by client order reference, e.g. RGO-88213.",
+          "nullable": true,
+          "name": "order_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter by LEAD_SUBMIT or PURCHASE.",
+          "nullable": true,
+          "name": "conversion_type_code",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "ACCEPTED, DUPLICATE, REJECTED, VOIDED or ALL; defaults to ALL.",
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter to one America/Denver conversion date, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "conversion_local_date",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum records to return, 1-100; defaults to 25.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of matching records to skip; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total_count": 1,
+            "limit": 25,
+            "offset": 0,
+            "items": [
+              {
+                "submission_reference": "CVD-00001",
+                "dedup_key": "RGO-88213|PURCHASE",
+                "client_order_reference": "RGO-88213",
+                "conversion_type_code": "PURCHASE",
+                "conversion_event_at": "2026-07-20T14:47:00Z",
+                "conversion_local_date": "2026-07-20",
+                "value_usd": 214.6,
+                "campaign_reference": "RGO-TRAIL26",
+                "channel_code": "PAID_SEARCH",
+                "tracking_source_code": "TRAIL-SEARCH",
+                "audience_snapshot_reference": "ABS-RGO-20260715-1",
+                "audience_snapshot_version": 1,
+                "matched_lead_submission_reference": "LFS-20260720-0041",
+                "matched_sales_event_reference": "SLE-20260720-0117",
+                "status": "ACCEPTED",
+                "submitted_at": "2026-07-20T15:12:00Z",
+                "receipt": {
+                  "receipt_reference": "MDR-00001",
+                  "outcome": "ACCEPTED",
+                  "reason_code": null,
+                  "duplicate_of_receipt_reference": null,
+                  "channel_account_reference": "MDA-PAID_SEARCH",
+                  "channel_code": "PAID_SEARCH",
+                  "received_at": "2026-07-20T15:12:00Z"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_lead_submissions",
+      "goal": "Browse and read the mirrored LeadForms touches by email, campaign or status, so the specialist can confirm which submission reference carries a case and what evidence was recorded or withdrawn.",
+      "behavior": "Read-only list over all mirror revisions. Filters combine with AND; status defaults to ALL so withdrawn revisions stay visible beside their replacements. customer_email is compared after trimming and lowercasing. Returns matching records newest submitted_at first with limit/offset paging and total_count; an empty page is a successful result, not a refusal.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter by customer email; compared trimmed and lowercased.",
+          "nullable": true,
+          "name": "customer_email",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter by the campaign code carried on the handoff, e.g. RGO-TRAIL26.",
+          "nullable": true,
+          "name": "campaign_reference",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "ACTIVE, WITHDRAWN or ALL; defaults to ALL so retired revisions remain readable.",
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum records to return, 1-100; defaults to 25.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of matching records to skip; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total_count": 1,
+            "limit": 25,
+            "offset": 0,
+            "items": [
+              {
+                "lead_submission_reference": "LFS-20260720-0041",
+                "record_sequence": 1,
+                "form_code": "TRAIL-GUIDE",
+                "customer_email": "Marisol.Quintana@Example.com",
+                "customer_email_normalized": "marisol.quintana@example.com",
+                "submitted_at": "2026-07-20T14:12:00Z",
+                "tracking_source_code": "TRAIL-SEARCH",
+                "stated_consent": true,
+                "campaign_reference": "RGO-TRAIL26",
+                "status": "ACTIVE",
+                "withdrawal_reason_code": null,
+                "withdrawn_at": null,
+                "recorded_at": "2026-07-20T15:04:00Z"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_sales_events",
+      "goal": "Browse and read the mirrored authorized sales events by email, order, standing or status, so the specialist can confirm the sale behind a case and whether its sharing authorization still stands.",
+      "behavior": "Read-only list over all mirror revisions. Filters combine with AND; status defaults to ALL and authorization_standing filters on the current standing. customer_email is compared after trimming and lowercasing. Returns records newest event_time first with limit/offset paging and total_count; no matches is a successful empty page.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter by customer email; compared trimmed and lowercased.",
+          "nullable": true,
+          "name": "customer_email",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter by the store order reference, e.g. RGO-88213.",
+          "nullable": true,
+          "name": "order_reference",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "AUTHORIZED, REVOKED or ALL; defaults to ALL.",
+          "name": "authorization_standing",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "ACTIVE, WITHDRAWN or ALL; defaults to ALL so retired revisions remain readable.",
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum records to return, 1-100; defaults to 25.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of matching records to skip; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total_count": 1,
+            "limit": 25,
+            "offset": 0,
+            "items": [
+              {
+                "event_reference": "SLE-20260720-0117",
+                "record_sequence": 1,
+                "order_reference": "RGO-88213",
+                "customer_email": "marisol.quintana@example.com",
+                "customer_email_normalized": "marisol.quintana@example.com",
+                "event_time": "2026-07-20T14:47:00Z",
+                "amount_usd": 214.6,
+                "currency": "USD",
+                "authorization_standing": "AUTHORIZED",
+                "revoked_at": null,
+                "status": "ACTIVE",
+                "withdrawal_reason_code": null,
+                "withdrawn_at": null,
+                "recorded_at": "2026-07-20T15:09:00Z"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_authorized_sales_event",
+      "goal": "Mirror one event from SalesLedger's authorized read (order reference, event time, USD amount, customer email) so a sale can be matched to a touch and converted; only currently authorized events may be mirrored.",
+      "behavior": "Writes an ACTIVE sales mirror with a trimmed, lowercased customer_email_normalized join key and authorization_standing AUTHORIZED. The tool accepts no campaign, channel, audience-snapshot or conversion-type field: the client's ledger owns none of those, so any such value would be an agency-side assertion and is not part of the request. Refuses an event_reference already held by an ACTIVE mirror (SALES_EVENT_ALREADY_RECORDED; a WITHDRAWN reference may be re-recorded, incrementing record_sequence), an event whose sharing consent is not currently authorized (SALE_NOT_AUTHORIZED), a currency other than USD (CURRENCY_MISMATCH), a non-positive amount or more than two decimal places (INVALID_AMOUNT), and an event_time later than current_time (FUTURE_EVENT_TIME).",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Opaque event reference minted by SalesLedger, mirrored unchanged.",
+          "name": "event_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The store's order reference; with PURCHASE it forms the exactly-once dedup key.",
+          "name": "order_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Customer email exactly as served on the authorized read; stored trimmed and lowercased for matching.",
+          "name": "customer_email",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Instant the sale occurred, ISO 8601 (08:47 MDT is 2026-07-20T14:47:00Z).",
+          "name": "event_time",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Sale amount in USD, positive with at most two decimal places, e.g. 214.6.",
+          "name": "amount_usd",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Currency of amount_usd; only USD is accepted.",
+          "name": "currency",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Whether the customer's sharing authorization stands on the read the event was served from; only true is accepted.",
+          "name": "sharing_authorized",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "event_reference": "SLE-20260720-0117",
+            "record_sequence": 1,
+            "order_reference": "RGO-88213",
+            "customer_email": "marisol.quintana@example.com",
+            "customer_email_normalized": "marisol.quintana@example.com",
+            "event_time": "2026-07-20T14:47:00Z",
+            "amount_usd": 214.6,
+            "currency": "USD",
+            "authorization_standing": "AUTHORIZED",
+            "revoked_at": null,
+            "status": "ACTIVE",
+            "withdrawal_reason_code": null,
+            "withdrawn_at": null,
+            "recorded_at": "2026-07-20T15:09:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SALE_NOT_AUTHORIZED",
+              "message": "Event SLE-20260720-0118 is not currently authorized for sharing with the agency.",
+              "field": "sharing_authorized"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_campaign_policy",
+      "goal": "Mirror a published CampaignBoard plan version so submissions can be attributed without the specialist authoring plan facts; a later plan version supersedes the current one and pins its own audience snapshot.",
+      "behavior": "Writes a new policy and, if the campaign already has a current policy, sets that older policy is_current false and superseded_by_policy_reference to the new reference without rewriting any of its fields. Refuses when plan_version_number is not greater than every existing version for the campaign (PLAN_VERSION_NOT_INCREASING), when flight_start_date is after flight_end_date (INVALID_FLIGHT_WINDOW), when attribution_window_days is outside 1-90, when attribution_model is not LAST_TOUCH, when an allowed conversion type code is outside LEAD_SUBMIT/PURCHASE, or when a source map value is outside PAID_SEARCH/PAID_SOCIAL/LOCAL_RADIO. Refusals store nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Campaign code the plan version covers, e.g. RGO-TRAIL26.",
+          "name": "campaign_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Published plan version; must exceed every recorded version for the campaign.",
+          "name": "plan_version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Client organization the campaign runs for.",
+          "name": "client_organization",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "First flight day, America/Denver local date YYYY-MM-DD.",
+          "name": "flight_start_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Last flight day, America/Denver local date YYYY-MM-DD.",
+          "name": "flight_end_date",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Attribution window length in days from the touch, 1-90.",
+          "name": "attribution_window_days",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Attribution model code; only LAST_TOUCH is accepted.",
+          "name": "attribution_model",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Conversion type codes that may be submitted, drawn from LEAD_SUBMIT and PURCHASE.",
+          "items": {
+            "type": "string"
+          },
+          "name": "allowed_conversion_type_codes",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Object mapping tracking source codes to channel codes; values must be PAID_SEARCH, PAID_SOCIAL or LOCAL_RADIO.",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "name": "source_code_to_channel_map",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "AudienceBook snapshot reference the plan pins.",
+          "name": "pinned_audience_snapshot_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Numbered snapshot version the plan pins.",
+          "name": "pinned_audience_snapshot_version_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "policy_reference": "CAP-RGO-TRAIL26-2",
+            "campaign_reference": "RGO-TRAIL26",
+            "plan_version_number": 2,
+            "client_organization": "Rio Grande Outfitters",
+            "flight_start_date": "2026-07-20",
+            "flight_end_date": "2026-08-16",
+            "attribution_window_days": 30,
+            "attribution_model": "LAST_TOUCH",
+            "allowed_conversion_type_codes": [
+              "LEAD_SUBMIT",
+              "PURCHASE"
+            ],
+            "source_code_to_channel_map": {
+              "TRAIL-SEARCH": "PAID_SEARCH",
+              "TRAIL-SOCIAL": "PAID_SOCIAL",
+              "TRAIL-RADIO": "LOCAL_RADIO"
+            },
+            "pinned_audience_snapshot_reference": "ABS-RGO-20260721-2",
+            "pinned_audience_snapshot_version_number": 2,
+            "is_current": true,
+            "superseded_by_policy_reference": null,
+            "recorded_at": "2026-07-21T16:05:00Z",
+            "superseded_policy_reference": "CAP-RGO-TRAIL26-1"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "PLAN_VERSION_NOT_INCREASING",
+              "message": "Plan version 1 is not greater than the recorded version 1 for RGO-TRAIL26.",
+              "field": "plan_version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_consent_revocation",
+      "goal": "Apply a SalesLedger standing re-read to a mirrored sale when the customer withdraws sharing consent, so the order can no longer be converted and any accepted conversion must be retracted.",
+      "behavior": "Sets authorization_standing REVOKED and revoked_at to the supplied instant (defaulting to current_time), retaining the event's amount, time, email and order. Afterwards the event is never eligible for submit_conversion and find_conversion_matches reports it as not currently authorized. If an ACCEPTED submission already exists for the order it is not silently changed: the response lists those submission references in submissions_requiring_void so the operator calls void_conversion with CONSENT_REVOKED. Refuses when the event is WITHDRAWN (SALES_EVENT_WITHDRAWN), already REVOKED (CONSENT_ALREADY_REVOKED) or when revoked_at is later than current_time (FUTURE_REVOCATION_TIME).",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Reference of the mirrored sales event whose sharing consent was withdrawn.",
+          "name": "event_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Instant the withdrawal took effect per the SalesLedger read, ISO 8601 UTC; omit to use the current time.",
+          "nullable": true,
+          "name": "revoked_at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "event_reference": "SLE-20260720-0117",
+            "order_reference": "RGO-88213",
+            "customer_email_normalized": "marisol.quintana@example.com",
+            "authorization_standing": "REVOKED",
+            "revoked_at": "2026-07-20T16:20:00Z",
+            "status": "ACTIVE",
+            "submissions_requiring_void": [
+              "CVD-00001"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CONSENT_ALREADY_REVOKED",
+              "message": "Sharing consent for event SLE-20260720-0117 was already recorded as revoked at 2026-07-20T16:20:00Z.",
+              "field": "event_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_lead_submission",
+      "goal": "Mirror one LeadForms handoff (submission reference, email, submission time, tracking source code, stated consent) so the touch becomes matchable and its source code can resolve a channel.",
+      "behavior": "Writes an ACTIVE lead mirror with a trimmed, lowercased customer_email_normalized join key. Refuses a reference already held by an ACTIVE mirror (LEAD_SUBMISSION_ALREADY_RECORDED); a WITHDRAWN reference may be re-recorded, which stores record_sequence incremented by one. Refuses a blank tracking_source_code (TRACKING_SOURCE_CODE_REQUIRED), a source code that appears in no recorded policy map for the supplied campaign_reference (SOURCE_CODE_UNMAPPED), a submitted_at later than current_time (FUTURE_SUBMISSION_TIME), and a campaign_reference that has no recorded policy (CAMPAIGN_POLICY_NOT_FOUND). Source code, email and submitted_at are immutable once stored.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Opaque reference minted by LeadForms, mirrored unchanged.",
+          "name": "lead_submission_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Form the submission came from, e.g. TRAIL-GUIDE.",
+          "name": "form_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Customer email exactly as supplied; stored trimmed and lowercased for matching.",
+          "name": "customer_email",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Instant the form was submitted, ISO 8601 (08:12 MDT is 2026-07-20T14:12:00Z).",
+          "name": "submitted_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Tracking source code carried by the click, e.g. TRAIL-SEARCH; mapped to a channel only through the campaign policy.",
+          "name": "tracking_source_code",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Whether the visitor stated the consent on the form version.",
+          "name": "stated_consent",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Campaign code carried on the handoff, or null when it carries none; when supplied the source code must appear in that campaign's policy map.",
+          "nullable": true,
+          "name": "campaign_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "lead_submission_reference": "LFS-20260720-0041",
+            "record_sequence": 1,
+            "form_code": "TRAIL-GUIDE",
+            "customer_email": "Marisol.Quintana@Example.com",
+            "customer_email_normalized": "marisol.quintana@example.com",
+            "submitted_at": "2026-07-20T14:12:00Z",
+            "tracking_source_code": "TRAIL-SEARCH",
+            "stated_consent": true,
+            "campaign_reference": "RGO-TRAIL26",
+            "status": "ACTIVE",
+            "withdrawal_reason_code": null,
+            "withdrawn_at": null,
+            "recorded_at": "2026-07-20T15:04:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SOURCE_CODE_UNMAPPED",
+              "message": "Tracking source code TRAIL-BILLBOARD appears in no recorded policy map for RGO-TRAIL26.",
+              "field": "tracking_source_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "submit_conversion",
+      "goal": "Send one conversion for a matched lead and authorized sale to the channel account the policy resolves, storing the attribution and the channel's ACCEPTED, DUPLICATE or REJECTED receipt in a single write.",
+      "behavior": "Attribution is derived from stored evidence, never from caller assertions. Refusals store nothing: POLICY_NOT_CURRENT (named policy_reference is superseded) or CAMPAIGN_POLICY_NOT_FOUND, CONVERSION_TYPE_NOT_ALLOWED (type absent from the policy's allowed set), LEAD_SUBMISSION_NOT_FOUND / LEAD_SUBMISSION_WITHDRAWN / CAMPAIGN_MISMATCH (a non-null lead campaign differs from campaign_reference), SALES_EVENT_NOT_FOUND or SALES_EVENT_WITHDRAWN for PURCHASE, ORDER_REFERENCE_MISMATCH (order_reference supplied differs from the mirrored sale's), SOURCE_CODE_UNMAPPED, TOUCH_NOT_LAST_TOUCH (a later ACTIVE lead for the same email is also inside the window for that sale), TOUCH_OUTSIDE_FLIGHT, SALE_NOT_AUTHORIZED (standing REVOKED), CONVERSION_PRECEDES_TOUCH, OUTSIDE_ATTRIBUTION_WINDOW, FUTURE_CONVERSION_TIME, CURRENCY_MISMATCH, INVALID_AMOUNT. On a well-formed submission it mints submission_reference (CVD-#####), fixes conversion_event_at from the sale event_time (PURCHASE) or the lead submitted_at (LEAD_SUBMIT), derives conversion_local_date in America/Denver, copies campaign, source-map channel_code, tracking source code and the policy's pinned audience snapshot, submits at current_time and stores the channel receipt (MDR-#####, account MDA-<channel_code>): ACCEPTED creates the counted ledger entry (CVL-#####); if the dedup key (<order>|PURCHASE or <lead>|LEAD_SUBMIT) is already held by a live submission the call still succeeds and stores a DUPLICATE submission whose receipt names the receipt already holding the key, with no ledger entry; if the key is held only by a VOIDED submission it stores a REJECTED submission with reason RETRACTED_KEY_ALREADY_USED, since a retracted key cannot be counted again and only correct_conversion_attribution may replace it.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Campaign the conversion is attributed to, e.g. RGO-TRAIL26.",
+          "name": "campaign_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "LEAD_SUBMIT or PURCHASE; must appear in the policy's allowed set.",
+          "name": "conversion_type_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The matched touch, from find_conversion_matches or the LeadForms handoff; supplies the tracking source code and, for LEAD_SUBMIT, the time.",
+          "name": "lead_submission_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The mirrored authorized sale the conversion is for; required for PURCHASE and ignored for LEAD_SUBMIT.",
+          "nullable": true,
+          "name": "event_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Store order reference for the PURCHASE dedup key; optional, and when supplied must equal the mirrored sale's order_reference.",
+          "nullable": true,
+          "name": "order_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Specific plan version to attribute under, e.g. CAP-RGO-TRAIL26-1; defaults to the campaign's current policy and is refused if superseded.",
+          "nullable": true,
+          "name": "policy_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success_accepted",
+          "writes": true,
+          "return": {
+            "submission_reference": "CVD-00001",
+            "dedup_key": "RGO-88213|PURCHASE",
+            "client_order_reference": "RGO-88213",
+            "conversion_type_code": "PURCHASE",
+            "conversion_event_at": "2026-07-20T14:47:00Z",
+            "conversion_local_date": "2026-07-20",
+            "value_usd": 214.6,
+            "currency": "USD",
+            "customer_email_normalized": "marisol.quintana@example.com",
+            "campaign_reference": "RGO-TRAIL26",
+            "channel_code": "PAID_SEARCH",
+            "tracking_source_code": "TRAIL-SEARCH",
+            "audience_snapshot_reference": "ABS-RGO-20260715-1",
+            "audience_snapshot_version": 1,
+            "attribution_policy_reference": "CAP-RGO-TRAIL26-1",
+            "matched_lead_submission_reference": "LFS-20260720-0041",
+            "matched_sales_event_reference": "SLE-20260720-0117",
+            "status": "ACCEPTED",
+            "submitted_at": "2026-07-20T15:12:00Z",
+            "receipt": {
+              "receipt_reference": "MDR-00001",
+              "outcome": "ACCEPTED",
+              "reason_code": null,
+              "duplicate_of_receipt_reference": null,
+              "channel_account_reference": "MDA-PAID_SEARCH",
+              "channel_code": "PAID_SEARCH",
+              "received_at": "2026-07-20T15:12:00Z"
+            },
+            "ledger_entry": {
+              "conversion_reference": "CVL-00001",
+              "status": "ACCEPTED",
+              "usd_value": 214.6,
+              "conversion_date": "2026-07-20"
+            }
+          }
+        },
+        {
+          "label": "success_duplicate",
+          "writes": true,
+          "return": {
+            "submission_reference": "CVD-00002",
+            "dedup_key": "RGO-88213|PURCHASE",
+            "client_order_reference": "RGO-88213",
+            "conversion_type_code": "PURCHASE",
+            "conversion_event_at": "2026-07-20T14:47:00Z",
+            "conversion_local_date": "2026-07-20",
+            "value_usd": 214.6,
+            "channel_code": "PAID_SEARCH",
+            "status": "DUPLICATE",
+            "submitted_at": "2026-07-20T15:20:00Z",
+            "receipt": {
+              "receipt_reference": "MDR-00002",
+              "outcome": "DUPLICATE",
+              "reason_code": null,
+              "duplicate_of_receipt_reference": "MDR-00001",
+              "channel_account_reference": "MDA-PAID_SEARCH",
+              "channel_code": "PAID_SEARCH",
+              "received_at": "2026-07-20T15:20:00Z"
+            },
+            "ledger_entry": null
+          }
+        },
+        {
+          "label": "success_rejected",
+          "writes": true,
+          "return": {
+            "submission_reference": "CVD-00003",
+            "dedup_key": "RGO-88213|PURCHASE",
+            "conversion_type_code": "PURCHASE",
+            "conversion_event_at": "2026-07-20T14:47:00Z",
+            "conversion_local_date": "2026-07-20",
+            "value_usd": 214.6,
+            "channel_code": "PAID_SEARCH",
+            "status": "REJECTED",
+            "submitted_at": "2026-07-20T16:50:00Z",
+            "receipt": {
+              "receipt_reference": "MDR-00003",
+              "outcome": "REJECTED",
+              "reason_code": "RETRACTED_KEY_ALREADY_USED",
+              "duplicate_of_receipt_reference": null,
+              "channel_account_reference": "MDA-PAID_SEARCH",
+              "channel_code": "PAID_SEARCH",
+              "received_at": "2026-07-20T16:50:00Z"
+            },
+            "ledger_entry": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SALE_NOT_AUTHORIZED",
+              "message": "Event SLE-20260720-0117 is not currently authorized for sharing with the agency, so no conversion may be submitted.",
+              "field": "event_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_conversion",
+      "goal": "Retract an accepted conversion so it stops counting — for revoked sharing consent, a mistaken match, a wrong value or time — keeping the entry, its evidence and its receipts readable and recording the channel-side retraction.",
+      "behavior": "Requires an ACCEPTED ledger entry (CONVERSION_NOT_FOUND, CONVERSION_ALREADY_VOIDED). Sets the entry and its backing submission VOIDED with voided_at=current_time, void_reason_code and a minted channel retraction reference (MDV-#####); nothing is deleted and the entry stays readable. reason_code CONSENT_REVOKED is refused while the mirrored sale still reads AUTHORIZED (CONSENT_STANDING_CONFLICT) — the store's standing is the evidence, so record_consent_revocation comes first. The dedup key stays spent: a later submit_conversion for the same order and conversion type stores a REJECTED submission with reason RETRACTED_KEY_ALREADY_USED instead of a second acceptance, so a mistaken void or a corrected attribution is recovered only through correct_conversion_attribution, which can replace this now-voided entry.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Ledger entry to retract, e.g. CVL-00001, from submit_conversion or list_conversion_ledger.",
+          "name": "conversion_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Closed reason: CONSENT_REVOKED, MISTAKEN_MATCH, WRONG_VALUE, WRONG_EVENT_TIME, DUPLICATE_ENTRY or WRONG_ATTRIBUTION. CONSENT_REVOKED requires the mirrored sale to already read REVOKED.",
+          "name": "reason_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "conversion_reference": "CVL-00001",
+            "submission_reference": "CVD-00001",
+            "status": "VOIDED",
+            "voided_at": "2026-07-20T16:25:00Z",
+            "void_reason_code": "CONSENT_REVOKED",
+            "void_receipt_reference": "MDV-00001",
+            "client_order_reference": "RGO-88213",
+            "conversion_type_code": "PURCHASE",
+            "usd_value": 214.6,
+            "attributed_campaign_code": "RGO-TRAIL26",
+            "attributed_channel_code": "PAID_SEARCH",
+            "acceptance_receipt_reference": "MDR-00001",
+            "replaced_by_conversion_reference": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CONSENT_STANDING_CONFLICT",
+              "message": "Sale SLE-20260720-0117 still reads AUTHORIZED; record the consent revocation before voiding for consent.",
+              "field": "reason_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_lead_submission",
+      "goal": "Retire a mistaken or mis-keyed lead mirror (wrong source code, wrong email, wrong submission time, duplicate mirror) so the same LeadForms reference can be re-recorded with correct evidence while the old values stay readable.",
+      "behavior": "Sets status WITHDRAWN, withdrawn_at and withdrawal_reason_code; the record keeps every original value and stops participating in matching. Refuses when the mirror is already WITHDRAWN (LEAD_SUBMISSION_ALREADY_WITHDRAWN) and when a live ACCEPTED submission is attributed to it (SUBMISSION_IN_USE) — void or correct that submission first, because its attribution evidence cannot be retired underneath it. A withdrawn reference is reusable by record_lead_submission.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Reference of the mirrored lead submission to retire.",
+          "name": "lead_submission_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Closed reason: WRONG_SOURCE_CODE, WRONG_EMAIL, WRONG_SUBMISSION_TIME, MISTAKEN_ENTRY or DUPLICATE_MIRROR.",
+          "name": "reason_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "lead_submission_reference": "LFS-20260720-0041",
+            "record_sequence": 1,
+            "status": "WITHDRAWN",
+            "withdrawal_reason_code": "WRONG_SOURCE_CODE",
+            "withdrawn_at": "2026-07-20T15:30:00Z",
+            "tracking_source_code": "TRAIL-SOCIAL",
+            "customer_email_normalized": "marisol.quintana@example.com",
+            "submitted_at": "2026-07-20T14:12:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SUBMISSION_IN_USE",
+              "message": "Lead submission LFS-20260720-0041 is the attribution evidence of accepted submission CVD-00001; void or correct it first.",
+              "field": "lead_submission_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_sales_event",
+      "goal": "Retire a mistaken sales mirror (wrong email, wrong order reference, mis-stated amount or event time, duplicate mirror) so the SalesLedger reference can be re-recorded with correct evidence while the old values stay readable.",
+      "behavior": "Sets status WITHDRAWN with withdrawn_at and withdrawal_reason_code, keeping every original value; the record stops participating in matching and can no longer back a submission. Refuses when the mirror is already WITHDRAWN (SALES_EVENT_ALREADY_WITHDRAWN) and when a live ACCEPTED submission was built from it (SUBMISSION_IN_USE) — void or correct that submission first. Re-recording the same event_reference afterwards increments record_sequence.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Reference of the mirrored sales event to retire.",
+          "name": "event_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Closed reason: WRONG_EMAIL, WRONG_ORDER_REFERENCE, WRONG_AMOUNT, WRONG_EVENT_TIME, MISTAKEN_ENTRY or DUPLICATE_MIRROR.",
+          "name": "reason_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "event_reference": "SLE-20260720-0117",
+            "record_sequence": 1,
+            "status": "WITHDRAWN",
+            "withdrawal_reason_code": "WRONG_AMOUNT",
+            "withdrawn_at": "2026-07-20T16:02:00Z",
+            "order_reference": "RGO-88213",
+            "customer_email_normalized": "marisol.quintana@example.com",
+            "event_time": "2026-07-20T14:47:00Z",
+            "amount_usd": 241.6
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SUBMISSION_IN_USE",
+              "message": "Sales event SLE-20260720-0117 backs accepted submission CVD-00001; void or correct it first.",
+              "field": "event_reference"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

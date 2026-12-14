@@ -1,0 +1,1627 @@
+{
+  "name": "DomainDesk",
+  "description": "Blue Heron Web Studio's read-only public-registry lookup desk: the technical coordinator mirrors a migration case handover, records RDAP domain reads for the client hostname and network reads for the managed host's CIDR, pins the Juniper Hosting migration-guide version the plan rests on, and issues a domain check reference holding the pre-change and post-change delegation side by side. It never alters registrar, registry or documentation records.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "CaseFile",
+      "role": "The desk's mirror of the CutoverDesk handover: the migration case every registry read, documentation pin and domain check is filed against.",
+      "visibility": "direct",
+      "lifecycle": "Created by open_case from the coordinator's handover and never edited afterwards; read by get_case and list_cases; referenced by every DocumentationPin, DomainRead, NetworkRead and DomainCheck. One case per hostname, so the same case serves a second cutover window; the desk mints no case reference of its own.",
+      "fields": [
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "Opaque reference issued upstream by CutoverDesk and supplied by the caller; the handover key for every later record."
+        },
+        {
+          "name": "hostname",
+          "type": "string",
+          "description": "Registrable FQDN stored lowercase (e.g. copperkettlecoffee.com); every domain read and check must name exactly this value."
+        },
+        {
+          "name": "source_host",
+          "type": "string",
+          "description": "The old shared host the site is leaving, as named in the handover."
+        },
+        {
+          "name": "target_host",
+          "type": "string",
+          "description": "The managed host the site moves to, as named in the handover (Juniper Hosting for the opening case)."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "UTC ISO-8601 instant (current_time at open_case) the handover was mirrored."
+        }
+      ]
+    },
+    {
+      "name": "DocumentationPin",
+      "role": "A read-only mirror of the Juniper Hosting migration-guide version the plan rests on, carrying the documented nameserver pair, serving network, network holder, TTL and save-ahead requirement that network reads and domain checks are judged against.",
+      "visibility": "direct",
+      "lifecycle": "Created by pin_documentation_version, which copies the requirement lines from MigrationGuideVersion and stamps state_at_pin; pins are append-only and the most recently pinned record is the case's active pin (get_documentation_pin reports is_active). Consumed by record_network_read (documented CIDR and holder) and issue_domain_check (must be current); read by get_documentation_pin, get_case and get_domain_check.",
+      "fields": [
+        {
+          "name": "pin_reference",
+          "type": "string",
+          "description": "Desk-issued reference such as DOCPIN-0001."
+        },
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "The case the pin belongs to."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "Numbered guide version pinned, e.g. 4."
+        },
+        {
+          "name": "source_url",
+          "type": "string",
+          "description": "Documentation source URL copied from the catalogue and validated against it at pin time."
+        },
+        {
+          "name": "published_at",
+          "type": "string",
+          "description": "Guide version publication instant copied from the catalogue, e.g. 2026-06-30T00:00:00Z for version 4."
+        },
+        {
+          "name": "state_at_pin",
+          "type": "string",
+          "description": "The version's catalogue state when pinned: current, because withdrawn and superseded versions are refused at pin time."
+        },
+        {
+          "name": "target_nameserver_pair",
+          "type": "array",
+          "description": "Two lowercase FQDNs the guide names as the target delegation, sorted; compared as a lowercase set."
+        },
+        {
+          "name": "serving_network",
+          "type": "string",
+          "description": "CIDR the guide names as the host's serving network, e.g. 198.51.100.0/24."
+        },
+        {
+          "name": "serving_network_holder",
+          "type": "string",
+          "description": "Organization the guide names as holding the serving network, e.g. Juniper Hosting LLC; a network read's registrant must match it."
+        },
+        {
+          "name": "ttl_seconds",
+          "type": "integer",
+          "description": "Delegation TTL the guide requires, e.g. 3600."
+        },
+        {
+          "name": "save_ahead_requirement",
+          "type": "string",
+          "description": "The guide's save-ahead sentence, e.g. save the delegation at least 3600 seconds (one TTL) before verifying it."
+        },
+        {
+          "name": "pinned_at",
+          "type": "string",
+          "description": "UTC ISO-8601 instant (current_time) the pin was recorded."
+        }
+      ]
+    },
+    {
+      "name": "DomainRead",
+      "role": "One observation of the public RDAP domain object for the case hostname, stamped with the desk's own instant; supplies the pre-change and post-change delegation evidence.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_domain_read (pre-change or later standing) or by record_post_change_read (attached to a check); never edited in place. Retired only by void_read, which keeps it readable with voided/voided_reason and excludes it from check completeness and delegation verdicts. Read by get_domain_check (embedded), list_domain_reads and get_case.",
+      "fields": [
+        {
+          "name": "read_reference",
+          "type": "string",
+          "description": "Desk-issued reference such as DDR-2026-0001."
+        },
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "The case the read was filed against."
+        },
+        {
+          "name": "hostname",
+          "type": "string",
+          "description": "Lowercase hostname read; must equal the case hostname."
+        },
+        {
+          "name": "read_purpose",
+          "type": "string",
+          "description": "pre_change when recorded as the standing before the cutover was saved, standing otherwise, post_change when created by record_post_change_read; labels the read for list_domain_reads filtering and never adjudicates ordering."
+        },
+        {
+          "name": "rdap_source_url",
+          "type": "string",
+          "description": "RDAP self link of the object read (links[rel=self].href), e.g. https://rdap.verisign.com/com/v1/domain/COPPERKETTLECOFFEE.COM; null when no RDAP service was found."
+        },
+        {
+          "name": "checked_as_of",
+          "type": "string",
+          "description": "UTC ISO-8601 instant the desk received the response (current_time); never an RDAP field."
+        },
+        {
+          "name": "read_outcome",
+          "type": "string",
+          "description": "found | not_found | error. Only found can serve as a check's pre-change read."
+        },
+        {
+          "name": "rdap_error",
+          "type": "object",
+          "description": "RFC 9083 error body {errorCode, title, description[]} when read_outcome is not found; null otherwise."
+        },
+        {
+          "name": "registry_handle",
+          "type": "string",
+          "description": "Registry handle (handle), e.g. 2138514_DOMAIN_COM-VRSN."
+        },
+        {
+          "name": "ldh_name",
+          "type": "string",
+          "description": "ldhName as returned by the registry (gTLD registries return uppercase); stored verbatim, compared lowercase."
+        },
+        {
+          "name": "registrar_name",
+          "type": "string",
+          "description": "Registrar entity's vCard fn (entities with role registrar), e.g. Example Registrar, Inc."
+        },
+        {
+          "name": "registrar_iana_id",
+          "type": "string",
+          "description": "Registrar's IANA Registrar ID from publicIds, e.g. 376."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "events[eventAction=registration].eventDate, e.g. 2019-03-14T00:00:00Z."
+        },
+        {
+          "name": "expires_at",
+          "type": "string",
+          "description": "events[eventAction=expiration].eventDate, e.g. 2027-03-14T00:00:00Z."
+        },
+        {
+          "name": "last_changed_at",
+          "type": "string",
+          "description": "events[eventAction=\"last changed\"].eventDate reported by the registry; moves to 2026-07-20T21:00:00Z once the documented pair is published."
+        },
+        {
+          "name": "registry_database_updated_at",
+          "type": "string",
+          "description": "events[eventAction=\"last update of RDAP database\"].eventDate; registry-side, distinct from checked_as_of."
+        },
+        {
+          "name": "status_codes",
+          "type": "array",
+          "description": "RDAP/EPP status array as returned, e.g. [\"client delete prohibited\",\"client transfer prohibited\"]; may be empty."
+        },
+        {
+          "name": "status_findings",
+          "type": "array",
+          "description": "Derived closed set from status_codes: update_prohibited (client or server update prohibited, so the registrar will refuse a nameserver save), name_on_hold (client or server hold, so the name is not published), deletion_path (pending delete or redemption period), name_not_published (inactive); empty when none apply, as for the opening domain."
+        },
+        {
+          "name": "delegation_nameservers",
+          "type": "array",
+          "description": "Lowercase FQDN set of nameservers[].ldhName; order not significant; empty for a non-delegated domain."
+        },
+        {
+          "name": "delegation_signed",
+          "type": "boolean",
+          "description": "secureDNS.delegationSigned when present, otherwise null."
+        },
+        {
+          "name": "rdap_conformance",
+          "type": "array",
+          "description": "rdapConformance tokens as returned, e.g. [\"rdap_level_0\",\"icann_rdap_00\",\"icann_rdap_response_profile_0\"]."
+        },
+        {
+          "name": "voided",
+          "type": "boolean",
+          "description": "True once void_read retired this observation; voided reads remain readable but never count."
+        },
+        {
+          "name": "voided_reason",
+          "type": "string",
+          "description": "wrong_hostname | wrong_instant | wrong_source | issued_in_error when voided, else null."
+        }
+      ]
+    },
+    {
+      "name": "NetworkRead",
+      "role": "One observation of the public RDAP ip network object covering an address in the pinned serving network, carrying the registered organization and address and the judgement of that block against the pinned CIDR and holder.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_network_read, which judges it against the active pin's serving network and holder; never edited; retired only by void_read, which also voids any check that bound it. Read by get_domain_check (embedded) and get_case; only a read with confirmation=match can back a domain check.",
+      "fields": [
+        {
+          "name": "network_read_reference",
+          "type": "string",
+          "description": "Desk-issued reference such as DNR-2026-0001."
+        },
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "The case the read was filed against."
+        },
+        {
+          "name": "documentation_pin_reference",
+          "type": "string",
+          "description": "The active pin whose serving network and holder this read was judged against."
+        },
+        {
+          "name": "queried_address",
+          "type": "string",
+          "description": "The IPv4 address actually queried (RDAP is queried by address, not by CIDR block)."
+        },
+        {
+          "name": "documented_network",
+          "type": "string",
+          "description": "CIDR copied from the pin at read time, e.g. 198.51.100.0/24."
+        },
+        {
+          "name": "checked_as_of",
+          "type": "string",
+          "description": "UTC ISO-8601 instant the desk received the response (current_time)."
+        },
+        {
+          "name": "read_outcome",
+          "type": "string",
+          "description": "found | not_found | error."
+        },
+        {
+          "name": "rdap_error",
+          "type": "object",
+          "description": "RFC 9083 error body {errorCode, title, description[]} when read_outcome is not found; null otherwise."
+        },
+        {
+          "name": "rdap_source_url",
+          "type": "string",
+          "description": "RDAP self link for the queried address, e.g. https://rdap.arin.net/registry/ip/198.51.100.10."
+        },
+        {
+          "name": "handle",
+          "type": "string",
+          "description": "Network handle, e.g. NET-198-51-100-0-1."
+        },
+        {
+          "name": "start_address",
+          "type": "string",
+          "description": "startAddress of the returned block."
+        },
+        {
+          "name": "end_address",
+          "type": "string",
+          "description": "endAddress of the returned block; start and end are the span used for the coverage judgement."
+        },
+        {
+          "name": "ip_version",
+          "type": "string",
+          "description": "ipVersion, v4 or v6."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Network name as returned, e.g. JUNIPER-HOSTING (not the organization)."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Network type returned verbatim, e.g. DIRECT ALLOCATION, REASSIGNMENT; never normalised."
+        },
+        {
+          "name": "parent_handle",
+          "type": "string",
+          "description": "parentHandle of the returned block."
+        },
+        {
+          "name": "country",
+          "type": "string",
+          "description": "Country code of the block, e.g. US."
+        },
+        {
+          "name": "registered_organization",
+          "type": "string",
+          "description": "Registrant entity's vCard fn, e.g. Juniper Hosting LLC."
+        },
+        {
+          "name": "registered_address",
+          "type": "string",
+          "description": "Registrant's vCard adr label string exactly as returned (multi-line)."
+        },
+        {
+          "name": "registration_event_at",
+          "type": "string",
+          "description": "events[eventAction=registration].eventDate of the block."
+        },
+        {
+          "name": "last_changed_at",
+          "type": "string",
+          "description": "events[eventAction=\"last changed\"].eventDate of the block."
+        },
+        {
+          "name": "status_codes",
+          "type": "array",
+          "description": "Network status array as returned, e.g. [\"active\"]."
+        },
+        {
+          "name": "covers_documented_network",
+          "type": "boolean",
+          "description": "True only when the returned start_address and end_address span the whole documented CIDR."
+        },
+        {
+          "name": "registrant_matches_documentation",
+          "type": "boolean",
+          "description": "True when registered_organization equals the pin's serving_network_holder (case-insensitive)."
+        },
+        {
+          "name": "confirmation",
+          "type": "string",
+          "description": "match (both judgements true) | mismatch (a found block failing either) | unavailable (read_outcome not found)."
+        },
+        {
+          "name": "voided",
+          "type": "boolean",
+          "description": "True once void_read retired this observation."
+        },
+        {
+          "name": "voided_reason",
+          "type": "string",
+          "description": "wrong_hostname | wrong_instant | wrong_source | issued_in_error when voided, else null."
+        }
+      ]
+    },
+    {
+      "name": "DomainCheck",
+      "role": "The citable reference the studio editor and acceptance desk consume: one case and one documentation version, holding the pre-change and post-change delegation reads side by side with the documented pair and serving network.",
+      "visibility": "direct",
+      "lifecycle": "Issued by issue_domain_check before the change with completeness=awaiting_post_change_read and delegation_verdict=pending; record_post_change_read attaches a fresh read (appending to post_change_history), sets post_change_checked_as_of and makes it complete, computing match/mismatch by lowercase nameserver-set equality (a mismatch is recorded, never rejected). void_read on a bound pre-change read or network read sets the check void with that reason; void_read on the current post-change read falls back to the most recent non-void read in post_change_history, or back to awaiting_post_change_read, recomputing the verdict. A check is citable only while complete, matching and not void; a check is never deleted, and a second cutover window gets a new check rather than an edited one.",
+      "fields": [
+        {
+          "name": "check_reference",
+          "type": "string",
+          "description": "Desk-issued reference such as DDC-2026-0001."
+        },
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "The case the check belongs to."
+        },
+        {
+          "name": "hostname",
+          "type": "string",
+          "description": "Lowercase hostname of the case."
+        },
+        {
+          "name": "documentation",
+          "type": "object",
+          "description": "{pin_reference, version_number, source_url, published_at, state_at_pin} copied from the pin at issue time."
+        },
+        {
+          "name": "documented_nameserver_pair",
+          "type": "array",
+          "description": "Two lowercase FQDNs, sorted, that the verdict is compared against."
+        },
+        {
+          "name": "documented_network",
+          "type": "string",
+          "description": "CIDR copied from the pin, e.g. 198.51.100.0/24."
+        },
+        {
+          "name": "network_read_reference",
+          "type": "string",
+          "description": "The network read whose confirmation was match when the check was issued."
+        },
+        {
+          "name": "pre_change_read_reference",
+          "type": "string",
+          "description": "The domain read designated as the pre-change standing; never overwritten."
+        },
+        {
+          "name": "post_change_read_reference",
+          "type": "string",
+          "description": "The latest non-void post-change read attached to this check, or null while awaiting one."
+        },
+        {
+          "name": "post_change_history",
+          "type": "array",
+          "description": "Read references attached by record_post_change_read in the order attached, including any later voided ones."
+        },
+        {
+          "name": "post_change_checked_as_of",
+          "type": "string",
+          "description": "checked_as_of of the current post-change read, or null; the instant downstream treats as the domain check instant."
+        },
+        {
+          "name": "completeness",
+          "type": "string",
+          "description": "awaiting_post_change_read | complete | void. Complete means both reads are present, even when the verdict is mismatch."
+        },
+        {
+          "name": "delegation_verdict",
+          "type": "string",
+          "description": "pending | match | mismatch, by set equality of the documented pair and the current post-change read's delegation_nameservers as lowercase FQDNs."
+        },
+        {
+          "name": "citable",
+          "type": "boolean",
+          "description": "True only when completeness=complete, delegation_verdict=match and voided=false."
+        },
+        {
+          "name": "voided",
+          "type": "boolean",
+          "description": "True once the check or a read it depends on was voided; the check stays readable but is no longer citable."
+        },
+        {
+          "name": "voided_reason",
+          "type": "string",
+          "description": "pre_change_read_voided | network_read_voided when a dependency was voided, or the void_read reason (wrong_hostname, wrong_instant, wrong_source, issued_in_error) when the check itself was voided; else null."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "UTC ISO-8601 instant (current_time) the check was issued."
+        }
+      ]
+    },
+    {
+      "name": "MigrationGuideVersion",
+      "role": "The desk's read-only catalogue of Juniper Hosting's numbered migration-guide versions — states, dates, source URLs and requirement lines — that a documentation pin copies and the coordinator checks the source and date against.",
+      "visibility": "indirect",
+      "lifecycle": "Fixed reference data shipping with the desk: version 2 superseded, version 3 withdrawn, version 4 current (published 2026-06-30). Read by list_documentation_versions and consumed by pin_documentation_version; no tool creates or edits a version.",
+      "fields": [
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "Numbered guide version, 2, 3 or 4."
+        },
+        {
+          "name": "source_url",
+          "type": "string",
+          "description": "Canonical URL of that version, e.g. https://docs.juniperhost.net/migrate for version 4; a pin must name it exactly."
+        },
+        {
+          "name": "published_at",
+          "type": "string",
+          "description": "Publication instant; version 4 is 2026-06-30T00:00:00Z."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "current (version 4 only) | withdrawn (version 3, withdrawn 2026-02-03 for stale TTL guidance) | superseded (version 2, superseded by version 4)."
+        },
+        {
+          "name": "state_reason",
+          "type": "string",
+          "description": "Why the version is not current, or null for the current version."
+        },
+        {
+          "name": "target_nameserver_pair",
+          "type": "array",
+          "description": "Two lowercase FQDNs the version names as the target delegation; versions 2-4 all name ns1.juniperhost.net and ns2.juniperhost.net."
+        },
+        {
+          "name": "serving_network",
+          "type": "string",
+          "description": "CIDR the version names as the serving network: 198.51.100.0/24 for version 4, 203.0.113.0/24 for versions 2 and 3."
+        },
+        {
+          "name": "serving_network_holder",
+          "type": "string",
+          "description": "Organization the version names as holding the serving network: Juniper Hosting LLC for version 4, Cascade Hosting Cooperative for versions 2 and 3."
+        },
+        {
+          "name": "ttl_seconds",
+          "type": "integer",
+          "description": "Required delegation TTL: 3600 in version 4, 7200 in version 2, 300 in version 3."
+        },
+        {
+          "name": "save_ahead_requirement",
+          "type": "string",
+          "description": "The version's save-ahead sentence, copied verbatim into a pin."
+        }
+      ]
+    },
+    {
+      "name": "RegistrySnapshot",
+      "role": "The simulated public registry the desk reads — the .com RDAP domain record for the opening hostname and the IPv4 network blocks — including the scheduled publication of the documented delegation pair.",
+      "visibility": "internal",
+      "lifecycle": "Fixture only; no tool writes it. The domain's published delegation switches from the old host's pair to the documented pair at the declared publication instant 2026-07-20T21:00:00Z (simulator choice: one 3600-second TTL after the cutover window opens at 20:00Z), after which last changed and the RDAP database update event move to that instant. A hostname whose TLD has no RDAP bootstrap entry yields read_outcome=error; an unregistered .com name yields read_outcome=not_found. 198.51.100.0/24 is RFC 5737 documentation space modelled here as Juniper Hosting LLC's serving network (simulator-local, not a real ARIN record).",
+      "fields": [
+        {
+          "name": "hostname",
+          "type": "string",
+          "description": "copperkettlecoffee.com — the only registered domain the simulator holds."
+        },
+        {
+          "name": "published_nameservers",
+          "type": "array",
+          "description": "Nameserver set currently published: ns1.oldhost.example/ns2.oldhost.example before 2026-07-20T21:00:00Z, ns1.juniperhost.net/ns2.juniperhost.net at or after it."
+        },
+        {
+          "name": "publication_effective_at",
+          "type": "string",
+          "description": "2026-07-20T21:00:00Z, the instant the documented pair becomes publicly visible."
+        },
+        {
+          "name": "domain_record",
+          "type": "object",
+          "description": "Handle 2138514_DOMAIN_COM-VRSN, ldhName COPPERKETTLECOFFEE.COM, registrar Example Registrar, Inc. (IANA ID 376), registration 2019-03-14T00:00:00Z, expiration 2027-03-14T00:00:00Z, status [client delete prohibited, client transfer prohibited], secureDNS delegationSigned false, source https://rdap.verisign.com/com/v1/."
+        },
+        {
+          "name": "network_blocks",
+          "type": "array",
+          "description": "IPv4 blocks: 198.51.100.0/24 registered to Juniper Hosting LLC, 1200 Cornwall Ave, Bellingham WA 98225; a more-specific 198.51.100.128/25 reassigned to Puget Media Group, 2219 Rimland Dr, Bellingham WA 98226; 203.0.113.0/24 registered to Cascade Hosting Cooperative. Addresses outside every block return not_found."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_case",
+      "goal": "Read back the mirrored case with the reference-level state of its pins, reads and checks, so the coordinator can see what evidence already exists for this hostname before recording more.",
+      "behavior": "Pure read. Returns the CaseFile plus the active pin summary, every domain read (reference, purpose, checked_as_of, read_outcome, delegation nameservers, voided), every network read (reference, confirmation, voided) and every domain check (reference, completeness, delegation_verdict, citable) filed against it, oldest first. Refuses case_not_found. Never re-reads a registry and never changes state.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The mirrored case reference returned by open_case.",
+          "name": "case_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case": {
+              "case_reference": "CKC-2026-07-20-01",
+              "hostname": "copperkettlecoffee.com",
+              "source_host": "Old Shared Host",
+              "target_host": "Juniper Hosting",
+              "recorded_at": "2026-07-20T16:00:00Z"
+            },
+            "active_pin": {
+              "pin_reference": "DOCPIN-0001",
+              "version_number": 4,
+              "state_at_pin": "current",
+              "pinned_at": "2026-07-20T16:20:00Z"
+            },
+            "domain_reads": [
+              {
+                "read_reference": "DDR-2026-0001",
+                "read_purpose": "pre_change",
+                "checked_as_of": "2026-07-20T16:10:00Z",
+                "read_outcome": "found",
+                "delegation_nameservers": [
+                  "ns1.oldhost.example",
+                  "ns2.oldhost.example"
+                ],
+                "voided": false
+              }
+            ],
+            "network_reads": [
+              {
+                "network_read_reference": "DNR-2026-0001",
+                "confirmation": "match",
+                "voided": false
+              }
+            ],
+            "domain_checks": [
+              {
+                "check_reference": "DDC-2026-0001",
+                "completeness": "awaiting_post_change_read",
+                "delegation_verdict": "pending",
+                "citable": false
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_documentation_pin",
+      "goal": "Read a documentation pin back with its source URL, publication date, state at pin time and requirement lines, so the coordinator can confirm the source and date the change record and acceptance will cite.",
+      "behavior": "Pure read. Returns the DocumentationPin as recorded, plus is_active (true when it is the most recently pinned record for its case). Refuses pin_not_found. The desk keeps no copy of later catalogue state, so a pin reports what the guide said when it was pinned.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Pin reference from pin_documentation_version, get_case or get_domain_check.",
+          "name": "pin_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "pin": {
+              "pin_reference": "DOCPIN-0001",
+              "case_reference": "CKC-2026-07-20-01",
+              "version_number": 4,
+              "source_url": "https://docs.juniperhost.net/migrate",
+              "published_at": "2026-06-30T00:00:00Z",
+              "state_at_pin": "current",
+              "target_nameserver_pair": [
+                "ns1.juniperhost.net",
+                "ns2.juniperhost.net"
+              ],
+              "serving_network": "198.51.100.0/24",
+              "serving_network_holder": "Juniper Hosting LLC",
+              "ttl_seconds": 3600,
+              "save_ahead_requirement": "Save the delegation at least 3600 seconds (one TTL) before verifying it.",
+              "pinned_at": "2026-07-20T16:20:00Z"
+            },
+            "is_active": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_domain_check",
+      "goal": "Read the citable check reference back with both delegation reads side by side, the verdict, both checked-as-of instants and completeness, which is what the editor and the acceptance desk consume.",
+      "behavior": "Pure read. Returns the DomainCheck with its documentation block, documented pair and network, the embedded pre-change and post-change DomainRead objects (null when absent), the embedded network read, both checked_as_of instants, completeness, delegation_verdict, citable, voided and voided_reason. Refuses check_not_found. Never re-reads any registry, so a stale check is visible as stale rather than refreshed.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Domain check reference from issue_domain_check or list_domain_checks.",
+          "name": "check_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "check": {
+              "check_reference": "DDC-2026-0001",
+              "case_reference": "CKC-2026-07-20-01",
+              "hostname": "copperkettlecoffee.com",
+              "documentation": {
+                "pin_reference": "DOCPIN-0001",
+                "version_number": 4,
+                "source_url": "https://docs.juniperhost.net/migrate",
+                "published_at": "2026-06-30T00:00:00Z",
+                "state_at_pin": "current"
+              },
+              "documented_nameserver_pair": [
+                "ns1.juniperhost.net",
+                "ns2.juniperhost.net"
+              ],
+              "documented_network": "198.51.100.0/24",
+              "network_read_reference": "DNR-2026-0001",
+              "pre_change_read_reference": "DDR-2026-0001",
+              "post_change_read_reference": "DDR-2026-0002",
+              "post_change_checked_as_of": "2026-07-20T21:05:00Z",
+              "completeness": "complete",
+              "delegation_verdict": "match",
+              "citable": true,
+              "voided": false,
+              "voided_reason": null,
+              "issued_at": "2026-07-20T16:40:00Z"
+            },
+            "pre_change_read": {
+              "read_reference": "DDR-2026-0001",
+              "checked_as_of": "2026-07-20T16:10:00Z",
+              "read_outcome": "found",
+              "delegation_nameservers": [
+                "ns1.oldhost.example",
+                "ns2.oldhost.example"
+              ],
+              "status_findings": [],
+              "voided": false
+            },
+            "post_change_read": {
+              "read_reference": "DDR-2026-0002",
+              "checked_as_of": "2026-07-20T21:05:00Z",
+              "read_outcome": "found",
+              "delegation_nameservers": [
+                "ns1.juniperhost.net",
+                "ns2.juniperhost.net"
+              ],
+              "status_findings": [],
+              "voided": false
+            },
+            "network_read": {
+              "network_read_reference": "DNR-2026-0001",
+              "confirmation": "match",
+              "registered_organization": "Juniper Hosting LLC",
+              "registered_address": "1200 Cornwall Ave\nSuite 200\nBellingham, WA 98225\nUnited States",
+              "covers_documented_network": true,
+              "voided": false
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "issue_domain_check",
+      "goal": "Issue the case's citable domain check reference before the change is saved, binding the pinned documentation version, a matching network read and the live pre-change delegation read so the later post-change read has somewhere to land.",
+      "behavior": "Preconditions checked in order: the case exists; the case has a documentation pin; the named network read (default the latest non-void network read for the case) is non-void, has confirmation=match and its documented_network equals the pin's serving_network; the named pre-change read (default the latest non-void found domain read for the case hostname) is non-void with read_outcome=found and belongs to the case hostname. Issues a DomainCheck copying the pin's documentation block, the sorted documented pair and the network, with completeness=awaiting_post_change_read, delegation_verdict=pending, citable=false and issued_at=current_time; it never re-reads a registry. Refuses case_not_found, no_documentation_pin, network_read_unusable, pre_change_read_unusable and unknown_read_reference; stores nothing on refusal.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Mirrored case reference from open_case.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Network read to bind, from record_network_read; omit to bind the latest non-void matching read for the case.",
+          "nullable": true,
+          "name": "network_read_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Domain read to designate as the pre-change standing, from record_domain_read; omit to use the latest non-void found read for the case hostname.",
+          "nullable": true,
+          "name": "pre_change_read_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "check": {
+              "check_reference": "DDC-2026-0001",
+              "case_reference": "CKC-2026-07-20-01",
+              "hostname": "copperkettlecoffee.com",
+              "documentation": {
+                "pin_reference": "DOCPIN-0001",
+                "version_number": 4,
+                "source_url": "https://docs.juniperhost.net/migrate",
+                "published_at": "2026-06-30T00:00:00Z",
+                "state_at_pin": "current"
+              },
+              "documented_nameserver_pair": [
+                "ns1.juniperhost.net",
+                "ns2.juniperhost.net"
+              ],
+              "documented_network": "198.51.100.0/24",
+              "network_read_reference": "DNR-2026-0001",
+              "pre_change_read_reference": "DDR-2026-0001",
+              "post_change_read_reference": null,
+              "post_change_history": [],
+              "post_change_checked_as_of": null,
+              "completeness": "awaiting_post_change_read",
+              "delegation_verdict": "pending",
+              "citable": false,
+              "voided": false,
+              "voided_reason": null,
+              "issued_at": "2026-07-20T16:40:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "network_read_unusable",
+              "message": "Network read DNR-2026-0002 has confirmation mismatch; a check needs a network read spanning 198.51.100.0/24 registered to Juniper Hosting LLC.",
+              "field": "network_read_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_cases",
+      "goal": "Discover which client migration cases this desk has mirrored, so the coordinator can find a case reference for a hostname without depending on an earlier message.",
+      "behavior": "Pure read. Returns case summaries newest first, optionally filtered by hostname (compared lowercase) and by whether the case already has a citable domain check. Paginated by limit and offset; total counts all matching cases.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact hostname filter, compared lowercase, e.g. copperkettlecoffee.com.",
+          "nullable": true,
+          "name": "hostname",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "True returns only cases holding at least one citable domain check; False only cases with none.",
+          "nullable": true,
+          "name": "citable_check",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Maximum rows to return, 1-100; default 50.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows to skip for paging; default 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "cases": [
+              {
+                "case_reference": "CKC-2026-07-20-01",
+                "hostname": "copperkettlecoffee.com",
+                "source_host": "Old Shared Host",
+                "target_host": "Juniper Hosting",
+                "recorded_at": "2026-07-20T16:00:00Z",
+                "domain_read_count": 2,
+                "domain_check_count": 1,
+                "has_citable_check": true
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_documentation_versions",
+      "goal": "Locate the managed host's numbered migration-guide versions and confirm which one is current and which are withdrawn or superseded, before pinning the version the plan rests on.",
+      "behavior": "Pure read over the desk's fixed catalogue of Juniper Hosting migration-guide versions, ordered by version_number. Each row carries the source URL, publication date, state and state reason plus the requirement lines a pin copies. Optionally filtered by state; an unknown state value is refused as invalid_state. No version can be created or edited through this desk.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter; one of current, withdrawn, superseded.",
+          "nullable": true,
+          "name": "state",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "versions": [
+              {
+                "version_number": 4,
+                "source_url": "https://docs.juniperhost.net/migrate",
+                "published_at": "2026-06-30T00:00:00Z",
+                "state": "current",
+                "state_reason": null,
+                "target_nameserver_pair": [
+                  "ns1.juniperhost.net",
+                  "ns2.juniperhost.net"
+                ],
+                "serving_network": "198.51.100.0/24",
+                "serving_network_holder": "Juniper Hosting LLC",
+                "ttl_seconds": 3600,
+                "save_ahead_requirement": "Save the delegation at least 3600 seconds (one TTL) before verifying it."
+              }
+            ],
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_domain_checks",
+      "goal": "Discover the check references issued for a case and whether each is still citable, so the coordinator can pick the live reference after a re-pin or a second cutover window.",
+      "behavior": "Pure read over the case's DomainCheck records, newest issued_at first. Rows carry check_reference, documentation version and pin, documented pair and network, both read references, post_change_checked_as_of, completeness, delegation_verdict, citable and voided. Optional filter citable only. Refuses case_not_found. Paginated by limit and offset with a total.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Mirrored case reference from open_case.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "When true return only checks with citable=true; default false returns all checks.",
+          "nullable": true,
+          "name": "citable_only",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Maximum rows to return, 1-100; default 50.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows to skip for paging; default 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "checks": [
+              {
+                "check_reference": "DDC-2026-0001",
+                "case_reference": "CKC-2026-07-20-01",
+                "hostname": "copperkettlecoffee.com",
+                "documentation_version": 4,
+                "documentation_pin_reference": "DOCPIN-0001",
+                "documented_nameserver_pair": [
+                  "ns1.juniperhost.net",
+                  "ns2.juniperhost.net"
+                ],
+                "documented_network": "198.51.100.0/24",
+                "pre_change_read_reference": "DDR-2026-0001",
+                "post_change_read_reference": "DDR-2026-0002",
+                "post_change_checked_as_of": "2026-07-20T21:05:00Z",
+                "completeness": "complete",
+                "delegation_verdict": "match",
+                "citable": true,
+                "voided": false,
+                "issued_at": "2026-07-20T16:40:00Z"
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_domain_reads",
+      "goal": "Discover every domain read recorded for a case, including voided ones, so a second cutover window reuses nothing accidentally and a retired observation stays auditable.",
+      "behavior": "Pure read over the case's DomainRead records, newest checked_as_of first. Rows carry the full read fields the desk recorded (reference, purpose, checked_as_of, read_outcome, delegation nameservers, status findings, voided flags). Optional filters: include_voided (default true), read_purpose, read_outcome. Refuses case_not_found. Paginated by limit and offset with a total.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Mirrored case reference from open_case.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Include reads retired by void_read; default true.",
+          "nullable": true,
+          "name": "include_voided",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter; one of pre_change, standing, post_change.",
+          "nullable": true,
+          "name": "read_purpose",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter; one of found, not_found, error.",
+          "nullable": true,
+          "name": "read_outcome",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Maximum rows to return, 1-100; default 50.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows to skip for paging; default 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "reads": [
+              {
+                "read_reference": "DDR-2026-0001",
+                "case_reference": "CKC-2026-07-20-01",
+                "hostname": "copperkettlecoffee.com",
+                "read_purpose": "pre_change",
+                "checked_as_of": "2026-07-20T16:10:00Z",
+                "read_outcome": "found",
+                "delegation_nameservers": [
+                  "ns1.oldhost.example",
+                  "ns2.oldhost.example"
+                ],
+                "status_findings": [],
+                "voided": false,
+                "voided_reason": null
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_network_reads",
+      "goal": "Discover the network reads filed for a case with their confirmation outcome, so the coordinator can pick a matching read for the check or see that the documented network is registered to another organization.",
+      "behavior": "Pure read over the case's NetworkRead records, newest checked_as_of first. Rows carry reference, pin, queried address, documented network, returned span, registered organization and address, both judgements, confirmation and voided flags. Optional filters: confirmation (match, mismatch, unavailable) and include_voided (default true). Refuses case_not_found and invalid_confirmation. Paginated by limit and offset with a total.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Mirrored case reference from open_case.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter; one of match, mismatch, unavailable.",
+          "nullable": true,
+          "name": "confirmation",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Include reads retired by void_read; default true.",
+          "nullable": true,
+          "name": "include_voided",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Maximum rows to return, 1-100; default 50.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows to skip for paging; default 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "network_reads": [
+              {
+                "network_read_reference": "DNR-2026-0001",
+                "case_reference": "CKC-2026-07-20-01",
+                "documentation_pin_reference": "DOCPIN-0001",
+                "queried_address": "198.51.100.10",
+                "documented_network": "198.51.100.0/24",
+                "checked_as_of": "2026-07-20T16:25:00Z",
+                "read_outcome": "found",
+                "start_address": "198.51.100.0",
+                "end_address": "198.51.100.255",
+                "registered_organization": "Juniper Hosting LLC",
+                "covers_documented_network": true,
+                "registrant_matches_documentation": true,
+                "confirmation": "match",
+                "voided": false
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "open_case",
+      "goal": "Mirror the CutoverDesk handover so every registry read, documentation pin and domain check can be filed against the client's migration case; its case_reference is what the coordinator hands over before any read.",
+      "behavior": "Validates hostname as a bare registrable FQDN (no scheme, path or trailing dot) and stores it lowercase; source_host and target_host are stored verbatim. If case_reference is already mirrored with the same hostname, source_host and target_host, returns the stored CaseFile with created=false; if the reference exists with different values, refuses case_reference_conflict; if another case reference already holds that hostname, refuses hostname_already_cased; a malformed name is refused as invalid_hostname. Stores nothing on refusal and reads no registry.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Opaque case reference issued upstream by CutoverDesk, e.g. CKC-2026-07-20-01.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Registrable public hostname of the client site, e.g. copperkettlecoffee.com; stored lowercase.",
+          "name": "hostname",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The old shared host the site is leaving, as named in the handover.",
+          "name": "source_host",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The managed host the site moves to, as named in the handover.",
+          "name": "target_host",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "case": {
+              "case_reference": "CKC-2026-07-20-01",
+              "hostname": "copperkettlecoffee.com",
+              "source_host": "Old Shared Host",
+              "target_host": "Juniper Hosting",
+              "recorded_at": "2026-07-20T16:00:00Z"
+            },
+            "created": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "hostname_already_cased",
+              "message": "Hostname copperkettlecoffee.com is already mirrored under case CKC-2026-07-20-01.",
+              "field": "hostname"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "pin_documentation_version",
+      "goal": "Record the migration-guide version the plan rests on, with its source URL and publication date, so the documented nameserver pair, serving network, TTL and save-ahead requirement govern the network read and the domain check.",
+      "behavior": "Verifies the version against the desk's catalogue: version_number must exist, source_url must equal that version's source_url exactly, and the version's state must be current — a withdrawn or superseded version is refused and the refusal names the current version. Copies the pair (sorted lowercase), serving network, serving network holder, TTL and save-ahead sentence onto a new DocumentationPin with state_at_pin=current and pinned_at=current_time. Pinning the version the case already has active returns that pin with created=false. Refuses case_not_found, version_not_found, source_url_mismatch and version_not_current; stores nothing on refusal.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Mirrored case reference from open_case.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Numbered guide version being pinned, e.g. 4; it must be current in the catalogue.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Source URL of that version as read from list_documentation_versions; must match exactly.",
+          "name": "source_url",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "pin": {
+              "pin_reference": "DOCPIN-0001",
+              "case_reference": "CKC-2026-07-20-01",
+              "version_number": 4,
+              "source_url": "https://docs.juniperhost.net/migrate",
+              "published_at": "2026-06-30T00:00:00Z",
+              "state_at_pin": "current",
+              "target_nameserver_pair": [
+                "ns1.juniperhost.net",
+                "ns2.juniperhost.net"
+              ],
+              "serving_network": "198.51.100.0/24",
+              "serving_network_holder": "Juniper Hosting LLC",
+              "ttl_seconds": 3600,
+              "save_ahead_requirement": "Save the delegation at least 3600 seconds (one TTL) before verifying it.",
+              "pinned_at": "2026-07-20T16:20:00Z"
+            },
+            "created": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "version_not_current",
+              "message": "Migration guide version 3 is withdrawn (withdrawn 2026-02-03 for stale TTL guidance); pin version 4, which is current.",
+              "field": "version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_domain_read",
+      "goal": "Perform and record a read-only public RDAP domain read for the case hostname as of now, capturing registrar, creation and expiry dates, status codes and the delegation published at that instant as the case's standing.",
+      "behavior": "Requires a mirrored case and a hostname equal (lowercased) to the case hostname; a different hostname is refused as hostname_mismatch and stores nothing, as is an unknown read_purpose (invalid_purpose). Performs a simulated RDAP domain query and stores a DomainRead with checked_as_of=current_time, mapping handle, ldhName verbatim, registrar entity fn and IANA ID, the registration, expiration, last changed and RDAP database update events, the status array, the lowercase nameserver set, delegationSigned and rdapConformance, plus derived status_findings. A 404 is recorded as read_outcome=not_found with the RFC 9083 error body and an unreachable or non-RDAP failure as read_outcome=error; neither is a refusal, and neither is usable as a check's pre-change read. This call never writes to a registrar or registry. Refuses case_not_found, hostname_mismatch and invalid_purpose.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Mirrored case reference from open_case.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Hostname to read, e.g. copperkettlecoffee.com; must equal the case hostname lowercased.",
+          "name": "hostname",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "pre_change for the standing taken before the cutover is saved, standing for any other observation; the label never adjudicates ordering.",
+          "name": "read_purpose",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "read": {
+              "read_reference": "DDR-2026-0001",
+              "case_reference": "CKC-2026-07-20-01",
+              "hostname": "copperkettlecoffee.com",
+              "read_purpose": "pre_change",
+              "rdap_source_url": "https://rdap.verisign.com/com/v1/domain/COPPERKETTLECOFFEE.COM",
+              "checked_as_of": "2026-07-20T16:10:00Z",
+              "read_outcome": "found",
+              "rdap_error": null,
+              "registry_handle": "2138514_DOMAIN_COM-VRSN",
+              "ldh_name": "COPPERKETTLECOFFEE.COM",
+              "registrar_name": "Example Registrar, Inc.",
+              "registrar_iana_id": "376",
+              "created_at": "2019-03-14T00:00:00Z",
+              "expires_at": "2027-03-14T00:00:00Z",
+              "last_changed_at": "2025-02-11T18:22:07Z",
+              "registry_database_updated_at": "2026-07-20T15:58:41Z",
+              "status_codes": [
+                "client delete prohibited",
+                "client transfer prohibited"
+              ],
+              "status_findings": [],
+              "delegation_nameservers": [
+                "ns1.oldhost.example",
+                "ns2.oldhost.example"
+              ],
+              "delegation_signed": false,
+              "rdap_conformance": [
+                "rdap_level_0",
+                "icann_rdap_00",
+                "icann_rdap_response_profile_0"
+              ],
+              "voided": false,
+              "voided_reason": null
+            }
+          }
+        },
+        {
+          "label": "not_found_observation",
+          "writes": true,
+          "return": {
+            "read": {
+              "read_reference": "DDR-2026-0002",
+              "case_reference": "CKC-2026-07-20-01",
+              "hostname": "copperkettlecoffee.com",
+              "read_purpose": "standing",
+              "checked_as_of": "2026-07-20T16:12:00Z",
+              "read_outcome": "not_found",
+              "rdap_error": {
+                "errorCode": 404,
+                "title": "Not Found",
+                "description": [
+                  "The requested domain could not be found."
+                ]
+              },
+              "registry_handle": null,
+              "ldh_name": null,
+              "registrar_name": null,
+              "created_at": null,
+              "expires_at": null,
+              "status_codes": [],
+              "status_findings": [],
+              "delegation_nameservers": [],
+              "voided": false,
+              "voided_reason": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_network_read",
+      "goal": "Read the public RDAP network object covering an address inside the pinned serving network and record its registered organization and address, confirming that the network the documentation names is really registered to the documented holder.",
+      "behavior": "Requires a mirrored case and an active documentation pin. address must be a dotted-quad IPv4 address inside the pin's serving_network; an address outside it is refused as address_outside_documented_network and stores nothing. Queries the simulated RDAP service by address (never by CIDR), stores a NetworkRead with checked_as_of=current_time and the returned handle, start/end address, ipVersion, name, type verbatim, parent handle, country, registrant fn and vCard adr label, registration and last changed events and status array. Judges covers_documented_network by whether start/end span the whole pinned CIDR and registrant_matches_documentation by case-insensitive organization comparison, setting confirmation to match, mismatch or unavailable. A found block that fails either judgement is stored as mismatch, not refused; only issue_domain_check refuses a mismatched read. Refuses case_not_found, no_active_pin, invalid_address and address_outside_documented_network.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Mirrored case reference from open_case.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "IPv4 address inside the pinned serving network to query, e.g. 198.51.100.10.",
+          "name": "address",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "network_read": {
+              "network_read_reference": "DNR-2026-0001",
+              "case_reference": "CKC-2026-07-20-01",
+              "documentation_pin_reference": "DOCPIN-0001",
+              "queried_address": "198.51.100.10",
+              "documented_network": "198.51.100.0/24",
+              "checked_as_of": "2026-07-20T16:25:00Z",
+              "read_outcome": "found",
+              "rdap_error": null,
+              "rdap_source_url": "https://rdap.arin.net/registry/ip/198.51.100.10",
+              "handle": "NET-198-51-100-0-1",
+              "start_address": "198.51.100.0",
+              "end_address": "198.51.100.255",
+              "ip_version": "v4",
+              "name": "JUNIPER-HOSTING",
+              "type": "DIRECT ALLOCATION",
+              "parent_handle": "NET-198-51-100-0-0",
+              "country": "US",
+              "registered_organization": "Juniper Hosting LLC",
+              "registered_address": "1200 Cornwall Ave\nSuite 200\nBellingham, WA 98225\nUnited States",
+              "registration_event_at": "2024-01-09T00:00:00Z",
+              "last_changed_at": "2024-01-09T00:00:00Z",
+              "status_codes": [
+                "active"
+              ],
+              "covers_documented_network": true,
+              "registrant_matches_documentation": true,
+              "confirmation": "match",
+              "voided": false,
+              "voided_reason": null
+            }
+          }
+        },
+        {
+          "label": "mismatch_observation",
+          "writes": true,
+          "return": {
+            "network_read": {
+              "network_read_reference": "DNR-2026-0002",
+              "case_reference": "CKC-2026-07-20-01",
+              "documentation_pin_reference": "DOCPIN-0001",
+              "queried_address": "198.51.100.200",
+              "documented_network": "198.51.100.0/24",
+              "checked_as_of": "2026-07-20T16:30:00Z",
+              "read_outcome": "found",
+              "handle": "NET-198-51-100-128-1",
+              "start_address": "198.51.100.128",
+              "end_address": "198.51.100.255",
+              "ip_version": "v4",
+              "name": "PUGET-MEDIA",
+              "type": "REASSIGNMENT",
+              "country": "US",
+              "registered_organization": "Puget Media Group",
+              "registered_address": "2219 Rimland Dr\nBellingham, WA 98226\nUnited States",
+              "covers_documented_network": false,
+              "registrant_matches_documentation": false,
+              "confirmation": "mismatch",
+              "voided": false,
+              "voided_reason": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_post_change_read",
+      "goal": "Read the public delegation again after the documented save-ahead interval and attach that observation to the case's check reference, stating whether the published nameservers now match the documented pair.",
+      "behavior": "Requires an existing non-void check. Performs a fresh simulated RDAP domain read for the check hostname with checked_as_of=current_time and read_purpose=post_change, stores it as a DomainRead, appends it to post_change_history and makes it the current post_change_read_reference and post_change_checked_as_of, setting completeness=complete. delegation_verdict is match only when the read's lowercase nameserver set equals the documented pair as a set (case- and order-insensitive, duplicates collapsed); any extra or missing name makes it mismatch, and a not_found or error read makes the check complete with verdict mismatch while the read's own read_outcome records why. A mismatch is recorded, never refused, so the desk can show the old nameservers still published. Refuses check_not_found and check_void.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Domain check reference from issue_domain_check.",
+          "name": "check_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "check": {
+              "check_reference": "DDC-2026-0001",
+              "case_reference": "CKC-2026-07-20-01",
+              "hostname": "copperkettlecoffee.com",
+              "documented_nameserver_pair": [
+                "ns1.juniperhost.net",
+                "ns2.juniperhost.net"
+              ],
+              "pre_change_read_reference": "DDR-2026-0001",
+              "post_change_read_reference": "DDR-2026-0002",
+              "post_change_history": [
+                "DDR-2026-0002"
+              ],
+              "post_change_checked_as_of": "2026-07-20T21:05:00Z",
+              "completeness": "complete",
+              "delegation_verdict": "match",
+              "citable": true,
+              "voided": false,
+              "issued_at": "2026-07-20T16:40:00Z"
+            },
+            "post_change_read": {
+              "read_reference": "DDR-2026-0002",
+              "read_purpose": "post_change",
+              "checked_as_of": "2026-07-20T21:05:00Z",
+              "read_outcome": "found",
+              "delegation_nameservers": [
+                "ns1.juniperhost.net",
+                "ns2.juniperhost.net"
+              ],
+              "last_changed_at": "2026-07-20T21:00:00Z",
+              "status_findings": [],
+              "voided": false
+            }
+          }
+        },
+        {
+          "label": "mismatch_outcome",
+          "writes": true,
+          "return": {
+            "check": {
+              "check_reference": "DDC-2026-0001",
+              "completeness": "complete",
+              "delegation_verdict": "mismatch",
+              "citable": false,
+              "post_change_read_reference": "DDR-2026-0003",
+              "post_change_history": [
+                "DDR-2026-0003"
+              ],
+              "post_change_checked_as_of": "2026-07-20T20:05:00Z"
+            },
+            "post_change_read": {
+              "read_reference": "DDR-2026-0003",
+              "read_purpose": "post_change",
+              "checked_as_of": "2026-07-20T20:05:00Z",
+              "read_outcome": "found",
+              "delegation_nameservers": [
+                "ns1.oldhost.example",
+                "ns2.oldhost.example"
+              ],
+              "voided": false
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_read",
+      "goal": "Retire a mistaken observation without editing it — a read filed against the wrong hostname, stamped at a wrong instant, or taken against the wrong source — so a fresh read can take its place while the original stays auditable.",
+      "behavior": "Marks the named record voided with the given reason and keeps every observed value readable; nothing is deleted or rewritten. Voiding a DomainRead that is a check's pre_change_read sets that check voided with pre_change_read_voided and completeness=void; voiding a NetworkRead bound to a check sets network_read_voided likewise; voiding a check's current post_change_read falls back to the most recent non-void read in its post_change_history or to awaiting_post_change_read, recomputing post_change_checked_as_of, delegation_verdict and citable; voiding a check itself sets voided with the supplied reason. Refuses reference_not_found, invalid_reason and already_void; stores nothing on refusal.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "read_reference, network_read_reference or check_reference to retire; resolved across the three record kinds.",
+          "name": "reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of wrong_hostname, wrong_instant, wrong_source, issued_in_error.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "voided": {
+              "record_type": "domain_read",
+              "reference": "DDR-2026-0003",
+              "voided": true,
+              "voided_reason": "wrong_instant"
+            },
+            "affected_checks": [
+              {
+                "check_reference": "DDC-2026-0001",
+                "completeness": "awaiting_post_change_read",
+                "delegation_verdict": "pending",
+                "post_change_read_reference": null,
+                "post_change_checked_as_of": null,
+                "citable": false,
+                "voided": false
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "already_void",
+              "message": "Record DDR-2026-0003 is already voided (wrong_instant).",
+              "field": "reference"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

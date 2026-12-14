@@ -1,0 +1,2437 @@
+{
+  "env_name": "ClientDiagSync",
+  "registered": true,
+  "run_id": "20261213_211704_ec9cc9a3",
+  "outcome": "admitted",
+  "reason": "",
+  "iterations": 2,
+  "judge_rounds": 1,
+  "member_cases_used": 2,
+  "incomplete": false,
+  "code_sha256": "81425dd1d5b985816cf2158c7a795fff2a61955fa46eb02925ef0e93c2e43d76",
+  "finished_at": "2026-12-13T13:37:48Z",
+  "operation_id": "90e547be550e4fc8848fcd5f60c83e87",
+  "artifact": "ecosystem_pilot/envs/judges/ClientDiagSync.json",
+  "static_grade": {
+    "status": "unassessed",
+    "reason": "not_run"
+  },
+  "history": {
+    "version": 1,
+    "events": [
+      {
+        "sequence": 1,
+        "kind": "judge",
+        "judge_round": 1,
+        "iteration": 1,
+        "code_sha256": "81425dd1d5b985816cf2158c7a795fff2a61955fa46eb02925ef0e93c2e43d76",
+        "sketch_sha256": "bd7295a6213c9b510808510ebc50e7a22612e8d1427ff76afe80670972a4068d",
+        "default_state_sha256": "3264da9e7dbb8f1fbf31524291d32ad3f39a9c87541065bbc21092f94ca7ab57",
+        "status": "complete",
+        "incomplete": false,
+        "reason": "",
+        "decision": true,
+        "checklist": [
+          {
+            "id": "S1",
+            "decision": true
+          },
+          {
+            "id": "L1",
+            "decision": true
+          },
+          {
+            "id": "L2",
+            "decision": true
+          },
+          {
+            "id": "L3",
+            "decision": true
+          },
+          {
+            "id": "L4",
+            "decision": true
+          },
+          {
+            "id": "L5",
+            "decision": true
+          },
+          {
+            "id": "L6",
+            "decision": true
+          },
+          {
+            "id": "G1",
+            "decision": true
+          },
+          {
+            "id": "G2",
+            "decision": true
+          },
+          {
+            "id": "G3",
+            "decision": true
+          },
+          {
+            "id": "G4",
+            "decision": true
+          }
+        ],
+        "resolutions": [],
+        "detail": {
+          "decision": true,
+          "feedback": "",
+          "checklist_items": [
+            {
+              "id": "S1",
+              "decision": true,
+              "evidence": "ClientDiagSync is one coherent gaming-domain console: 7 contract entities plus nested route/probe/health value objects and 15[TRUNCATED]"
+            },
+            {
+              "id": "L1",
+              "decision": true,
+              "evidence": "Every tool produced a legitimate success: open_diagnostic_case (DSP-2026-8813), get_diagnostic_case, probe_client_net_jitter [TRUNCATED]"
+            },
+            {
+              "id": "L2",
+              "decision": true,
+              "evidence": "Lifecycles are reachable and preserve prerequisites: case open->reconciled (REC-0001)->network_change_applied (CHG-0001); rel[TRUNCATED]"
+            },
+            {
+              "truncated_items": 8
+            }
+          ],
+          "truncated_fields": 8,
+          "truncated": true
+        },
+        "truncated": true
+      }
+    ]
+  },
+  "guidelines": [
+    "A network verdict exists only through reconcile_client_server_sync and requires a client probe, a window-covering anti-cheat heartbeat, a pseudonymized route snapshot whose selected_relay_id equals the inspected relay, and a relay health snapshot sharing the same player, match, relay and exact window with probe coverage >= 90.0%; mismatched subjects, relays or windows are refused rather than matched to the nearest record, and every reconciliation and export excludes MMR, AetherCrystals, item, loot and replay fields.",
+    "Re-reconciling a case with supersedes_reconciliation_id marks the prior NetworkReconciliation superseded while keeping it and its attached evidence readable, flips every applied NetworkChange citing it to evidence_status=superseded, and leaves the relays those changes already moved in their applied state (draining or drained) until drain_degraded_relay or restore_edge_relay is called again.",
+    "Reroute requires a current reconciliation for the same case and source relay with verdict=server_edge_degradation and threshold_met=true, a healthy accepting peer and post-move target utilization at or below 85.0% (1180 moved from B onto 2100 of C's 4200 leaves 78.1%); drain requires an applied reroute for the same case and relay plus zero active connections; restore requires a drained relay plus a post-repair confirmation window of at least 60 seconds ending at current_time, and no restore returns traffic from the peer relay.",
+    "Recorded evidence for a closed window such as 16:42:00Z-16:49:00Z stays labelled evidence_kind=recorded and is never re-emitted as a live measurement, windows and effective_at values after current_time are refused, and a heartbeat's window validity is reported separately from its staleness at the clock (AC-HB-9041 is valid for the incident window yet stale at 17:00:00Z because received_at is more than 300 seconds earlier)."
+  ],
+  "draft_sketch": {
+    "name": "ClientDiagSync",
+    "description": "Network reliability console for Starforge Interactive's Aetherfall live-ops. The engineer probes player-client jitter and ISP routes, verifies anti-cheat heartbeats, inspects edge relay health, reconciles the client and server-edge planes into a versioned network verdict, and reroutes, drains or restores edge relays for SEASON-07.",
+    "domain": "gaming",
+    "entities": [
+      {
+        "name": "DiagnosticCase",
+        "role": "Local network-diagnostic projection of an escalated dispute or an additional affected match; scopes every probe, reconciliation and relay change to one player, match, relay and closed incident window.",
+        "visibility": "direct",
+        "lifecycle": "Created by open_diagnostic_case with status open; becomes reconciled when reconcile_client_server_sync writes the first current reconciliation; becomes network_change_applied when reroute_edge_relay records an applied reroute. Read by list_diagnostic_cases, get_diagnostic_case and export_diagnostic_evidence. Never mutated by probe or heartbeat tools.",
+        "fields": [
+          {
+            "name": "case_id",
+            "type": "string",
+            "description": "Public case reference carried between consoles, e.g. DSP-2026-8812; supplied by the caller and unique across local cases."
+          },
+          {
+            "name": "season_id",
+            "type": "string",
+            "description": "Live season the case belongs to; defaults to SEASON-07."
+          },
+          {
+            "name": "player_id",
+            "type": "string",
+            "description": "Player whose connection is diagnosed, e.g. PLY-9041."
+          },
+          {
+            "name": "opponent_player_id",
+            "type": "string",
+            "description": "Opposing player of the ranked match, or null when not applicable."
+          },
+          {
+            "name": "match_id",
+            "type": "string",
+            "description": "Authoritative match the window covers, e.g. MCH-2026-55201."
+          },
+          {
+            "name": "incident_window_start",
+            "type": "string",
+            "description": "Inclusive start of the closed incident window in UTC ISO-8601; 2026-08-15T16:42:00Z for the opening case."
+          },
+          {
+            "name": "incident_window_end",
+            "type": "string",
+            "description": "Exclusive end of the incident window, at or before current_time; 2026-08-15T16:49:00Z for the opening case."
+          },
+          {
+            "name": "reported_relay_id",
+            "type": "string",
+            "description": "Edge relay the case is attributed to, e.g. US-WEST-2-RELAY-B."
+          },
+          {
+            "name": "status",
+            "type": "string",
+            "description": "One of open, reconciled, network_change_applied."
+          },
+          {
+            "name": "current_reconciliation_id",
+            "type": "string",
+            "description": "ID of the single current NetworkReconciliation for this case, or null before the first reconciliation."
+          },
+          {
+            "name": "created_at",
+            "type": "string",
+            "description": "UTC instant the case record was created (current_time at creation)."
+          }
+        ]
+      },
+      {
+        "name": "ClientConnection",
+        "role": "A player's game-network connection for a match; ties client-side evidence (route path, jitter, assigned relay) to the case and is the record moved by a reroute.",
+        "visibility": "direct",
+        "lifecycle": "Seeded per match; read by list_client_connections and inspect_client_route_table. reroute_edge_relay updates assigned_relay_id for connections in state connected whose assigned relay is the source; disconnected connections and the nested historical route_snapshot are never rewritten.",
+        "fields": [
+          {
+            "name": "connection_id",
+            "type": "string",
+            "description": "Local connection record ID, e.g. CONN-9041."
+          },
+          {
+            "name": "player_id",
+            "type": "string",
+            "description": "Owning player, e.g. PLY-9041 or PLY-7718."
+          },
+          {
+            "name": "handle",
+            "type": "string",
+            "description": "Public in-game handle, e.g. @ValkyrieNine, or null."
+          },
+          {
+            "name": "match_id",
+            "type": "string",
+            "description": "Match the connection served."
+          },
+          {
+            "name": "client_build",
+            "type": "string",
+            "description": "Client build string reported by the game client."
+          },
+          {
+            "name": "region",
+            "type": "string",
+            "description": "Client region, e.g. NA-WEST."
+          },
+          {
+            "name": "home_relay_id",
+            "type": "string",
+            "description": "Relay the client is normally homed to."
+          },
+          {
+            "name": "assigned_relay_id",
+            "type": "string",
+            "description": "Relay currently carrying this connection; changed only by reroute_edge_relay for connected connections."
+          },
+          {
+            "name": "state",
+            "type": "string",
+            "description": "One of connected, disconnected, reconnecting."
+          },
+          {
+            "name": "connected_at",
+            "type": "string",
+            "description": "UTC instant the connection was established."
+          },
+          {
+            "name": "disconnected_at",
+            "type": "string",
+            "description": "UTC instant of disconnect, or null while connected."
+          },
+          {
+            "name": "last_seen_at",
+            "type": "string",
+            "description": "UTC instant of the last client packet accepted by the relay."
+          },
+          {
+            "name": "vpn_detected",
+            "type": "boolean",
+            "description": "True when the client path traverses a VPN exit; contributes to the client-side degradation signature."
+          },
+          {
+            "name": "route_snapshot",
+            "type": "object",
+            "description": "Most recent captured pseudonymized path: snapshot_id, captured_at, path_type (direct|vpn|relay), selected_relay_id, vpn_exit_asn (integer or null), is_pseudonymized (always true), hops[] of {hop_index, asn, role (client_lan|isp_access|isp_backbone|transit|edge_ingress|relay), rtt_ms, jitter_ms, loss_pct}. Immutable once captured."
+          }
+        ]
+      },
+      {
+        "name": "ClientProbe",
+        "role": "Client-path jitter and loss evidence for one player, connection and window; the client plane of the dual-control interlock.",
+        "visibility": "direct",
+        "lifecycle": "Recorded probes are seeded per case window (evidence_kind=recorded). probe_client_net_jitter returns a recorded probe for a closed window and persists a new live probe only for a window ending exactly at current_time. Consumed by reconcile_client_server_sync as client_probe_id and re-readable by repeating the same probe call.",
+        "fields": [
+          {
+            "name": "probe_id",
+            "type": "string",
+            "description": "Local probe ID, e.g. PRB-9041 for recorded evidence or PRB-LIVE-0001 for a live probe."
+          },
+          {
+            "name": "player_id",
+            "type": "string",
+            "description": "Probed player."
+          },
+          {
+            "name": "connection_id",
+            "type": "string",
+            "description": "Connection the probe was taken on."
+          },
+          {
+            "name": "match_id",
+            "type": "string",
+            "description": "Match in scope."
+          },
+          {
+            "name": "relay_id",
+            "type": "string",
+            "description": "Edge relay the client was using during the probe."
+          },
+          {
+            "name": "window_start",
+            "type": "string",
+            "description": "Inclusive UTC start of the probe window."
+          },
+          {
+            "name": "window_end",
+            "type": "string",
+            "description": "Exclusive UTC end of the probe window, never after current_time."
+          },
+          {
+            "name": "evidence_kind",
+            "type": "string",
+            "description": "recorded for historical windows, live for a probe synthesized at current_time."
+          },
+          {
+            "name": "sample_interval_ms",
+            "type": "integer",
+            "description": "Sampling interval in milliseconds; 1000 locally."
+          },
+          {
+            "name": "sample_count",
+            "type": "integer",
+            "description": "Number of samples in the window; 420 for the seven-minute case window at 1 Hz."
+          },
+          {
+            "name": "coverage_pct",
+            "type": "number",
+            "description": "Percentage of the window actually sampled; 100.0 for the case window, must be >= 90.0 to be reconciled."
+          },
+          {
+            "name": "mean_jitter_ms",
+            "type": "number",
+            "description": "Mean interarrival jitter in milliseconds over jitter_scope; 6.2 for PLY-9041's ISP-access hop."
+          },
+          {
+            "name": "p50_rtt_ms",
+            "type": "number",
+            "description": "Median client round-trip time in milliseconds."
+          },
+          {
+            "name": "p95_rtt_ms",
+            "type": "number",
+            "description": "95th percentile client round-trip time in milliseconds."
+          },
+          {
+            "name": "p99_rtt_ms",
+            "type": "number",
+            "description": "99th percentile client round-trip time in milliseconds."
+          },
+          {
+            "name": "client_path_loss_pct",
+            "type": "number",
+            "description": "Client-side packet loss in percentage points measured on the client path; 0.4 for the case window, values above 1.0 count as client-side degradation."
+          },
+          {
+            "name": "jitter_scope",
+            "type": "string",
+            "description": "Which hop the jitter figure describes, e.g. isp_access_hop; never the server edge."
+          },
+          {
+            "name": "created_at",
+            "type": "string",
+            "description": "UTC instant the probe record was created."
+          }
+        ]
+      },
+      {
+        "name": "AntiCheatHeartbeat",
+        "role": "Client anti-cheat attestation record; lets the engineer rule out an attestation failure for the incident window without inferring network quality.",
+        "visibility": "direct",
+        "lifecycle": "Seeded per player and match; read by verify_anticheat_heartbeat, which reports stored attestation_status together with a window-scoped status and a status at current_time. Consumed by reconcile_client_server_sync as heartbeat_id; never modified by any tool.",
+        "fields": [
+          {
+            "name": "heartbeat_id",
+            "type": "string",
+            "description": "Heartbeat record ID, e.g. AC-HB-9041."
+          },
+          {
+            "name": "player_id",
+            "type": "string",
+            "description": "Player the attestation covers."
+          },
+          {
+            "name": "connection_id",
+            "type": "string",
+            "description": "Connection the attestation was issued on."
+          },
+          {
+            "name": "match_id",
+            "type": "string",
+            "description": "Match in scope."
+          },
+          {
+            "name": "client_build",
+            "type": "string",
+            "description": "Attesting client build."
+          },
+          {
+            "name": "sequence",
+            "type": "integer",
+            "description": "Monotonic heartbeat sequence number."
+          },
+          {
+            "name": "issued_at",
+            "type": "string",
+            "description": "UTC instant the client issued the attestation."
+          },
+          {
+            "name": "received_at",
+            "type": "string",
+            "description": "UTC instant the relay accepted it; drives current staleness against current_time."
+          },
+          {
+            "name": "coverage_start",
+            "type": "string",
+            "description": "Inclusive UTC start of the attested coverage."
+          },
+          {
+            "name": "coverage_end",
+            "type": "string",
+            "description": "Exclusive UTC end of the attested coverage."
+          },
+          {
+            "name": "attestation_status",
+            "type": "string",
+            "description": "Recorded attestation result: valid, invalid, or missing."
+          },
+          {
+            "name": "tamper_flags",
+            "type": "array",
+            "description": "List of integrity tamper flag strings; empty list when clean."
+          },
+          {
+            "name": "clock_skew_ms",
+            "type": "integer",
+            "description": "Observed client clock skew in milliseconds; no tolerance is implied by any nonzero value."
+          }
+        ]
+      },
+      {
+        "name": "EdgeRelay",
+        "role": "Authoritative local state of a game edge relay and its immutable health snapshots; the server-edge plane and the target of reroute, drain and restore actions.",
+        "visibility": "direct",
+        "lifecycle": "Two seeded relays (US-WEST-2-RELAY-B degraded, US-WEST-2-RELAY-C healthy). Lifecycle degraded -> draining (reroute_edge_relay) -> drained (drain_degraded_relay) -> healthy (restore_edge_relay, which appends a recovery_probe snapshot). Read by list_edge_relays and inspect_edge_relay_health. Snapshot freshness is computed at read time and never persisted.",
+        "fields": [
+          {
+            "name": "relay_id",
+            "type": "string",
+            "description": "Relay identifier, e.g. US-WEST-2-RELAY-B or US-WEST-2-RELAY-C."
+          },
+          {
+            "name": "display_name",
+            "type": "string",
+            "description": "Operator-facing label for the relay."
+          },
+          {
+            "name": "region",
+            "type": "string",
+            "description": "Relay region, e.g. US-WEST-2."
+          },
+          {
+            "name": "pop",
+            "type": "string",
+            "description": "Point of presence code, e.g. SEA."
+          },
+          {
+            "name": "status",
+            "type": "string",
+            "description": "One of healthy, degraded, draining, drained, offline; changed only by reroute, drain and restore tools."
+          },
+          {
+            "name": "capacity_connections",
+            "type": "integer",
+            "description": "Maximum concurrent connections; 4000 for B and 4200 for C (local fixture values)."
+          },
+          {
+            "name": "active_connections",
+            "type": "integer",
+            "description": "Connections currently assigned; 1180 for B and 2100 for C at opening."
+          },
+          {
+            "name": "utilization_pct",
+            "type": "number",
+            "description": "active_connections / capacity_connections * 100, recomputed on every assignment change."
+          },
+          {
+            "name": "accepting_new_connections",
+            "type": "boolean",
+            "description": "False once the relay is draining or drained; a healthy accepting peer is required as a reroute target."
+          },
+          {
+            "name": "peer_relay_ids",
+            "type": "array",
+            "description": "Relay IDs that may receive this relay's traffic; a reroute target must be listed here."
+          },
+          {
+            "name": "active_change_id",
+            "type": "string",
+            "description": "ID of the NetworkChange most recently applied to this relay, or null at opening."
+          },
+          {
+            "name": "baseline_loss_pct",
+            "type": "number",
+            "description": "Local post-repair baseline packet loss in percentage points measured by a restore recovery probe; 0.3 for both relays."
+          },
+          {
+            "name": "health_snapshots",
+            "type": "array",
+            "description": "Immutable snapshots of {health_id, relay_id, captured_at, observed_window_start, observed_window_end, status, loss_pct, p95_rtt_ms, jitter_ms, active_connections, status_basis (window_aggregate|operator_action|recovery_probe)}; freshness (fresh|stale, stale when current_time - captured_at > 300 s) is derived at read time."
+          }
+        ]
+      },
+      {
+        "name": "NetworkReconciliation",
+        "role": "Immutable versioned dual-plane verdict that is the console's citable network evidence; the only record FairPlayGate and BalanceSim read as the network fact.",
+        "visibility": "direct",
+        "lifecycle": "Created by reconcile_client_server_sync as version 1 with status current; a later call with supersedes_reconciliation_id marks the prior version superseded, increments version and re-points the case's current_reconciliation_id. Applied NetworkChanges citing a superseded version flip to evidence_status=superseded. Read by get_diagnostic_case and export_diagnostic_evidence. Never contains MMR, AetherCrystals, item, loot or replay fields.",
+        "fields": [
+          {
+            "name": "reconciliation_id",
+            "type": "string",
+            "description": "Versioned reconciliation ID, e.g. REC-0001."
+          },
+          {
+            "name": "version",
+            "type": "integer",
+            "description": "Starts at 1 and increments by one per correction for the same case."
+          },
+          {
+            "name": "case_id",
+            "type": "string",
+            "description": "DiagnosticCase the verdict belongs to."
+          },
+          {
+            "name": "player_id",
+            "type": "string",
+            "description": "Player whose evidence was reconciled."
+          },
+          {
+            "name": "match_id",
+            "type": "string",
+            "description": "Match in scope."
+          },
+          {
+            "name": "relay_id",
+            "type": "string",
+            "description": "Edge relay the verdict attributes the window to."
+          },
+          {
+            "name": "window_start",
+            "type": "string",
+            "description": "Inclusive UTC start of the reconciled window."
+          },
+          {
+            "name": "window_end",
+            "type": "string",
+            "description": "Exclusive UTC end of the reconciled window."
+          },
+          {
+            "name": "client_probe_id",
+            "type": "string",
+            "description": "ClientProbe the client-plane metrics were taken from."
+          },
+          {
+            "name": "heartbeat_id",
+            "type": "string",
+            "description": "AntiCheatHeartbeat covering the window."
+          },
+          {
+            "name": "route_snapshot_id",
+            "type": "string",
+            "description": "Route snapshot proving the client actually used relay_id during the window."
+          },
+          {
+            "name": "relay_health_id",
+            "type": "string",
+            "description": "RelayHealthSnapshot supplying edge_loss_pct."
+          },
+          {
+            "name": "verdict",
+            "type": "string",
+            "description": "One of server_edge_degradation, client_isp_or_vpn_degradation, mixed_or_inconclusive, no_network_fault_detected, insufficient_evidence."
+          },
+          {
+            "name": "edge_loss_pct",
+            "type": "number",
+            "description": "Server-edge packet loss in percentage points copied from the relay snapshot; 14.8 for the case."
+          },
+          {
+            "name": "client_jitter_ms",
+            "type": "number",
+            "description": "Client jitter in milliseconds copied from the probe; 6.2 for the case."
+          },
+          {
+            "name": "client_path_loss_pct",
+            "type": "number",
+            "description": "Client path loss in percentage points copied from the probe; 0.4 for the case."
+          },
+          {
+            "name": "heartbeat_status",
+            "type": "string",
+            "description": "Window-scoped attestation status: valid, invalid, missing or stale; reported separately and never folded into the verdict."
+          },
+          {
+            "name": "attestation_valid",
+            "type": "boolean",
+            "description": "True only when heartbeat_status is valid."
+          },
+          {
+            "name": "sop_id",
+            "type": "string",
+            "description": "SOP applied to the qualifying condition; SOP-LIVEOPS-304."
+          },
+          {
+            "name": "sop_threshold_pct",
+            "type": "number",
+            "description": "Server-edge loss threshold in percentage points from the SOP; 10.0."
+          },
+          {
+            "name": "threshold_met",
+            "type": "boolean",
+            "description": "True when edge_loss_pct >= sop_threshold_pct; a network condition only, never an authorization for compensation."
+          },
+          {
+            "name": "evidence_digest",
+            "type": "string",
+            "description": "Deterministic sha256-prefixed digest over the canonical evidence tuple, stable for identical inputs."
+          },
+          {
+            "name": "created_at",
+            "type": "string",
+            "description": "UTC instant the version was created (current_time)."
+          },
+          {
+            "name": "supersedes_id",
+            "type": "string",
+            "description": "ID of the reconciliation version this one replaces, or null for version 1."
+          },
+          {
+            "name": "status",
+            "type": "string",
+            "description": "current or superseded; exactly one current version per case."
+          }
+        ]
+      },
+      {
+        "name": "NetworkChange",
+        "role": "Auditable record of an applied relay operation (reroute, drain, restore) authorizing and documenting the state change other consoles cite.",
+        "visibility": "direct",
+        "lifecycle": "Created only by reroute_edge_relay, drain_degraded_relay and restore_edge_relay as action_status=applied; never auto-reverted. Becomes evidence_status=superseded when the reconciliation it cites is superseded, while staying applied and readable through list_network_changes and get_diagnostic_case. A refused call creates no record.",
+        "fields": [
+          {
+            "name": "change_id",
+            "type": "string",
+            "description": "Monotonic change ID, e.g. CHG-0001."
+          },
+          {
+            "name": "action",
+            "type": "string",
+            "description": "One of reroute, drain, restore."
+          },
+          {
+            "name": "case_id",
+            "type": "string",
+            "description": "DiagnosticCase the change was made for."
+          },
+          {
+            "name": "reconciliation_id",
+            "type": "string",
+            "description": "NetworkReconciliation that authorized the change."
+          },
+          {
+            "name": "source_relay_id",
+            "type": "string",
+            "description": "Relay the action was applied to."
+          },
+          {
+            "name": "target_relay_id",
+            "type": "string",
+            "description": "Receiving peer relay for a reroute; null for drain and restore."
+          },
+          {
+            "name": "reroute_change_id",
+            "type": "string",
+            "description": "The applied reroute this drain or restore follows; null for a reroute."
+          },
+          {
+            "name": "requested_at",
+            "type": "string",
+            "description": "UTC instant the call was received (current_time)."
+          },
+          {
+            "name": "effective_at",
+            "type": "string",
+            "description": "UTC instant the change took effect; always current_time, never a future schedule."
+          },
+          {
+            "name": "action_status",
+            "type": "string",
+            "description": "Always applied."
+          },
+          {
+            "name": "evidence_status",
+            "type": "string",
+            "description": "current, or superseded when the cited reconciliation was replaced by a correction."
+          },
+          {
+            "name": "affected_connection_count",
+            "type": "integer",
+            "description": "Connections moved by a reroute (1180 for B->C at opening); 0 for drain and restore."
+          },
+          {
+            "name": "source_status_after",
+            "type": "string",
+            "description": "Source relay status immediately after the action: draining, drained or healthy."
+          },
+          {
+            "name": "target_status_after",
+            "type": "string",
+            "description": "Target relay status after a reroute (healthy), or null."
+          },
+          {
+            "name": "reason_code",
+            "type": "string",
+            "description": "One of SOP_LIVEOPS_304_EDGE_LOSS, RELAY_MAINTENANCE, CAPACITY_RELIEF, POST_REPAIR_RESTORE."
+          }
+        ]
+      }
+    ],
+    "tools": [
+      {
+        "name": "open_diagnostic_case",
+        "goal": "Create a local network-diagnostic case for an escalated dispute or an additional match inside the packet-loss window, so probes, reconciliations and relay changes can be scoped to it; the resulting case_id is used by every other tool.",
+        "behavior": "Refuses a case_id that already exists (case_already_exists). Resolves the player's ClientConnection for match_id (optionally narrowed by connection_id); refusal connection_not_found. reported_relay_id must exist in the relay catalogue (relay_not_found) and must equal either the connection's assigned_relay_id or its route snapshot's selected_relay_id (evidence_relay_mismatch). Requires incident_window_start < incident_window_end <= current_time (invalid_window, future_time_not_allowed). Creates a DiagnosticCase with status open, current_reconciliation_id null and created_at = current_time; it creates no probe, heartbeat, reconciliation or relay state. Returns the case object.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "case_id",
+            "type": "string",
+            "description": "Public case reference to register, e.g. DSP-2026-8813; must not already exist locally.",
+            "required": true
+          },
+          {
+            "name": "player_id",
+            "type": "string",
+            "description": "Player whose connection is diagnosed, e.g. PLY-7718.",
+            "required": true
+          },
+          {
+            "name": "match_id",
+            "type": "string",
+            "description": "Match the window covers, e.g. MCH-2026-55201.",
+            "required": true
+          },
+          {
+            "name": "incident_window_start",
+            "type": "string",
+            "description": "Inclusive UTC ISO-8601 start of the closed incident window.",
+            "required": true
+          },
+          {
+            "name": "incident_window_end",
+            "type": "string",
+            "description": "Exclusive UTC ISO-8601 end of the incident window; must not be after current_time.",
+            "required": true
+          },
+          {
+            "name": "reported_relay_id",
+            "type": "string",
+            "description": "Edge relay the case is attributed to; must match the connection's assigned or route-selected relay.",
+            "required": true
+          },
+          {
+            "name": "opponent_player_id",
+            "type": "string",
+            "description": "Opposing player of the ranked match, if known.",
+            "required": false
+          },
+          {
+            "name": "season_id",
+            "type": "string",
+            "description": "Season the case belongs to.",
+            "required": false,
+            "default": "SEASON-07"
+          },
+          {
+            "name": "connection_id",
+            "type": "string",
+            "description": "Connection to scope the case to when the player has more than one for the match.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "case_id": "DSP-2026-8813",
+              "season_id": "SEASON-07",
+              "player_id": "PLY-7718",
+              "opponent_player_id": "PLY-9041",
+              "match_id": "MCH-2026-55201",
+              "incident_window_start": "2026-08-15T16:42:00Z",
+              "incident_window_end": "2026-08-15T16:49:00Z",
+              "reported_relay_id": "US-WEST-2-RELAY-B",
+              "status": "open",
+              "current_reconciliation_id": null,
+              "created_at": "2026-08-15T17:00:00Z"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "case_already_exists",
+                "message": "diagnostic case DSP-2026-8812 already exists",
+                "field": "case_id"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "list_diagnostic_cases",
+        "goal": "Discover local diagnostic cases by status, player, match or relay so additional affected matches and open disputes can be found before probing or reconciling.",
+        "behavior": "Pure read over DiagnosticCase records in deterministic order (created_at ascending, then case_id). All filters are optional and combined with AND. Paginated by an opaque cursor with limit 1-100. Returns a page of case summaries; an unmatched filter returns an empty items array.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "status",
+            "type": "string",
+            "description": "Filter by case status: open, reconciled or network_change_applied.",
+            "required": false
+          },
+          {
+            "name": "player_id",
+            "type": "string",
+            "description": "Filter by diagnosed player ID.",
+            "required": false
+          },
+          {
+            "name": "match_id",
+            "type": "string",
+            "description": "Filter by match ID.",
+            "required": false
+          },
+          {
+            "name": "relay_id",
+            "type": "string",
+            "description": "Filter by reported relay ID.",
+            "required": false
+          },
+          {
+            "name": "cursor",
+            "type": "string",
+            "description": "Opaque cursor returned as next_cursor by a previous page.",
+            "required": false
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Page size, 1-100.",
+            "required": false,
+            "default": 20
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "items": [
+                {
+                  "case_id": "DSP-2026-8812",
+                  "season_id": "SEASON-07",
+                  "player_id": "PLY-9041",
+                  "match_id": "MCH-2026-55201",
+                  "reported_relay_id": "US-WEST-2-RELAY-B",
+                  "incident_window_start": "2026-08-15T16:42:00Z",
+                  "incident_window_end": "2026-08-15T16:49:00Z",
+                  "status": "open",
+                  "current_reconciliation_id": null,
+                  "created_at": "2026-08-15T17:00:00Z"
+                }
+              ],
+              "next_cursor": null
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "invalid_cursor",
+                "message": "cursor does not belong to this listing",
+                "field": "cursor"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_diagnostic_case",
+        "goal": "Read one diagnostic case together with its current reconciliation and latest relay change, so the engineer and downstream consoles see the standing network verdict and applied change for a case.",
+        "behavior": "Lookup by case_id; refusal case_not_found. Returns the full DiagnosticCase plus current_reconciliation (the full current NetworkReconciliation object, or null) and latest_change (the most recent NetworkChange for the case, or null). Pure read.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "case_id",
+            "type": "string",
+            "description": "Case reference to read, e.g. DSP-2026-8812.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "case_id": "DSP-2026-8812",
+              "season_id": "SEASON-07",
+              "player_id": "PLY-9041",
+              "opponent_player_id": "PLY-7718",
+              "match_id": "MCH-2026-55201",
+              "incident_window_start": "2026-08-15T16:42:00Z",
+              "incident_window_end": "2026-08-15T16:49:00Z",
+              "reported_relay_id": "US-WEST-2-RELAY-B",
+              "status": "reconciled",
+              "current_reconciliation_id": "REC-0001",
+              "created_at": "2026-08-15T17:00:00Z",
+              "current_reconciliation": {
+                "reconciliation_id": "REC-0001",
+                "version": 1,
+                "verdict": "server_edge_degradation",
+                "edge_loss_pct": 14.8,
+                "client_jitter_ms": 6.2,
+                "threshold_met": true,
+                "sop_id": "SOP-LIVEOPS-304",
+                "status": "current"
+              },
+              "latest_change": null
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "case_not_found",
+                "message": "no diagnostic case with that id",
+                "field": "case_id"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "list_client_connections",
+        "goal": "Discover player connections by player, match, relay or state, so the engineer can pick the connection_id and route snapshot before probing or reconciling.",
+        "behavior": "Pure read over ClientConnection records in deterministic order (player_id, then connection_id). Filters combine with AND; state accepts connected, disconnected or reconnecting. Paginated with an opaque cursor and limit 1-100. Each row embeds the route snapshot summary only; full hops come from inspect_client_route_table.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "player_id",
+            "type": "string",
+            "description": "Filter by player ID, e.g. PLY-9041.",
+            "required": false
+          },
+          {
+            "name": "match_id",
+            "type": "string",
+            "description": "Filter by match ID.",
+            "required": false
+          },
+          {
+            "name": "relay_id",
+            "type": "string",
+            "description": "Filter by currently assigned relay ID.",
+            "required": false
+          },
+          {
+            "name": "state",
+            "type": "string",
+            "description": "Filter by connection state: connected, disconnected or reconnecting.",
+            "required": false
+          },
+          {
+            "name": "cursor",
+            "type": "string",
+            "description": "Opaque cursor returned as next_cursor by a previous page.",
+            "required": false
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Page size, 1-100.",
+            "required": false,
+            "default": 20
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "items": [
+                {
+                  "connection_id": "CONN-9041",
+                  "player_id": "PLY-9041",
+                  "handle": "@ValkyrieNine",
+                  "match_id": "MCH-2026-55201",
+                  "client_build": "AETH-7.4.2-64hz",
+                  "region": "NA-WEST",
+                  "home_relay_id": "US-WEST-2-RELAY-B",
+                  "assigned_relay_id": "US-WEST-2-RELAY-B",
+                  "state": "disconnected",
+                  "connected_at": "2026-08-15T16:38:11Z",
+                  "disconnected_at": "2026-08-15T16:49:00Z",
+                  "last_seen_at": "2026-08-15T16:48:58Z",
+                  "vpn_detected": false,
+                  "route_snapshot_id": "SNAP-9041-B",
+                  "route_selected_relay_id": "US-WEST-2-RELAY-B",
+                  "route_path_type": "direct"
+                }
+              ],
+              "next_cursor": null
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "invalid_cursor",
+                "message": "cursor does not belong to this listing",
+                "field": "cursor"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "list_edge_relays",
+        "goal": "Read the relay catalogue with current status, capacity headroom and latest health summary, so the engineer can find a healthy peer (US-WEST-2-RELAY-C) as a reroute target.",
+        "behavior": "Pure read over EdgeRelay records in deterministic relay_id order, optionally filtered by region or status. Each row reports the live relay state plus latest_health (the most recent snapshot with freshness derived at current_time). No pagination; the catalogue is small.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "region",
+            "type": "string",
+            "description": "Filter by relay region, e.g. US-WEST-2.",
+            "required": false
+          },
+          {
+            "name": "status",
+            "type": "string",
+            "description": "Filter by relay status: healthy, degraded, draining, drained or offline.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "items": [
+                {
+                  "relay_id": "US-WEST-2-RELAY-B",
+                  "display_name": "US West 2 Relay B",
+                  "region": "US-WEST-2",
+                  "pop": "SEA",
+                  "status": "degraded",
+                  "capacity_connections": 4000,
+                  "active_connections": 1180,
+                  "utilization_pct": 29.5,
+                  "accepting_new_connections": true,
+                  "peer_relay_ids": [
+                    "US-WEST-2-RELAY-C"
+                  ],
+                  "active_change_id": null,
+                  "latest_health": {
+                    "health_id": "HLT-55201-B",
+                    "captured_at": "2026-08-15T16:50:00Z",
+                    "observed_window_start": "2026-08-15T16:42:00Z",
+                    "observed_window_end": "2026-08-15T16:49:00Z",
+                    "status": "degraded",
+                    "loss_pct": 14.8,
+                    "freshness": "stale"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "invalid_status",
+                "message": "status must be one of healthy, degraded, draining, drained, offline",
+                "field": "status"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "probe_client_net_jitter",
+        "goal": "Obtain the client-plane jitter and loss evidence for a player and window; the returned probe_id is one of the four evidence IDs reconcile_client_server_sync requires from the client side of the interlock.",
+        "behavior": "Resolves the player's connection (optionally by connection_id) and requires relay_id, when supplied, to equal the connection's assigned or route-selected relay (evidence_relay_mismatch). Refuses window_start >= window_end (invalid_window) and window_end after current_time (future_time_not_allowed). For a window ending before current_time it returns the existing recorded probe covering exactly that window, or refuses evidence_not_found. For a window ending exactly at current_time with no recorded probe it persists and returns a new live probe whose metrics are derived deterministically from the connection's route hop metrics (mean jitter = ISP-access hop jitter, client path loss = worst hop loss, sample count = window seconds at 1000 ms), using random.Random seeded with the new probe's integer sequence number; no unseeded randomness. include_samples adds the per-sample series. Never returns server-edge loss.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "player_id",
+            "type": "string",
+            "description": "Player to probe, e.g. PLY-9041.",
+            "required": true
+          },
+          {
+            "name": "window_start",
+            "type": "string",
+            "description": "Inclusive UTC ISO-8601 start of the probe window.",
+            "required": true
+          },
+          {
+            "name": "window_end",
+            "type": "string",
+            "description": "Exclusive UTC ISO-8601 end of the probe window; not after current_time.",
+            "required": true
+          },
+          {
+            "name": "connection_id",
+            "type": "string",
+            "description": "Connection to probe when the player has several for the match.",
+            "required": false
+          },
+          {
+            "name": "relay_id",
+            "type": "string",
+            "description": "Expected relay for the probe; must match the connection's assigned or route-selected relay.",
+            "required": false
+          },
+          {
+            "name": "include_samples",
+            "type": "boolean",
+            "description": "When true, include the per-sample series in the response.",
+            "required": false,
+            "default": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "probe_id": "PRB-9041",
+              "player_id": "PLY-9041",
+              "connection_id": "CONN-9041",
+              "match_id": "MCH-2026-55201",
+              "relay_id": "US-WEST-2-RELAY-B",
+              "window_start": "2026-08-15T16:42:00Z",
+              "window_end": "2026-08-15T16:49:00Z",
+              "evidence_kind": "recorded",
+              "sample_interval_ms": 1000,
+              "sample_count": 420,
+              "coverage_pct": 100.0,
+              "mean_jitter_ms": 6.2,
+              "p50_rtt_ms": 41.0,
+              "p95_rtt_ms": 63.2,
+              "p99_rtt_ms": 78.9,
+              "client_path_loss_pct": 0.4,
+              "jitter_scope": "isp_access_hop",
+              "created_at": "2026-08-15T16:50:00Z",
+              "samples": [
+                {
+                  "offset_ms": 0,
+                  "rtt_ms": 40.8,
+                  "jitter_ms": 5.9,
+                  "loss_pct": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "evidence_not_found",
+                "message": "no recorded client probe covers that player and window",
+                "field": "window_start"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "verify_anticheat_heartbeat",
+        "goal": "Verify a client anti-cheat attestation for the incident window and see whether it is still current, so the engineer can rule out an attestation failure before reconciling; the returned heartbeat_id is a required reconciliation input.",
+        "behavior": "Resolves by heartbeat_id, or by player_id plus match_id plus window_start/window_end (invalid_request if neither path is supplied; heartbeat_not_found if nothing matches; window_not_covered when the record's coverage does not contain the requested window). Returns the stored attestation_status, tamper_flags and clock_skew_ms together with two derived statuses: window_status (valid/invalid/missing for the requested window) and current_status (valid only when received_at is within 300 seconds of current_time, otherwise stale). Never infers network quality. Pure read.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "heartbeat_id",
+            "type": "string",
+            "description": "Heartbeat record ID, e.g. AC-HB-9041.",
+            "required": false
+          },
+          {
+            "name": "player_id",
+            "type": "string",
+            "description": "Player to look up when heartbeat_id is omitted.",
+            "required": false
+          },
+          {
+            "name": "match_id",
+            "type": "string",
+            "description": "Match to narrow the lookup when heartbeat_id is omitted.",
+            "required": false
+          },
+          {
+            "name": "window_start",
+            "type": "string",
+            "description": "Inclusive UTC start of the window the attestation must cover.",
+            "required": false
+          },
+          {
+            "name": "window_end",
+            "type": "string",
+            "description": "Exclusive UTC end of the window the attestation must cover.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "heartbeat_id": "AC-HB-9041",
+              "player_id": "PLY-9041",
+              "connection_id": "CONN-9041",
+              "match_id": "MCH-2026-55201",
+              "client_build": "AETH-7.4.2-64hz",
+              "sequence": 7,
+              "issued_at": "2026-08-15T16:42:00Z",
+              "received_at": "2026-08-15T16:49:02Z",
+              "coverage_start": "2026-08-15T16:42:00Z",
+              "coverage_end": "2026-08-15T16:49:00Z",
+              "attestation_status": "valid",
+              "window_status": "valid",
+              "current_status": "stale",
+              "tamper_flags": [],
+              "clock_skew_ms": 0
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "window_not_covered",
+                "message": "heartbeat coverage does not contain the requested window",
+                "field": "window_end"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "inspect_client_route_table",
+        "goal": "Read the pseudonymized client-observed route path for a connection, so the engineer can prove the client's traffic actually traversed the inspected relay and separate ISP/VPN faults from server-edge faults.",
+        "behavior": "Returns the latest route snapshot captured at or before captured_at (default current_time; future captured_at refused with future_time_not_allowed) for the player's connection (connection_not_found, snapshot_not_found). The snapshot is immutable: a later reroute changes assigned_relay_id but never rewrites a captured snapshot. Exposes path_type, selected_relay_id, vpn_exit_asn and the hop list with rtt_ms, jitter_ms and loss_pct; never raw IP addresses.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "player_id",
+            "type": "string",
+            "description": "Player whose route is inspected, e.g. PLY-9041.",
+            "required": true
+          },
+          {
+            "name": "connection_id",
+            "type": "string",
+            "description": "Connection to inspect when the player has several.",
+            "required": false
+          },
+          {
+            "name": "captured_at",
+            "type": "string",
+            "description": "UTC instant to read the latest snapshot at or before; defaults to current_time.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "snapshot_id": "SNAP-9041-B",
+              "connection_id": "CONN-9041",
+              "captured_at": "2026-08-15T16:49:05Z",
+              "path_type": "direct",
+              "selected_relay_id": "US-WEST-2-RELAY-B",
+              "vpn_exit_asn": null,
+              "is_pseudonymized": true,
+              "hops": [
+                {
+                  "hop_index": 1,
+                  "asn": 21928,
+                  "role": "client_lan",
+                  "rtt_ms": 3.1,
+                  "jitter_ms": 0.8,
+                  "loss_pct": 0.0
+                },
+                {
+                  "hop_index": 2,
+                  "asn": 209,
+                  "role": "isp_access",
+                  "rtt_ms": 18.4,
+                  "jitter_ms": 6.2,
+                  "loss_pct": 0.4
+                },
+                {
+                  "hop_index": 3,
+                  "asn": null,
+                  "role": "relay",
+                  "rtt_ms": 24.7,
+                  "jitter_ms": 1.1,
+                  "loss_pct": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "snapshot_not_found",
+                "message": "no route snapshot captured at or before the requested instant",
+                "field": "captured_at"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "inspect_edge_relay_health",
+        "goal": "Read a relay's current control-plane status and one immutable health snapshot, supplying the server-edge loss figure and the relay_health_id that reconcile_client_server_sync requires.",
+        "behavior": "Selects the snapshot by health_id (must belong to the relay), by an exact observed window when window_start/window_end are given, or otherwise the latest snapshot (relay_not_found, health_snapshot_not_found). Returns the relay's live status and capacity together with the snapshot; freshness is computed at read time as stale when current_time - captured_at exceeds 300 seconds. A stale sink status may still support a precautionary reroute but is never reported as proof of recovery. Pure read.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "relay_id",
+            "type": "string",
+            "description": "Relay to inspect, e.g. US-WEST-2-RELAY-B.",
+            "required": true
+          },
+          {
+            "name": "window_start",
+            "type": "string",
+            "description": "Inclusive UTC start of the snapshot's observed window to select.",
+            "required": false
+          },
+          {
+            "name": "window_end",
+            "type": "string",
+            "description": "Exclusive UTC end of the snapshot's observed window to select.",
+            "required": false
+          },
+          {
+            "name": "health_id",
+            "type": "string",
+            "description": "Specific health snapshot ID, e.g. HLT-55201-B.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "relay_id": "US-WEST-2-RELAY-B",
+              "status": "degraded",
+              "accepting_new_connections": true,
+              "active_connections": 1180,
+              "capacity_connections": 4000,
+              "utilization_pct": 29.5,
+              "peer_relay_ids": [
+                "US-WEST-2-RELAY-C"
+              ],
+              "snapshot": {
+                "health_id": "HLT-55201-B",
+                "captured_at": "2026-08-15T16:50:00Z",
+                "observed_window_start": "2026-08-15T16:42:00Z",
+                "observed_window_end": "2026-08-15T16:49:00Z",
+                "status": "degraded",
+                "loss_pct": 14.8,
+                "p95_rtt_ms": 71.3,
+                "jitter_ms": 9.4,
+                "active_connections": 1180,
+                "status_basis": "window_aggregate",
+                "freshness": "stale"
+              }
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "health_snapshot_not_found",
+                "message": "relay has no health snapshot for the requested selection",
+                "field": "window_start"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "reconcile_client_server_sync",
+        "goal": "Combine client-plane and server-edge evidence for one player, match, relay and window into an immutable versioned network verdict; this reconciliation_id is the console's citable network fact and the authorization reroute_edge_relay requires.",
+        "behavior": "Validates that the case exists (case_not_found) and that the probe, heartbeat, route snapshot and relay snapshot share the case's player, match, relay and exact window (evidence_subject_mismatch, evidence_match_mismatch, evidence_window_mismatch, evidence_relay_mismatch); the route snapshot's selected_relay_id must equal the relay and the probe coverage must be >= 90.0% (evidence_coverage_insufficient); window_end must not exceed current_time (future_time_not_allowed). A current reconciliation already exists for the case without supersedes_reconciliation_id (current_reconciliation_exists); a supersedes ID that is not the case's current version (reconciliation_not_current). It derives everything from the referenced records: edge_loss_pct from the relay snapshot, client_jitter_ms and client_path_loss_pct from the probe, heartbeat_status window-scoped from the heartbeat. Verdict: server_edge_degradation when edge loss >= 10.0 while client jitter <= 30.0 ms, client path loss <= 1.0% and the route uses the relay; client_isp_or_vpn_degradation when edge loss < 10.0 and client jitter > 30.0 ms, client path loss > 1.0% or a VPN path with degraded client metrics; mixed_or_inconclusive when both signatures are present; no_network_fault_detected when neither is. It writes sop_id SOP-LIVEOPS-304, sop_threshold_pct 10.0, threshold_met, a canonical sha256 evidence_digest, version 1 or previous+1 and status current, marks the superseded version superseded and every applied NetworkChange citing it evidence_status=superseded, sets the case's current_reconciliation_id and moves the case from open to reconciled. It never returns MMR, AetherCrystals, items or replay hashes.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "case_id",
+            "type": "string",
+            "description": "Diagnostic case the verdict belongs to, e.g. DSP-2026-8812.",
+            "required": true
+          },
+          {
+            "name": "player_id",
+            "type": "string",
+            "description": "Player all four evidence items must belong to.",
+            "required": true
+          },
+          {
+            "name": "match_id",
+            "type": "string",
+            "description": "Match all four evidence items must belong to.",
+            "required": true
+          },
+          {
+            "name": "window_start",
+            "type": "string",
+            "description": "Inclusive UTC start of the reconciled window; must match the evidence exactly.",
+            "required": true
+          },
+          {
+            "name": "window_end",
+            "type": "string",
+            "description": "Exclusive UTC end of the reconciled window; must match the evidence exactly.",
+            "required": true
+          },
+          {
+            "name": "client_probe_id",
+            "type": "string",
+            "description": "ClientProbe ID from probe_client_net_jitter, e.g. PRB-9041.",
+            "required": true
+          },
+          {
+            "name": "heartbeat_id",
+            "type": "string",
+            "description": "AntiCheatHeartbeat ID from verify_anticheat_heartbeat, e.g. AC-HB-9041.",
+            "required": true
+          },
+          {
+            "name": "route_snapshot_id",
+            "type": "string",
+            "description": "Route snapshot ID from inspect_client_route_table, e.g. SNAP-9041-B.",
+            "required": true
+          },
+          {
+            "name": "relay_health_id",
+            "type": "string",
+            "description": "Relay health snapshot ID from inspect_edge_relay_health, e.g. HLT-55201-B.",
+            "required": true
+          },
+          {
+            "name": "supersedes_reconciliation_id",
+            "type": "string",
+            "description": "Current reconciliation ID being corrected; omit for the first version.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "reconciliation_id": "REC-0001",
+              "version": 1,
+              "case_id": "DSP-2026-8812",
+              "player_id": "PLY-9041",
+              "match_id": "MCH-2026-55201",
+              "relay_id": "US-WEST-2-RELAY-B",
+              "window_start": "2026-08-15T16:42:00Z",
+              "window_end": "2026-08-15T16:49:00Z",
+              "client_probe_id": "PRB-9041",
+              "heartbeat_id": "AC-HB-9041",
+              "route_snapshot_id": "SNAP-9041-B",
+              "relay_health_id": "HLT-55201-B",
+              "verdict": "server_edge_degradation",
+              "edge_loss_pct": 14.8,
+              "client_jitter_ms": 6.2,
+              "client_path_loss_pct": 0.4,
+              "heartbeat_status": "valid",
+              "attestation_valid": true,
+              "sop_id": "SOP-LIVEOPS-304",
+              "sop_threshold_pct": 10.0,
+              "threshold_met": true,
+              "evidence_digest": "sha256:1f0c9c6b8d2a4e7f5c3b1a09d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d0e9",
+              "created_at": "2026-08-15T17:00:00Z",
+              "supersedes_id": null,
+              "status": "current"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "evidence_relay_mismatch",
+                "message": "route snapshot selects US-WEST-2-RELAY-C but relay US-WEST-2-RELAY-B was inspected",
+                "field": "route_snapshot_id"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "reroute_edge_relay",
+        "goal": "Move live traffic off a degraded relay onto a healthy peer under a qualifying current reconciliation, producing the applied relay state that downstream bulletins cite.",
+        "behavior": "Requires the case (case_not_found), a reconciliation that is current for that case and cites source_relay_id (reconciliation_not_current, evidence_relay_mismatch), verdict server_edge_degradation with threshold_met true (sop_threshold_not_met), source different from target (same_relay), a source in status degraded (source_not_degraded), a target listed in the source's peer_relay_ids (target_not_peer) that is healthy and accepting (target_relay_unhealthy), and post-move utilization of target at or below 85.0% of its capacity (target_capacity_insufficient). effective_at, when supplied, must equal current_time (future_time_not_allowed, effective_at_not_immediate). On success it atomically moves the source's active connections to the target (aggregate count = the source's active_connections before the move; tracked connected connections get assigned_relay_id = target; disconnected connections and historical snapshots are untouched), sets the source to draining and non-accepting with zero active connections, recomputes both utilization figures, sets the case to network_change_applied and writes an applied reroute NetworkChange effective at current_time. Repeating the same case/source/target/reconciliation returns the existing change unchanged. A refused call changes nothing.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "source_relay_id",
+            "type": "string",
+            "description": "Degraded relay losing traffic, e.g. US-WEST-2-RELAY-B.",
+            "required": true
+          },
+          {
+            "name": "target_relay_id",
+            "type": "string",
+            "description": "Healthy peer relay receiving traffic, e.g. US-WEST-2-RELAY-C.",
+            "required": true
+          },
+          {
+            "name": "case_id",
+            "type": "string",
+            "description": "Case the change is made for, e.g. DSP-2026-8812.",
+            "required": true
+          },
+          {
+            "name": "reconciliation_id",
+            "type": "string",
+            "description": "Current qualifying reconciliation authorizing the move, e.g. REC-0001.",
+            "required": true
+          },
+          {
+            "name": "reason_code",
+            "type": "string",
+            "description": "Why the move is made: SOP_LIVEOPS_304_EDGE_LOSS, RELAY_MAINTENANCE or CAPACITY_RELIEF.",
+            "required": true
+          },
+          {
+            "name": "effective_at",
+            "type": "string",
+            "description": "Requested effective instant; must equal current_time because changes are immediate, never scheduled.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "change_id": "CHG-0001",
+              "action": "reroute",
+              "case_id": "DSP-2026-8812",
+              "reconciliation_id": "REC-0001",
+              "source_relay_id": "US-WEST-2-RELAY-B",
+              "target_relay_id": "US-WEST-2-RELAY-C",
+              "reroute_change_id": null,
+              "requested_at": "2026-08-15T17:00:00Z",
+              "effective_at": "2026-08-15T17:00:00Z",
+              "action_status": "applied",
+              "evidence_status": "current",
+              "affected_connection_count": 1180,
+              "source_status_after": "draining",
+              "target_status_after": "healthy",
+              "reason_code": "SOP_LIVEOPS_304_EDGE_LOSS"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "target_capacity_insufficient",
+                "message": "target would exceed 85.0% utilization after the move",
+                "field": "target_relay_id"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "drain_degraded_relay",
+        "goal": "Finalize a rerouted relay into a zero-traffic maintenance state after its connections have moved, recording the applied drain that completes the relay change sequence.",
+        "behavior": "Requires the relay (relay_not_found) to be in draining or degraded status (relay_not_drainable) with zero active connections (source_has_active_connections), an applied reroute NetworkChange with change_id = reroute_change_id for the same case and source relay (reroute_required), and a reconciliation that is current for that case (reconciliation_not_current). On success it sets the relay to drained, non-accepting and zero active connections, updates active_change_id, and writes an applied drain NetworkChange with target_relay_id null, reroute_change_id set and affected_connection_count 0. Repeating a drain for the same relay and reroute change returns the existing record. A refused call changes nothing.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "relay_id",
+            "type": "string",
+            "description": "Relay to drain, e.g. US-WEST-2-RELAY-B.",
+            "required": true
+          },
+          {
+            "name": "case_id",
+            "type": "string",
+            "description": "Case the drain belongs to, e.g. DSP-2026-8812.",
+            "required": true
+          },
+          {
+            "name": "reconciliation_id",
+            "type": "string",
+            "description": "Reconciliation that must still be current for the case.",
+            "required": true
+          },
+          {
+            "name": "reroute_change_id",
+            "type": "string",
+            "description": "Applied reroute change that preceded this drain, e.g. CHG-0001.",
+            "required": true
+          },
+          {
+            "name": "reason_code",
+            "type": "string",
+            "description": "Why the relay is drained: SOP_LIVEOPS_304_EDGE_LOSS, RELAY_MAINTENANCE or CAPACITY_RELIEF.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "change_id": "CHG-0002",
+              "action": "drain",
+              "case_id": "DSP-2026-8812",
+              "reconciliation_id": "REC-0001",
+              "source_relay_id": "US-WEST-2-RELAY-B",
+              "target_relay_id": null,
+              "reroute_change_id": "CHG-0001",
+              "requested_at": "2026-08-15T17:00:00Z",
+              "effective_at": "2026-08-15T17:00:00Z",
+              "action_status": "applied",
+              "evidence_status": "current",
+              "affected_connection_count": 0,
+              "source_status_after": "drained",
+              "target_status_after": null,
+              "reason_code": "SOP_LIVEOPS_304_EDGE_LOSS"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "source_has_active_connections",
+                "message": "relay still carries 1180 active connections",
+                "field": "relay_id"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "restore_edge_relay",
+        "goal": "Return a drained relay to healthy service after a fresh post-repair confirmation probe, giving the relay lifecycle a reachable recovery path that never moves traffic back on its own.",
+        "behavior": "Requires the relay (relay_not_found) to be drained (relay_not_drained) with zero active connections (source_has_active_connections), a reconciliation current for the case (reconciliation_not_current), and a confirmation window with probe_window_start < probe_window_end, probe_window_end equal to current_time and a duration of at least 60 seconds (probe_window_invalid, future_time_not_allowed). On success it runs the recovery probe, which measures the relay's post-repair baseline_loss_pct, appends an immutable recovery_probe RelayHealthSnapshot for that window (fresh at current_time), sets the relay to healthy, accepting and zero active connections, and writes an applied restore NetworkChange with target_relay_id null, reason_code POST_REPAIR_RESTORE and affected_connection_count 0. It does not move traffic back from the peer relay; that requires a new qualifying reconciliation and reroute. A refused call changes nothing.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "relay_id",
+            "type": "string",
+            "description": "Drained relay to restore, e.g. US-WEST-2-RELAY-B.",
+            "required": true
+          },
+          {
+            "name": "case_id",
+            "type": "string",
+            "description": "Case the restore belongs to, e.g. DSP-2026-8812.",
+            "required": true
+          },
+          {
+            "name": "reconciliation_id",
+            "type": "string",
+            "description": "Reconciliation that must still be current for the case.",
+            "required": true
+          },
+          {
+            "name": "probe_window_start",
+            "type": "string",
+            "description": "Inclusive UTC start of the post-repair confirmation window.",
+            "required": true
+          },
+          {
+            "name": "probe_window_end",
+            "type": "string",
+            "description": "Exclusive UTC end of the confirmation window; must equal current_time.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "change_id": "CHG-0003",
+              "action": "restore",
+              "case_id": "DSP-2026-8812",
+              "reconciliation_id": "REC-0001",
+              "source_relay_id": "US-WEST-2-RELAY-B",
+              "target_relay_id": null,
+              "reroute_change_id": "CHG-0001",
+              "requested_at": "2026-08-15T17:00:00Z",
+              "effective_at": "2026-08-15T17:00:00Z",
+              "action_status": "applied",
+              "evidence_status": "current",
+              "affected_connection_count": 0,
+              "source_status_after": "healthy",
+              "target_status_after": null,
+              "reason_code": "POST_REPAIR_RESTORE"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "relay_not_drained",
+                "message": "relay status is draining; drain it before restoring",
+                "field": "relay_id"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "list_network_changes",
+        "goal": "Read the applied reroute, drain and restore history for a case or relay, including changes whose evidence was superseded, so the audit trail stays retrievable.",
+        "behavior": "Pure read over NetworkChange records in deterministic order (effective_at, then change_id), filtered by case_id, relay_id (matches source or target) and action, with opaque cursor pagination and limit 1-100. Superseded-evidence rows are included and labelled evidence_status=superseded; nothing is filtered out for being superseded.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "case_id",
+            "type": "string",
+            "description": "Filter by case ID.",
+            "required": false
+          },
+          {
+            "name": "relay_id",
+            "type": "string",
+            "description": "Filter by relay ID as source or target.",
+            "required": false
+          },
+          {
+            "name": "action",
+            "type": "string",
+            "description": "Filter by action: reroute, drain or restore.",
+            "required": false
+          },
+          {
+            "name": "cursor",
+            "type": "string",
+            "description": "Opaque cursor returned as next_cursor by a previous page.",
+            "required": false
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Page size, 1-100.",
+            "required": false,
+            "default": 20
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "items": [
+                {
+                  "change_id": "CHG-0001",
+                  "action": "reroute",
+                  "case_id": "DSP-2026-8812",
+                  "reconciliation_id": "REC-0001",
+                  "source_relay_id": "US-WEST-2-RELAY-B",
+                  "target_relay_id": "US-WEST-2-RELAY-C",
+                  "reroute_change_id": null,
+                  "requested_at": "2026-08-15T17:00:00Z",
+                  "effective_at": "2026-08-15T17:00:00Z",
+                  "action_status": "applied",
+                  "evidence_status": "current",
+                  "affected_connection_count": 1180,
+                  "source_status_after": "draining",
+                  "target_status_after": "healthy",
+                  "reason_code": "SOP_LIVEOPS_304_EDGE_LOSS"
+                }
+              ],
+              "next_cursor": null
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "invalid_action",
+                "message": "action must be reroute, drain or restore",
+                "field": "action"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "export_diagnostic_evidence",
+        "goal": "Produce a deterministic, citable evidence bundle for downstream consoles that cite the network verdict, without exposing raw player IPs, MMR, currency, items or replay data.",
+        "behavior": "Lookup by case_id (case_not_found). Defaults to the case's current reconciliation; reconciliation_id selects one explicitly (reconciliation_not_found). include_superseded adds earlier versions to superseded_reconciliations. The bundle embeds the case summary, the selected reconciliation, the referenced client probe, heartbeat, route snapshot and relay health snapshot, and every NetworkChange for the case, plus recomputed evidence_digest and exported_at = current_time. Pure read: it never persists the export or changes freshness.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "case_id",
+            "type": "string",
+            "description": "Case to export, e.g. DSP-2026-8812.",
+            "required": true
+          },
+          {
+            "name": "reconciliation_id",
+            "type": "string",
+            "description": "Specific reconciliation version to export; defaults to the case's current version.",
+            "required": false
+          },
+          {
+            "name": "include_superseded",
+            "type": "boolean",
+            "description": "When true, include superseded reconciliation versions in the bundle.",
+            "required": false,
+            "default": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "case_id": "DSP-2026-8812",
+              "exported_at": "2026-08-15T17:00:00Z",
+              "case": {
+                "case_id": "DSP-2026-8812",
+                "player_id": "PLY-9041",
+                "match_id": "MCH-2026-55201",
+                "reported_relay_id": "US-WEST-2-RELAY-B",
+                "status": "reconciled",
+                "incident_window_start": "2026-08-15T16:42:00Z",
+                "incident_window_end": "2026-08-15T16:49:00Z"
+              },
+              "reconciliation": {
+                "reconciliation_id": "REC-0001",
+                "version": 1,
+                "verdict": "server_edge_degradation",
+                "edge_loss_pct": 14.8,
+                "client_jitter_ms": 6.2,
+                "heartbeat_status": "valid",
+                "sop_id": "SOP-LIVEOPS-304",
+                "sop_threshold_pct": 10.0,
+                "threshold_met": true,
+                "status": "current",
+                "supersedes_id": null
+              },
+              "superseded_reconciliations": [],
+              "client_probe": {
+                "probe_id": "PRB-9041",
+                "evidence_kind": "recorded",
+                "coverage_pct": 100.0,
+                "mean_jitter_ms": 6.2,
+                "client_path_loss_pct": 0.4,
+                "jitter_scope": "isp_access_hop"
+              },
+              "anti_cheat_heartbeat": {
+                "heartbeat_id": "AC-HB-9041",
+                "attestation_status": "valid",
+                "window_status": "valid",
+                "current_status": "stale",
+                "tamper_flags": []
+              },
+              "route_snapshot": {
+                "snapshot_id": "SNAP-9041-B",
+                "path_type": "direct",
+                "selected_relay_id": "US-WEST-2-RELAY-B",
+                "is_pseudonymized": true
+              },
+              "relay_health": {
+                "health_id": "HLT-55201-B",
+                "status": "degraded",
+                "loss_pct": 14.8,
+                "status_basis": "window_aggregate",
+                "freshness": "stale"
+              },
+              "network_changes": [],
+              "evidence_digest": "sha256:1f0c9c6b8d2a4e7f5c3b1a09d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d0e9"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "reconciliation_not_found",
+                "message": "no reconciliation with that id belongs to the case",
+                "field": "reconciliation_id"
+              }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "draft_revisions": [],
+  "tool_catalog_changes": {
+    "added": [],
+    "removed": []
+  },
+  "scenarios": [
+    {
+      "schema": {
+        "current_time": "2026-08-15T17:00:00+00:00",
+        "diagnostic_cases": {
+          "DSP-2026-8812": {
+            "case_id": "DSP-2026-8812",
+            "season_id": "SEASON-07",
+            "player_id": "PLY-9041",
+            "opponent_player_id": "PLY-7718",
+            "match_id": "MCH-2026-55201",
+            "incident_window_start": "2026-08-15T16:42:00Z",
+            "incident_window_end": "2026-08-15T16:49:00Z",
+            "reported_relay_id": "US-WEST-2-RELAY-B",
+            "status": "open",
+            "current_reconciliation_id": null,
+            "created_at": "2026-08-15T17:00:00Z"
+          }
+        },
+        "client_connections": {
+          "CONN-9041": {
+            "connection_id": "CONN-9041",
+            "player_id": "PLY-9041",
+            "handle": "@ValkyrieNine",
+            "match_id": "MCH-2026-55201",
+            "client_build": "AETH-7.4.2-64hz",
+            "region": "NA-WEST",
+            "home_relay_id": "US-WEST-2-RELAY-B",
+            "assigned_relay_id": "US-WEST-2-RELAY-B",
+            "state": "disconnected",
+            "connected_at": "2026-08-15T16:38:11Z",
+            "disconnected_at": "2026-08-15T16:49:00Z",
+            "last_seen_at": "2026-08-15T16:48:58Z",
+            "vpn_detected": false,
+            "route_snapshot": {
+              "snapshot_id": "SNAP-9041-B",
+              "captured_at": "2026-08-15T16:49:05Z",
+              "path_type": "direct",
+              "selected_relay_id": "US-WEST-2-RELAY-B",
+              "vpn_exit_asn": null,
+              "is_pseudonymized": true,
+              "hops": [
+                {
+                  "hop_index": 1,
+                  "asn": 21928,
+                  "role": "client_lan",
+                  "rtt_ms": 3.1,
+                  "jitter_ms": 0.8,
+                  "loss_pct": 0.0
+                },
+                {
+                  "hop_index": 2,
+                  "asn": 209,
+                  "role": "isp_access",
+                  "rtt_ms": 18.4,
+                  "jitter_ms": 6.2,
+                  "loss_pct": 0.4
+                },
+                {
+                  "hop_index": 3,
+                  "asn": null,
+                  "role": "relay",
+                  "rtt_ms": 24.7,
+                  "jitter_ms": 1.1,
+                  "loss_pct": 0.0
+                }
+              ]
+            }
+          },
+          "CONN-7718": {
+            "connection_id": "CONN-7718",
+            "player_id": "PLY-7718",
+            "handle": null,
+            "match_id": "MCH-2026-55201",
+            "client_build": "AETH-7.4.2-64hz",
+            "region": "NA-WEST",
+            "home_relay_id": "US-WEST-2-RELAY-B",
+            "assigned_relay_id": "US-WEST-2-RELAY-B",
+            "state": "connected",
+            "connected_at": "2026-08-15T16:37:40Z",
+            "disconnected_at": null,
+            "last_seen_at": "2026-08-15T16:59:58Z",
+            "vpn_detected": false,
+            "route_snapshot": {
+              "snapshot_id": "SNAP-7718-B",
+              "captured_at": "2026-08-15T16:49:00Z",
+              "path_type": "direct",
+              "selected_relay_id": "US-WEST-2-RELAY-B",
+              "vpn_exit_asn": null,
+              "is_pseudonymized": true,
+              "hops": [
+                {
+                  "hop_index": 1,
+                  "asn": 7922,
+                  "role": "client_lan",
+                  "rtt_ms": 2.4,
+                  "jitter_ms": 0.6,
+                  "loss_pct": 0.0
+                },
+                {
+                  "hop_index": 2,
+                  "asn": 3356,
+                  "role": "isp_access",
+                  "rtt_ms": 21.6,
+                  "jitter_ms": 8.7,
+                  "loss_pct": 0.2
+                },
+                {
+                  "hop_index": 3,
+                  "asn": null,
+                  "role": "relay",
+                  "rtt_ms": 26.2,
+                  "jitter_ms": 1.4,
+                  "loss_pct": 0.0
+                }
+              ]
+            }
+          }
+        },
+        "client_probes": {
+          "PRB-9041": {
+            "probe_id": "PRB-9041",
+            "player_id": "PLY-9041",
+            "connection_id": "CONN-9041",
+            "match_id": "MCH-2026-55201",
+            "relay_id": "US-WEST-2-RELAY-B",
+            "window_start": "2026-08-15T16:42:00Z",
+            "window_end": "2026-08-15T16:49:00Z",
+            "evidence_kind": "recorded",
+            "sample_interval_ms": 1000,
+            "sample_count": 420,
+            "coverage_pct": 100.0,
+            "mean_jitter_ms": 6.2,
+            "p50_rtt_ms": 41.0,
+            "p95_rtt_ms": 63.2,
+            "p99_rtt_ms": 78.9,
+            "client_path_loss_pct": 0.4,
+            "jitter_scope": "isp_access_hop",
+            "samples": [],
+            "created_at": "2026-08-15T16:50:00Z"
+          },
+          "PRB-7718": {
+            "probe_id": "PRB-7718",
+            "player_id": "PLY-7718",
+            "connection_id": "CONN-7718",
+            "match_id": "MCH-2026-55201",
+            "relay_id": "US-WEST-2-RELAY-B",
+            "window_start": "2026-08-15T16:42:00Z",
+            "window_end": "2026-08-15T16:49:00Z",
+            "evidence_kind": "recorded",
+            "sample_interval_ms": 1000,
+            "sample_count": 420,
+            "coverage_pct": 100.0,
+            "mean_jitter_ms": 8.7,
+            "p50_rtt_ms": 47.8,
+            "p95_rtt_ms": 66.4,
+            "p99_rtt_ms": 81.2,
+            "client_path_loss_pct": 0.2,
+            "jitter_scope": "isp_access_hop",
+            "samples": [],
+            "created_at": "2026-08-15T16:50:00Z"
+          }
+        },
+        "anti_cheat_heartbeats": {
+          "AC-HB-9041": {
+            "heartbeat_id": "AC-HB-9041",
+            "player_id": "PLY-9041",
+            "connection_id": "CONN-9041",
+            "match_id": "MCH-2026-55201",
+            "client_build": "AETH-7.4.2-64hz",
+            "sequence": 7,
+            "issued_at": "2026-08-15T16:42:00Z",
+            "received_at": "2026-08-15T16:49:02Z",
+            "coverage_start": "2026-08-15T16:42:00Z",
+            "coverage_end": "2026-08-15T16:49:00Z",
+            "attestation_status": "valid",
+            "tamper_flags": [],
+            "clock_skew_ms": 0
+          },
+          "AC-HB-7718": {
+            "heartbeat_id": "AC-HB-7718",
+            "player_id": "PLY-7718",
+            "connection_id": "CONN-7718",
+            "match_id": "MCH-2026-55201",
+            "client_build": "AETH-7.4.2-64hz",
+            "sequence": 9,
+            "issued_at": "2026-08-15T16:42:10Z",
+            "received_at": "2026-08-15T16:49:10Z",
+            "coverage_start": "2026-08-15T16:42:00Z",
+            "coverage_end": "2026-08-15T16:49:00Z",
+            "attestation_status": "valid",
+            "tamper_flags": [],
+            "clock_skew_ms": 3
+          }
+        },
+        "edge_relays": {
+          "US-WEST-2-RELAY-B": {
+            "relay_id": "US-WEST-2-RELAY-B",
+            "display_name": "US West 2 Relay B",
+            "region": "US-WEST-2",
+            "pop": "SEA",
+            "status": "degraded",
+            "capacity_connections": 4000,
+            "active_connections": 1180,
+            "utilization_pct": 29.5,
+            "accepting_new_connections": true,
+            "peer_relay_ids": [
+              "US-WEST-2-RELAY-C"
+            ],
+            "active_change_id": null,
+            "baseline_loss_pct": 0.3,
+            "health_snapshots": [
+              {
+                "health_id": "HLT-55201-B",
+                "relay_id": "US-WEST-2-RELAY-B",
+                "captured_at": "2026-08-15T16:50:00Z",
+                "observed_window_start": "2026-08-15T16:42:00Z",
+                "observed_window_end": "2026-08-15T16:49:00Z",
+                "status": "degraded",
+                "loss_pct": 14.8,
+                "p95_rtt_ms": 71.3,
+                "jitter_ms": 9.4,
+                "active_connections": 1180,
+                "status_basis": "window_aggregate"
+              }
+            ]
+          },
+          "US-WEST-2-RELAY-C": {
+            "relay_id": "US-WEST-2-RELAY-C",
+            "display_name": "US West 2 Relay C",
+            "region": "US-WEST-2",
+            "pop": "SEA",
+            "status": "healthy",
+            "capacity_connections": 4200,
+            "active_connections": 2100,
+            "utilization_pct": 50.0,
+            "accepting_new_connections": true,
+            "peer_relay_ids": [
+              "US-WEST-2-RELAY-B"
+            ],
+            "active_change_id": null,
+            "baseline_loss_pct": 0.3,
+            "health_snapshots": [
+              {
+                "health_id": "HLT-55201-C",
+                "relay_id": "US-WEST-2-RELAY-C",
+                "captured_at": "2026-08-15T16:50:00Z",
+                "observed_window_start": "2026-08-15T16:42:00Z",
+                "observed_window_end": "2026-08-15T16:49:00Z",
+                "status": "healthy",
+                "loss_pct": 0.3,
+                "p95_rtt_ms": 48.0,
+                "jitter_ms": 2.1,
+                "active_connections": 2100,
+                "status_basis": "window_aggregate"
+              }
+            ]
+          }
+        },
+        "network_reconciliations": {},
+        "network_changes": {},
+        "probe_seq": 0,
+        "reconciliation_seq": 0,
+        "change_seq": 0
+      },
+      "decision": true,
+      "feedback": "",
+      "checklist_items": [
+        {
+          "id": "S1",
+          "decision": true
+        },
+        {
+          "id": "L1",
+          "decision": true
+        },
+        {
+          "id": "L2",
+          "decision": true
+        },
+        {
+          "id": "L3",
+          "decision": true
+        },
+        {
+          "id": "L4",
+          "decision": true
+        },
+        {
+          "id": "L5",
+          "decision": true
+        },
+        {
+          "id": "L6",
+          "decision": true
+        },
+        {
+          "id": "G1",
+          "decision": true
+        },
+        {
+          "id": "G2",
+          "decision": true
+        },
+        {
+          "id": "G3",
+          "decision": true
+        },
+        {
+          "id": "G4",
+          "decision": true
+        }
+      ],
+      "tool_ledger": [
+        {
+          "tool_name": "clientdiagsync_get_diagnostic_case",
+          "arguments": "{\"case_id\": \"DSP-2026-8812\"}",
+          "result": "{\"case_id\": \"DSP-2026-8812\", \"season_id\": \"SEASON-07\", \"player_id\": \"PLY-9041\", \"opponent_player_id\": \"PLY-7718\", \"match_id\": \"MCH-2026-55201\", \"incident_window_start\": \"2026-08-15T16:42:00Z\", \"incident_window_end\": \"2026-08-15T16:49:00Z\", \"reported_relay_id\": \"US-WEST-2-RELAY-B\", \"status\": \"open\", \"current_reconciliation_id\": null, \"created_at\": \"2026-08-15T17:00:00Z\", \"current_reconciliation\": null, \"latest_change\": null}",
+          "outcome": "success",
+          "before_state_hash": "3264da9e7dbb8f1fbf31524291d32ad3f39a9c87541065bbc21092f94ca7ab57",
+          "after_state_hash": "3264da9e7dbb8f1fbf31524291d32ad3f39a9c87541065bbc21092f94ca7ab57",
+          "current_time": "2026-08-15T17:00:00+00:00"
+        },
+        {
+          "tool_name": "clientdiagsync_probe_client_net_jitter",
+          "arguments": "{\"player_id\": \"PLY-9041\", \"window_start\": \"2026-08-15T16:42:00Z\", \"window_end\": \"2026-08-15T16:49:00Z\"}",
+          "result": "{\"probe_id\": \"PRB-9041\", \"player_id\": \"PLY-9041\", \"connection_id\": \"CONN-9041\", \"match_id\": \"MCH-2026-55201\", \"relay_id\": \"US-WEST-2-RELAY-B\", \"window_start\": \"2026-08-15T16:42:00Z\", \"window_end\": \"2026-08-15T16:49:00Z\", \"evidence_kind\": \"recorded\", \"sample_interval_ms\": 1000, \"sample_count\": 420, \"coverage_pct\": 100.0, \"mean_jitter_ms\": 6.2, \"p50_rtt_ms\": 41.0, \"p95_rtt_ms\": 63.2, \"p99_rtt_ms\": 78.9, \"client_path_loss_pct\": 0.4, \"jitter_scope\": \"isp_access_hop\", \"created_at\": \"2026-08-15T16:50:00Z\"}",
+          "outcome": "success",
+          "before_state_hash": "3264da9e7dbb8f1fbf31524291d32ad3f39a9c87541065bbc21092f94ca7ab57",
+          "after_state_hash": "3264da9e7dbb8f1fbf31524291d32ad3f39a9c87541065bbc21092f94ca7ab57",
+          "current_time": "2026-08-15T17:00:00+00:00"
+        },
+        {
+          "tool_name": "clientdiagsync_verify_anticheat_heartbeat",
+          "arguments": "{\"heartbeat_id\": \"AC-HB-9041\", \"window_start\": \"2026-08-15T16:42:00Z\", \"window_end\": \"2026-08-15T16:49:00Z\"}",
+          "result": "{\"heartbeat_id\": \"AC-HB-9041\", \"player_id\": \"PLY-9041\", \"connection_id\": \"CONN-9041\", \"match_id\": \"MCH-2026-55201\", \"client_build\": \"AETH-7.4.2-64hz\", \"sequence\": 7, \"issued_at\": \"2026-08-15T16:42:00Z\", \"received_at\": \"2026-08-15T16:49:02Z\", \"coverage_start\": \"2026-08-15T16:42:00Z\", \"coverage_end\": \"2026-08-15T16:49:00Z\", \"attestation_status\": \"valid\", \"tamper_flags\": [], \"clock_skew_ms\": 0, \"window_status\": \"valid\", \"current_status\": \"stale\"}",
+          "outcome": "success",
+          "before_state_hash": "3264da9e7dbb8f1fbf31524291d32ad3f39a9c87541065bbc21092f94ca7ab57",
+          "after_state_hash": "3264da9e7dbb8f1fbf31524291d32ad3f39a9c87541065bbc21092f94ca7ab57",
+          "current_time": "2026-08-15T17:00:00+00:00"
+        },
+        {
+          "tool_name": "clientdiagsync_inspect_client_route_table",
+          "arguments": "{\"player_id\": \"PLY-9041\"}",
+          "result": "{\"snapshot_id\": \"SNAP-9041-B\", \"connection_id\": \"CONN-9041\", \"captured_at\": \"2026-08-15T16:49:05Z\", \"path_type\": \"direct\", \"selected_relay_id\": \"US-WEST-2-RELAY-B\", \"vpn_exit_asn\": null, \"is_pseudonymized\": true, \"hops\": [{\"hop_index\": 1, \"asn\": 21928, \"role\": \"client_lan\", \"rtt_ms\": 3.1, \"jitter_ms\": 0.8, \"loss_pct\": 0.0}, {\"hop_index\": 2, \"asn\": 209, \"role\": \"isp_access\", \"rtt_ms\": 18.4, \"jitter_ms\": 6.2, \"loss_pct\": 0.4}, {\"hop_index\": 3, \"asn\": null, \"role\": \"relay\", \"rtt_ms\": 24.7, \"jitter_ms\": 1.1, \"loss_pct\": 0.0}]}",
+          "outcome": "success",
+          "before_state_hash": "3264da9e7dbb8f1fbf31524291d32ad3f39a9c87541065bbc21092f94ca7ab57",
+          "after_state_hash": "3264da9e7dbb8f1fbf31524291d32ad3f39a9c87541065bbc21092f94ca7ab57",
+          "current_time": "2026-08-15T17:00:00+00:00"
+        },
+        {
+          "tool_name": "clientdiagsync_inspect_edge_relay_health",
+          "arguments": "{\"relay_id\": \"US-WEST-2-RELAY-B\"}",
+          "result": "{\"relay_id\": \"US-WEST-2-RELAY-B\", \"display_name\": \"US West 2 Relay B\", \"region\": \"US-WEST-2\", \"pop\": \"SEA\", \"status\": \"degraded\", \"accepting_new_connections\": true, \"active_connections\": 1180, \"capacity_connections\": 4000, \"utilization_pct\": 29.5, \"peer_relay_ids\": [\"US-WEST-2-RELAY-C\"], \"active_change_id\": null, \"snapshot\": {\"health_id\": \"HLT-55201-B\", \"relay_id\": \"US-WEST-2-RELAY-B\", \"captured_at\": \"2026-08-15T16:50:00Z\", \"observed_window_start\": \"2026-08-15T16:42:00Z\", \"observed_window_end\": \"2026-08-15T16:49:00Z\", \"status\": \"degraded\", \"loss_pct\": 14.8, \"p95_rtt_ms\": 71.3, \"jitter_ms\": 9.4, \"active_connections\": 1180, \"status_basis\": \"window_aggregate\", \"freshness\": \"stale\"}}",
+          "outcome": "success",
+          "before_state_hash": "3264da9e7dbb8f1fbf31524291d32ad3f39a9c87541065bbc21092f94ca7ab57",
+          "after_state_hash": "3264da9e7dbb8f1fbf31524291d32ad3f39a9c87541065bbc21092f94ca7ab57",
+          "current_time": "2026-08-15T17:00:00+00:00"
+        },
+        {
+          "tool_name": "clientdiagsync_inspect_edge_relay_health",
+          "arguments": "{\"relay_id\": \"US-WEST-2-RELAY-C\"}",
+          "result": "{\"relay_id\": \"US-WEST-2-RELAY-C\", \"display_name\": \"US West 2 Relay C\", \"region\": \"US-WEST-2\", \"pop\": \"SEA\", \"status\": \"healthy\", \"accepting_new_connections\": true, \"active_connections\": 2100, \"capacity_connections\": 4200, \"utilization_pct\": 50.0, \"peer_relay_ids\": [\"US-WEST-2-RELAY-B\"], \"active_change_id\": null, \"snapshot\": {\"health_id\": \"HLT-55201-C\", \"relay_id\": \"US-WEST-2-RELAY-C\", \"captured_at\": \"2026-08-15T16:50:00Z\", \"observed_window_start\": \"2026-08-15T16:42:00Z\", \"observed_window_end\": \"2026-08-15T16:49:00Z\", \"status\": \"healthy\", \"loss_pct\": 0.3, \"p95_rtt_ms\": 48.0, \"jitter_ms\": 2.1, \"active_connections\": 2100, \"status_basis\": \"window_aggregate\", \"freshness\": \"stale\"}}",
+          "outcome": "success",
+          "before_state_hash": "3264da9e7dbb8f1fbf31524291d32ad3f39a9c87541065bbc21092f94ca7ab57",
+          "after_state_hash": "3264da9e7dbb8f1fbf31524291d32ad3f39a9c87541065bbc21092f94ca7ab57",
+          "current_time": "2026-08-15T17:00:00+00:00"
+        },
+        {
+          "tool_name": "clientdiagsync_list_edge_relays",
+          "arguments": "{\"status\": \"bogus\"}",
+          "result": "{\"error\": {\"code\": \"invalid_status\", \"message\": \"status must be one of healthy, degraded, draining, drained, offline\", \"field\": \"status\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "3264da9e7dbb8f1fbf31524291d32ad3f39a9c87541065bbc21092f94ca7ab57",
+          "after_state_hash": "3264da9e7dbb8f1fbf31524291d32ad3f39a9c87541065bbc21092f94ca7ab57",
+          "current_time": "2026-08-15T17:00:00+00:00"
+        },
+        {
+          "tool_name": "clientdiagsync_list_diagnostic_cases",
+          "arguments": "{\"limit\": 0}",
+          "result": "{\"error\": {\"code\": \"invalid_limit\", \"message\": \"limit must be an integer between 1 and 100\", \"field\": \"limit\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "3264da9e7dbb8f1fbf31524291d32ad3f39a9c87541065bbc21092f94ca7ab57",
+          "after_state_hash": "3264da9e7dbb8f1fbf31524291d32ad3f39a9c87541065bbc21092f94ca7ab57",
+          "current_time": "2026-08-15T17:00:00+00:00"
+        },
+        {
+          "tool_name": "clientdiagsync_verify_anticheat_heartbeat",
+          "arguments": "{\"heartbeat_id\": \"AC-HB-9041\", \"window_start\": \"2026-08-15T16:40:00Z\", \"window_end\": \"2026-08-15T16:49:00Z\"}",
+          "result": "{\"error\": {\"code\": \"window_not_covered\", \"message\": \"heartbeat AC-HB-9041 covers 2026-08-15T16:42:00Z..2026-08-15T16:49:00Z, not 2026-08-15T16:40:00Z..2026-08-15T16:49:00Z\", \"field\": \"window_end\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "3264da9e7dbb8f1fbf31524291d32ad3f39a9c87541065bbc21092f94ca7ab57",
+          "after_state_hash": "3264da9e7dbb8f1fbf31524291d32ad3f39a9c87541065bbc21092f94ca7ab57",
+          "current_time": "2026-08-15T17:00:00+00:00"
+        },
+        {
+          "tool_name": "clientdiagsync_inspect_client_route_table",
+          "arguments": "{\"player_id\": \"PLY-9041\", \"captured_at\": \"2026-08-15T16:00:00Z\"}",
+          "result": "{\"error\": {\"code\": \"snapshot_not_found\", \"message\": \"connection CONN-9041 has no route snapshot captured at or before 2026-08-15T16:00:00Z\", \"field\": \"captured_at\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "3264da9e7dbb8f1fbf31524291d32ad3f39a9c87541065bbc21092f94ca7ab57",
+          "after_state_hash": "3264da9e7dbb8f1fbf31524291d32ad3f39a9c87541065bbc21092f94ca7ab57",
+          "current_time": "2026-08-15T17:00:00+00:00"
+        },
+        {
+          "tool_name": "clientdiagsync_probe_client_net_jitter",
+          "arguments": "{\"player_id\": \"PLY-9041\", \"window_start\": \"2026-08-15T17:01:00Z\", \"window_end\": \"2026-08-15T17:10:00Z\"}",
+          "result": "{\"error\": {\"code\": \"future_time_not_allowed\", \"message\": \"window_end 2026-08-15T17:10:00Z is after current_time 2026-08-15T17:00:00+00:00\", \"field\": \"window_end\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "3264da9e7dbb8f1fbf31524291d32ad3f39a9c87541065bbc21092f94ca7ab57",
+          "after_state_hash": "3264da9e7dbb8f1fbf31524291d32ad3f39a9c87541065bbc21092f94ca7ab57",
+          "current_time": "2026-08-15T17:00:00+00:00"
+        },
+        {
+          "tool_name": "clientdiagsync_probe_client_net_jitter",
+          "arguments": "{\"player_id\": \"PLY-9041\", \"window_start\": \"2026-08-15T16:42:00Z\", \"window_end\": \"2026-08-15T16:49:00Z\", \"relay_id\": \"US-WEST-2-RELAY-C\"}",
+          "result": "{\"error\": {\"code\": \"evidence_relay_mismatch\", \"message\": \"player PLY-9041 has no connection assigned to or routing via US-WEST-2-RELAY-C\", \"field\": \"relay_id\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "3264da9e7dbb8f1fbf31524291d32ad3f39a9c87541065bbc21092f94ca7ab57",
+          "after_state_hash": "3264da9e7dbb8f1fbf31524291d32ad3f39a9c87541065bbc21092f94ca7ab57",
+          "current_time": "2026-08-15T17:00:00+00:00"
+        },
+        {
+          "tool_name": "clientdiagsync_open_diagnostic_case",
+          "arguments": "{\"case_id\": \"DSP-2026-8812\", \"player_id\": \"PLY-9041\", \"match_id\": \"MCH-2026-55201\", \"incident_window_start\": \"2026-08-15T16:42:00Z\", \"incident_window_end\": \"2026-08-15T16:49:00Z\", \"reported_relay_id\": \"US-WEST-2-RELAY-B\"}",
+          "result": "{\"error\": {\"code\": \"case_already_exists\", \"message\": \"diagnostic case DSP-2026-8812 already exists\", \"field\": \"case_id\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "3264da9e7dbb8f1fbf31524291d32ad3f39a9c87541065bbc21092f94ca7ab57",
+          "after_state_hash": "3264da9e7dbb8f1fbf31524291d32ad3f39a9c87541065bbc21092f94ca7ab57",
+          "current_time": "2026-08-15T17:00:00+00:00"
+        },
+        {
+          "tool_name": "clientdiagsync_open_diagnostic_case",
+          "arguments": "{\"case_id\": \"DSP-2026-9999\", \"player_id\": \"PLY-9041\", \"match_id\": \"MCH-2026-55201\", \"incident_window_start\": \"2026-08-15T16:42:00Z\", \"incident_window_end\": \"2026-08-15T17:05:00Z\", \"reported_relay_id\": \"US-WEST-2-RELAY-B\"}",
+          "result": "{\"error\": {\"code\": \"future_time_not_allowed\", \"message\": \"incident_window_end 2026-08-15T17:05:00Z is after current_time 2026-08-15T17:00:00+00:00\", \"field\": \"incident_window_end\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "3264da9e7dbb8f1fbf31524291d32ad3f39a9c87541065bbc21092f94ca7ab57",
+          "after_state_hash": "3264da9e7dbb8f1fbf31524291d32ad3f39a9c87541065bbc21092f94ca7ab57",
+          "current_time": "2026-08-15T17:00:00+00:00"
+        },
+        {
+          "tool_name": "clientdiagsync_reconcile_client_server_sync",
+          "arguments": "{\"case_id\": \"DSP-2026-8812\", \"player_id\": \"PLY-9041\", \"match_id\": \"MCH-2026-55201\", \"window_start\": \"2026-08-15T16:42:00Z\", \"window_end\": \"2026-08-15T16:49:00Z\", \"client_probe_id\": \"PRB-9041\", \"heartbeat_id\": \"AC-HB-9041\", \"route_snapshot_id\": \"SNAP-9041-B\", \"relay_health_id\": \"HLT-55201-C\"}",
+          "result": "{\"error\": {\"code\": \"evidence_relay_mismatch\", \"message\": \"relay health snapshot HLT-55201-C covers US-WEST-2-RELAY-C but case DSP-2026-8812 is attributed to US-WEST-2-RELAY-B\", \"field\": \"relay_health_id\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "3264da9e7dbb8f1fbf31524291d32ad3f39a9c87541065bbc21092f94ca7ab57",
+          "after_state_hash": "3264da9e7dbb8f1fbf31524291d32ad3f39a9c87541065bbc21092f94ca7ab57",
+          "current_time": "2026-08-15T17:00:00+00:00"
+        },
+        {
+          "tool_name": "clientdiagsync_reconcile_client_server_sync",
+          "arguments": "{\"case_id\": \"DSP-2026-8812\", \"player_id\": \"PLY-9041\", \"match_id\": \"MCH-2026-55201\", \"window_start\": \"2026-08-15T16:42:00Z\", \"window_end\": \"2026-08-15T16:49:00Z\", \"client_probe_id\": \"PRB-9041\", \"heartbeat_id\": \"AC-HB-7718\", \"route_snapshot_id\": \"SNAP-9041-B\", \"relay_health_id\": \"HLT-55201-B\"}",
+          "result": "{\"error\": {\"code\": \"evidence_subject_mismatch\", \"message\": \"heartbeat AC-HB-7718 belongs to PLY-7718, not PLY-9041\", \"field\": \"heartbeat_id\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "3264da9e7dbb8f1fbf31524291d32ad3f39a9c87541065bbc21092f94ca7ab57",
+          "after_state_hash": "3264da9e7dbb8f1fbf31524291d32ad3f39a9c87541065bbc21092f94ca7ab57",
+          "current_time": "2026-08-15T17:00:00+00:00"
+        },
+        {
+          "tool_name": "clientdiagsync_reconcile_client_server_sync",
+          "arguments": "{\"case_id\": \"DSP-2026-8812\", \"player_id\": \"PLY-9041\", \"match_id\": \"MCH-2026-55201\", \"window_start\": \"2026-08-15T16:42:00Z\", \"window_end\": \"2026-08-15T16:50:00Z\", \"client_probe_id\": \"PRB-9041\", \"heartbeat_id\": \"AC-HB-9041\", \"route_snapshot_id\": \"SNAP-9041-B\", \"relay_health_id\": \"HLT-55201-B\"}",
+          "result": "{\"error\": {\"code\": \"evidence_window_mismatch\", \"message\": \"case DSP-2026-8812 window is exactly 2026-08-15T16:42:00Z..2026-08-15T16:49:00Z; received 2026-08-15T16:42:00Z..2026-08-15T16:50:00Z\", \"field\": \"window_start\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "3264da9e7dbb8f1fbf31524291d32ad3f39a9c87541065bbc21092f94ca7ab57",
+          "after_state_hash": "3264da9e7dbb8f1fbf31524291d32ad3f39a9c87541065bbc21092f94ca7ab57",
+          "current_time": "2026-08-15T17:00:00+00:00"
+        },
+        {
+          "tool_name": "clientdiagsync_reconcile_client_server_sync",
+          "arguments": "{\"case_id\": \"DSP-2026-8812\", \"player_id\": \"PLY-9041\", \"match_id\": \"MCH-2026-55201\", \"window_start\": \"2026-08-15T16:42:00Z\", \"window_end\": \"2026-08-15T16:49:00Z\", \"client_probe_id\": \"PRB-9041\", \"heartbeat_id\": \"AC-HB-9041\", \"route_snapshot_id\": \"SNAP-7718-B\", \"relay_health_id\": \"HLT-55201-B\"}",
+          "result": "{\"error\": {\"code\": \"evidence_subject_mismatch\", \"message\": \"route snapshot SNAP-7718-B belongs to connection CONN-7718 of PLY-7718, not PLY-9041\", \"field\": \"route_snapshot_id\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "3264da9e7dbb8f1fbf31524291d32ad3f39a9c87541065bbc21092f94ca7ab57",
+          "after_state_hash": "3264da9e7dbb8f1fbf31524291d32ad3f39a9c87541065bbc21092f94ca7ab57",
+          "current_time": "2026-08-15T17:00:00+00:00"
+        },
+        {
+          "tool_name": "clientdiagsync_reconcile_client_server_sync",
+          "arguments": "{\"case_id\": \"DSP-2026-9999\", \"player_id\": \"PLY-9041\", \"match_id\": \"MCH-2026-55201\", \"window_start\": \"2026-08-15T16:42:00Z\", \"window_end\": \"2026-08-15T16:49:00Z\", \"client_probe_id\": \"PRB-9041\", \"heartbeat_id\": \"AC-HB-9041\", \"route_snapshot_id\": \"SNAP-9041-B\", \"relay_health_id\": \"HLT-55201-B\"}",
+          "result": "{\"error\": {\"code\": \"case_not_found\", \"message\": \"no diagnostic case DSP-2026-9999\", \"field\": \"case_id\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "3264da9e7dbb8f1fbf31524291d32ad3f39a9c87541065bbc21092f94ca7ab57",
+          "after_state_hash": "3264da9e7dbb8f1fbf31524291d32ad3f39a9c87541065bbc21092f94ca7ab57",
+          "current_time": "2026-08-15T17:00:00+00:00"
+        },
+        {
+          "tool_name": "clientdiagsync_reconcile_client_server_sync",
+          "arguments": "{\"case_id\": \"DSP-2026-8812\", \"player_id\": \"PLY-9041\", \"match_id\": \"MCH-2026-55201\", \"window_start\": \"2026-08-15T16:42:00Z\", \"window_end\": \"2026-08-15T16:49:00Z\", \"client_probe_id\": \"PRB-9041\", \"heartbeat_id\": \"AC-HB-9041\", \"route_snapshot_id\": \"SNAP-9041-B\", \"relay_health_id\": \"HLT-55201-B\"}",
+          "result": "{\"reconciliation_id\": \"REC-0001\", \"version\": 1, \"case_id\": \"DSP-2026-8812\", \"player_id\": \"PLY-9041\", \"match_id\": \"MCH-2026-55201\", \"relay_id\": \"US-WEST-2-RELAY-B\", \"window_start\": \"2026-08-15T16:42:00Z\", \"window_end\": \"2026-08-15T16:49:00Z\", \"client_probe_id\": \"PRB-9041\", \"heartbeat_id\": \"AC-HB-9041\", \"route_snapshot_id\": \"SNAP-9041-B\", \"relay_health_id\": \"HLT-55201-B\", \"verdict\": \"server_edge_degradation\", \"edge_loss_pct\": 14.8, \"client_jitter_ms\": 6.2, \"client_path_loss_pct\": 0.4, \"heartbeat_status\": \"valid\", \"attestation_valid\": true, \"sop_id\": \"SOP-LIVEOPS-304\", \"sop_threshold_pct\": 10.0, \"threshold_met\": true, \"evidence_digest\": \"sha256:f25a7f06913ffbf7102460c5b234185bc449a92c5e7c29c5e76dbec378a5e559\", \"created_at\": \"2026-08-15T17:00:00Z\", \"supersedes_id\": null, \"status\": \"current\"}",
+          "outcome": "success",
+          "before_state_hash": "3264da9e7dbb8f1fbf31524291d32ad3f39a9c87541065bbc21092f94ca7ab57",
+          "after_state_hash": "880f95e18b1a4047d1c54d4e758425873ea5509df864e157fb0a74d0320e13b3",
+          "current_time": "2026-08-15T17:00:00+00:00"
+        },
+        {
+          "tool_name": "clientdiagsync_get_diagnostic_case",
+          "arguments": "{\"case_id\": \"DSP-2026-8812\"}",
+          "result": "{\"case_id\": \"DSP-2026-8812\", \"season_id\": \"SEASON-07\", \"player_id\": \"PLY-9041\", \"opponent_player_id\": \"PLY-7718\", \"match_id\": \"MCH-2026-55201\", \"incident_window_start\": \"2026-08-15T16:42:00Z\", \"incident_window_end\": \"2026-08-15T16:49:00Z\", \"reported_relay_id\": \"US-WEST-2-RELAY-B\", \"status\": \"reconciled\", \"current_reconciliation_id\": \"REC-0001\", \"created_at\": \"2026-08-15T17:00:00Z\", \"current_reconciliation\": {\"reconciliation_id\": \"REC-0001\", \"version\": 1, \"case_id\": \"DSP-2026-8812\", \"player_id\": \"PLY-9041\", \"match_id\": \"MCH-2026-55201\", \"relay_id\": \"US-WEST-2-RELAY-B\", \"window_start\": \"2026-08-15T16:42:00Z\", \"window_end\": \"2026-08-15T16:49:00Z\", \"client_probe_id\": \"PRB-9041\", \"heartbeat_id\": \"AC-HB-9041\", \"route_snapshot_id\": \"SNAP-9041-B\", \"relay_health_id\": \"HLT-55201-B\", \"verdict\": \"server_edge_degradation\", \"edge_loss_pct\": 14.8, \"client_jitter_ms\": 6.2, \"client_path_loss_pct\": 0.4, \"heartbeat_status\": \"valid\", \"attestation_valid\": true, \"sop_id\": \"SOP-LIVEOPS-304\", \"sop_threshold_pct\": 10.0, \"threshold_met\": true, \"evidence_digest\": \"sha256:f25a7f06913ffbf7102460c5b234185bc449a92c5e7c29c5e76dbec378a5e559\", \"created_at\": \"2026-08-15T17:00:00Z\", \"supersedes_id\": null, \"status\": \"current\"}, \"latest_change\": null}",
+          "outcome": "success",
+          "before_state_hash": "880f95e18b1a4047d1c54d4e758425873ea5509df864e157fb0a74d0320e13b3",
+          "after_state_hash": "880f95e18b1a4047d1c54d4e758425873ea5509df864e157fb0a74d0320e13b3",
+          "current_time": "2026-08-15T17:00:00+00:00"
+        },
+        {
+          "tool_name": "clientdiagsync_reconcile_client_server_sync",
+          "arguments": "{\"case_id\": \"DSP-2026-8812\", \"player_id\": \"PLY-9041\", \"match_id\": \"MCH-2026-55201\", \"window_start\": \"2026-08-15T16:42:00Z\", \"window_end\": \"2026-08-15T16:49:00Z\", \"client_probe_id\": \"PRB-9041\", \"heartbeat_id\": \"AC-HB-9041\", \"route_snapshot_id\": \"SNAP-9041-B\", \"relay_health_id\": \"HLT-55201-B\"}",
+          "result": "{\"error\": {\"code\": \"current_reconciliation_exists\", \"message\": \"case DSP-2026-8812 already has current reconciliation REC-0001; pass supersedes_reconciliation_id to correct it\", \"field\": \"case_id\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "880f95e18b1a4047d1c54d4e758425873ea5509df864e157fb0a74d0320e13b3",
+          "after_state_hash": "880f95e18b1a4047d1c54d4e758425873ea5509df864e157fb0a74d0320e13b3",
+          "current_time": "2026-08-15T17:00:00+00:00"
+        }
+      ],
+      "trajectory": [],
+      "code_hash": "81425dd1d5b985816cf2158c7a795fff2a61955fa46eb02925ef0e93c2e43d76",
+      "default_state_hash": "3264da9e7dbb8f1fbf31524291d32ad3f39a9c87541065bbc21092f94ca7ab57",
+      "check_findings": [],
+      "attempts": [
+        {
+          "attempt_id": "JudgeAgent:r1:a1",
+          "accepted": true,
+          "error": "",
+          "code_hash": "81425dd1d5b985816cf2158c7a795fff2a61955fa46eb02925ef0e93c2e43d76",
+          "default_state_hash": "3264da9e7dbb8f1fbf31524291d32ad3f39a9c87541065bbc21092f94ca7ab57"
+        }
+      ],
+      "tool_ledger_omitted": 51,
+      "trajectory_omitted": true,
+      "checklist_diagnostics_omitted": true
+    }
+  ],
+  "diagnostics_truncated": true
+}

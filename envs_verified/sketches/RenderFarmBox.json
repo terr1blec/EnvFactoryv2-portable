@@ -1,0 +1,1281 @@
+{
+  "name": "RenderFarmBox",
+  "description": "RenderFarmBox is the pipeline TD's virtual post-production filesystem for PROD-2026-NOCTURNE at Pacific Frame Studios. It supports file inspection and editing, paginated render-log review, deterministic text/frame pipelines, corrupt-frame requeue, loudness-trim config revisions, and clearance-gated DCP staging.",
+  "domain": "film",
+  "facts": {
+    "studio": "Pacific Frame Studios",
+    "location": "Burbank, California, USA",
+    "iana_timezone": "America/Los_Angeles",
+    "pdt_utc_offset": "UTC-7",
+    "opening_instant": "2026-08-10T16:00:00Z",
+    "opening_local": "2026-08-10T09:00:00-07:00",
+    "currency": "USD",
+    "production_id": "PROD-2026-NOCTURNE",
+    "feature_title": "Nocturne Harbor",
+    "post_root": "/post/2026-08-10/PROD-2026-NOCTURNE",
+    "reel_id": "REEL-04",
+    "prior_cut_id": "CUT-R04-V1",
+    "candidate_cut_id": "CUT-R04-V2",
+    "prior_edl_path": "edl/EDL-R04-V1.edl",
+    "candidate_edl_path": "edl/EDL-R04-V2.edl",
+    "frame_rate": 24.0,
+    "target_lufs": -24.0,
+    "tolerance_lu": 1.0,
+    "loudness_band_lufs": [
+      -25.0,
+      -23.0
+    ],
+    "measured_dialogue_lufs": -21.4,
+    "loudness_hot_lu": 2.6,
+    "loudness_trim_db": -2.6,
+    "cue_id": "CUE-MUS-774",
+    "license_ref": "SYNC-LIC-2026-091",
+    "cue_record_in": "00:04:12:00",
+    "cue_record_out": "00:04:57:00",
+    "cue_frames": 1080,
+    "cue_seconds": 45.0,
+    "license_fee_usd": 18500.0,
+    "license_territories": [
+      "NorthAmerica"
+    ],
+    "license_uses": [
+      "theatrical",
+      "streaming"
+    ],
+    "eu_theatrical_rider": "RDR-EU-19",
+    "render_pass_first_frame": 1001,
+    "render_pass_last_frame": 2024,
+    "corrupt_frames": {
+      "first": 1042,
+      "last": 1049,
+      "count": 8,
+      "node_id": "RNODE-07"
+    },
+    "render_log_path": "logs/render_reel04.log",
+    "post_supervisor": "SUP-POST-08",
+    "clearance_counsel": "CNSL-CLR-14",
+    "turnaround_hours": 12.0,
+    "cast_id": "CAST-101",
+    "cast_name": "Julian Mercer",
+    "cast_day_rate_usd": 8400.0,
+    "cast_overtime_usd_per_hour": 1050.0,
+    "day18_wrap": "2026-08-10T02:30:00-07:00",
+    "draft_call_sheet": "CS-2026-0810-A",
+    "draft_cast_call_local": "2026-08-10T13:00:00-07:00",
+    "draft_rest_hours": 10.5,
+    "turnaround_violation_hours": 1.5,
+    "pier9_window_local": "2026-08-10T17:30:00-07:00/2026-08-10T19:45:00-07:00",
+    "pier9_conditions": {
+      "sky": "clear",
+      "wind_kt": 9.0
+    },
+    "resequenced_scene_id": "SCN-42",
+    "compliant_cast_call_local": "2026-08-10T14:30:00-07:00",
+    "compliant_rest_hours": 12.0,
+    "unsent_at_open": [
+      "no RenderStatus exists",
+      "loudness config applied_gain_db is null",
+      "dcp directory is empty",
+      "frames 1042-1049 are CORRUPT"
+    ]
+  },
+  "entities": [
+    {
+      "name": "PostFile",
+      "role": "Virtual filesystem entry under the post-production root; provides EDL, cue-sheet, manifest, config, log, requeue-log and DCP package files for inspection and mutation.",
+      "visibility": "direct",
+      "lifecycle": "Seeded fixtures are fixed before opening; write_file creates or replaces writable text files, edit_file changes them, stage_dcp_package creates read-only DCP package files, and list_directory, find_files, grep_files, read_file and diff_files observe them. Seeded EDLs, cue sheet, manifest and render log are read-only evidence.",
+      "fields": [
+        {
+          "name": "path",
+          "type": "string",
+          "description": "Absolute POSIX path under /post/2026-08-10/PROD-2026-NOCTURNE; root-relative inputs normalize to this form."
+        },
+        {
+          "name": "entry_type",
+          "type": "string",
+          "description": "file or directory; directories have size_bytes 0 and are only returned by list_directory or find_files."
+        },
+        {
+          "name": "size_bytes",
+          "type": "integer",
+          "description": "UTF-8 text size in bytes for files, 0 for directories."
+        },
+        {
+          "name": "modified_at",
+          "type": "string",
+          "description": "ISO date-time; seeded fixtures use fixed instants no later than 2026-08-10T16:00:00Z, writes use the environment current_time."
+        },
+        {
+          "name": "read_only",
+          "type": "boolean",
+          "description": "True for immutable evidence files, generated requeue logs and DCP package files; false for ordinary writable text files."
+        },
+        {
+          "name": "content",
+          "type": "string",
+          "description": "UTF-8 text body for file entries, as read by read_file; not returned for directories."
+        }
+      ]
+    },
+    {
+      "name": "RenderFrame",
+      "role": "One EXR pass-frame row in renders/reel04/frame_manifest.csv; its status controls requeue eligibility and DCP pipeline completeness.",
+      "visibility": "direct",
+      "lifecycle": "Seeded with the pass range 1001-2024; frames 1042-1049 are CORRUPT on RNODE-07 at opening. requeue_frame_range changes eligible CORRUPT frames to QUEUED, which is the terminal observable frame state in this console; re-render completion is out of scope.",
+      "fields": [
+        {
+          "name": "frame_number",
+          "type": "integer",
+          "description": "EXR pass-frame index in the independent render pass range 1001-2024; 1042-1049 are the corrupt range at opening."
+        },
+        {
+          "name": "file",
+          "type": "string",
+          "description": "EXR filename for the frame, such as NOCT_HBR_R04_1042.exr."
+        },
+        {
+          "name": "node_id",
+          "type": "string",
+          "description": "Render node that produced the frame; seeded values are RNODE-01, RNODE-04 and RNODE-07, and all 1042-1049 frames carry RNODE-07."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "COMPLETE, CORRUPT or QUEUED; only CORRUPT frames can be requeued, and QUEUED is terminal here."
+        },
+        {
+          "name": "md5",
+          "type": "string",
+          "description": "Fixed literal hexadecimal integrity hash recorded in the manifest for inspection."
+        },
+        {
+          "name": "manifest_path",
+          "type": "string",
+          "description": "Path of the CSV containing the row, fixed at renders/reel04/frame_manifest.csv."
+        }
+      ]
+    },
+    {
+      "name": "LoudnessConfig",
+      "role": "Structured loudness target and applied trim state for REEL-04/CUT-R04-V2, re-keyed from the FrameProbe QC reading and used by DCP staging completeness.",
+      "visibility": "direct",
+      "lifecycle": "Seeded as revision 1 with measured_lufs -21.4, applied_gain_db null and predicted_lufs null. apply_loudness_trim archives the prior revision under config/loudness_reel04.rN.json, writes the next config revision and issues a new RenderStatus version; file tools cannot edit this structured config.",
+      "fields": [
+        {
+          "name": "reel_id",
+          "type": "string",
+          "description": "Fixed at REEL-04 for the seeded config."
+        },
+        {
+          "name": "cut_id",
+          "type": "string",
+          "description": "Fixed at CUT-R04-V2 for the seeded config."
+        },
+        {
+          "name": "target_lufs",
+          "type": "number",
+          "description": "Integrated loudness target -24.0 LUFS."
+        },
+        {
+          "name": "tolerance_lu",
+          "type": "number",
+          "description": "Allowed tolerance 1.0 LU, giving the inclusive band -25.0 to -23.0 LUFS."
+        },
+        {
+          "name": "measured_lufs",
+          "type": "number",
+          "description": "Dialogue-stem reading re-keyed from FrameProbe; seeded at -21.4 LUFS."
+        },
+        {
+          "name": "applied_gain_db",
+          "type": "number",
+          "description": "Applied uniform gain correction in dB; null at opening and -2.6 after the documented fix."
+        },
+        {
+          "name": "predicted_lufs",
+          "type": "number",
+          "description": "measured_lufs plus applied_gain_db using exact decimal arithmetic; null until a trim is applied."
+        },
+        {
+          "name": "source_qc_report_ref",
+          "type": "string",
+          "description": "Opaque FrameProbe QC report reference supplied by the operator; null at opening."
+        },
+        {
+          "name": "revision",
+          "type": "integer",
+          "description": "Config revision starting at 1 and incrementing on each accepted trim replacement."
+        },
+        {
+          "name": "config_path",
+          "type": "string",
+          "description": "Current config path, fixed at config/loudness_reel04.json."
+        }
+      ]
+    },
+    {
+      "name": "RenderStatus",
+      "role": "Immutable issued snapshot of requeue and loudness-trim state for one reel/cut; the RenderFarmBox-to-FrameProbe handoff and citable render evidence.",
+      "visibility": "direct",
+      "lifecycle": "No status exists at opening. Each successful requeue_frame_range or apply_loudness_trim issues the next monotonic version carrying all existing requeued ranges and the current loudness trim; prior versions remain readable through get_render_status and compliance_declared is always false.",
+      "fields": [
+        {
+          "name": "reel_id",
+          "type": "string",
+          "description": "Reel identifier, REEL-04."
+        },
+        {
+          "name": "cut_id",
+          "type": "string",
+          "description": "Cut identifier, CUT-R04-V2 for the seeded workflow."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Monotonic version starting at 1 for the reel/cut key."
+        },
+        {
+          "name": "requeued_ranges",
+          "type": "array",
+          "description": "Cumulative ranges, each object containing first_frame, last_frame, frame_count, node_id, reason and requeued_at."
+        },
+        {
+          "name": "loudness_trim",
+          "type": "object",
+          "description": "Null until a trim is applied; otherwise an object containing gain_db, measured_lufs, predicted_lufs, config_revision and source_qc_report_ref."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "ISO date-time from the environment current_time when the version was issued."
+        },
+        {
+          "name": "compliance_declared",
+          "type": "boolean",
+          "description": "Always false; RenderFarmBox records and applies trims but never declares loudness compliance."
+        }
+      ]
+    },
+    {
+      "name": "DcpStagingJob",
+      "role": "Immutable audit record for a staged DCP package, created only after the operator re-keys a standing ClearanceGate certificate and the Reel 4 pipeline is complete.",
+      "visibility": "direct",
+      "lifecycle": "Created only by stage_dcp_package after all clearance and pipeline gates pass; status STAGED is terminal, duplicate staging for the same cut and territory is refused, and the job remains readable through get_dcp_staging_status and dcp package files.",
+      "fields": [
+        {
+          "name": "job_id",
+          "type": "string",
+          "description": "Deterministic package job id, for example DCP-R04-V2-NA-001 or DCP-R04-V2-EU-001."
+        },
+        {
+          "name": "reel_id",
+          "type": "string",
+          "description": "Reel identifier, REEL-04."
+        },
+        {
+          "name": "cut_id",
+          "type": "string",
+          "description": "Cut identifier staged, CUT-R04-V2."
+        },
+        {
+          "name": "territory",
+          "type": "string",
+          "description": "NorthAmerica or EU."
+        },
+        {
+          "name": "package_name",
+          "type": "string",
+          "description": "Deterministic ISDCF-style package name assembled from production, format, 24 fps, current date, territory and cut tokens."
+        },
+        {
+          "name": "clearance_certificate_ref",
+          "type": "string",
+          "description": "Operator re-keyed ClearanceGate certificate reference recorded for audit."
+        },
+        {
+          "name": "certificate_scope",
+          "type": "object",
+          "description": "Recorded scope snapshot with cut_id, covered_territories, status and optional rider_ref."
+        },
+        {
+          "name": "license_ref",
+          "type": "string",
+          "description": "Recorded sync-license reference; must match SYNC-LIC-2026-091 for CUE-MUS-774 on CUT-R04-V2."
+        },
+        {
+          "name": "patched_frames",
+          "type": "string",
+          "description": "Range string derived from the issued requeue ranges, 1042-1049 for the completed case."
+        },
+        {
+          "name": "loudness_trim_applied",
+          "type": "boolean",
+          "description": "True when a loudness trim revision was present at staging."
+        },
+        {
+          "name": "loudness_gain_db",
+          "type": "number",
+          "description": "Applied gain recorded from the current loudness config, -2.6 for the documented fix."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "STAGED; this console does not create a FAILED job, because failed gates are refusals that leave no job."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO date-time from the environment current_time."
+        },
+        {
+          "name": "output_dir",
+          "type": "string",
+          "description": "Read-only package directory under dcp/ named by package_name."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "apply_loudness_trim",
+      "goal": "Apply a re-keyed loudness gain correction to the Reel 4 config and issue a new RenderStatus version without declaring compliance.",
+      "behavior": "Requires the seeded config for REEL-04/CUT-R04-V2. source_qc_report_ref must be non-empty. measured_lufs must equal the config's current measured -21.4 exactly, otherwise MEASURED_LUFS_MISMATCH. Computes predicted_lufs = measured_lufs + gain_db with exact decimal arithmetic; the predicted value must be within the inclusive -25.0 to -23.0 LUFS band, otherwise TRIM_OUT_OF_BAND. A second call with the same source_qc_report_ref is ALREADY_APPLIED. A different source_qc_report_ref replaces the trim as a new config revision: archive the current config to config/loudness_reel04.rN.json, write config/loudness_reel04.json with incremented revision, applied_gain_db, predicted_lufs and source ref, then issue the next RenderStatus version carrying existing requeue ranges and the new loudness_trim. Returns config and render_status. It does not assert compliance; FrameProbe does.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Reel identifier, REEL-04.",
+          "name": "reel_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Cut identifier, CUT-R04-V2.",
+          "name": "cut_id",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Uniform gain correction in dB, for example -2.6; measured plus gain must land inside -25.0 to -23.0 LUFS.",
+          "name": "gain_db",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Dialogue-stem reading re-keyed from FrameProbe; must equal the config's current -21.4.",
+          "name": "measured_lufs",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Opaque FrameProbe QC report reference for that reading; non-empty and new for a replacement trim.",
+          "name": "source_qc_report_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "config_revision": 2,
+            "applied_gain_db": -2.6,
+            "measured_lufs": -21.4,
+            "predicted_lufs": -24.0,
+            "config_path": "/post/2026-08-10/PROD-2026-NOCTURNE/config/loudness_reel04.json",
+            "archived_path": "/post/2026-08-10/PROD-2026-NOCTURNE/config/loudness_reel04.r1.json",
+            "render_status": {
+              "reel_id": "REEL-04",
+              "cut_id": "CUT-R04-V2",
+              "version": 2,
+              "requeued_ranges": [
+                {
+                  "first_frame": 1042,
+                  "last_frame": 1049,
+                  "frame_count": 8,
+                  "node_id": "RNODE-07",
+                  "reason": "corrupt EXR exr_read_failed",
+                  "requeued_at": "2026-08-10T16:00:00Z"
+                }
+              ],
+              "loudness_trim": {
+                "gain_db": -2.6,
+                "measured_lufs": -21.4,
+                "predicted_lufs": -24.0,
+                "config_revision": 2,
+                "source_qc_report_ref": "QC-R04-V2-002"
+              },
+              "issued_at": "2026-08-10T16:00:00Z",
+              "compliance_declared": false
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "TRIM_OUT_OF_BAND",
+              "message": "Predicted loudness would fall outside the inclusive -25.0 to -23.0 LUFS band.",
+              "field": "gain_db"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "diff_files",
+      "goal": "Compare two text files in unified diff form so the TD can inspect the EDL-R04-V1 to EDL-R04-V2 cue insertion or config revision changes.",
+      "behavior": "Returns GNU diffutils unified format with context_lines 0 to 10 and the counts lines_added, lines_removed and hunks. Identical files succeed with identical true and an empty diff_text. Binary or oversized files are refused, as are unknown paths and root escapes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Left-hand file path, absolute under the post root or relative to it.",
+          "name": "path_a",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Right-hand file path, absolute under the post root or relative to it.",
+          "name": "path_b",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Unified-diff context lines, 0 to 10; defaults to 3.",
+          "name": "context_lines",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "path_a": "/post/2026-08-10/PROD-2026-NOCTURNE/edl/EDL-R04-V1.edl",
+            "path_b": "/post/2026-08-10/PROD-2026-NOCTURNE/edl/EDL-R04-V2.edl",
+            "identical": false,
+            "hunks": 1,
+            "lines_added": 2,
+            "lines_removed": 0,
+            "diff_text": "--- edl/EDL-R04-V1.edl\n+++ edl/EDL-R04-V2.edl\n@@ -41,3 +41,5 @@\n 038  NOCT_A  V  C  01:00:00:00 01:00:12:00 00:04:00:00 00:04:12:00\n+039  CUE774  A  C  00:00:00:00 00:00:45:00 00:04:12:00 00:04:57:00\n+039  CUE774  A2 C  00:00:00:00 00:00:45:00 00:04:12:00 00:04:57:00\n 040  NOCT_A  V  C  01:00:57:00 01:01:20:00 00:04:57:00 00:05:20:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "BINARY_FILE",
+              "message": "Diff input is not UTF-8 text.",
+              "field": "path_a"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "edit_file",
+      "goal": "Make a unique exact-substring replacement in a writable text file without rewriting the whole file by hand.",
+      "behavior": "Uses the same path protections as write_file. old_string must be non-empty and must occur exactly once unless replace_all is true; otherwise NOT_FOUND or MULTIPLE_MATCHES is refused. Sets modified_at to current_time and returns replaced_count and bytes_written. Does not edit the structured loudness config; use apply_loudness_trim for that.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Writable text file path, absolute under the post root or relative to it.",
+          "name": "path",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact non-empty substring to replace; must occur exactly once unless replace_all is true.",
+          "name": "old_string",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Replacement text.",
+          "name": "new_string",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "If true replace every occurrence; if false (default) require exactly one occurrence.",
+          "name": "replace_all",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "path": "/post/2026-08-10/PROD-2026-NOCTURNE/notes/day19.txt",
+            "replaced_count": 1,
+            "bytes_written": 120,
+            "modified_at": "2026-08-10T16:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "MULTIPLE_MATCHES",
+              "message": "old_string occurs more than once; enable replace_all or choose a unique substring.",
+              "field": "old_string"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "find_files",
+      "goal": "Find files or directories by glob pattern under the post root so the TD can locate EDL revisions, manifests, configs, logs or package files.",
+      "behavior": "Matches * and ? against entry names when name_only is true, otherwise against paths relative to base_path. Recurses depth-first with each directory's children sorted by name and does not follow symlinks. Zero matches succeeds with an empty matches array. An unknown base_path is NOT_FOUND and a malformed pattern is INVALID_PATTERN.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Glob using * (any run of characters except /) and ? (one character), for example *.edl or edl/*.edl.",
+          "name": "pattern",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Directory to search under, absolute under the post root or relative to it; defaults to the post root.",
+          "name": "base_path",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "If true (default) match the entry name; if false match the path relative to base_path.",
+          "name": "name_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "base_path": "/post/2026-08-10/PROD-2026-NOCTURNE",
+            "pattern": "*.edl",
+            "name_only": true,
+            "matches": [
+              {
+                "path": "/post/2026-08-10/PROD-2026-NOCTURNE/edl/EDL-R04-V2.edl",
+                "entry_type": "file",
+                "size_bytes": 4096,
+                "modified_at": "2026-08-10T12:15:00Z",
+                "read_only": true
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NOT_FOUND",
+              "message": "Base path does not exist.",
+              "field": "base_path"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_dcp_staging_status",
+      "goal": "Read staged DCP jobs so the producer or TD can cite the package, territory, patched frames and loudness trim after staging.",
+      "behavior": "With job_id, returns that full DcpStagingJob or NOT_FOUND. Without job_id, returns all jobs sorted by created_at then job_id as summaries. At opening the list is empty. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Job id returned by stage_dcp_package or by a prior list call; omit or pass null to list all staged jobs.",
+          "nullable": true,
+          "name": "job_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success_job",
+          "return": {
+            "job": {
+              "job_id": "DCP-R04-V2-NA-001",
+              "reel_id": "REEL-04",
+              "cut_id": "CUT-R04-V2",
+              "territory": "NorthAmerica",
+              "package_name": "PROD2026NOCTURNE_FTR-1_S_24_20260810_NA_SMPTE",
+              "clearance_certificate_ref": "CLEAR-NA-R04-V2-001",
+              "certificate_scope": {
+                "cut_id": "CUT-R04-V2",
+                "covered_territories": [
+                  "NorthAmerica"
+                ],
+                "status": "ACTIVE"
+              },
+              "license_ref": "SYNC-LIC-2026-091",
+              "patched_frames": "1042-1049",
+              "loudness_trim_applied": true,
+              "loudness_gain_db": -2.6,
+              "status": "STAGED",
+              "created_at": "2026-08-10T16:00:00Z",
+              "output_dir": "/post/2026-08-10/PROD-2026-NOCTURNE/dcp/PROD2026NOCTURNE_FTR-1_S_24_20260810_NA_SMPTE"
+            }
+          }
+        },
+        {
+          "label": "success_list",
+          "return": {
+            "jobs": [
+              {
+                "job_id": "DCP-R04-V2-NA-001",
+                "reel_id": "REEL-04",
+                "cut_id": "CUT-R04-V2",
+                "territory": "NorthAmerica",
+                "status": "STAGED",
+                "package_name": "PROD2026NOCTURNE_FTR-1_S_24_20260810_NA_SMPTE",
+                "created_at": "2026-08-10T16:00:00Z"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NOT_FOUND",
+              "message": "DCP staging job does not exist.",
+              "field": "job_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_render_status",
+      "goal": "Read the current and prior issued RenderStatus versions for a reel/cut so FrameProbe or the TD can cite the requeue and trim evidence.",
+      "behavior": "Returns current as the latest snapshot and versions in ascending version order. If no status exists for a valid key, current is null and versions is empty, which is success. Blank reel_id or cut_id is INVALID_KEY. Returns all requeued ranges, the current loudness trim, issued_at and compliance_declared from the issued records.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Reel identifier, REEL-04.",
+          "name": "reel_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Cut identifier, for example CUT-R04-V2.",
+          "name": "cut_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "reel_id": "REEL-04",
+            "cut_id": "CUT-R04-V2",
+            "current": {
+              "reel_id": "REEL-04",
+              "cut_id": "CUT-R04-V2",
+              "version": 2,
+              "requeued_ranges": [
+                {
+                  "first_frame": 1042,
+                  "last_frame": 1049,
+                  "frame_count": 8,
+                  "node_id": "RNODE-07",
+                  "reason": "corrupt EXR exr_read_failed",
+                  "requeued_at": "2026-08-10T16:00:00Z"
+                }
+              ],
+              "loudness_trim": {
+                "gain_db": -2.6,
+                "measured_lufs": -21.4,
+                "predicted_lufs": -24.0,
+                "config_revision": 2,
+                "source_qc_report_ref": "QC-R04-V2-002"
+              },
+              "issued_at": "2026-08-10T16:00:00Z",
+              "compliance_declared": false
+            },
+            "versions": [
+              {
+                "version": 1,
+                "issued_at": "2026-08-10T16:00:00Z"
+              },
+              {
+                "version": 2,
+                "issued_at": "2026-08-10T16:00:00Z"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_KEY",
+              "message": "reel_id and cut_id must be non-empty.",
+              "field": "reel_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "grep_files",
+      "goal": "Search text files for a regex and return path and line hits so the TD can confirm render-log incidents such as frames 1042-1049 on RNODE-07.",
+      "behavior": "pattern is a Python-style regex. paths_or_glob is a file path or glob under the root. Searches UTF-8 text files in path order and line order, case-sensitive by default, and returns at most max_matches hits while reporting the full match_count. Zero matches succeeds with match_count 0. An invalid regex is INVALID_PATTERN; an unknown path or glob is NOT_FOUND; an explicitly targeted binary file is BINARY_FILE.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Python-style regular expression searched per line, for example 1042|RNODE-07.",
+          "name": "pattern",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One file path or a root-relative glob such as logs/*.log; * does not cross a directory separator.",
+          "name": "paths_or_glob",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "If true (default) match case exactly.",
+          "name": "case_sensitive",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum hits returned, 1 to 500; the full match_count is always reported.",
+          "name": "max_matches",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "match_count": 8,
+            "truncated": false,
+            "matches": [
+              {
+                "path": "/post/2026-08-10/PROD-2026-NOCTURNE/logs/render_reel04.log",
+                "line_number": 97,
+                "line_text": "2026-08-10T07:41:12Z RNODE-07 FRAME 1042 CORRUPT exr_read_failed"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_PATTERN",
+              "message": "Regular expression is not valid.",
+              "field": "pattern"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_directory",
+      "goal": "Browse one directory of the virtual post tree so the TD can discover the EDLs, cue sheet, manifest, loudness config, render log and DCP output directory.",
+      "behavior": "Accepts an absolute path under /post/2026-08-10/PROD-2026-NOCTURNE or a path relative to that root. Normalizes POSIX segments and refuses escapes outside the root. Returns only immediate children sorted by name byte order; directories have size_bytes 0. Missing paths are NOT_FOUND and file paths are NOT_A_DIRECTORY.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Directory path, absolute under /post/2026-08-10/PROD-2026-NOCTURNE or relative to it; pass the root path for the top level.",
+          "name": "path",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "path": "/post/2026-08-10/PROD-2026-NOCTURNE/logs",
+            "entries": [
+              {
+                "name": "render_reel04.log",
+                "entry_type": "file",
+                "size_bytes": 7610,
+                "modified_at": "2026-08-10T14:41:12Z",
+                "read_only": true
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NOT_A_DIRECTORY",
+              "message": "Path is not a directory.",
+              "field": "path"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_file",
+      "goal": "Read a bounded window of a text file so the TD can inspect EDL rows, cue sheet, frame manifest, loudness config, logs or staging metadata.",
+      "behavior": "start_line is 1-based and max_lines is 1 to 1000. Returns the requested line window and the total line count. NUL-byte or non-UTF-8 content is BINARY_FILE; content over 2 MiB is FILE_TOO_LARGE; unknown paths are NOT_FOUND; root escapes are PATH_OUTSIDE_ROOT.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "File path, absolute under the post root or relative to it.",
+          "name": "path",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "First 1-based line to return; defaults to 1.",
+          "name": "start_line",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum lines returned, 1 to 1000; defaults to 200.",
+          "name": "max_lines",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "path": "/post/2026-08-10/PROD-2026-NOCTURNE/logs/render_reel04.log",
+            "start_line": 97,
+            "max_lines": 2,
+            "total_lines": 128,
+            "truncated": false,
+            "lines": [
+              {
+                "line_number": 97,
+                "text": "2026-08-10T07:41:12Z RNODE-07 FRAME 1042 CORRUPT exr_read_failed"
+              },
+              {
+                "line_number": 98,
+                "text": "2026-08-10T07:41:12Z RNODE-07 FRAME 1043 CORRUPT exr_read_failed"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "BINARY_FILE",
+              "message": "File is not UTF-8 text.",
+              "field": "path"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_log_page",
+      "goal": "Page through a long render log so the TD can reach incident lines beyond the first screen without loading the whole file.",
+      "behavior": "Page_size is 1 to 200 and defaults to 25. Omit cursor for the first page; otherwise pass next_cursor from the previous page. The opaque cursor encodes the file path and next 0-based line offset and is refused as INVALID_CURSOR if malformed or from another file. Returns 1-based line_number and text, total_lines, has_more, and next_cursor null on the last page. Reads do not modify state.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Text file to page, normally logs/render_reel04.log.",
+          "name": "path",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opaque next_cursor returned by the previous page; omit or pass null for the first page.",
+          "nullable": true,
+          "name": "cursor",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Lines per page, 1 to 200; defaults to 25.",
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "path": "/post/2026-08-10/PROD-2026-NOCTURNE/logs/render_reel04.log",
+            "page_size": 5,
+            "total_lines": 128,
+            "has_more": true,
+            "next_cursor": "v1:logs/render_reel04.log:101",
+            "lines": [
+              {
+                "line_number": 97,
+                "text": "2026-08-10T07:41:12Z RNODE-07 FRAME 1042 CORRUPT exr_read_failed"
+              },
+              {
+                "line_number": 98,
+                "text": "2026-08-10T07:41:12Z RNODE-07 FRAME 1043 CORRUPT exr_read_failed"
+              },
+              {
+                "line_number": 99,
+                "text": "2026-08-10T07:41:12Z RNODE-07 FRAME 1044 CORRUPT exr_read_failed"
+              },
+              {
+                "line_number": 100,
+                "text": "2026-08-10T07:41:12Z RNODE-07 FRAME 1045 CORRUPT exr_read_failed"
+              },
+              {
+                "line_number": 101,
+                "text": "2026-08-10T07:41:12Z RNODE-07 FRAME 1046 CORRUPT exr_read_failed"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_CURSOR",
+              "message": "Cursor is malformed or belongs to another file.",
+              "field": "cursor"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "requeue_frame_range",
+      "goal": "Re-queue a contiguous range of failed EXR pass frames and issue a new RenderStatus version for FrameProbe to read.",
+      "behavior": "reel_id must be REEL-04 and cut_id CUT-R04-V2 for the seeded pass. first_frame must be less than or equal to last_frame and the range must lie within 1001-2024. Every frame in the range must exist in frame_manifest.csv and currently be CORRUPT; node_id must match each frame's recorded node, which is RNODE-07 for 1042-1049. Refuses INVALID_RANGE, UNKNOWN_FRAME, FRAME_NOT_FAILED and NODE_MISMATCH. Effect: sets those frames to QUEUED, appends a deterministic line to logs/render_reel04.requeue.log, and issues the next RenderStatus version carrying all existing ranges plus this range. reason is stored and readable. Requeue history is never deleted; a duplicate requeue of QUEUED frames is refused, and a mistaken partial range can be completed by requeueing the remaining CORRUPT frames.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Reel identifier, REEL-04.",
+          "name": "reel_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Cut identifier, CUT-R04-V2; the seeded EXR pass belongs to CUT-R04-V2 only.",
+          "name": "cut_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "First EXR pass-frame index in the range, inclusive, within 1001-2024.",
+          "name": "first_frame",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Last EXR pass-frame index, inclusive; every frame in the range must currently be CORRUPT.",
+          "name": "last_frame",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Render node recorded for every frame in the range; RNODE-07 for 1042-1049.",
+          "name": "node_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Operator reason retained verbatim in the RenderStatus range and the requeue log.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "updated_frame_count": 8,
+            "updated_frame_numbers": [
+              1042,
+              1043,
+              1044,
+              1045,
+              1046,
+              1047,
+              1048,
+              1049
+            ],
+            "render_status": {
+              "reel_id": "REEL-04",
+              "cut_id": "CUT-R04-V2",
+              "version": 1,
+              "requeued_ranges": [
+                {
+                  "first_frame": 1042,
+                  "last_frame": 1049,
+                  "frame_count": 8,
+                  "node_id": "RNODE-07",
+                  "reason": "corrupt EXR exr_read_failed",
+                  "requeued_at": "2026-08-10T16:00:00Z"
+                }
+              ],
+              "loudness_trim": null,
+              "issued_at": "2026-08-10T16:00:00Z",
+              "compliance_declared": false
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "FRAME_NOT_FAILED",
+              "message": "At least one frame in the range is not currently CORRUPT.",
+              "field": "first_frame"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "run_render_pipeline",
+      "goal": "Run a deterministic text or frame pipeline over one post file so the TD can grep, count, slice, sort, deduplicate or check EXR frame gaps without a shell.",
+      "behavior": "source_path is one text file under the root. steps is an ordered array of objects with op and op-specific keys. Closed ops: grep {pattern, ignore_case=false, invert=false, count=false}; wc {lines=false, words=false, bytes=false} final-only and returns counts in wc; head {n 1-200}; tail {n 1-200}; sort {numeric=false, reverse=false, unique=false, key_column optional 1-based}; uniq {count=false, duplicates_only=false} collapses only adjacent duplicates, so pair with sort for global deduplication; frame_gap_check {expected_first, expected_last} final-only, parses the first integer token of each current line, ignores non-integer lines, sorts numerically and returns missing_ranges and contiguous. grep with count emits one decimal line. Zero grep matches succeeds. Output over 500 lines is truncated with a flag. Unknown ops, invalid args, a non-terminal wc or frame_gap_check, and unreadable paths are refused; no shell, locale, clock or random input is used.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Single source text file under the post root, such as logs/render_reel04.log or renders/reel04/frame_manifest.csv.",
+          "name": "source_path",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Ordered step objects, each with op plus that op's keys. Ops: grep {pattern, ignore_case, invert, count}; wc {lines, words, bytes} final only; head {n 1-200}; tail {n 1-200}; sort {numeric, reverse, unique, key_column 1-based}; uniq {count, duplicates_only, adjacent-only}; frame_gap_check {expected_first, expected_last} final only.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "boolean",
+                "integer",
+                "number",
+                "string",
+                "null"
+              ],
+              "nullable": true
+            }
+          },
+          "name": "steps",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "source_path": "/post/2026-08-10/PROD-2026-NOCTURNE/renders/reel04/frame_manifest.csv",
+            "steps": [
+              {
+                "op": "grep",
+                "pattern": ",COMPLETE,"
+              },
+              {
+                "op": "frame_gap_check",
+                "expected_first": 1001,
+                "expected_last": 2024
+              }
+            ],
+            "output_lines": [],
+            "output_text": "",
+            "line_count": 0,
+            "truncated": false,
+            "wc": null,
+            "frame_gap_check": {
+              "expected_first": 1001,
+              "expected_last": 2024,
+              "expected_count": 1024,
+              "present_count": 1016,
+              "missing_ranges": [
+                [
+                  1042,
+                  1049
+                ]
+              ],
+              "contiguous": false
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "UNSUPPORTED_OPERATION",
+              "message": "Pipeline op is not supported.",
+              "field": "steps"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "stage_dcp_package",
+      "goal": "Stage a territory-scoped DCP package only after the operator re-keys a standing ClearanceGate certificate and the Reel 4 pipeline is complete.",
+      "behavior": "This console does not call ClearanceGate; certificate_scope is an operator-supplied assertion validated for internal consistency and recorded as audit. Requires clearance_certificate_ref non-empty (CLEARANCE_REQUIRED); certificate_scope.status ACTIVE (CERTIFICATE_NOT_ACTIVE); certificate_scope.cut_id equal to cut_id (CERTIFICATE_CUT_MISMATCH); territory present in certificate_scope.covered_territories (TERRITORY_NOT_CLEARED); for EU, certificate_scope.rider_ref equal to RDR-EU-19 (RIDER_REQUIRED); license_ref equal to SYNC-LIC-2026-091 for CUE-MUS-774 (LICENSE_REF_MISMATCH); all 1042-1049 frames QUEUED, no pass frame CORRUPT, and config applied_gain_db non-null (PIPELINE_INCOMPLETE); and no existing job for the same cut and territory (PACKAGE_ALREADY_STAGED). Effect: writes read-only package files under dcp/<package_name>/ including staging.json, creates the deterministic DcpStagingJob with patched_frames derived from requeue ranges, the current loudness gain, certificate ref, license ref and status STAGED. Every refusal leaves state unchanged and creates no files or job. The same cut and territory is staged once; retrieve the existing job with get_dcp_staging_status.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Reel identifier, REEL-04.",
+          "name": "reel_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Cut identifier, CUT-R04-V2.",
+          "name": "cut_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "NorthAmerica or EU; EU additionally needs rider RDR-EU-19 in the certificate scope.",
+          "enum": [
+            "NorthAmerica",
+            "EU"
+          ],
+          "name": "territory",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty certificate reference re-keyed from ClearanceGate.",
+          "name": "clearance_certificate_ref",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Re-keyed scope object with cut_id, covered_territories (NorthAmerica and/or EU), status ACTIVE, and optional rider_ref.",
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "nullable": true
+          },
+          "name": "certificate_scope",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Sync-license reference from the cue sheet; must be SYNC-LIC-2026-091 for CUE-MUS-774 on CUT-R04-V2.",
+          "name": "license_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "job_id": "DCP-R04-V2-NA-001",
+            "reel_id": "REEL-04",
+            "cut_id": "CUT-R04-V2",
+            "territory": "NorthAmerica",
+            "package_name": "PROD2026NOCTURNE_FTR-1_S_24_20260810_NA_SMPTE",
+            "clearance_certificate_ref": "CLEAR-NA-R04-V2-001",
+            "certificate_scope": {
+              "cut_id": "CUT-R04-V2",
+              "covered_territories": [
+                "NorthAmerica"
+              ],
+              "status": "ACTIVE"
+            },
+            "license_ref": "SYNC-LIC-2026-091",
+            "patched_frames": "1042-1049",
+            "loudness_trim_applied": true,
+            "loudness_gain_db": -2.6,
+            "status": "STAGED",
+            "created_at": "2026-08-10T16:00:00Z",
+            "output_dir": "/post/2026-08-10/PROD-2026-NOCTURNE/dcp/PROD2026NOCTURNE_FTR-1_S_24_20260810_NA_SMPTE"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "RIDER_REQUIRED",
+              "message": "EU theatrical staging requires rider RDR-EU-19 in the certificate scope.",
+              "field": "certificate_scope.rider_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "write_file",
+      "goal": "Create or replace a text file in the post tree, such as a new EDL revision or a note, while protecting seeded evidence and generated records.",
+      "behavior": "Refuses READ_ONLY_PATH for edl/EDL-R04-V1.edl, edl/EDL-R04-V2.edl, logs/render_reel04.log, cue_sheets/cue_mus_774.csv, renders/reel04/frame_manifest.csv, logs/render_reel04.requeue.log once created, and dcp/**. Refuses PROTECTED_STRUCTURED_FILE for config/loudness_reel04.json and its revision archives. Refuses PATH_OUTSIDE_ROOT. Missing parents are refused unless create_parents is true. Replaces the whole UTF-8 text, sets modified_at to current_time, and returns bytes_written and created. A new edl/EDL-R04-V3.edl is allowed.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Destination file path, absolute under the post root or relative to it.",
+          "name": "path",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Complete UTF-8 text body to write.",
+          "name": "content",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "If true create missing parent directories; if false (default) refuse a missing parent.",
+          "name": "create_parents",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "path": "/post/2026-08-10/PROD-2026-NOCTURNE/edl/EDL-R04-V3.edl",
+            "bytes_written": 512,
+            "created": true,
+            "read_only": false,
+            "modified_at": "2026-08-10T16:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "PROTECTED_STRUCTURED_FILE",
+              "message": "Structured loudness config must be changed with apply_loudness_trim.",
+              "field": "path"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

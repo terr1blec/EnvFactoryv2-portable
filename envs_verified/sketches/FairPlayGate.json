@@ -1,0 +1,1621 @@
+{
+  "name": "FairPlayGate",
+  "description": "FairPlayGate is Starforge Interactive's competitive-integrity console for Aetherfall live-ops. The signed-in integrity lead works escalated player disputes and economy alerts through SOP search, clearance checks, collusion detection, SOP-gated restoration, compensation approval or revocation, item-claim denial, account quarantine and reinstatement.",
+  "domain": "gaming",
+  "entities": [
+    {
+      "name": "IntegrityCase",
+      "role": "Anchor record for one escalated integrity matter; holds the dispute claims, operator-carried evidence references and current case status, and links to clusters, protocols, approvals and sanctions.",
+      "visibility": "direct",
+      "lifecycle": "Exists at opening as DSP-2026-8812 and BUG-ECON-71. Read by list_integrity_cases and get_integrity_case; moved OPEN to UNDER_REVIEW by evidence-bearing calls; moved to DECIDED when all claims are decided or all economy subjects are quarantined; reopened to UNDER_REVIEW by revocation or reinstatement.",
+      "fields": [
+        {
+          "name": "case_ref",
+          "type": "string",
+          "description": "Natural key, e.g. DSP-2026-8812 or BUG-ECON-71."
+        },
+        {
+          "name": "case_type",
+          "type": "string",
+          "description": "Closed set: DISPUTE or ECONOMY_ALERT."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Closed set: OPEN, UNDER_REVIEW, DECIDED; derived transitions are described in the lifecycle."
+        },
+        {
+          "name": "season",
+          "type": "string",
+          "description": "Season the case belongs to, SEASON-07."
+        },
+        {
+          "name": "region",
+          "type": "string",
+          "description": "Region authority for SOP matching, NA."
+        },
+        {
+          "name": "bracket",
+          "type": "string",
+          "description": "Nullable tournament bracket, TOURN-NAW-2026-Q3 when tournament-relevant."
+        },
+        {
+          "name": "subject_player_ids",
+          "type": "array",
+          "description": "Player IDs the case concerns; DSP has [PLY-9041], BUG-ECON-71 has [PLY-6601, PLY-6602, PLY-6603]."
+        },
+        {
+          "name": "counterparty_player_id",
+          "type": "string",
+          "description": "Nullable opposing player for a dispute, PLY-7718 for DSP."
+        },
+        {
+          "name": "match_ref",
+          "type": "string",
+          "description": "Nullable match key for a dispute, MCH-2026-55201 for DSP."
+        },
+        {
+          "name": "bug_ref",
+          "type": "string",
+          "description": "Nullable exploit bug key, BUG-ECON-71 for the economy alert."
+        },
+        {
+          "name": "reported_excess_gold",
+          "type": "integer",
+          "description": "Nullable excess Gold reported for an economy alert, 420000 for BUG-ECON-71."
+        },
+        {
+          "name": "incident_start_local",
+          "type": "string",
+          "description": "Incident start in local offset form, 2026-08-15T09:42:00-07:00 for DSP."
+        },
+        {
+          "name": "incident_end_local",
+          "type": "string",
+          "description": "Incident end in local offset form, 2026-08-15T09:49:00-07:00 for DSP."
+        },
+        {
+          "name": "incident_date",
+          "type": "string",
+          "description": "Date used for SOP effective-date checks, 2026-08-15."
+        },
+        {
+          "name": "claims",
+          "type": "array",
+          "description": "Claim records with claim_id, claim_type (RATING_LOSS_FROM_DISCONNECT or ITEM_DROP_CLAIM), claimed_values object, claim_status (OPEN, GRANTED, DENIED), decided_at and decision_ref."
+        },
+        {
+          "name": "evidence_referrals",
+          "type": "array",
+          "description": "Append-only operator-carried references with referral_id, source_console, record_ref, evidence_kind, values object and asserted_at; appended by unlock, denial and detection calls."
+        },
+        {
+          "name": "opened_at",
+          "type": "string",
+          "description": "ISO-8601 UTC instant the case was opened."
+        },
+        {
+          "name": "opened_by",
+          "type": "string",
+          "description": "Officer who opened the case, GM-OPS-205."
+        }
+      ]
+    },
+    {
+      "name": "SOPClause",
+      "role": "Searchable integrity policy corpus; supplies citable clauses, effective dates, season and region applicability, entitlement parameters and required clearance.",
+      "visibility": "direct",
+      "lifecycle": "Static reference data read by search_integrity_sops and validated by unlock, denial and quarantine calls; never edited in this environment.",
+      "fields": [
+        {
+          "name": "sop_code",
+          "type": "string",
+          "description": "Policy document code, e.g. SOP-LIVEOPS-304."
+        },
+        {
+          "name": "clause_id",
+          "type": "string",
+          "description": "Clause identifier within the document, e.g. 3.2-C1."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Human-readable clause title."
+        },
+        {
+          "name": "document_version",
+          "type": "string",
+          "description": "Version of the parent policy document."
+        },
+        {
+          "name": "effective_from",
+          "type": "string",
+          "description": "First service date on which the clause is in force."
+        },
+        {
+          "name": "effective_to",
+          "type": "string",
+          "description": "Nullable last service date before the clause expires."
+        },
+        {
+          "name": "applies_to_season",
+          "type": "string",
+          "description": "Season scope, SEASON-07 for the live clauses."
+        },
+        {
+          "name": "applies_to_region",
+          "type": "string",
+          "description": "Region scope, NA."
+        },
+        {
+          "name": "text",
+          "type": "string",
+          "description": "Clause body used for keyword search and operator citation."
+        },
+        {
+          "name": "keywords",
+          "type": "array",
+          "description": "Search keywords such as downtime, edge loss, win trading, currency exploit, item grant."
+        },
+        {
+          "name": "entitlement_params",
+          "type": "object",
+          "description": "Typed clause parameters, e.g. edge-loss minimum 10.0, sustained minutes 5, crystal bands, MMR cap 25, cluster minimum 3 and link threshold 0.75."
+        },
+        {
+          "name": "required_clearance",
+          "type": "string",
+          "description": "Closed set: GM_L1, GM_L2, GM_L3, GM_L4_MINT."
+        }
+      ]
+    },
+    {
+      "name": "OfficerClearance",
+      "role": "Staff directory and clearance reference for the signed-in integrity lead and named second approvers.",
+      "visibility": "direct",
+      "lifecycle": "Static reference data read by verify_gm_clearance and used by grant for item-mint dual control; no login, session or credential state exists.",
+      "fields": [
+        {
+          "name": "officer_id",
+          "type": "string",
+          "description": "Staff identifier, e.g. GM-OPS-205."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Officer display name and role label."
+        },
+        {
+          "name": "role",
+          "type": "string",
+          "description": "Business role, e.g. Lead Live-Ops GM or Security Lead."
+        },
+        {
+          "name": "clearance_tier",
+          "type": "string",
+          "description": "Closed set: GM_L1, GM_L2, GM_L3, GM_L4_MINT."
+        },
+        {
+          "name": "item_mint_dual_approver",
+          "type": "boolean",
+          "description": "Whether the officer can serve as the distinct GM_L4_MINT approver for item grants."
+        },
+        {
+          "name": "region_authority",
+          "type": "string",
+          "description": "Region the officer may act in, NA."
+        },
+        {
+          "name": "shift_start_local",
+          "type": "string",
+          "description": "Local shift start used with current_time to compute on_shift."
+        },
+        {
+          "name": "shift_end_local",
+          "type": "string",
+          "description": "Local shift end used with current_time to compute on_shift."
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "description": "Whether the staff record is active."
+        }
+      ]
+    },
+    {
+      "name": "CollusionCluster",
+      "role": "Deterministic result of win-trade or collusion graph detection on a case; supplies the cluster reference and SOP-minimum evidence used by quarantine.",
+      "visibility": "direct",
+      "lifecycle": "Created by detect_collusion_cluster; read through the detection response and get_integrity_case; never edited or deleted; referenced by quarantine for COLLUSION_CLUSTER.",
+      "fields": [
+        {
+          "name": "cluster_ref",
+          "type": "string",
+          "description": "Cluster identifier, e.g. CLU-BUG-ECON-71-01."
+        },
+        {
+          "name": "case_ref",
+          "type": "string",
+          "description": "Case the cluster belongs to."
+        },
+        {
+          "name": "bug_ref",
+          "type": "string",
+          "description": "Exploit bug reference, BUG-ECON-71 for the economy alert."
+        },
+        {
+          "name": "member_player_ids",
+          "type": "array",
+          "description": "Sorted, de-duplicated player IDs in the connected component."
+        },
+        {
+          "name": "pair_links",
+          "type": "array",
+          "description": "Retained links with player_a, player_b, head_to_head_matches, a_wins, b_wins and link_strength as a 4-decimal string."
+        },
+        {
+          "name": "min_link_strength_threshold",
+          "type": "string",
+          "description": "Decimal string threshold used for detection, default 0.75."
+        },
+        {
+          "name": "meets_sop_minimum",
+          "type": "boolean",
+          "description": "True when the cluster has at least 3 members and every retained link meets the threshold."
+        },
+        {
+          "name": "reported_excess_gold",
+          "type": "integer",
+          "description": "Excess Gold recorded on the case, 420000 for BUG-ECON-71."
+        },
+        {
+          "name": "detected_at",
+          "type": "string",
+          "description": "ISO-8601 UTC instant the cluster was persisted."
+        },
+        {
+          "name": "detected_by",
+          "type": "string",
+          "description": "Officer who ran detection, GM-OPS-205."
+        },
+        {
+          "name": "algorithm_version",
+          "type": "string",
+          "description": "Deterministic detection algorithm version, 1.0."
+        }
+      ]
+    },
+    {
+      "name": "RestorationProtocol",
+      "role": "Evidence-scoped, single-use SOP unlock that must exist before compensation can be approved.",
+      "visibility": "indirect",
+      "lifecycle": "Created by unlock_restoration_protocol; read through unlock and get_integrity_case; effectively EXPIRED after expires_at; consumed by a successful grant; consumed or expired protocols are never revived and a new row is created for a fresh unlock.",
+      "fields": [
+        {
+          "name": "protocol_id",
+          "type": "string",
+          "description": "Protocol identifier, e.g. RPT-DSP-2026-8812-01."
+        },
+        {
+          "name": "case_ref",
+          "type": "string",
+          "description": "Case the protocol belongs to."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "Stored state: LOCKED, UNLOCKED, CONSUMED or EXPIRED; effective expiry is computed from current_time."
+        },
+        {
+          "name": "checks",
+          "type": "array",
+          "description": "Recorded checks with check_code, passed, observed value and cited reference."
+        },
+        {
+          "name": "sop_code",
+          "type": "string",
+          "description": "Cited SOP authorizing restoration, SOP-LIVEOPS-304 for DSP."
+        },
+        {
+          "name": "clause_id",
+          "type": "string",
+          "description": "Nullable cited clause, e.g. 3.2-C1."
+        },
+        {
+          "name": "replay_ref",
+          "type": "string",
+          "description": "Cited authoritative replay, RPL-55201 for DSP."
+        },
+        {
+          "name": "sha256_prefix",
+          "type": "string",
+          "description": "Cited 12-character lowercase hex tick-chain prefix, ea41b90c7721 for DSP."
+        },
+        {
+          "name": "loot_seed",
+          "type": "string",
+          "description": "Cited loot seed, 774120 for RPL-55201."
+        },
+        {
+          "name": "network_finding",
+          "type": "object",
+          "description": "Cited edge_loss_pct string, window start/end local times, client_jitter_ms string, heartbeat_ref and heartbeat_status."
+        },
+        {
+          "name": "unlocked_at",
+          "type": "string",
+          "description": "ISO-8601 UTC instant the protocol was unlocked."
+        },
+        {
+          "name": "expires_at",
+          "type": "string",
+          "description": "unlocked_at plus 30 minutes; grant checks current_time against this instant."
+        },
+        {
+          "name": "consumed_by_approval_id",
+          "type": "string",
+          "description": "Nullable approval ID that consumed the protocol."
+        }
+      ]
+    },
+    {
+      "name": "CompensationApproval",
+      "role": "Append-only decision record for a player entitlement; the standing read later consoles cite for approved MMR and AetherCrystals compensation.",
+      "visibility": "direct",
+      "lifecycle": "Created by grant_compensation_approval at version previous+1 with status ACTIVE; read by get_compensation_approval and get_integrity_case; status changes to REVOKED only by revoke_compensation_approval, which preserves the record and frees the case+player slot for a corrected version.",
+      "fields": [
+        {
+          "name": "approval_id",
+          "type": "string",
+          "description": "Approval identifier, e.g. APR-2026-8812-01."
+        },
+        {
+          "name": "case_ref",
+          "type": "string",
+          "description": "Case the approval belongs to."
+        },
+        {
+          "name": "player_id",
+          "type": "string",
+          "description": "Player receiving the entitlement."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Monotonic version per case and player."
+        },
+        {
+          "name": "entitlements",
+          "type": "object",
+          "description": "mmr_delta, mmr_before, mmr_after, crystals and item_grants array."
+        },
+        {
+          "name": "citations",
+          "type": "array",
+          "description": "Cited SOP code, clause_id and source record reference."
+        },
+        {
+          "name": "package_version_cited",
+          "type": "string",
+          "description": "BalanceSim package version cited by the operator."
+        },
+        {
+          "name": "protocol_id",
+          "type": "string",
+          "description": "Restoration protocol consumed by this approval."
+        },
+        {
+          "name": "approved_by",
+          "type": "string",
+          "description": "Signed-in approving officer, GM-OPS-205."
+        },
+        {
+          "name": "approved_at",
+          "type": "string",
+          "description": "ISO-8601 UTC instant the approval was granted."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Closed set: ACTIVE or REVOKED."
+        },
+        {
+          "name": "revoked_at",
+          "type": "string",
+          "description": "Nullable ISO-8601 UTC revocation instant."
+        },
+        {
+          "name": "revoked_reason_code",
+          "type": "string",
+          "description": "Nullable closed revocation reason: SUPERSEDED_BY_REVISED_SCOPE, EVIDENCE_INVALIDATED, APPLIED_IN_ERROR or APPEAL_UPHELD."
+        },
+        {
+          "name": "revoked_by",
+          "type": "string",
+          "description": "Nullable officer who revoked, GM-OPS-205."
+        },
+        {
+          "name": "supersedes_approval_id",
+          "type": "string",
+          "description": "Nullable prior approval this version replaces."
+        }
+      ]
+    },
+    {
+      "name": "AccountSanction",
+      "role": "Current containment record for a player account; supplies quarantine status, reason, review deadline and reinstatement history.",
+      "visibility": "direct",
+      "lifecycle": "Created by quarantine_exploit_account with status QUARANTINED and prior_status ACTIVE; read by get_player_sanction_state and get_integrity_case; status changes to ACTIVE only by reinstate_player_account, which records release fields and keeps the quarantine history.",
+      "fields": [
+        {
+          "name": "sanction_id",
+          "type": "string",
+          "description": "Sanction identifier, e.g. SAN-PLY-6601-01."
+        },
+        {
+          "name": "case_ref",
+          "type": "string",
+          "description": "Case that imposed the containment action."
+        },
+        {
+          "name": "player_id",
+          "type": "string",
+          "description": "Quarantined player account."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Closed set: QUARANTINED or ACTIVE."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "Closed set: WIN_TRADING, CURRENCY_EXPLOIT or COLLUSION_CLUSTER."
+        },
+        {
+          "name": "bug_ref",
+          "type": "string",
+          "description": "Nullable exploit bug reference, BUG-ECON-71."
+        },
+        {
+          "name": "cluster_ref",
+          "type": "string",
+          "description": "Nullable collusion cluster reference."
+        },
+        {
+          "name": "sop_code",
+          "type": "string",
+          "description": "Containment SOP cited, SOP-ECON-207 or SOP-INTEGRITY-118."
+        },
+        {
+          "name": "evidence_refs",
+          "type": "array",
+          "description": "Operator-supplied evidence references retained for audit."
+        },
+        {
+          "name": "imposed_at",
+          "type": "string",
+          "description": "ISO-8601 UTC instant quarantine was imposed."
+        },
+        {
+          "name": "imposed_by",
+          "type": "string",
+          "description": "Officer who imposed quarantine, GM-OPS-205."
+        },
+        {
+          "name": "review_due_at",
+          "type": "string",
+          "description": "imposed_at plus 72 hours; future review deadline."
+        },
+        {
+          "name": "released_at",
+          "type": "string",
+          "description": "Nullable ISO-8601 UTC instant the account was reinstated."
+        },
+        {
+          "name": "released_reason_code",
+          "type": "string",
+          "description": "Nullable closed release reason: COMPROMISED_BYSTANDER, FALSE_POSITIVE or APPEAL_UPHELD."
+        },
+        {
+          "name": "released_audit_ref",
+          "type": "string",
+          "description": "Nullable secondary audit reference supporting reinstatement."
+        },
+        {
+          "name": "prior_status",
+          "type": "string",
+          "description": "Status before quarantine, ACTIVE."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "deny_item_claim",
+      "goal": "Record the denial of the ITEM-SOLAR-GLAIVE mythic claim using the authoritative replay evidence that shows a different item.",
+      "behavior": "Requires an existing case and an OPEN ITEM_DROP_CLAIM; otherwise CLAIM_NOT_FOUND or CLAIM_ALREADY_DECIDED. The cited SOP must be in force on the case incident date and apply to the case; otherwise SOP_CITATION_INVALID or SOP_NOT_IN_FORCE. Evidence replay_ref, sha256_prefix and loot_seed must match the authoritative DSP-2026-8812 replay; otherwise EVIDENCE_HASH_MALFORMED. For reason LOOT_ROLL_SHOWS_DIFFERENT_ITEM, item_actually_rolled must be a known item definition different from the claimed item; otherwise EVIDENCE_DOES_NOT_SUPPORT_DENIAL. On success appends a denial decision carrying the evidence, sets claim_status DENIED with decision_ref and decided_at, appends an evidence referral, audits ITEM_CLAIM_DENIED, and sets the case DECIDED when all claims are decided. Never grants or mints an item.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Dispute case key, DSP-2026-8812.",
+          "name": "case_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Open item claim key from get_integrity_case, CLM-8812-ITEM.",
+          "name": "claim_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Cited item-prohibition SOP, SOP-LIVEOPS-304.",
+          "name": "sop_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Closed denial reason from LOOT_ROLL_SHOWS_DIFFERENT_ITEM, DROP_RATE_PROOF_MISSING, NO_LOOT_ROLL_RECORD, CLAIM_OUT_OF_WINDOW.",
+          "enum": [
+            "LOOT_ROLL_SHOWS_DIFFERENT_ITEM",
+            "DROP_RATE_PROOF_MISSING",
+            "NO_LOOT_ROLL_RECORD",
+            "CLAIM_OUT_OF_WINDOW"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Object with replay_ref, sha256_prefix, loot_seed and item_actually_rolled.",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "name": "evidence",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional cited clause, e.g. 3.2-C2.",
+          "nullable": true,
+          "name": "clause_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "claim_id": "CLM-8812-ITEM",
+            "claim_type": "ITEM_DROP_CLAIM",
+            "claim_status": "DENIED",
+            "decision_ref": "DEN-2026-8812-01",
+            "reason_code": "LOOT_ROLL_SHOWS_DIFFERENT_ITEM",
+            "evidence": {
+              "replay_ref": "RPL-55201",
+              "sha256_prefix": "ea41b90c7721",
+              "loot_seed": "774120",
+              "item_actually_rolled": "ITEM-AETHER-CREST"
+            },
+            "decided_at": "2026-08-15T17:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CLAIM_NOT_FOUND",
+              "message": "The claim_id does not exist on the case.",
+              "field": "claim_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "detect_collusion_cluster",
+      "goal": "Identify the deterministic win-trade or collusion cluster for an economy-alert case before quarantining its accounts.",
+      "behavior": "Requires an existing case. Uses only the case subject_player_ids and the local pair-link table. For each unordered pair, link_strength = max(a_wins, b_wins) / head_to_head_matches quantized to 4 decimal places; retains links at or above min_link_strength. Builds connected components in ascending player_id order; a component is a cluster only when it has at least 3 members. Refuses INSUFFICIENT_EVIDENCE and persists nothing when no eligible cluster exists. If an existing cluster for the case has the same sorted member set and threshold, returns it unchanged. Otherwise persists CollusionCluster with reported_excess_gold from the case, meets_sop_minimum true, audit action COLLUSION_CLUSTER_DETECTED, and sets case status UNDER_REVIEW. Does not quarantine.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Economy-alert case key, e.g. BUG-ECON-71.",
+          "name": "case_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Decimal-string minimum retained link strength, default 0.75.",
+          "name": "min_link_strength",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "cluster_ref": "CLU-BUG-ECON-71-01",
+            "case_ref": "BUG-ECON-71",
+            "bug_ref": "BUG-ECON-71",
+            "member_player_ids": [
+              "PLY-6601",
+              "PLY-6602",
+              "PLY-6603"
+            ],
+            "pair_links": [
+              {
+                "player_a": "PLY-6601",
+                "player_b": "PLY-6602",
+                "head_to_head_matches": 9,
+                "a_wins": 7,
+                "b_wins": 2,
+                "link_strength": "0.7778"
+              },
+              {
+                "player_a": "PLY-6601",
+                "player_b": "PLY-6603",
+                "head_to_head_matches": 6,
+                "a_wins": 5,
+                "b_wins": 1,
+                "link_strength": "0.8333"
+              },
+              {
+                "player_a": "PLY-6602",
+                "player_b": "PLY-6603",
+                "head_to_head_matches": 8,
+                "a_wins": 1,
+                "b_wins": 7,
+                "link_strength": "0.8750"
+              }
+            ],
+            "min_link_strength_threshold": "0.75",
+            "meets_sop_minimum": true,
+            "reported_excess_gold": 420000,
+            "detected_at": "2026-08-15T17:00:00Z",
+            "detected_by": "GM-OPS-205",
+            "algorithm_version": "1.0"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INSUFFICIENT_EVIDENCE",
+              "message": "No connected component with at least three eligible accounts was found.",
+              "field": "case_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_compensation_approval",
+      "goal": "Read approval standing by approval id or by case and player, including version, entitlement amounts, citations and revocation history.",
+      "behavior": "If approval_id is supplied, returns that approval in approvals or refuses APPROVAL_NOT_FOUND. Otherwise case_ref is required; refuses CASE_NOT_FOUND for an unknown case. Returns all approvals for the case, optionally filtered by player_id, sorted by version descending. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional approval key such as APR-2026-8812-01; when supplied other filters are ignored.",
+          "nullable": true,
+          "name": "approval_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Case key used when approval_id is omitted, e.g. DSP-2026-8812.",
+          "nullable": true,
+          "name": "case_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional player filter when listing approvals for a case.",
+          "nullable": true,
+          "name": "player_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "approvals": [
+              {
+                "approval_id": "APR-2026-8812-01",
+                "case_ref": "DSP-2026-8812",
+                "player_id": "PLY-9041",
+                "version": 1,
+                "entitlements": {
+                  "mmr_delta": 18,
+                  "mmr_before": 2402,
+                  "mmr_after": 2420,
+                  "crystals": 500,
+                  "item_grants": []
+                },
+                "citations": [
+                  {
+                    "sop_code": "SOP-LIVEOPS-304",
+                    "clause_id": "3.2-C1",
+                    "record_ref": "RPL-55201"
+                  }
+                ],
+                "package_version_cited": "BAL-PKG-2026-08-15-01",
+                "protocol_id": "RPT-DSP-2026-8812-01",
+                "approved_by": "GM-OPS-205",
+                "approved_at": "2026-08-15T17:00:00Z",
+                "status": "ACTIVE",
+                "revoked_at": null,
+                "revoked_reason_code": null,
+                "revoked_by": null,
+                "supersedes_approval_id": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "APPROVAL_NOT_FOUND",
+              "message": "The approval_id does not exist.",
+              "field": "approval_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_integrity_audit_trail",
+      "goal": "Read the ordered audit entries for a case so approvals, denials, quarantines and reinstatements remain checkable.",
+      "behavior": "Returns entries for the case with seq ascending; each entry has at, actor_officer_id, action_code, case_ref, subject_ref and decision_ref. Refuses CASE_NOT_FOUND. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case key, e.g. DSP-2026-8812.",
+          "name": "case_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_ref": "DSP-2026-8812",
+            "entries": [
+              {
+                "seq": 1,
+                "at": "2026-08-15T17:00:00Z",
+                "actor_officer_id": "GM-OPS-205",
+                "action_code": "CASE_OPENED",
+                "case_ref": "DSP-2026-8812",
+                "subject_ref": "PLY-9041",
+                "decision_ref": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CASE_NOT_FOUND",
+              "message": "The case_ref does not exist.",
+              "field": "case_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_integrity_case",
+      "goal": "Confirm the case, match, player and claims, and read the standing evidence, protocols, approvals and sanctions for a case.",
+      "behavior": "Returns the full IntegrityCase with claims, evidence_referrals, linked collusion_clusters, restoration_protocols, compensation_approvals and account_sanctions. Refuses CASE_NOT_FOUND when case_ref is unknown. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case key from list_integrity_cases, e.g. DSP-2026-8812.",
+          "name": "case_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_ref": "DSP-2026-8812",
+            "case_type": "DISPUTE",
+            "status": "OPEN",
+            "subject_player_ids": [
+              "PLY-9041"
+            ],
+            "counterparty_player_id": "PLY-7718",
+            "match_ref": "MCH-2026-55201",
+            "incident_start_local": "2026-08-15T09:42:00-07:00",
+            "incident_end_local": "2026-08-15T09:49:00-07:00",
+            "claims": [
+              {
+                "claim_id": "CLM-8812-RATING",
+                "claim_type": "RATING_LOSS_FROM_DISCONNECT",
+                "claim_status": "OPEN",
+                "claimed_values": {
+                  "rating_loss": -18,
+                  "post_match_mmr": 2402,
+                  "pre_match_mmr": 2420
+                }
+              },
+              {
+                "claim_id": "CLM-8812-ITEM",
+                "claim_type": "ITEM_DROP_CLAIM",
+                "claim_status": "OPEN",
+                "claimed_values": {
+                  "item_definition_id": "ITEM-SOLAR-GLAIVE",
+                  "boss_ref": "BOSS-SOLARIS-09",
+                  "drop_rate_pct": "0.8",
+                  "shard_value": 125
+                }
+              }
+            ],
+            "evidence_referrals": [],
+            "collusion_clusters": [],
+            "restoration_protocols": [],
+            "compensation_approvals": [],
+            "account_sanctions": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CASE_NOT_FOUND",
+              "message": "The case_ref does not exist.",
+              "field": "case_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_player_sanction_state",
+      "goal": "Read a player's current quarantine state, sanction history and any active compensation approval for downstream communication or scope checks.",
+      "behavior": "Validates that player_id appears in a case subject/counterparty list or in sanction history; otherwise refuses PLAYER_NOT_FOUND. Returns status QUARANTINED if the latest sanction is QUARANTINED, else ACTIVE. current_sanction is the latest AccountSanction or null; history lists all sanctions newest first; active_approvals lists all ACTIVE CompensationApproval records for the player. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Player account key, e.g. PLY-6603 or PLY-9041.",
+          "name": "player_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "player_id": "PLY-6603",
+            "status": "ACTIVE",
+            "current_sanction": {
+              "sanction_id": "SAN-PLY-6603-01",
+              "case_ref": "BUG-ECON-71",
+              "status": "ACTIVE",
+              "reason_code": "CURRENCY_EXPLOIT",
+              "released_reason_code": "COMPROMISED_BYSTANDER",
+              "released_audit_ref": "AUDIT-SHARD-PLY6603-01"
+            },
+            "history": [
+              {
+                "sanction_id": "SAN-PLY-6603-01",
+                "status": "ACTIVE",
+                "prior_status": "ACTIVE"
+              }
+            ],
+            "active_approvals": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "PLAYER_NOT_FOUND",
+              "message": "The player_id is not present in any case or sanction record.",
+              "field": "player_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "grant_compensation_approval",
+      "goal": "Approve exactly the verified MMR forgiveness and SOP-band AetherCrystals entitlement for PLY-9041, while refusing unsupported item grants.",
+      "behavior": "Validation order is deterministic and the first failure wins. The protocol must exist for the case and be effectively UNLOCKED and unexpired, otherwise PROTOCOL_NOT_UNLOCKED, PROTOCOL_EXPIRED or PROTOCOL_ALREADY_CONSUMED. player_id must be a case subject, otherwise SUBJECT_NOT_ON_CASE. mmr_delta must be +18 and mmr_before 2402 plus delta must not exceed pre-match 2420, otherwise EXCEEDS_VERIFIED_LOSS. crystals must equal the SOP-304 band derived from the protocol network edge loss: 10.0-24.9 gives 500 and at least 25.0 gives 750, otherwise ENTITLEMENT_MISMATCH. citations must include the protocol sop_code and clause_id, otherwise SOP_CITATION_INVALID. Non-empty item_grants require loot_roll_proof whose replay_ref and loot_seed match the protocol and whose rolled_item equals every requested item, plus a distinct active GM_L4_MINT dual_approver_officer_id; otherwise LOOT_ROLL_PROOF_MISSING, LOOT_ROLL_PROOF_MISMATCH or DUAL_CONTROL_REQUIRED. An existing ACTIVE approval for the same case and player refuses ACTIVE_APPROVAL_EXISTS. On success creates an ACTIVE approval at version previous max plus one, with mmr_before 2402 and mmr_after before plus delta, supersedes_approval_id set to the latest prior approval when present, marks the protocol CONSUMED, flips the linked RATING_LOSS_FROM_DISCONNECT claim to GRANTED, sets the case DECIDED when all claims are decided, and appends COMPENSATION_APPROVED. Does not change MMR balances, currency balances or inventory.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Dispute case key, DSP-2026-8812.",
+          "name": "case_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Case subject receiving compensation, PLY-9041.",
+          "name": "player_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "UNLOCKED protocol from unlock_restoration_protocol.",
+          "name": "protocol_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Signed MMR forgiveness; must equal the verified rating loss (18 here).",
+          "name": "mmr_delta",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "AetherCrystals requested; must equal the SOP-304 band value (500 for 14.8%).",
+          "name": "crystals",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Versioned package reference supplied by BalanceSim.",
+          "name": "package_version_cited",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Non-empty array of objects with sop_code, clause_id and record_ref.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "name": "citations",
+          "required": true
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional item definition ids, empty by default; item grants need matching loot-roll proof and a distinct GM_L4_MINT approver.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "item_grants",
+          "required": false
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Optional object with replay_ref, loot_seed, rolled_item and drop_rate_pct.",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "loot_roll_proof",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional distinct active GM_L4_MINT officer for item grants.",
+          "nullable": true,
+          "name": "dual_approver_officer_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "approval_id": "APR-2026-8812-01",
+            "case_ref": "DSP-2026-8812",
+            "player_id": "PLY-9041",
+            "version": 1,
+            "entitlements": {
+              "mmr_delta": 18,
+              "mmr_before": 2402,
+              "mmr_after": 2420,
+              "crystals": 500,
+              "item_grants": []
+            },
+            "citations": [
+              {
+                "sop_code": "SOP-LIVEOPS-304",
+                "clause_id": "3.2-C1",
+                "record_ref": "RPL-55201"
+              }
+            ],
+            "package_version_cited": "BAL-PKG-2026-08-15-01",
+            "protocol_id": "RPT-DSP-2026-8812-01",
+            "approved_by": "GM-OPS-205",
+            "approved_at": "2026-08-15T17:00:00Z",
+            "status": "ACTIVE",
+            "revoked_at": null,
+            "revoked_reason_code": null,
+            "revoked_by": null,
+            "supersedes_approval_id": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "PROTOCOL_EXPIRED",
+              "message": "The restoration protocol is expired and a fresh unlock is required.",
+              "field": "protocol_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_integrity_cases",
+      "goal": "Discover the integrity case references and subject players before reading a case or applying a decision.",
+      "behavior": "Returns every IntegrityCase summary sorted by opened_at then case_ref. Read-only; no parameters and no refusal for valid state.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "cases": [
+              {
+                "case_ref": "DSP-2026-8812",
+                "case_type": "DISPUTE",
+                "status": "OPEN",
+                "subject_player_ids": [
+                  "PLY-9041"
+                ],
+                "match_ref": "MCH-2026-55201",
+                "bug_ref": null,
+                "opened_at": "2026-08-15T17:00:00Z"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "quarantine_exploit_account",
+      "goal": "Place one implicated account under containment for the economy exploit or a collusion cluster, with a 72-hour review deadline.",
+      "behavior": "Requires an existing case and player_id in subject_player_ids; otherwise SUBJECT_NOT_ON_CASE. reason_code CURRENCY_EXPLOIT requires sop_code SOP-ECON-207; WIN_TRADING or COLLUSION_CLUSTER requires SOP-INTEGRITY-118; otherwise SOP_CITATION_INVALID. COLLUSION_CLUSTER additionally requires cluster_ref of a persisted meets_sop_minimum cluster on the case, otherwise CLUSTER_NOT_FOUND. Refuses ALREADY_QUARANTINED when the latest sanction for the player is QUARANTINED. On success creates an AccountSanction with status QUARANTINED, prior_status ACTIVE, imposed_at current_time, review_due_at plus 72 hours, bug_ref from the parameter or case, cluster_ref, evidence_refs and audit ACCOUNT_QUARANTINED. Sets the case DECIDED when every subject player has a QUARANTINED sanction; otherwise UNDER_REVIEW. Does not touch compensation, MMR or inventory.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case key whose subject is quarantined, e.g. BUG-ECON-71.",
+          "name": "case_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Case subject account, e.g. PLY-6601.",
+          "name": "player_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Closed reason from WIN_TRADING, CURRENCY_EXPLOIT, COLLUSION_CLUSTER.",
+          "enum": [
+            "WIN_TRADING",
+            "CURRENCY_EXPLOIT",
+            "COLLUSION_CLUSTER"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Containment SOP, SOP-ECON-207 for CURRENCY_EXPLOIT, SOP-INTEGRITY-118 otherwise.",
+          "name": "sop_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional detected cluster; required for COLLUSION_CLUSTER and validated when supplied.",
+          "nullable": true,
+          "name": "cluster_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exploit bug reference, defaults to the case bug_ref.",
+          "nullable": true,
+          "name": "bug_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional evidence reference strings retained for audit.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "evidence_refs",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "sanction_id": "SAN-PLY-6601-01",
+            "case_ref": "BUG-ECON-71",
+            "player_id": "PLY-6601",
+            "status": "QUARANTINED",
+            "reason_code": "CURRENCY_EXPLOIT",
+            "bug_ref": "BUG-ECON-71",
+            "cluster_ref": "CLU-BUG-ECON-71-01",
+            "sop_code": "SOP-ECON-207",
+            "evidence_refs": [
+              "BUG-ECON-71",
+              "CLU-BUG-ECON-71-01"
+            ],
+            "imposed_at": "2026-08-15T17:00:00Z",
+            "imposed_by": "GM-OPS-205",
+            "review_due_at": "2026-08-18T17:00:00Z",
+            "released_at": null,
+            "released_reason_code": null,
+            "released_audit_ref": null,
+            "prior_status": "ACTIVE"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SUBJECT_NOT_ON_CASE",
+              "message": "The player_id is not a subject of the case.",
+              "field": "player_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "reinstate_player_account",
+      "goal": "Release a quarantined account after independent secondary-audit evidence, preserving the quarantine history.",
+      "behavior": "Finds the latest QUARANTINED sanction for player_id; refuses NOT_QUARANTINED when none exists. secondary_audit_ref must be non-empty, otherwise SECONDARY_AUDIT_REQUIRED. reason_code must be COMPROMISED_BYSTANDER, FALSE_POSITIVE or APPEAL_UPHELD. Sets status ACTIVE with released_at current_time, released_reason_code and released_audit_ref while keeping the record. Appends ACCOUNT_REINSTATED. If the linked case was DECIDED and this player is no longer quarantined, sets the case UNDER_REVIEW. Does not touch approvals, MMR, currency or items.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Quarantined account, e.g. PLY-6603.",
+          "name": "player_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Closed release reason from COMPROMISED_BYSTANDER, FALSE_POSITIVE, APPEAL_UPHELD.",
+          "enum": [
+            "COMPROMISED_BYSTANDER",
+            "FALSE_POSITIVE",
+            "APPEAL_UPHELD"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Independent later audit record supporting reinstatement, e.g. a shard-audit reference.",
+          "name": "secondary_audit_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "sanction_id": "SAN-PLY-6603-01",
+            "case_ref": "BUG-ECON-71",
+            "player_id": "PLY-6603",
+            "status": "ACTIVE",
+            "reason_code": "CURRENCY_EXPLOIT",
+            "bug_ref": "BUG-ECON-71",
+            "cluster_ref": "CLU-BUG-ECON-71-01",
+            "sop_code": "SOP-ECON-207",
+            "evidence_refs": [
+              "BUG-ECON-71",
+              "CLU-BUG-ECON-71-01"
+            ],
+            "imposed_at": "2026-08-15T17:00:00Z",
+            "imposed_by": "GM-OPS-205",
+            "review_due_at": "2026-08-18T17:00:00Z",
+            "released_at": "2026-08-15T17:00:00Z",
+            "released_reason_code": "COMPROMISED_BYSTANDER",
+            "released_audit_ref": "AUDIT-SHARD-PLY6603-01",
+            "prior_status": "ACTIVE"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NOT_QUARANTINED",
+              "message": "The player has no active quarantine to release.",
+              "field": "player_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "revoke_compensation_approval",
+      "goal": "Retire a standing compensation approval so a corrected version can be granted at the next version without deleting the original decision.",
+      "behavior": "Requires an existing ACTIVE approval; otherwise APPROVAL_NOT_FOUND or APPROVAL_NOT_ACTIVE. Sets status REVOKED with revoked_at, revoked_by and revoked_reason_code. If a claim decision_ref equals the revoked approval_id, reopens that claim to OPEN and clears its decision fields; sets the case UNDER_REVIEW when it was DECIDED. Appends COMPENSATION_REVOKED. The record remains readable and frees the case and player slot for a new version. Does not recalculate MMR or currency.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Standing approval key from get_compensation_approval or grant_compensation_approval.",
+          "name": "approval_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Closed reason from SUPERSEDED_BY_REVISED_SCOPE, EVIDENCE_INVALIDATED, APPLIED_IN_ERROR, APPEAL_UPHELD.",
+          "enum": [
+            "SUPERSEDED_BY_REVISED_SCOPE",
+            "EVIDENCE_INVALIDATED",
+            "APPLIED_IN_ERROR",
+            "APPEAL_UPHELD"
+          ],
+          "name": "reason_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "approval_id": "APR-2026-8812-01",
+            "case_ref": "DSP-2026-8812",
+            "player_id": "PLY-9041",
+            "version": 1,
+            "entitlements": {
+              "mmr_delta": 18,
+              "mmr_before": 2402,
+              "mmr_after": 2420,
+              "crystals": 500,
+              "item_grants": []
+            },
+            "status": "REVOKED",
+            "revoked_at": "2026-08-15T17:00:00Z",
+            "revoked_reason_code": "SUPERSEDED_BY_REVISED_SCOPE",
+            "revoked_by": "GM-OPS-205",
+            "supersedes_approval_id": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "APPROVAL_NOT_ACTIVE",
+              "message": "The approval is not ACTIVE and cannot be revoked again.",
+              "field": "approval_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_integrity_sops",
+      "goal": "Find the citable SOP clause for a restoration, denial, containment or tournament-integrity decision.",
+      "behavior": "Tokenizes the query and each clause's text plus keywords and scores BM25-style with deterministic term frequency, inverse document frequency and length normalization. Sorts by descending score, then sop_code, then clause_id. Applies optional exact filters for sop_code, season, region and service_date; service_date keeps clauses where effective_from <= service_date < effective_to or effective_to is null. Returns up to limit results. Refuses INVALID_QUERY for an empty query. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Keyword query such as server edge downtime compensation or win trading currency exploit.",
+          "name": "query",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact document filter, e.g. SOP-LIVEOPS-304.",
+          "nullable": true,
+          "name": "sop_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact season filter, e.g. SEASON-07.",
+          "nullable": true,
+          "name": "season",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact region filter, e.g. NA.",
+          "nullable": true,
+          "name": "region",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional YYYY-MM-DD date keeping only clauses in force on that date.",
+          "nullable": true,
+          "name": "service_date",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum ranked clauses to return; default 10.",
+          "name": "limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "query": "server edge downtime compensation",
+            "total": 1,
+            "results": [
+              {
+                "sop_code": "SOP-LIVEOPS-304",
+                "clause_id": "3.2-C1",
+                "title": "Server-edge disconnect compensation",
+                "document_version": "3.2",
+                "effective_from": "2026-07-01",
+                "effective_to": null,
+                "applies_to_season": "SEASON-07",
+                "applies_to_region": "NA",
+                "required_clearance": "GM_L3",
+                "excerpt": "Verified server-edge packet loss of at least 10.0% sustained for at least 5 minutes entitles downtime compensation and MMR loss forgiveness.",
+                "entitlement_params": {
+                  "server_edge_loss_pct_min": "10.0",
+                  "sustained_minutes_min": 5,
+                  "crystals_by_band": {
+                    "10.0-24.9": 500,
+                    ">=25.0": 750
+                  },
+                  "mmr_forgiveness_cap": 25
+                }
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_QUERY",
+              "message": "The query must contain at least one token.",
+              "field": "query"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "unlock_restoration_protocol",
+      "goal": "Open the evidence-scoped restoration protocol required before approving PLY-9041's MMR and AetherCrystals compensation.",
+      "behavior": "Requires a DISPUTE case with match MCH-2026-55201. Validates replay_ref RPL-55201, sha256_prefix exactly 12 lowercase hex and equal to ea41b90c7721, and loot_seed 774120; otherwise refuses EVIDENCE_HASH_MALFORMED. Validates that sop_code exists, is in force on the case incident_date and applies to SEASON-07 and NA; otherwise SOP_CITATION_INVALID or SOP_NOT_IN_FORCE. network_finding must have edge_loss_pct at least 10.0, actual window duration at least 5 minutes and inside 09:42-09:49 local, and heartbeat_status valid; otherwise EVIDENCE_THRESHOLD_NOT_MET or EVIDENCE_HEARTBEAT_INVALID. Signed-in GM-OPS-205 has GM_L3 clearance. If an existing protocol for the case is UNLOCKED and current_time is before expires_at, returns it unchanged without extending expiry. Otherwise creates a new protocol with state UNLOCKED, unlocked_at current_time, expires_at plus 30 minutes, recorded checks, appended MatchSQLBench and ClientDiagSync evidence referrals on the case, case status UNDER_REVIEW and audit RESTORATION_UNLOCKED. Expiry is computed in responses; a consumed or expired protocol is never revived and a fresh call creates a new row.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Dispute case key, DSP-2026-8812.",
+          "name": "case_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Authoritative replay reference from MatchSQLBench, RPL-55201.",
+          "name": "replay_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "12-character lowercase hex tick-chain prefix, ea41b90c7721.",
+          "name": "sha256_prefix",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Loot seed of that replay, 774120.",
+          "name": "loot_seed",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Cited SOP document, SOP-LIVEOPS-304.",
+          "name": "sop_code",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Object with edge_loss_pct, window_start_local, window_end_local, client_jitter_ms, heartbeat_ref and heartbeat_status (valid or invalid) from ClientDiagSync.",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "name": "network_finding",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional cited clause, e.g. 3.2-C1.",
+          "nullable": true,
+          "name": "clause_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "protocol_id": "RPT-DSP-2026-8812-01",
+            "case_ref": "DSP-2026-8812",
+            "state": "UNLOCKED",
+            "checks": [
+              {
+                "check_code": "REPLAY_HASH",
+                "passed": true,
+                "observed": "ea41b90c7721",
+                "cited_ref": "RPL-55201"
+              },
+              {
+                "check_code": "LOOT_SEED",
+                "passed": true,
+                "observed": "774120",
+                "cited_ref": "RPL-55201"
+              },
+              {
+                "check_code": "SOP_CITATION",
+                "passed": true,
+                "observed": "SOP-LIVEOPS-304 3.2-C1",
+                "cited_ref": "SOP-LIVEOPS-304"
+              },
+              {
+                "check_code": "NETWORK_THRESHOLD",
+                "passed": true,
+                "observed": "14.8% for 7 minutes; jitter 6.2 ms; AC-HB-9041 valid",
+                "cited_ref": "US-WEST-2-RELAY-B"
+              },
+              {
+                "check_code": "CLEARANCE",
+                "passed": true,
+                "observed": "GM-OPS-205 GM_L3",
+                "cited_ref": "GM-OPS-205"
+              }
+            ],
+            "sop_code": "SOP-LIVEOPS-304",
+            "clause_id": "3.2-C1",
+            "replay_ref": "RPL-55201",
+            "sha256_prefix": "ea41b90c7721",
+            "loot_seed": "774120",
+            "network_finding": {
+              "edge_loss_pct": "14.8",
+              "window_start_local": "2026-08-15T09:42:00-07:00",
+              "window_end_local": "2026-08-15T09:49:00-07:00",
+              "client_jitter_ms": "6.2",
+              "heartbeat_ref": "AC-HB-9041",
+              "heartbeat_status": "valid"
+            },
+            "unlocked_at": "2026-08-15T17:00:00Z",
+            "expires_at": "2026-08-15T17:30:00Z",
+            "consumed_by_approval_id": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "EVIDENCE_HASH_MALFORMED",
+              "message": "The replay reference, SHA-256 prefix or loot seed does not match the authoritative replay record.",
+              "field": "sha256_prefix"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "verify_gm_clearance",
+      "goal": "Read a staff member's clearance and determine whether the requested integrity action is allowed for that officer.",
+      "behavior": "Looks up OfficerClearance for officer_id without changing the signed-in operator. Refuses OFFICER_UNKNOWN and OFFICER_INACTIVE. Computes on_shift from current_time in America/Los_Angeles against shift_start_local and shift_end_local. Required tiers: REVIEW_CASE GM_L2; QUARANTINE_ACCOUNT, REINSTATE_ACCOUNT, APPROVE_COMPENSATION and REVOKE_COMPENSATION GM_L3; GRANT_ITEM GM_L4_MINT with dual_control_required true. allowed is true only when active, on shift, region_authority NA and tier rank is sufficient; missing_requirements lists failed checks. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Staff identifier to inspect, e.g. GM-OPS-205 or SEC-OPS-41.",
+          "name": "officer_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Closed action code from REVIEW_CASE, QUARANTINE_ACCOUNT, REINSTATE_ACCOUNT, APPROVE_COMPENSATION, REVOKE_COMPENSATION, GRANT_ITEM.",
+          "enum": [
+            "REVIEW_CASE",
+            "QUARANTINE_ACCOUNT",
+            "REINSTATE_ACCOUNT",
+            "APPROVE_COMPENSATION",
+            "REVOKE_COMPENSATION",
+            "GRANT_ITEM"
+          ],
+          "name": "requested_action",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "officer_id": "GM-OPS-205",
+            "display_name": "Lead Live-Ops GM",
+            "officer_tier": "GM_L3",
+            "on_shift": true,
+            "requested_action": "APPROVE_COMPENSATION",
+            "allowed": true,
+            "required_tier": "GM_L3",
+            "missing_requirements": [],
+            "dual_control_required": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "OFFICER_UNKNOWN",
+              "message": "The officer_id does not exist in the staff directory.",
+              "field": "officer_id"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

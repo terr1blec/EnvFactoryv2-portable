@@ -1,0 +1,1850 @@
+{
+  "name": "RosterDesk",
+  "description": "Registrar-owned roster of record for Northbridge Evening School's Summer 2026 evening term: adult learner identities, section enrollments, section tutor assignments, and numbered immutable roster versions that submission and grading desks cite. Supports discovery, registration, identity correction, merge/split recovery, enrollment standing changes and audit reads.",
+  "domain": "academic",
+  "entities": [
+    {
+      "name": "Learner",
+      "role": "Adult learner identity on the school roster; owns the stable learner_reference that peers cite as the roster/learner key.",
+      "visibility": "direct",
+      "lifecycle": "Created by register_learner, which issues learner_reference; corrected append-only by correct_learner_identity; duplicate identities resolved by merge_learners and recovered by split_learner. list_learners and get_learner_roster read it; RosterVersion snapshots copy display_name and identity_status at issue. A MERGED learner redirects to its survivor until split; a RETIRED learner cannot be enrolled. RosterDesk holds no grade, submission, extension, result, consent or delivery data.",
+      "fields": [
+        {
+          "name": "learner_reference",
+          "type": "string",
+          "description": "Immutable institution reference issued once at registration in the format NS-<year>-<5 digits>; never reused, including after merge or retirement. Maya Chen is NS-2026-00417."
+        },
+        {
+          "name": "given_name",
+          "type": "string",
+          "description": "Legal or preferred given name supplied at registration or corrected by the registrar."
+        },
+        {
+          "name": "middle_name",
+          "type": "string",
+          "nullable": true,
+          "description": "Optional middle name; null when none is recorded."
+        },
+        {
+          "name": "family_name",
+          "type": "string",
+          "description": "Legal or preferred family name supplied at registration or corrected by the registrar."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Stored normalized display name used in roster snapshots; a change through correct_learner_identity issues a new roster version for every term in which the learner has a non-retired enrollment."
+        },
+        {
+          "name": "date_of_birth",
+          "type": "string",
+          "format": "date",
+          "nullable": true,
+          "description": "Staff-only identity attribute; never copied into a peer roster snapshot."
+        },
+        {
+          "name": "institutional_email",
+          "type": "string",
+          "nullable": true,
+          "description": "Identity attribute only; not a consent record and not a notice destination."
+        },
+        {
+          "name": "external_identifiers",
+          "type": "array",
+          "description": "Array of {type, identifier} pairs used for duplicate detection; not a consent or contact record.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string"
+              },
+              "identifier": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        {
+          "name": "identity_status",
+          "type": "string",
+          "description": "Closed local catalog ACTIVE, MERGED, RETIRED."
+        },
+        {
+          "name": "merged_into_learner_reference",
+          "type": "string",
+          "nullable": true,
+          "description": "Survivor reference when identity_status is MERGED; null otherwise. Every read resolves this redirect."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "format": "date-time",
+          "description": "Timezone-aware instant at which the learner identity was registered."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "format": "date-time",
+          "description": "Last identity update instant; correct_learner_identity requires the caller's expected value as an optimistic check."
+        }
+      ]
+    },
+    {
+      "name": "Tutor",
+      "role": "Staff assessor identity that can be assigned as the tutor of record for a section.",
+      "visibility": "direct",
+      "lifecycle": "Shipped as reference data and listed by get_reference_data; assign_section_tutor selects an ACTIVE tutor for a section; check_tutor_assignment and roster reads expose the tutor of record. No public tool creates tutors.",
+      "fields": [
+        {
+          "name": "tutor_reference",
+          "type": "string",
+          "description": "Stable institution reference in the local format TUT-<year>-<4 digits>; Daniel Ortiz is TUT-2026-0001."
+        },
+        {
+          "name": "given_name",
+          "type": "string",
+          "description": "Tutor given name."
+        },
+        {
+          "name": "family_name",
+          "type": "string",
+          "description": "Tutor family name."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Display name copied into roster snapshots when this tutor is the primary tutor of record."
+        },
+        {
+          "name": "staff_status",
+          "type": "string",
+          "description": "Closed catalog ACTIVE or INACTIVE; only an ACTIVE tutor may be assigned as PRIMARY or ASSISTING."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "format": "date-time",
+          "description": "Timezone-aware instant at which the tutor record was created."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "format": "date-time",
+          "description": "Last tutor record update instant."
+        }
+      ]
+    },
+    {
+      "name": "Term",
+      "role": "Academic session that scopes enrollments and roster versions.",
+      "visibility": "direct",
+      "lifecycle": "Returned by get_reference_data; open_enrollment and correct_enrollment validate the term window; get_learner_roster and get_roster_version scope versions by term_code. Term dates are local calendar dates, not instants.",
+      "fields": [
+        {
+          "name": "term_code",
+          "type": "string",
+          "description": "Stable term code; Summer 2026 evening term is 2026-SU-EVE."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Human-readable term title."
+        },
+        {
+          "name": "session_type",
+          "type": "string",
+          "description": "Closed catalog TERM, SEMESTER, SCHOOL_YEAR or GRADING_PERIOD; the shared term uses TERM."
+        },
+        {
+          "name": "start_date",
+          "type": "string",
+          "format": "date",
+          "description": "First local calendar date of the term; 2026-SU-EVE starts 2026-07-06."
+        },
+        {
+          "name": "end_date",
+          "type": "string",
+          "format": "date",
+          "description": "Last local calendar date of the term; 2026-SU-EVE ends 2026-08-28."
+        },
+        {
+          "name": "parent_term_code",
+          "type": "string",
+          "nullable": true,
+          "description": "Optional parent session code; null for the Summer 2026 evening term."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Closed catalog ACTIVE or CLOSED."
+        }
+      ]
+    },
+    {
+      "name": "Course",
+      "role": "Term-independent course catalogue entry that sections bind to a term.",
+      "visibility": "direct",
+      "lifecycle": "Returned by get_reference_data; sections reference course_code; roster snapshots copy course_code from the section.",
+      "fields": [
+        {
+          "name": "course_code",
+          "type": "string",
+          "description": "Stable course code; Practical Data Analysis is DATA-110-EN."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Course title."
+        },
+        {
+          "name": "subject_code",
+          "type": "string",
+          "description": "Subject area code used for reference-data grouping."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Closed catalog ACTIVE or INACTIVE."
+        }
+      ]
+    },
+    {
+      "name": "Section",
+      "role": "The teachable class of one course in one term; the unit a tutor is assigned to and the unit a learner enrolls in.",
+      "visibility": "direct",
+      "lifecycle": "Shipped as reference data (Summer 2026 sections) and returned by get_reference_data; open_enrollment requires the section to belong to the named term; correct_enrollment may move a live enrollment to a section of the same term; list_section_roster reads the section's active learners. A section belongs to exactly one course and one term.",
+      "fields": [
+        {
+          "name": "section_reference",
+          "type": "string",
+          "description": "Stable local section reference in the format SEC-<course_code>-<section_code>-<term_code>; DATA-110-EN section 01 Summer evening 2026 is SEC-DATA-110-EN-01-2026-SU-EVE."
+        },
+        {
+          "name": "course_code",
+          "type": "string",
+          "description": "Course the section belongs to."
+        },
+        {
+          "name": "term_code",
+          "type": "string",
+          "description": "Term the section belongs to."
+        },
+        {
+          "name": "section_code",
+          "type": "string",
+          "description": "Section code within the course; section 01 is \"01\"."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Section title shown in reference data and roster listings."
+        },
+        {
+          "name": "class_type",
+          "type": "string",
+          "description": "Closed catalog SCHEDULED or HOMEROOM; Summer 2026 sections are SCHEDULED."
+        },
+        {
+          "name": "location",
+          "type": "string",
+          "nullable": true,
+          "description": "Optional room or delivery location; null when unassigned."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Closed catalog ACTIVE or INACTIVE."
+        }
+      ]
+    },
+    {
+      "name": "SectionTutorAssignment",
+      "role": "The tutor-of-record fact, owned at section level: which tutor is PRIMARY or ASSISTING for a section and from when.",
+      "visibility": "direct",
+      "lifecycle": "Created by assign_section_tutor (PRIMARY or ASSISTING); assigning a new PRIMARY marks the previous PRIMARY SUPERSEDED and issues a new roster version for every learner with a non-retired enrollment in the section. Read by check_tutor_assignment, list_section_roster and roster snapshots. Only one PRIMARY is in force for a section at any instant; assisting tutors never become the tutor of record.",
+      "fields": [
+        {
+          "name": "assignment_reference",
+          "type": "string",
+          "description": "Local assignment reference issued on creation, format STA-<6 digits>."
+        },
+        {
+          "name": "section_reference",
+          "type": "string",
+          "description": "Section the assignment belongs to."
+        },
+        {
+          "name": "tutor_reference",
+          "type": "string",
+          "description": "Assigned tutor; must exist and be ACTIVE when the assignment is created."
+        },
+        {
+          "name": "assignment_role",
+          "type": "string",
+          "description": "Closed catalog PRIMARY or ASSISTING."
+        },
+        {
+          "name": "effective_from",
+          "type": "string",
+          "format": "date-time",
+          "description": "Timezone-aware instant from which the assignment is in force; must not be later than current_time."
+        },
+        {
+          "name": "effective_to",
+          "type": "string",
+          "format": "date-time",
+          "nullable": true,
+          "description": "Instant at which the assignment ceased to be in force; set when a later PRIMARY supersedes it, null while in force."
+        },
+        {
+          "name": "record_status",
+          "type": "string",
+          "description": "Closed catalog ACTIVE, SUPERSEDED or WITHDRAWN."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "Reason catalog value supplied at creation, e.g. TUTOR_REASSIGNED or TUTOR_ASSIGNMENT_CORRECTED."
+        },
+        {
+          "name": "supersedes_assignment_reference",
+          "type": "string",
+          "nullable": true,
+          "description": "Prior PRIMARY assignment this one replaces; null for the first assignment of a section."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "format": "date-time",
+          "description": "Timezone-aware instant the assignment was recorded."
+        }
+      ]
+    },
+    {
+      "name": "Enrollment",
+      "role": "One learner in one section for one term; the enrollment standing fact peers rely on for submission and assessment.",
+      "visibility": "direct",
+      "lifecycle": "Opened by open_enrollment (initial status ACTIVE); standing changed by change_enrollment_status (ACTIVE to WITHDRAWN or COMPLETED, WITHDRAWN back to ACTIVE); section/term mis-key fixed by correct_enrollment. Every one of those writes issues the next RosterVersion for the learner in that term. Only enrollment_status ACTIVE inside the term window means enrolled now; WITHDRAWN and COMPLETED records and their versions stay readable. Unique per learner and section.",
+      "fields": [
+        {
+          "name": "enrollment_reference",
+          "type": "string",
+          "description": "Local enrollment reference issued on opening, format ENR-<6 digits>."
+        },
+        {
+          "name": "learner_reference",
+          "type": "string",
+          "description": "Learner the enrollment belongs to; the learner must exist and be ACTIVE at opening."
+        },
+        {
+          "name": "section_reference",
+          "type": "string",
+          "description": "Section the learner is enrolled in; the section must belong to term_code."
+        },
+        {
+          "name": "term_code",
+          "type": "string",
+          "description": "Term scoping the enrollment and the roster version numbering."
+        },
+        {
+          "name": "enrollment_status",
+          "type": "string",
+          "description": "Closed local catalog ACTIVE, WITHDRAWN, COMPLETED; distinct from record_status."
+        },
+        {
+          "name": "status_effective_at",
+          "type": "string",
+          "format": "date-time",
+          "description": "Timezone-aware instant the current enrollment_status became effective; never earlier than the previous status change or recorded_at."
+        },
+        {
+          "name": "enrolled_on",
+          "type": "string",
+          "format": "date",
+          "description": "Local calendar date the enrollment began; must fall within the term start_date and end_date."
+        },
+        {
+          "name": "ended_on",
+          "type": "string",
+          "format": "date",
+          "nullable": true,
+          "description": "Local calendar date the enrollment standing ended; set on WITHDRAWN or COMPLETED, null while ACTIVE."
+        },
+        {
+          "name": "record_status",
+          "type": "string",
+          "description": "Record lifecycle flag ACTIVE, SUPERSEDED or RETIRED, distinct from enrollment_status; SUPERSEDED marks an enrollment moved to another section by correct_enrollment."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "Reason catalog value for the most recent standing or section change; null at opening."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "format": "date-time",
+          "description": "Timezone-aware instant of the most recent write to this enrollment."
+        }
+      ]
+    },
+    {
+      "name": "RosterVersion",
+      "role": "Numbered, immutable, citable snapshot of a learner's roster fact for one term; the pair (learner_reference, version_number) is what HandInBox and GradingDesk cite.",
+      "visibility": "direct",
+      "lifecycle": "Issued by open_enrollment (version 1), change_enrollment_status, correct_enrollment, correct_learner_identity when the snapshot display name or identity status changes, and assign_section_tutor for every learner with a non-retired enrollment in the affected section. Never edited; a consequential change issues the next version_number with supersedes_version_number. Read by get_learner_roster (current) and get_roster_version (exact cited version, which reports superseded_by_version_number and the learner's current_version_number).",
+      "fields": [
+        {
+          "name": "learner_reference",
+          "type": "string",
+          "description": "Learner the snapshot describes; resolved through merges to the survivor reference."
+        },
+        {
+          "name": "term_code",
+          "type": "string",
+          "description": "Term the snapshot is scoped to; version_number is monotonic per learner per term."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "Positive integer, increasing by one per issue for the learner in the term; the citable version."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "format": "date-time",
+          "description": "Timezone-aware instant the version was issued; never later than current_time."
+        },
+        {
+          "name": "supersedes_version_number",
+          "type": "integer",
+          "nullable": true,
+          "description": "Version this one replaced; null for version 1."
+        },
+        {
+          "name": "change_reason",
+          "type": "string",
+          "description": "Reason catalog value that caused the issue, or ENROLLMENT_OPENED for version 1."
+        },
+        {
+          "name": "learner_display_name",
+          "type": "string",
+          "description": "Frozen learner display name at issue."
+        },
+        {
+          "name": "identity_status",
+          "type": "string",
+          "description": "Frozen learner identity_status at issue (ACTIVE, MERGED, RETIRED)."
+        },
+        {
+          "name": "enrollment_lines",
+          "type": "array",
+          "description": "Frozen enrollment lines for the learner in the term, each an object with enrollment_reference, course_code, section_reference, section_code, tutor_reference (nullable when the section has no primary tutor in force), tutor_display_name (nullable), enrollment_status and status_effective_at.",
+          "items": {
+            "type": "object"
+          }
+        }
+      ]
+    },
+    {
+      "name": "RosterEvent",
+      "role": "Append-only audit row for every consequential roster write, so earlier corrections and citations stay traceable.",
+      "visibility": "internal",
+      "lifecycle": "Written by every mutating tool (register_learner, correct_learner_identity, merge_learners, split_learner, open_enrollment, change_enrollment_status, correct_enrollment, assign_section_tutor) and read by list_roster_events. Rows are never updated or deleted.",
+      "fields": [
+        {
+          "name": "audit_reference",
+          "type": "string",
+          "description": "Local audit reference in the format AUD-<8 digits>, assigned in write order."
+        },
+        {
+          "name": "occurred_at",
+          "type": "string",
+          "format": "date-time",
+          "description": "Timezone-aware instant of the write, equal to current_time at the time of the call."
+        },
+        {
+          "name": "local_time",
+          "type": "string",
+          "description": "The same instant rendered in America/New_York local time, e.g. 2026-07-20T18:00:00-04:00."
+        },
+        {
+          "name": "subject_reference",
+          "type": "string",
+          "description": "Learner, section or tutor reference the event is about."
+        },
+        {
+          "name": "event_kind",
+          "type": "string",
+          "description": "Closed catalog LEARNER_REGISTERED, IDENTITY_CORRECTED, LEARNERS_MERGED, LEARNER_SPLIT, ENROLLMENT_OPENED, ENROLLMENT_STATUS_CHANGED, ENROLLMENT_CORRECTED, TUTOR_ASSIGNED, ROSTER_VERSION_ISSUED."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "nullable": true,
+          "description": "Reason catalog value supplied by the caller; null for registration and opening events that take no reason."
+        },
+        {
+          "name": "changed_fields",
+          "type": "array",
+          "description": "Array of {field, before, after} objects recording the values changed by this event.",
+          "items": {
+            "type": "object"
+          }
+        },
+        {
+          "name": "resulting_roster_version",
+          "type": "integer",
+          "nullable": true,
+          "description": "version_number issued by this event; null when the event issued no version."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "nullable": true,
+          "description": "Optional caller-supplied note kept with the audit row; not used by any rule."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "assign_section_tutor",
+      "goal": "Set or replace the PRIMARY tutor of record for a section, or record an ASSISTING tutor, and re-derive a new roster version for every learner in that section so assessors re-read before grading.",
+      "behavior": "Preconditions: section_reference exists (SECTION_NOT_FOUND); tutor_reference exists and is staff_status ACTIVE (TUTOR_NOT_ACTIVE); effective_from is not later than current_time (EFFECTIVE_FROM_IN_FUTURE); assignment_role from PRIMARY or ASSISTING (INVALID_ROLE); reason_code from the catalog — TUTOR_REASSIGNED or TUTOR_ASSIGNMENT_CORRECTED. A new PRIMARY when one is already in force is accepted only as a replacement: the current PRIMARY gets record_status SUPERSEDED and effective_to = effective_from (no second simultaneous PRIMARY is stored, and effective_from may not precede the current assignment's effective_from — EFFECTIVE_FROM_BEFORE_CURRENT). Assigning the tutor who is already the PRIMARY is refused with TUTOR_ALREADY_ASSIGNED. Effect: creates the SectionTutorAssignment with assignment_reference STA-<6 digits> and supersedes_assignment_reference = the prior PRIMARY reference; for each learner with a non-retired enrollment in the section, issues the next roster version for that learner's term with change_reason = reason_code and lines rebuilt from all non-retired enrollments (the affected line's tutor_reference and tutor_display_name become the new PRIMARY's). An ASSISTING assignment issues no roster version and does not become the tutor of record. Writes TUTOR_ASSIGNED and, when versions were issued, ROSTER_VERSION_ISSUED audit rows.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Section receiving the assignment.",
+          "name": "section_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Tutor to assign; must exist and be staff_status ACTIVE.",
+          "name": "tutor_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PRIMARY (tutor of record) or ASSISTING.",
+          "name": "assignment_role",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "RFC 3339 instant the assignment is in force, not later than the current instant.",
+          "format": "date-time",
+          "name": "effective_from",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "TUTOR_REASSIGNED or TUTOR_ASSIGNMENT_CORRECTED.",
+          "name": "reason_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "assignment": {
+              "assignment_reference": "STA-100004",
+              "section_reference": "SEC-DATA-110-EN-01-2026-SU-EVE",
+              "tutor_reference": "TUT-2026-0002",
+              "assignment_role": "PRIMARY",
+              "effective_from": "2026-07-22T11:00:00-04:00",
+              "effective_to": null,
+              "record_status": "ACTIVE",
+              "reason_code": "TUTOR_REASSIGNED",
+              "supersedes_assignment_reference": "STA-100001",
+              "recorded_at": "2026-07-22T11:00:00-04:00"
+            },
+            "superseded_assignment": {
+              "assignment_reference": "STA-100001",
+              "tutor_reference": "TUT-2026-0001",
+              "record_status": "SUPERSEDED",
+              "effective_to": "2026-07-22T11:00:00-04:00"
+            },
+            "roster_versions_issued": [
+              {
+                "learner_reference": "NS-2026-00417",
+                "term_code": "2026-SU-EVE",
+                "version_number": 3
+              }
+            ],
+            "audit_reference": "AUD-00000018"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "TUTOR_NOT_ACTIVE",
+              "message": "Tutor TUT-2026-0003 has staff_status INACTIVE and cannot be assigned.",
+              "field": "tutor_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "change_enrollment_status",
+      "goal": "Move a live enrollment between standings — withdraw a learner, complete it after the term ends, or reinstate a mis-keyed withdrawal — issuing a new roster version so peers see the new standing.",
+      "behavior": "Preconditions: enrollment_reference exists and its record_status is ACTIVE (SUPERSEDED refused with ENROLLMENT_SUPERSEDED, RETIRED with ENROLLMENT_RETIRED); enrollment_status must be from the closed catalog ACTIVE, WITHDRAWN, COMPLETED (INVALID_STATUS); the requested status must differ from the current one (STATUS_UNCHANGED); reason_code from the closed catalog and consistent with the transition — ACTIVE to WITHDRAWN requires LEARNER_WITHDREW, WITHDRAWN to ACTIVE requires ENROLLMENT_REINSTATED, ACTIVE to COMPLETED requires TERM_COMPLETED (REASON_NOT_APPLICABLE otherwise); status_effective_at must not be later than current_time and not earlier than the enrollment's recorded_at (EFFECTIVE_AT_OUT_OF_RANGE); COMPLETED is refused with COMPLETION_BEFORE_TERM_END when status_effective_at falls before the term end_date 23:59 America/New_York, and no status change is allowed before the term start date except reinstatement (TERM_NOT_STARTED). Effect: updates enrollment_status, status_effective_at, reason_code and recorded_at; sets ended_on to the local date of status_effective_at for WITHDRAWN and COMPLETED and clears it for ACTIVE; the enrollment and all earlier versions stay readable. Issues the next roster version for the learner in the term with change_reason = reason_code and lines rebuilt from all non-retired enrollments. Writes ENROLLMENT_STATUS_CHANGED and ROSTER_VERSION_ISSUED audit rows.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Enrollment to change, e.g. ENR-100001.",
+          "name": "enrollment_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACTIVE, WITHDRAWN or COMPLETED.",
+          "name": "enrollment_status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "RFC 3339 instant the new standing takes effect.",
+          "format": "date-time",
+          "name": "status_effective_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "LEARNER_WITHDREW, ENROLLMENT_REINSTATED or TERM_COMPLETED.",
+          "name": "reason_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "enrollment": {
+              "enrollment_reference": "ENR-100001",
+              "learner_reference": "NS-2026-00417",
+              "section_reference": "SEC-DATA-110-EN-01-2026-SU-EVE",
+              "term_code": "2026-SU-EVE",
+              "enrollment_status": "WITHDRAWN",
+              "status_effective_at": "2026-07-21T09:00:00-04:00",
+              "enrolled_on": "2026-07-06",
+              "ended_on": "2026-07-21",
+              "record_status": "ACTIVE",
+              "reason_code": "LEARNER_WITHDREW",
+              "recorded_at": "2026-07-21T09:00:00-04:00"
+            },
+            "roster_version": {
+              "learner_reference": "NS-2026-00417",
+              "term_code": "2026-SU-EVE",
+              "version_number": 3,
+              "issued_at": "2026-07-21T09:00:00-04:00",
+              "supersedes_version_number": 2,
+              "change_reason": "LEARNER_WITHDREW",
+              "enrollment_lines": [
+                {
+                  "enrollment_reference": "ENR-100001",
+                  "course_code": "DATA-110-EN",
+                  "section_reference": "SEC-DATA-110-EN-01-2026-SU-EVE",
+                  "section_code": "01",
+                  "tutor_reference": "TUT-2026-0001",
+                  "tutor_display_name": "Daniel Ortiz",
+                  "enrollment_status": "WITHDRAWN",
+                  "status_effective_at": "2026-07-21T09:00:00-04:00"
+                }
+              ]
+            },
+            "audit_reference": "AUD-00000014"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "COMPLETION_BEFORE_TERM_END",
+              "message": "A COMPLETED standing cannot be effective before the term end date 2026-08-28.",
+              "field": "status_effective_at"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "check_tutor_assignment",
+      "goal": "The grading gate: confirm whether a named tutor is the tutor of record for a learner's section at a cited roster version, and flag a citation that has since been superseded.",
+      "behavior": "Pure read. Resolves a merged learner_reference to its survivor (reporting resolved_from_learner_reference). When version_number is omitted the learner's current version for term_code is checked; when supplied, that exact frozen snapshot is checked and version_number must exist on that learner's chain (ROSTER_VERSION_NOT_FOUND otherwise) and belong to term_code (TERM_MISMATCH). authorized is true only when the checked snapshot contains a line for section_reference whose enrollment_status is ACTIVE and whose tutor_reference equals the supplied tutor_reference; when section_reference is omitted, any line matching the tutor within the term authorizes, and the matching line's section_reference is returned. cited_version_stale is true when a version_number was supplied and it is not the learner's current version for the term. effective_from/effective_to of the assignment in force for that section at current_time are returned so the caller can see the basis. An unknown tutor or learner reference is refused with TUTOR_NOT_FOUND or LEARNER_NOT_FOUND; a caller assertion never overrides the stored values, so a mismatch returns authorized false with a mismatch_reason.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Learner being assessed, e.g. NS-2026-00417; a merged reference is redirected to its survivor.",
+          "name": "learner_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Tutor claiming the assessment right, e.g. TUT-2026-0001.",
+          "name": "tutor_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Term whose roster version is checked, e.g. 2026-SU-EVE.",
+          "name": "term_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Section of the assignment; omit to match any section.",
+          "nullable": true,
+          "name": "section_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Version the caller read and is citing; omit for the current one.",
+          "nullable": true,
+          "name": "version_number",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "learner_reference": "NS-2026-00417",
+            "resolved_from_learner_reference": null,
+            "term_code": "2026-SU-EVE",
+            "section_reference": "SEC-DATA-110-EN-01-2026-SU-EVE",
+            "tutor_reference": "TUT-2026-0001",
+            "authorized": true,
+            "mismatch_reason": null,
+            "checked_version_number": 1,
+            "current_version_number": 1,
+            "cited_version_stale": false,
+            "enrollment_status": "ACTIVE",
+            "tutor_of_record_reference": "TUT-2026-0001",
+            "assignment_reference": "STA-100001",
+            "assignment_role": "PRIMARY",
+            "effective_from": "2026-07-01T09:00:00-04:00",
+            "effective_to": null,
+            "checked_at": "2026-07-20T18:00:00-04:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ROSTER_VERSION_NOT_FOUND",
+              "message": "No roster version 4 exists for learner NS-2026-00417 in term 2026-SU-EVE.",
+              "field": "version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_enrollment",
+      "goal": "Fix a mis-keyed section or term on a live enrollment, preserving the earlier enrollment line and roster version and issuing new versions for the affected term chains.",
+      "behavior": "Preconditions: enrollment_reference exists with record_status ACTIVE (SUPERSEDED refused with ENROLLMENT_SUPERSEDED, RETIRED with ENROLLMENT_RETIRED); the new section_reference exists and is not the current one (SAME_SECTION); reason_code from the catalog — WRONG_SECTION for a same-term move, WRONG_TERM or MIS_KEYED_REFERENCE for a term change. Same-term move (new_term_code omitted or equal to the enrollment's term): the new section's term_code must equal the enrollment's term_code (SECTION_TERM_MISMATCH); the old enrollment gets record_status SUPERSEDED, and a new Enrollment with status ACTIVE is created on the new section, unless a live enrollment already exists there (DUPLICATE_ENROLLMENT). Term change (new_term_code supplied and different): the new section's term_code must equal new_term_code (SECTION_TERM_MISMATCH) and enrolled_on must fall inside the new term window (ENROLLED_ON_OUT_OF_TERM); the enrollment's term_code becomes new_term_code with the same status. Effect: a new roster version is issued on each affected learner-term chain with change_reason = reason_code and lines rebuilt from all non-retired enrollments of that term (the vacated chain's line is gone, the new chain's line present), status_effective_at unchanged unless supplied effective_at (which must not be later than current_time). Writes ENROLLMENT_CORRECTED and ROSTER_VERSION_ISSUED audit rows.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Enrollment to correct, e.g. ENR-100001.",
+          "name": "enrollment_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected section; must differ from the current one.",
+          "name": "section_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "WRONG_SECTION, WRONG_TERM or MIS_KEYED_REFERENCE.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected term code; omit for a same-term section correction.",
+          "nullable": true,
+          "name": "new_term_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional instant the corrected placement takes effect, defaulting to the current instant and never later than it.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "effective_at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "superseded_enrollment": {
+              "enrollment_reference": "ENR-100001",
+              "section_reference": "SEC-DATA-110-EN-01-2026-SU-EVE",
+              "term_code": "2026-SU-EVE",
+              "record_status": "SUPERSEDED",
+              "enrollment_status": "ACTIVE"
+            },
+            "enrollment": {
+              "enrollment_reference": "ENR-100006",
+              "learner_reference": "NS-2026-00417",
+              "section_reference": "SEC-DATA-110-EN-02-2026-SU-EVE",
+              "term_code": "2026-SU-EVE",
+              "enrollment_status": "ACTIVE",
+              "status_effective_at": "2026-07-22T10:00:00-04:00",
+              "enrolled_on": "2026-07-06",
+              "ended_on": null,
+              "record_status": "ACTIVE",
+              "reason_code": "WRONG_SECTION",
+              "recorded_at": "2026-07-22T10:00:00-04:00"
+            },
+            "roster_versions_issued": [
+              {
+                "learner_reference": "NS-2026-00417",
+                "term_code": "2026-SU-EVE",
+                "version_number": 3
+              }
+            ],
+            "audit_reference": "AUD-00000016"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SECTION_TERM_MISMATCH",
+              "message": "Section SEC-DATA-110-EN-02-2026-SP-EVE belongs to term 2026-SP-EVE, not to the enrollment term 2026-SU-EVE.",
+              "field": "section_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_learner_identity",
+      "goal": "Append-only correction of a mis-keyed or changed learner identity attribute, issuing a new roster version when the corrected field appears in roster snapshots.",
+      "behavior": "Preconditions: learner_reference must resolve to a learner with identity_status ACTIVE (a MERGED reference is refused with LEARNER_MERGED and its survivor named; RETIRED with LEARNER_NOT_ACTIVE); expected_updated_at must equal the learner's stored updated_at, otherwise STALE_RECORD; reason_code must be from the closed catalog. At least one field to change must be supplied. Changing given_name or family_name recomputes display_name and issues the next roster version for every term in which the learner holds a non-retired enrollment (change_reason = reason_code, version_numbers returned in roster_versions_issued). Changing only middle_name, date_of_birth, institutional_email or external_identifiers issues no version and leaves every issued snapshot byte-identical, but is recorded in the audit row. Refuses IDENTITY_COLLISION when a supplied external identifier belongs to a different live learner. Always writes one IDENTITY_CORRECTED event and sets updated_at to current_time.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Reference of the learner to correct, e.g. NS-2026-00417.",
+          "name": "learner_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The learner's current updated_at as last read.",
+          "format": "date-time",
+          "name": "expected_updated_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "IDENTITY_CORRECTION or MIS_KEYED_REFERENCE.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected given name; omit to leave unchanged.",
+          "nullable": true,
+          "name": "given_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected family name; omit to leave unchanged.",
+          "nullable": true,
+          "name": "family_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected middle name; explicit null clears it.",
+          "nullable": true,
+          "name": "middle_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected birth date YYYY-MM-DD; explicit null clears it.",
+          "nullable": true,
+          "name": "date_of_birth",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected email; explicit null clears it.",
+          "nullable": true,
+          "name": "institutional_email",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Replacement identifier list; omit to leave unchanged.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "nullable": true,
+          "name": "external_identifiers",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "learner": {
+              "learner_reference": "NS-2026-00417",
+              "given_name": "Maya",
+              "middle_name": null,
+              "family_name": "Chen-Lopez",
+              "display_name": "Maya Chen-Lopez",
+              "date_of_birth": null,
+              "institutional_email": null,
+              "external_identifiers": [
+                {
+                  "type": "sourcedId",
+                  "identifier": "NS-2026-00417"
+                }
+              ],
+              "identity_status": "ACTIVE",
+              "merged_into_learner_reference": null,
+              "created_at": "2026-07-02T13:05:00-04:00",
+              "updated_at": "2026-07-20T18:20:00-04:00"
+            },
+            "roster_versions_issued": [
+              {
+                "term_code": "2026-SU-EVE",
+                "version_number": 2
+              }
+            ],
+            "audit_reference": "AUD-00000005"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "STALE_RECORD",
+              "message": "expected_updated_at 2026-07-02T13:05:00-04:00 does not match the stored updated_at; re-read the learner and retry.",
+              "field": "expected_updated_at"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_learner_roster",
+      "goal": "The peer read HandInBox and GradingDesk cite: the learner's current roster version for a term with each enrollment line's tutor of record, enrollment standing and derived active flag.",
+      "behavior": "Pure read. Resolves a merged learner_reference to its survivor and reports resolved_from_learner_reference while returning the survivor's current version and lines. term_code may be omitted only when the learner has exactly one term with non-retired enrollments; otherwise the call is refused with TERM_REQUIRED. active_for_submission is true only when at least one returned line has enrollment_status ACTIVE and current_time (converted to America/New_York) falls inside the term start_date..end_date inclusive; active_for_assessment on a line uses the same rule for that line's enrollment. Refuses an unknown or unresolvable learner reference with LEARNER_NOT_FOUND; the response never echoes a caller-asserted status.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Reference cited by the peer, e.g. NS-2026-00417; a merged reference is redirected to its survivor.",
+          "name": "learner_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Term whose roster is cited, e.g. 2026-SU-EVE. Omit only when the learner holds enrollments in exactly one term.",
+          "nullable": true,
+          "name": "term_code",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "requested_learner_reference": "NS-2026-00417",
+            "learner_reference": "NS-2026-00417",
+            "resolved_from_learner_reference": null,
+            "term_code": "2026-SU-EVE",
+            "term_start_date": "2026-07-06",
+            "term_end_date": "2026-08-28",
+            "current_version_number": 1,
+            "issued_at": "2026-07-06T09:12:00-04:00",
+            "learner_display_name": "Maya Chen",
+            "identity_status": "ACTIVE",
+            "active_for_submission": true,
+            "evaluated_at": "2026-07-20T18:00:00-04:00",
+            "enrollments": [
+              {
+                "enrollment_reference": "ENR-100001",
+                "course_code": "DATA-110-EN",
+                "section_reference": "SEC-DATA-110-EN-01-2026-SU-EVE",
+                "section_code": "01",
+                "tutor_reference": "TUT-2026-0001",
+                "tutor_display_name": "Daniel Ortiz",
+                "enrollment_status": "ACTIVE",
+                "status_effective_at": "2026-07-06T09:12:00-04:00",
+                "active_for_assessment": true
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "TERM_REQUIRED",
+              "message": "The learner holds enrollments in more than one term; supply term_code.",
+              "field": "term_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Give the registrar (and any peer member) the closed catalogs and reference records before any write: terms, courses, sections, tutors, and the status/role/reason/event vocabularies plus the date and timezone rules.",
+      "behavior": "Pure read; no state change. Returns every term (including the closed Spring 2026 term), course, section and tutor with its current primary tutor, the closed catalogs, and the fixed rules: timezone America/New_York, term/section/enrollment dates are local calendar dates (YYYY-MM-DD), instants are RFC 3339 with offset, learner_reference format NS-<year>-<5 digits>, enrollment version numbering per learner per term. Never refuses.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "terms": [
+              {
+                "term_code": "2026-SU-EVE",
+                "title": "Summer evening term 2026",
+                "session_type": "TERM",
+                "start_date": "2026-07-06",
+                "end_date": "2026-08-28",
+                "parent_term_code": null,
+                "status": "ACTIVE"
+              }
+            ],
+            "courses": [
+              {
+                "course_code": "DATA-110-EN",
+                "title": "Practical Data Analysis",
+                "subject_code": "DATA",
+                "status": "ACTIVE"
+              }
+            ],
+            "sections": [
+              {
+                "section_reference": "SEC-DATA-110-EN-01-2026-SU-EVE",
+                "course_code": "DATA-110-EN",
+                "term_code": "2026-SU-EVE",
+                "section_code": "01",
+                "title": "Practical Data Analysis — Section 01",
+                "class_type": "SCHEDULED",
+                "location": null,
+                "status": "ACTIVE",
+                "primary_tutor_reference": "TUT-2026-0001"
+              }
+            ],
+            "tutors": [
+              {
+                "tutor_reference": "TUT-2026-0001",
+                "given_name": "Daniel",
+                "family_name": "Ortiz",
+                "display_name": "Daniel Ortiz",
+                "staff_status": "ACTIVE"
+              }
+            ],
+            "catalogs": {
+              "assignment_roles": [
+                "PRIMARY",
+                "ASSISTING"
+              ],
+              "enrollment_statuses": [
+                "ACTIVE",
+                "WITHDRAWN",
+                "COMPLETED"
+              ],
+              "identity_statuses": [
+                "ACTIVE",
+                "MERGED",
+                "RETIRED"
+              ],
+              "record_statuses": [
+                "ACTIVE",
+                "SUPERSEDED",
+                "RETIRED",
+                "WITHDRAWN"
+              ],
+              "session_types": [
+                "TERM",
+                "SEMESTER",
+                "SCHOOL_YEAR",
+                "GRADING_PERIOD"
+              ],
+              "reason_codes": [
+                "IDENTITY_CORRECTION",
+                "MIS_KEYED_REFERENCE",
+                "WRONG_SECTION",
+                "WRONG_TERM",
+                "DUPLICATE_IDENTITY",
+                "WRONG_MERGE_SPLIT",
+                "TUTOR_REASSIGNED",
+                "TUTOR_ASSIGNMENT_CORRECTED",
+                "LEARNER_WITHDREW",
+                "TERM_COMPLETED",
+                "ENROLLMENT_REINSTATED"
+              ],
+              "event_kinds": [
+                "LEARNER_REGISTERED",
+                "IDENTITY_CORRECTED",
+                "LEARNERS_MERGED",
+                "LEARNER_SPLIT",
+                "ENROLLMENT_OPENED",
+                "ENROLLMENT_STATUS_CHANGED",
+                "ENROLLMENT_CORRECTED",
+                "TUTOR_ASSIGNED",
+                "ROSTER_VERSION_ISSUED"
+              ]
+            },
+            "rules": {
+              "timezone": "America/New_York",
+              "date_rule": "term, section and enrollment dates are local calendar dates",
+              "instant_rule": "stored instants are RFC 3339 with offset",
+              "learner_reference_format": "NS-<year>-<5 digits>",
+              "version_scope": "monotonic per learner per term"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_roster_version",
+      "goal": "Exact-version read so a peer or the registrar can verify the frozen roster snapshot it cited and see whether a newer version has superseded it.",
+      "behavior": "Pure read. Returns the frozen snapshot verbatim for (learner_reference, version_number), including its tutor of record and enrollment statuses as at issue, plus is_current, superseded_by_version_number (null when current) and current_version_number for that reference's chain. The reference is the one the version was issued under; a merged reference is not redirected here, and merged_into_learner_reference is reported instead. Never silently returns the current version: an unknown pair is refused with ROSTER_VERSION_NOT_FOUND.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Reference the version was issued under, e.g. NS-2026-00417.",
+          "name": "learner_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact positive version number cited by the caller.",
+          "name": "version_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "learner_reference": "NS-2026-00417",
+            "term_code": "2026-SU-EVE",
+            "version_number": 1,
+            "issued_at": "2026-07-06T09:12:00-04:00",
+            "supersedes_version_number": null,
+            "change_reason": "ENROLLMENT_OPENED",
+            "learner_display_name": "Maya Chen",
+            "identity_status": "ACTIVE",
+            "enrollment_lines": [
+              {
+                "enrollment_reference": "ENR-100001",
+                "course_code": "DATA-110-EN",
+                "section_reference": "SEC-DATA-110-EN-01-2026-SU-EVE",
+                "section_code": "01",
+                "tutor_reference": "TUT-2026-0001",
+                "tutor_display_name": "Daniel Ortiz",
+                "enrollment_status": "ACTIVE",
+                "status_effective_at": "2026-07-06T09:12:00-04:00"
+              }
+            ],
+            "merged_into_learner_reference": null,
+            "is_current": true,
+            "superseded_by_version_number": null,
+            "current_version_number": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ROSTER_VERSION_NOT_FOUND",
+              "message": "No roster version 4 exists for this learner in any term.",
+              "field": "version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_learners",
+      "goal": "Discovery of learner identities by name fragment, reference, external identifier, section or identity status, so the registrar can find the learner reference that enrollment, merge and roster reads need.",
+      "behavior": "Pure read over all learner identities. An exact learner_reference match is always returned even when the learner is MERGED or RETIRED (the row then carries resolved_learner_reference); include_merged=false hides merged identities from name/identifier/section searches only. Section filter returns learners holding a non-retired enrollment in that section. Rows are ordered by learner_reference and paged with limit/offset; total is the unpaged count. Returns an empty list, never a refusal, when nothing matches.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact reference such as NS-2026-00417; matches even a merged or retired identity.",
+          "nullable": true,
+          "name": "learner_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Case-insensitive substring of given, family or display name.",
+          "nullable": true,
+          "name": "name_fragment",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Value matched against any external identifier entry.",
+          "nullable": true,
+          "name": "external_identifier",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Returns learners holding a non-retired enrollment there.",
+          "nullable": true,
+          "name": "section_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ACTIVE, MERGED or RETIRED.",
+          "nullable": true,
+          "name": "identity_status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, merged identities also appear in name, identifier and section searches, with their redirect target.",
+          "name": "include_merged",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, 1 to 200. Defaults to 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip. Defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "learners": [
+              {
+                "learner_reference": "NS-2026-00417",
+                "given_name": "Maya",
+                "middle_name": null,
+                "family_name": "Chen",
+                "display_name": "Maya Chen",
+                "date_of_birth": null,
+                "institutional_email": null,
+                "external_identifiers": [
+                  {
+                    "type": "sourcedId",
+                    "identifier": "NS-2026-00417"
+                  }
+                ],
+                "identity_status": "ACTIVE",
+                "merged_into_learner_reference": null,
+                "resolved_learner_reference": "NS-2026-00417",
+                "created_at": "2026-07-02T13:05:00-04:00",
+                "updated_at": "2026-07-02T13:05:00-04:00"
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_roster_events",
+      "goal": "Append-only audit read so the registrar can trace which correction, merge, split, status change or tutor reassignment produced a given roster version.",
+      "behavior": "Pure read over RosterEvent rows in ascending audit order. Filters combine with AND: subject_reference (learner, section or tutor reference), event_kind from the closed catalog, occurred_from and occurred_to as RFC 3339 instants bounding occurred_at inclusively. Rows carry occurred_at, the same instant rendered as local_time in America/New_York, changed_fields before/after pairs and the resulting_roster_version. Rows are ordered by audit_reference and paged with limit/offset; total is the unpaged count. An invalid event_kind is refused with INVALID_EVENT_KIND; an empty result is returned as an empty events array.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Learner, section or tutor reference to trace.",
+          "nullable": true,
+          "name": "subject_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "One of the closed event kinds, e.g. ENROLLMENT_OPENED.",
+          "nullable": true,
+          "name": "event_kind",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive lower bound on occurred_at as an RFC 3339 instant.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "occurred_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive upper bound on occurred_at as an RFC 3339 instant.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "occurred_to",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, 1 to 200. Defaults to 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip. Defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "events": [
+              {
+                "audit_reference": "AUD-00000003",
+                "occurred_at": "2026-07-06T13:12:00+00:00",
+                "local_time": "2026-07-06T09:12:00-04:00",
+                "subject_reference": "NS-2026-00417",
+                "event_kind": "ROSTER_VERSION_ISSUED",
+                "reason_code": "ENROLLMENT_OPENED",
+                "changed_fields": [
+                  {
+                    "field": "current_version_number",
+                    "before": null,
+                    "after": 1
+                  }
+                ],
+                "resulting_roster_version": 1,
+                "note": null
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_EVENT_KIND",
+              "message": "GRADE_RECORDED is not in the event-kind catalog.",
+              "field": "event_kind"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_section_roster",
+      "goal": "The tutor's bulk read: the section's actively enrolled learners with each learner's current roster version, so a grading queue can be opened without already holding references.",
+      "behavior": "Pure read. Returns one row per learner holding a non-retired enrollment in the section, with each learner's current version_number for the section's term and the tutor of record of the section. Rows whose enrollment_status is ACTIVE are flagged active_for_assessment; WITHDRAWN and COMPLETED learners are still listed (their records stay readable) with their standing, unless include_inactive is false. Rows are ordered by learner_reference and paged with limit/offset; total is the unpaged count. Refuses SECTION_NOT_FOUND for an unknown section and never exposes learners of any other section.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Section to read, e.g. SEC-DATA-110-EN-01-2026-SU-EVE.",
+          "name": "section_reference",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "When true (default) learners whose enrollment is WITHDRAWN or COMPLETED are listed with their standing; false returns only ACTIVE.",
+          "name": "include_inactive",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, 1 to 200. Defaults to 100.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip. Defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "section": {
+              "section_reference": "SEC-DATA-110-EN-01-2026-SU-EVE",
+              "course_code": "DATA-110-EN",
+              "term_code": "2026-SU-EVE",
+              "section_code": "01",
+              "title": "Practical Data Analysis — Section 01"
+            },
+            "primary_tutor": {
+              "tutor_reference": "TUT-2026-0001",
+              "display_name": "Daniel Ortiz",
+              "assignment_reference": "STA-100001",
+              "effective_from": "2026-07-01T09:00:00-04:00"
+            },
+            "learners": [
+              {
+                "learner_reference": "NS-2026-00417",
+                "display_name": "Maya Chen",
+                "identity_status": "ACTIVE",
+                "enrollment_reference": "ENR-100001",
+                "enrollment_status": "ACTIVE",
+                "status_effective_at": "2026-07-06T09:12:00-04:00",
+                "current_version_number": 1,
+                "active_for_assessment": true
+              }
+            ],
+            "total": 1,
+            "limit": 100,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SECTION_NOT_FOUND",
+              "message": "No section with reference SEC-DATA-110-EN-09-2026-SU-EVE.",
+              "field": "section_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "merge_learners",
+      "goal": "Resolve a duplicate learner identity by retiring the duplicate into a survivor, so a wrongly created second reference keeps resolving to the person who owns the enrollments.",
+      "behavior": "Preconditions: both references must exist; survivor must be ACTIVE and duplicate must be ACTIVE (a reference already MERGED is refused with MERGE_CHAIN_UNSUPPORTED and the existing survivor named; RETIRED with LEARNER_NOT_ACTIVE); the two references must differ, otherwise SELF_MERGE. Effect: the duplicate's identity_status becomes MERGED and merged_into_learner_reference points at the survivor; every non-retired enrollment of the duplicate becomes record_status RETIRED (retained and readable, no longer contributing to section rosters or active flags); the duplicate's external identifiers are appended to the survivor's list. For each term where the duplicate had a non-retired enrollment, a new roster version is issued on the duplicate's chain with identity_status MERGED and an empty enrollment_lines array, so a peer citing an earlier duplicate version sees it superseded. The survivor's snapshots are unchanged and no survivor version is issued. Writes LEARNERS_MERGED plus ROSTER_VERSION_ISSUED audit rows. split_learner is the recovery path for a wrong merge.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Learner that keeps its identity, e.g. NS-2026-00417.",
+          "name": "survivor_learner_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Learner that becomes MERGED, e.g. NS-2026-00419.",
+          "name": "duplicate_learner_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "DUPLICATE_IDENTITY.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional registrar note kept on the audit row only.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "survivor": {
+              "learner_reference": "NS-2026-00417",
+              "display_name": "Maya Chen",
+              "identity_status": "ACTIVE",
+              "merged_into_learner_reference": null
+            },
+            "duplicate": {
+              "learner_reference": "NS-2026-00419",
+              "display_name": "Maya Chen",
+              "identity_status": "MERGED",
+              "merged_into_learner_reference": "NS-2026-00417"
+            },
+            "retired_enrollment_references": [
+              "ENR-100004"
+            ],
+            "roster_versions_issued": [
+              {
+                "learner_reference": "NS-2026-00419",
+                "term_code": "2026-SU-EVE",
+                "version_number": 2
+              }
+            ],
+            "audit_reference": "AUD-00000007"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "MERGE_CHAIN_UNSUPPORTED",
+              "message": "NS-2026-00419 is already merged into NS-2026-00417; split it first to change the merge.",
+              "field": "duplicate_learner_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "open_enrollment",
+      "goal": "Enroll an active learner in a term section and issue the next roster version for that learner's term, which HandInBox and GradingDesk then cite.",
+      "behavior": "Preconditions: learner_reference resolves to an identity_status ACTIVE learner (MERGED refused with LEARNER_MERGED naming the survivor, RETIRED with LEARNER_NOT_ACTIVE); section_reference exists and its term_code equals term_code (otherwise SECTION_TERM_MISMATCH); enrolled_on is a local calendar date within the term start_date..end_date inclusive (ENROLLED_ON_OUT_OF_TERM); no live enrollment already exists for the same learner and section (DUPLICATE_ENROLLMENT; a WITHDRAWN or COMPLETED enrollment in that section also counts as live and is reopened with change_enrollment_status instead). A learner may hold live enrollments in several sections of one term. Effect: creates the Enrollment with enrollment_status ACTIVE, status_effective_at = current_time, record_status ACTIVE, ended_on null, enrollment_reference ENR-<6 digits>; issues the next roster version for the learner in the term (version 1 when none exists, else previous current + 1 with supersedes_version_number set), change_reason ENROLLMENT_OPENED, whose enrollment_lines are rebuilt from every non-retired enrollment of the learner in that term, each line carrying the section's primary tutor in force at current_time (tutor_reference and tutor_display_name null when the section has no primary tutor in force — an explicit no-tutor-of-record result, not a silent pass). Writes ENROLLMENT_OPENED and ROSTER_VERSION_ISSUED audit rows.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Active learner to enroll, e.g. NS-2026-00417.",
+          "name": "learner_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Section, e.g. SEC-DATA-110-EN-01-2026-SU-EVE.",
+          "name": "section_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Term of the enrollment, e.g. 2026-SU-EVE.",
+          "name": "term_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local calendar date YYYY-MM-DD within the term window.",
+          "name": "enrolled_on",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "enrollment": {
+              "enrollment_reference": "ENR-100002",
+              "learner_reference": "NS-2026-00418",
+              "section_reference": "SEC-DATA-110-EN-01-2026-SU-EVE",
+              "term_code": "2026-SU-EVE",
+              "enrollment_status": "ACTIVE",
+              "status_effective_at": "2026-07-20T18:10:00-04:00",
+              "enrolled_on": "2026-07-20",
+              "ended_on": null,
+              "record_status": "ACTIVE",
+              "reason_code": null,
+              "recorded_at": "2026-07-20T18:10:00-04:00"
+            },
+            "roster_version": {
+              "learner_reference": "NS-2026-00418",
+              "term_code": "2026-SU-EVE",
+              "version_number": 1,
+              "issued_at": "2026-07-20T18:10:00-04:00",
+              "supersedes_version_number": null,
+              "change_reason": "ENROLLMENT_OPENED",
+              "enrollment_lines": [
+                {
+                  "enrollment_reference": "ENR-100002",
+                  "course_code": "DATA-110-EN",
+                  "section_reference": "SEC-DATA-110-EN-01-2026-SU-EVE",
+                  "section_code": "01",
+                  "tutor_reference": "TUT-2026-0001",
+                  "tutor_display_name": "Daniel Ortiz",
+                  "enrollment_status": "ACTIVE",
+                  "status_effective_at": "2026-07-20T18:10:00-04:00"
+                }
+              ]
+            },
+            "audit_reference": "AUD-00000011"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DUPLICATE_ENROLLMENT",
+              "message": "Learner NS-2026-00417 already has a live enrollment ENR-100001 in this section; change its status instead.",
+              "field": "section_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "register_learner",
+      "goal": "Create an adult learner identity and issue the immutable learner_reference that every peer member cites; enrollment, consent and contact channels are not created here.",
+      "behavior": "Preconditions: given_name and family_name are non-empty. The tool issues the next learner_reference for the local year in the format NS-<year>-<5 digits> (never reusing a reference, including references of merged or retired learners), stores display_name as given_name + single space + family_name, sets identity_status ACTIVE, created_at and updated_at to current_time, and writes one LEARNER_REGISTERED RosterEvent. No enrollment and no roster version are created. Refuses with IDENTITY_COLLISION when any supplied external identifier, or the same given/family name together with one of those identifiers, already belongs to a learner whose identity_status is ACTIVE or MERGED; the existing learner reference is named in the refusal message so the registrar can merge instead.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Learner given name, e.g. Maya.",
+          "name": "given_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Learner family name, e.g. Chen.",
+          "name": "family_name",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional middle name; not part of display_name.",
+          "nullable": true,
+          "name": "middle_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional staff-only birth date as YYYY-MM-DD.",
+          "nullable": true,
+          "name": "date_of_birth",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional identity attribute, not a notice destination.",
+          "nullable": true,
+          "name": "institutional_email",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional list of {type, identifier} objects used for duplicate detection.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "nullable": true,
+          "name": "external_identifiers",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "learner": {
+              "learner_reference": "NS-2026-00418",
+              "given_name": "Andre",
+              "middle_name": null,
+              "family_name": "Silva",
+              "display_name": "Andre Silva",
+              "date_of_birth": null,
+              "institutional_email": null,
+              "external_identifiers": [],
+              "identity_status": "ACTIVE",
+              "merged_into_learner_reference": null,
+              "created_at": "2026-07-20T18:04:00-04:00",
+              "updated_at": "2026-07-20T18:04:00-04:00"
+            },
+            "audit_reference": "AUD-00000002"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "IDENTITY_COLLISION",
+              "message": "External identifier sourcedId=NS-2026-00417 already belongs to active learner NS-2026-00417; merge the duplicate instead.",
+              "field": "external_identifiers"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "split_learner",
+      "goal": "Recover from a wrong merge by restoring the duplicate's own identity and enrollments and clearing its redirect, keeping both the merge and the split auditable.",
+      "behavior": "Preconditions: duplicate_learner_reference must exist with identity_status MERGED and merged_into_learner_reference equal to survivor_learner_reference, otherwise NOT_MERGED (or SURVIVOR_MISMATCH when a different survivor is named). Effect: the duplicate's identity_status returns to ACTIVE and merged_into_learner_reference is cleared; its enrollments retired by the merge return to record_status ACTIVE with their prior enrollment_status and status_effective_at intact; the external identifiers copied into the survivor by the merge are removed from the survivor (identifiers the survivor already owned are kept). A new roster version is issued on the duplicate's chain for each affected term, restoring its enrollment lines, and a new roster version is issued on the survivor's chain for each affected term so a peer citing the survivor sees the change. Writes LEARNER_SPLIT and ROSTER_VERSION_ISSUED events. The merge audit row remains readable.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Merged learner to restore, e.g. NS-2026-00419.",
+          "name": "duplicate_learner_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Reference it was merged into; must match the redirect.",
+          "name": "survivor_learner_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "WRONG_MERGE_SPLIT.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional registrar note kept on the audit row only.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "restored_learner": {
+              "learner_reference": "NS-2026-00419",
+              "display_name": "Maya Chen",
+              "identity_status": "ACTIVE",
+              "merged_into_learner_reference": null
+            },
+            "survivor": {
+              "learner_reference": "NS-2026-00417",
+              "display_name": "Maya Chen",
+              "identity_status": "ACTIVE"
+            },
+            "restored_enrollment_references": [
+              "ENR-100004"
+            ],
+            "roster_versions_issued": [
+              {
+                "learner_reference": "NS-2026-00419",
+                "term_code": "2026-SU-EVE",
+                "version_number": 3
+              },
+              {
+                "learner_reference": "NS-2026-00417",
+                "term_code": "2026-SU-EVE",
+                "version_number": 2
+              }
+            ],
+            "audit_reference": "AUD-00000009"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NOT_MERGED",
+              "message": "NS-2026-00419 is not a merged learner; there is no redirect to clear.",
+              "field": "duplicate_learner_reference"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

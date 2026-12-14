@@ -1,0 +1,3116 @@
+{
+  "name": "RequestDesk",
+  "description": "Marston Library's evidence-request case desk at Calder University: the reference librarian records a reader's filed claim and held citation, verifies each fact against its single owning desk (catalogue, scholarly index, study registry, full-text shelf, errata), and issues numbered sourced bibliography versions with identifiers, locators, checksums and correction standing, revising by a new version when a correction lands.",
+  "domain": "academic",
+  "entities": [
+    {
+      "name": "EvidenceRequest",
+      "role": "The mirrored ReadingRoom handoff and the case key: the reader's claim, held citation and requested output exactly as filed, which every case, entry, finding and issued version is keyed to.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_evidence_request from the ReadingRoom-issued request_ref and read by list_evidence_requests and get_case; header fields are repaired append-only by correct_request_record with prior values retained; status moves filed -> under_work when open_case runs, under_work -> issued when issue_bibliography_version succeeds, and issued -> under_work when void_bibliography_version voids the version. No tool edits it in place.",
+      "fields": [
+        {
+          "name": "request_ref",
+          "type": "string",
+          "description": "Opaque reference ReadingRoom issued to the reader, carried verbatim and never re-derived; unique across requests and the shared case key."
+        },
+        {
+          "name": "reader_account_ref",
+          "type": "string",
+          "description": "Signed-in reader account that owns the request; only this account's case is visible to that reader."
+        },
+        {
+          "name": "reader_display_name",
+          "type": "string",
+          "description": "Reader name as filed, printed on the desk queue."
+        },
+        {
+          "name": "filed_at",
+          "type": "string",
+          "description": "Instant the reader filed, ISO 8601 with the America/Chicago offset; never later than the desk clock and the basis for the same-day work target."
+        },
+        {
+          "name": "claim_as_stated",
+          "type": "string",
+          "description": "The reader's own wording of the claim being reviewed, recorded verbatim."
+        },
+        {
+          "name": "citation_as_held",
+          "type": "object",
+          "description": "The citation exactly as the reader holds it, recorded verbatim and never validated or normalised; optional sub-keys author_as_held, title_as_held, year_as_held, publisher_as_held, edition_statement_as_held, doi_as_held, isbn_as_held, registration_identifier_as_held, passage_as_held (for example p. 214)."
+        },
+        {
+          "name": "requested_output_type",
+          "type": "string",
+          "description": "Closed set: identifiers, corrected_citation, supporting_section; drives what each entry must carry before a version can be issued."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "filed, under_work or issued; set by record_evidence_request, open_case, issue_bibliography_version and void_bibliography_version."
+        },
+        {
+          "name": "prior_values",
+          "type": "array",
+          "description": "Append-only repairs from correct_request_record, each {field, prior_value, reason_code, corrected_at}."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Desk clock instant the handoff was recorded."
+        }
+      ]
+    },
+    {
+      "name": "EvidenceCase",
+      "role": "The librarian's case: one per request reference, holding the claim, the verification instant, the version list and the append-only audit that every entry, finding and bibliography version hangs off.",
+      "visibility": "direct",
+      "lifecycle": "Opened by open_case (exactly one per request_ref); entries are added, corrected and withdrawn against it; findings and correction standing attach to it; status is recomputed after every write: open until every non-withdrawn entry has its required findings, ready when all are issuable, issued while the current version is in force, needs_new_version whenever evidence behind an issued version changes (new or superseding finding, new standing read, non-resolving locator, corrected or withdrawn entry or disagreement, voided version). Read by get_case and consumed by issue_bibliography_version.",
+      "fields": [
+        {
+          "name": "case_ref",
+          "type": "string",
+          "description": "CASE-nnnn, monotonic, minted by open_case and used by every later tool."
+        },
+        {
+          "name": "request_ref",
+          "type": "string",
+          "description": "The unique request this case answers; one case per request reference."
+        },
+        {
+          "name": "reader_account_ref",
+          "type": "string",
+          "description": "Owning reader account, copied from the request when the case opens."
+        },
+        {
+          "name": "claim",
+          "type": "string",
+          "description": "The claim being reviewed, copied from the request at open and repaired only through correct_request_record."
+        },
+        {
+          "name": "opened_at",
+          "type": "string",
+          "description": "Desk clock instant the case was opened."
+        },
+        {
+          "name": "opened_by",
+          "type": "string",
+          "description": "The signed-in reference librarian account that opened the case."
+        },
+        {
+          "name": "verification_as_of",
+          "type": "string",
+          "description": "Instant findings are stated as verified at; set by open_case, reset by each issue_bibliography_version, never before filed_at and never after the desk clock."
+        },
+        {
+          "name": "same_day_target_date",
+          "type": "string",
+          "description": "Local date computed from filed_at against the 16:00 America/Chicago cutoff and Monday-Friday desk days; a policy target, never a refusal."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "open, ready, issued or needs_new_version; recomputed at the end of every mutating call."
+        },
+        {
+          "name": "current_version_number",
+          "type": "integer",
+          "description": "Number of the most recent bibliography version on the case, 0 when none has been issued."
+        },
+        {
+          "name": "version_refs",
+          "type": "array",
+          "description": "Every version on the case as {version_number, version_ref, status} so superseded and void versions stay visible."
+        },
+        {
+          "name": "events",
+          "type": "array",
+          "description": "Append-only audit of every write: {event_id, event_type, entry_ref, version_number, at, actor, reason_code, changed_fields, prior_values}; returned only by get_case."
+        }
+      ]
+    },
+    {
+      "name": "CaseEntry",
+      "role": "One checkable slice of the claim: a question plus the held facts and the output it must produce, which is the unit findings attach to and the unit a bibliography version prints.",
+      "visibility": "direct",
+      "lifecycle": "Added by add_case_entry, repaired append-only by correct_case_entry, retired by withdraw_case_entry, marked by mark_entry_unverifiable and cleared when a superseding finding completes the required set; status is open, verified (required findings present, current and unambiguous), unverifiable or withdrawn; withdrawn is terminal and is re-created as a new entry. Consumed by issue_bibliography_version.",
+      "fields": [
+        {
+          "name": "entry_ref",
+          "type": "string",
+          "description": "ENT-nnnn, monotonic, minted by add_case_entry and used by every finding tool."
+        },
+        {
+          "name": "case_ref",
+          "type": "string",
+          "description": "Case the entry belongs to."
+        },
+        {
+          "name": "sequence",
+          "type": "integer",
+          "description": "Position of the entry within the case, in the order the librarian split the claim."
+        },
+        {
+          "name": "entry_kind",
+          "type": "string",
+          "description": "work_edition, published_article, registered_study or supporting_passage; fixes the required finding set."
+        },
+        {
+          "name": "claim_excerpt",
+          "type": "string",
+          "description": "The part of the reader's claim this entry tests."
+        },
+        {
+          "name": "question",
+          "type": "string",
+          "description": "A question ending in a question mark, never a conclusion; for example which year the held edition carries."
+        },
+        {
+          "name": "citation_as_held",
+          "type": "object",
+          "description": "The per-entry subset of the held citation, recorded verbatim; a mistyped held value is repaired through correct_case_entry with the prior value retained."
+        },
+        {
+          "name": "needed_output",
+          "type": "string",
+          "description": "identifiers, corrected_citation or supporting_section; supporting_section additionally requires a resolving locator before issue."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "open, verified, unverifiable or withdrawn."
+        },
+        {
+          "name": "unverifiable_reason_code",
+          "type": "string",
+          "description": "Active mark reason: no_matching_record, author_ambiguity_unresolved, identifier_untracked, locator_withdrawn, outside_catalogue_currency or held_facts_incomplete."
+        },
+        {
+          "name": "unverifiable_note",
+          "type": "string",
+          "description": "Plain statement of what could not be verified, printed verbatim in the issued entry."
+        },
+        {
+          "name": "unverifiable_source_reference",
+          "type": "string",
+          "description": "Peer reference supporting the unverifiable statement."
+        },
+        {
+          "name": "unverifiable_cleared_at",
+          "type": "string",
+          "description": "Desk clock instant a superseding finding cleared the mark; the note stays readable."
+        },
+        {
+          "name": "prior_values",
+          "type": "array",
+          "description": "Append-only repairs from correct_case_entry, each {field, prior_value, reason_code, corrected_at}."
+        }
+      ]
+    },
+    {
+      "name": "CatalogFinding",
+      "role": "The TitleIndex answer for one entry: work and edition identity, imprint, edition date with its precision, printed creator order and the person identifier behind each held name form; it is the record the issued citation and the author-ambiguity note are built from.",
+      "visibility": "indirect",
+      "lifecycle": "Created by record_catalog_finding as the current catalogue answer for an entry; a later recording with supersedes_finding_ref keeps the prior finding readable with superseded_by set; correct_case_entry flags it stale_against_entry until it is re-recorded, and a stale finding can never be issued. Consumed by record_disagreement (year and creator-order comparison) and by issue_bibliography_version.",
+      "fields": [
+        {
+          "name": "finding_ref",
+          "type": "string",
+          "description": "TIX-nnnn, the desk's identity for this catalogue answer."
+        },
+        {
+          "name": "entry_ref",
+          "type": "string",
+          "description": "Entry the answer belongs to."
+        },
+        {
+          "name": "work_id",
+          "type": "string",
+          "description": "TitleIndex work identifier, taken from the source reference and never minted here."
+        },
+        {
+          "name": "edition_id",
+          "type": "string",
+          "description": "TitleIndex edition identifier for the edition the library holds."
+        },
+        {
+          "name": "work_title",
+          "type": "string",
+          "description": "Title of the work as the catalogue records it."
+        },
+        {
+          "name": "edition_title",
+          "type": "string",
+          "description": "Title of this edition, used for the printed citation when it differs from the work title."
+        },
+        {
+          "name": "publisher",
+          "type": "string",
+          "description": "Imprint publisher of the edition as catalogued."
+        },
+        {
+          "name": "publisher_place",
+          "type": "string",
+          "description": "Imprint place of the edition as catalogued."
+        },
+        {
+          "name": "isbn",
+          "type": "string",
+          "description": "ISBN of this edition with check digit, cited with owning desk title_index; null when the edition has none."
+        },
+        {
+          "name": "work_date_of_work",
+          "type": "string",
+          "description": "Date of the work itself, distinct from the edition date."
+        },
+        {
+          "name": "edition_publication_date",
+          "type": "string",
+          "description": "Edition publication date as catalogued, shaped to publication_date_precision (2009, 2009-04 or 2009-04-11)."
+        },
+        {
+          "name": "publication_date_precision",
+          "type": "string",
+          "description": "year, month or day; the issued CSL issued.date-parts is built from this precision."
+        },
+        {
+          "name": "printed_creator_order",
+          "type": "array",
+          "description": "Creators in printed order as [{family, given, name_as_printed}]; compared against the index author_order for a required author_order disagreement."
+        },
+        {
+          "name": "name_resolutions",
+          "type": "array",
+          "description": "One row per held name form: {name_as_held, resolution (resolved|ambiguous), person_id, matched_variant_form, candidate_person_ids}; an ambiguous form keeps at least two candidates and never a single person_id."
+        },
+        {
+          "name": "source_reference",
+          "type": "string",
+          "description": "TitleIndex resolution or citation call reference the answer came from; staff-only and never printed in an issued version."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Desk clock instant the answer was recorded; the per-entry verified_as_of printed in a version."
+        },
+        {
+          "name": "superseded_by",
+          "type": "string",
+          "description": "finding_ref of the answer that replaced this one, null while current."
+        },
+        {
+          "name": "stale_against_entry",
+          "type": "boolean",
+          "description": "True when the entry was corrected after this answer was recorded; a stale finding is refused at issue until re-recorded."
+        }
+      ]
+    },
+    {
+      "name": "IndexFinding",
+      "role": "The ScholarIndex answer for one entry: the published record's DOI, venue, typed publication dates, author order and preprint-to-published relation; it is the published reading the held year and author list are checked against.",
+      "visibility": "indirect",
+      "lifecycle": "Created by record_index_finding as the current published-record answer for an entry, keeping published-online, published-print and issued as separate typed dates; superseded by a later recording with supersedes_finding_ref; flagged stale_against_entry after an entry correction. Consumed by record_disagreement and by issue_bibliography_version, which prints its DOI with owning desk scholar_index.",
+      "fields": [
+        {
+          "name": "finding_ref",
+          "type": "string",
+          "description": "SIX-nnnn, the desk's identity for this published-record answer."
+        },
+        {
+          "name": "entry_ref",
+          "type": "string",
+          "description": "Entry the answer belongs to."
+        },
+        {
+          "name": "doi",
+          "type": "string",
+          "description": "DOI as registered, prefix 10.; cited with owning desk scholar_index and never substituted for an ISBN or a registration identifier."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Article title as indexed."
+        },
+        {
+          "name": "venue_title",
+          "type": "string",
+          "description": "Container title (journal or proceedings) as indexed."
+        },
+        {
+          "name": "publisher",
+          "type": "string",
+          "description": "Publisher as indexed."
+        },
+        {
+          "name": "volume",
+          "type": "string",
+          "description": "Volume as indexed, kept as text to preserve leading zeros."
+        },
+        {
+          "name": "issue",
+          "type": "string",
+          "description": "Issue as indexed."
+        },
+        {
+          "name": "page_range",
+          "type": "string",
+          "description": "Printed page range of the published item, for example 101-118; distinct from the full-text locator target."
+        },
+        {
+          "name": "publication_dates",
+          "type": "array",
+          "description": "Typed dates as [{date_type (published-online|published-print|issued), date_parts (for example [2010, 4]), precision (year|month|day)}]; at least one issued row is required."
+        },
+        {
+          "name": "author_order",
+          "type": "array",
+          "description": "Published author order as [{position, sequence (first|additional), family, given, orcid, name_as_published}]; compared against printed_creator_order."
+        },
+        {
+          "name": "version_relation",
+          "type": "object",
+          "description": "{related_doi, relation_type (for example is-preprint-of), asserted_by} or null when the published record has no version relation."
+        },
+        {
+          "name": "index_check_ref",
+          "type": "string",
+          "description": "ScholarIndex edition-comparison check reference when the index reported a divergence from the library edition; null otherwise."
+        },
+        {
+          "name": "overall_standing",
+          "type": "string",
+          "description": "ScholarIndex's standing for the record as reported, for example active or updated; recorded, not decided here."
+        },
+        {
+          "name": "index_currency_as_of",
+          "type": "string",
+          "description": "Instant ScholarIndex states its index was current at; printed as the entry's index currency."
+        },
+        {
+          "name": "source_reference",
+          "type": "string",
+          "description": "ScholarIndex call reference the answer came from; staff-only."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Desk clock instant the answer was recorded."
+        },
+        {
+          "name": "superseded_by",
+          "type": "string",
+          "description": "finding_ref of the answer that replaced this one, null while current."
+        },
+        {
+          "name": "stale_against_entry",
+          "type": "boolean",
+          "description": "True when the entry was corrected after this answer was recorded."
+        }
+      ]
+    },
+    {
+      "name": "RegistryFinding",
+      "role": "The StudyRegistry answer for one entry: the registration identifier, first-posted registration date, sponsor, protocol version and results standing, cited as a registry identifier separate from any DOI or ISBN.",
+      "visibility": "indirect",
+      "lifecycle": "Created by record_registry_finding for a registered_study entry and superseded by a later recording; a superseded results standing must name the posting or registration that superseded it. Consumed by record_disagreement (sponsor or date divergence) and by issue_bibliography_version.",
+      "fields": [
+        {
+          "name": "finding_ref",
+          "type": "string",
+          "description": "SRX-nnnn, the desk's identity for this registry answer."
+        },
+        {
+          "name": "entry_ref",
+          "type": "string",
+          "description": "Entry the answer belongs to."
+        },
+        {
+          "name": "registration_identifier",
+          "type": "string",
+          "description": "Registry code plus value, for example NCT01234567; cited with owning desk study_registry and never placed in a DOI or ISBN slot."
+        },
+        {
+          "name": "registration_date",
+          "type": "string",
+          "description": "First-posted registration date from the registry record, distinct from its last update date."
+        },
+        {
+          "name": "registration_date_basis",
+          "type": "string",
+          "description": "Basis the registry gives for that date, for example first_posted_actual."
+        },
+        {
+          "name": "sponsor_name",
+          "type": "string",
+          "description": "Lead sponsor name as registered."
+        },
+        {
+          "name": "sponsor_class",
+          "type": "string",
+          "description": "Lead sponsor class as registered, for example OTHER, INDUSTRY, NIH."
+        },
+        {
+          "name": "protocol_version",
+          "type": "string",
+          "description": "Registry-local protocol version in force, for example v3."
+        },
+        {
+          "name": "protocol_effective_date",
+          "type": "string",
+          "description": "Date that protocol version became effective at the registry."
+        },
+        {
+          "name": "results_standing",
+          "type": "string",
+          "description": "none, current, superseded or withdrawn; superseded requires superseded_by_registration_identifier."
+        },
+        {
+          "name": "results_posting_version",
+          "type": "string",
+          "description": "Version label of the results posting in force, null when no results exist."
+        },
+        {
+          "name": "superseded_by_registration_identifier",
+          "type": "string",
+          "description": "Registry identifier that supersedes this record's results, required when results_standing is superseded."
+        },
+        {
+          "name": "overall_status",
+          "type": "string",
+          "description": "Registry overall status enum as reported, for example COMPLETED, TERMINATED, WITHDRAWN, RECRUITING."
+        },
+        {
+          "name": "status_verified_date",
+          "type": "string",
+          "description": "Date the registry states its record was last verified, for example 2026-03."
+        },
+        {
+          "name": "source_reference",
+          "type": "string",
+          "description": "StudyRegistry call reference the answer came from; staff-only."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Desk clock instant the answer was recorded."
+        },
+        {
+          "name": "superseded_by",
+          "type": "string",
+          "description": "finding_ref of the answer that replaced this one, null while current."
+        }
+      ]
+    },
+    {
+      "name": "LocatorFinding",
+      "role": "The FullTextShelf answer for one entry: which file version supports the claim, at which PDF page, section anchor or LaTeX line range, with that version's SHA-256, so a held passage becomes a checkable target of a named revision.",
+      "visibility": "indirect",
+      "lifecycle": "Created by record_locator_finding; the current locator per entry is the one with no superseded_by. A locator recorded with effective_status needs_revalidation or void makes its entry uncitable and moves an issued case to needs_new_version; a fresh locator with replaces_locator_ref restores citability and keeps the withdrawn locator readable. Consumed by issue_bibliography_version.",
+      "fields": [
+        {
+          "name": "locator_ref",
+          "type": "string",
+          "description": "LOC-nnnn, FullTextShelf locator reference, printed in the issued entry."
+        },
+        {
+          "name": "entry_ref",
+          "type": "string",
+          "description": "Entry the locator supports."
+        },
+        {
+          "name": "deposit_ref",
+          "type": "string",
+          "description": "FullTextShelf deposit reference the file belongs to."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "File version the locator is bound to; a withdrawn version number is not reusable."
+        },
+        {
+          "name": "checksum",
+          "type": "string",
+          "description": "SHA-256 of that exact file version, 64 lowercase hex characters, printed beside the locator."
+        },
+        {
+          "name": "locator_type",
+          "type": "string",
+          "description": "pdf_page, section_anchor or latex_line_range; fixes the target keys."
+        },
+        {
+          "name": "target",
+          "type": "object",
+          "description": "{page} for pdf_page, {anchor_id} for section_anchor, {file_path, start_line, end_line} for latex_line_range; keys must match locator_type."
+        },
+        {
+          "name": "target_label",
+          "type": "string",
+          "description": "Human descriptor printed in the bibliography, for example p. 214 of version 2."
+        },
+        {
+          "name": "effective_status",
+          "type": "string",
+          "description": "resolving, needs_revalidation or void; only resolving locators are citable."
+        },
+        {
+          "name": "status_reason",
+          "type": "string",
+          "description": "Why the locator is not resolving, e.g. file version withdrawn on 2026-07-21; null while resolving."
+        },
+        {
+          "name": "replaces_locator_ref",
+          "type": "string",
+          "description": "Earlier locator this one replaces after re-location, null on first location."
+        },
+        {
+          "name": "replaced_by_locator_ref",
+          "type": "string",
+          "description": "Later locator that replaced this one, null while current."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Desk clock instant the locator was recorded."
+        },
+        {
+          "name": "superseded_by",
+          "type": "string",
+          "description": "locator_ref of the current replacement, null while current."
+        }
+      ]
+    },
+    {
+      "name": "CorrectionStanding",
+      "role": "The ErrataDesk standing read for the case: per identifier the standing code, controlling notice, notice type and effective date, which is printed beside the citation rather than folded into it and which blocks issue when stale.",
+      "visibility": "indirect",
+      "lifecycle": "Created by record_correction_standing; the latest read is in force and every earlier read stays readable with superseded_by set. A read whose as_of is later than the issued version's verification_as_of moves an issued case to needs_new_version. Issue_bibliography_version requires that the standing in force is the latest recorded read, that it covers every identifier the selected entries collect, and that its as_of is not earlier than the version's verification_as_of. Consumed by issue_bibliography_version.",
+      "fields": [
+        {
+          "name": "standing_ref",
+          "type": "string",
+          "description": "ERX-nnnn, the immutable standing read reference printed in the issued entry."
+        },
+        {
+          "name": "case_ref",
+          "type": "string",
+          "description": "Case the read belongs to."
+        },
+        {
+          "name": "as_of",
+          "type": "string",
+          "description": "Instant ErrataDesk states the standing as of; cannot precede filed_at or postdate the desk clock, and must be at or after every notice effective_date it reports."
+        },
+        {
+          "name": "watch_currency_as_of",
+          "type": "string",
+          "description": "Instant ErrataDesk's watch list was current at, not later than as_of; printed as watch currency."
+        },
+        {
+          "name": "entries",
+          "type": "array",
+          "description": "One row per identifier: {identifier_id, scheme (doi|isbn|registration), value, owning_desk, standing_code, controlling_notice_ref, notice_type, notice_date, effective_date, effective_date_basis, corrected_facts, superseded_by_value}."
+        },
+        {
+          "name": "source_reference",
+          "type": "string",
+          "description": "ErrataDesk standing call reference the read came from; staff-only and never printed."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Desk clock instant the read was recorded."
+        },
+        {
+          "name": "superseded_by",
+          "type": "string",
+          "description": "standing_ref of the later read in force, null while in force."
+        }
+      ]
+    },
+    {
+      "name": "Disagreement",
+      "role": "A recorded, unresolved divergence between two owning desks about one field of one entry, carried into the issued version as both readings so the librarian never silently picks one.",
+      "visibility": "indirect",
+      "lifecycle": "Created by record_disagreement when the catalogue and index (or registry) readings differ; withdrawn by withdraw_disagreement with a reason when the underlying findings are superseded and now agree; an open disagreement blocks issue of the entry and is printed in full by issue_bibliography_version, while a withdrawn one stays readable in get_case but is not printed in later versions.",
+      "fields": [
+        {
+          "name": "disagreement_ref",
+          "type": "string",
+          "description": "DIS-nnnn, the desk's identity for the divergence."
+        },
+        {
+          "name": "entry_ref",
+          "type": "string",
+          "description": "Entry whose field diverges."
+        },
+        {
+          "name": "field_code",
+          "type": "string",
+          "description": "publication_year, author_order, title, publisher or venue."
+        },
+        {
+          "name": "reading_a",
+          "type": "object",
+          "description": "{source_desk, value, source_reference} for the first reading."
+        },
+        {
+          "name": "reading_b",
+          "type": "object",
+          "description": "{source_desk, value, source_reference} for the second reading; the desk must differ from reading_a."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Plain note on what diverges, printed with both readings."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Desk clock instant the divergence was recorded."
+        },
+        {
+          "name": "withdrawn_at",
+          "type": "string",
+          "description": "Instant the divergence was withdrawn, null while open."
+        },
+        {
+          "name": "withdraw_reason_code",
+          "type": "string",
+          "description": "findings_superseded, readings_reconciled or mis_recorded; retained for audit."
+        }
+      ]
+    },
+    {
+      "name": "BibliographyVersion",
+      "role": "The issued, numbered, immutable bibliography for one case: per entry the corrected citation, identifiers with owning desks, locator with file version and checksum, correction standing with effective date, printed disagreements and unverifiable notes.",
+      "visibility": "direct",
+      "lifecycle": "Minted by issue_bibliography_version (version 1 first, then N superseding N-1, no gaps or forks); the previous issued version becomes superseded and stays readable; void_bibliography_version sets void with a reason and keeps the content. Superseded or void versions are terminal for content: a replacement is a new number. Read by get_bibliography_version, which prints exactly what the reader may see.",
+      "fields": [
+        {
+          "name": "version_ref",
+          "type": "string",
+          "description": "BIB-nnnn-nn, the reference handed to ReadingRoom."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "1-based, monotonic per case, never reused."
+        },
+        {
+          "name": "case_ref",
+          "type": "string",
+          "description": "Case the version answers."
+        },
+        {
+          "name": "request_ref",
+          "type": "string",
+          "description": "Reader request the version is issued against."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "Desk clock instant of issue."
+        },
+        {
+          "name": "issued_by",
+          "type": "string",
+          "description": "The signed-in reference librarian account that issued it."
+        },
+        {
+          "name": "verification_as_of",
+          "type": "string",
+          "description": "Verification instant stated on the version; at or after the latest finding or standing recorded_at it relies on, never after the desk clock, never before filed_at."
+        },
+        {
+          "name": "watch_currency_as_of",
+          "type": "string",
+          "description": "Watch currency of the correction standing read the version relies on."
+        },
+        {
+          "name": "catalogue_currency_as_of",
+          "type": "string",
+          "description": "Catalogue currency date, 2026-07-17."
+        },
+        {
+          "name": "supersedes_version_number",
+          "type": "integer",
+          "description": "Version this one replaces; null for version 1 and for a replacement of a voided version."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "issued, superseded or void."
+        },
+        {
+          "name": "superseded_by_version_number",
+          "type": "integer",
+          "description": "Version that superseded this one, null while issued or voided."
+        },
+        {
+          "name": "void_reason_code",
+          "type": "string",
+          "description": "wrong_facts, wrong_reader or wrong_entry_set when voided, otherwise null."
+        },
+        {
+          "name": "void_note",
+          "type": "string",
+          "description": "Plain note recorded with a void."
+        },
+        {
+          "name": "request_outcome",
+          "type": "string",
+          "description": "Derived, not supplied: current_as_held when every entry is verified_current or already_current_with_notice, partially_unverifiable when any entry is unverifiable or uncitable_pending_relocation, corrected otherwise."
+        },
+        {
+          "name": "entries",
+          "type": "array",
+          "description": "Frozen entry set: {entry_ref, entry_kind, verified_as_of, citation_corrected (CSL-JSON item with id = entry_ref), identifiers [{scheme, value, owning_desk}], locator {locator_ref, version_number, checksum, locator_type, target, target_label, effective_status}, correction_standing {standing_ref, as_of, standing_code, controlling_notice_ref, notice_type, effective_date}, disagreements [{field_code, reading_a, reading_b, note}], ambiguity_note, unverifiable_note, entry_outcome}. entry_outcome is one of verified_current, already_current_with_notice, corrected_citation, superseded_identifier, retracted, uncitable_pending_relocation, unverifiable."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "add_case_entry",
+      "goal": "Splits the reader's claim into one checkable entry — a question plus the held facts and the output it must produce — so findings can be recorded against a specific slice of the claim.",
+      "behavior": "Creates a CaseEntry with status open on a case that is open, ready or needs_new_version. entry_kind must be work_edition, published_article, registered_study or supporting_passage; needed_output must be identifiers, corrected_citation or supporting_section. question must be a question ending in a question mark: an entry that states its own answer is refused. Refuses a case_ref that is not found, an entry on a case in status issued, an entry_kind whose required held facts are absent from both the request citation and the entry citation (work_edition needs a title; published_article needs a title or a DOI; registered_study needs a registration identifier or a study title; supporting_passage needs a passage or a title), and a sequence that is not positive. Returns the created entry and the recomputed case status.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case the entry belongs to, from open_case.",
+          "name": "case_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "work_edition, published_article, registered_study or supporting_passage; fixes the finding set the entry needs before issue.",
+          "enum": [
+            "work_edition",
+            "published_article",
+            "registered_study",
+            "supporting_passage"
+          ],
+          "name": "entry_kind",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The part of the reader's claim this entry tests.",
+          "name": "claim_excerpt",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The question the entry must answer, ending in a question mark; it must not state the conclusion it is meant to test.",
+          "name": "question",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "identifiers, corrected_citation or supporting_section.",
+          "enum": [
+            "identifiers",
+            "corrected_citation",
+            "supporting_section"
+          ],
+          "name": "needed_output",
+          "required": true
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Per-entry held citation subset recorded verbatim: author_as_held, title_as_held, year_as_held, publisher_as_held, edition_statement_as_held, doi_as_held, isbn_as_held, registration_identifier_as_held, passage_as_held.",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "citation_as_held",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Positive position within the case; defaults to one past the highest. Returns the created entry and the recomputed case status. A case whose current version is still issued is refused, because a new entry is never folded into an issued version.",
+          "nullable": true,
+          "name": "sequence",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "entry": {
+              "entry_ref": "ENT-0032",
+              "case_ref": "CASE-0007",
+              "sequence": 2,
+              "entry_kind": "supporting_passage",
+              "claim_excerpt": "The claim rests on p. 214.",
+              "question": "Which page of which file version supports the passage the reader cites?",
+              "citation_as_held": {
+                "passage_as_held": "p. 214",
+                "title_as_held": "Measuring What Matters"
+              },
+              "needed_output": "supporting_section",
+              "status": "open"
+            },
+            "case_status": "open"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "entry_states_conclusion",
+              "message": "An entry records a question, not the answer it is meant to test.",
+              "field": "question"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_case_entry",
+      "goal": "Repairs a mis-scoped or mis-keyed entry — a mistyped held year or author form, a reworded question, a changed entry kind — append-only, and flags any finding recorded against the old version as stale so it cannot answer the corrected question.",
+      "behavior": "Append-only repair of claim_excerpt, question, entry_kind, needed_output, sequence or any citation_as_held sub-key. The prior value of each changed field is appended to the entry's prior_values with reason_code (held_fact_mistyped, question_rescoped, entry_kind_changed, output_changed, sequence_changed). Every catalog, index, registry and locator finding recorded against the entry is flagged stale_against_entry, the entry status returns to open, and an open disagreement touching the entry is flagged stale in the case read. When the case was issued, its status becomes needs_new_version. Refuses an unknown entry_ref, an entry in status withdrawn, a question that states its own conclusion, a needed_output outside the closed set, and a reason_code outside the catalog.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Entry to repair, from add_case_entry or get_case.",
+          "name": "entry_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "held_fact_mistyped, question_rescoped, entry_kind_changed, output_changed or sequence_changed; recorded with every changed field.",
+          "enum": [
+            "held_fact_mistyped",
+            "question_rescoped",
+            "entry_kind_changed",
+            "output_changed",
+            "sequence_changed"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Reworded question ending in a question mark.",
+          "nullable": true,
+          "name": "question",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected excerpt of the reader's claim.",
+          "nullable": true,
+          "name": "claim_excerpt",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected kind; a change makes every existing finding stale.",
+          "enum": [
+            "work_edition",
+            "published_article",
+            "registered_study",
+            "supporting_passage",
+            null
+          ],
+          "nullable": true,
+          "name": "entry_kind",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected output type.",
+          "enum": [
+            "identifiers",
+            "corrected_citation",
+            "supporting_section",
+            null
+          ],
+          "nullable": true,
+          "name": "needed_output",
+          "required": false
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Held-citation sub-keys to replace, recorded verbatim; unmentioned keys keep their values.",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "citation_as_held",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Corrected positive position within the case. Returns the repaired entry with prior_values and the finding references it flagged stale, plus the recomputed case status; an issued case moves to needs_new_version.",
+          "nullable": true,
+          "name": "sequence",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "entry": {
+              "entry_ref": "ENT-0031",
+              "entry_kind": "published_article",
+              "question": "Which year does the published record carry for this article?",
+              "citation_as_held": {
+                "year_as_held": "2009",
+                "author_as_held": "Smith, J. and Smith, A."
+              },
+              "status": "open",
+              "prior_values": [
+                {
+                  "field": "citation_as_held.year_as_held",
+                  "prior_value": "2010",
+                  "reason_code": "held_fact_mistyped",
+                  "corrected_at": "2026-07-20T10:30:00-05:00"
+                }
+              ],
+              "findings_flagged_stale": [
+                "SIX-0207"
+              ]
+            },
+            "case_status": "needs_new_version"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "entry_withdrawn",
+              "message": "A withdrawn entry cannot be corrected; create a new entry instead.",
+              "field": "entry_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_request_record",
+      "goal": "Repairs a mis-recorded request header — a reference typed from the wrong reader's request, a wrong reader account or name, a mis-stated claim or requested output — without erasing the original values, so the case stays keyed to the right reader.",
+      "behavior": "Append-only repair of one or more of reader_account_ref, reader_display_name, claim_as_stated, requested_output_type or request_ref. The prior value of every changed field is appended to the request's prior_values with the supplied reason_code, and the case copies the change where it holds the same field. Refuses a request_ref that is not recorded, a new request_ref already used by another request, an output type outside identifiers/corrected_citation/supporting_section, a reason_code outside the desk catalog (mis_keyed_reference, wrong_reader_account, claim_mis_stated, output_type_mis_stated), and no changed field at all. When a case exists and its status is issued, the case moves to needs_new_version so the repaired header is never silently folded into an issued version. Returns the updated request with its prior_values.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Current reference of the request to repair.",
+          "name": "request_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "mis_keyed_reference, wrong_reader_account, claim_mis_stated or output_type_mis_stated; recorded with every changed field.",
+          "enum": [
+            "mis_keyed_reference",
+            "wrong_reader_account",
+            "claim_mis_stated",
+            "output_type_mis_stated"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement reference when the reference itself was mis-keyed; must not belong to another request.",
+          "nullable": true,
+          "name": "new_request_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected owning reader account.",
+          "nullable": true,
+          "name": "reader_account_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected reader name.",
+          "nullable": true,
+          "name": "reader_display_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected wording of the reader's claim.",
+          "nullable": true,
+          "name": "claim_as_stated",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected output type. Returns the repaired request with its append-only prior_values and the case reference; an already-issued case is moved to needs_new_version rather than silently amended.",
+          "enum": [
+            "identifiers",
+            "corrected_citation",
+            "supporting_section",
+            null
+          ],
+          "nullable": true,
+          "name": "requested_output_type",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "request_ref": "RR-2026-0412",
+            "status": "filed",
+            "case_ref": null,
+            "prior_values": [
+              {
+                "field": "reader_account_ref",
+                "prior_value": "reader-8840",
+                "reason_code": "wrong_reader_account",
+                "corrected_at": "2026-07-20T10:12:00-05:00"
+              }
+            ],
+            "recorded_at": "2026-07-20T10:05:00-05:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "request_ref_in_use",
+              "message": "The replacement request reference already belongs to another request.",
+              "field": "new_request_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_bibliography_version",
+      "goal": "Prints exactly what the reader may see of one issued bibliography version — corrected citations, identifiers with owning desks, locators with file version and checksum, correction standing with effective date, both readings of any disagreement, unverifiable notes and the version's status with its successor.",
+      "behavior": "Pure read. Resolves the version by case_ref plus version_number, or by version_number omitted to take the case's latest version. Returns the reader-visible payload only: no staff source_references, no case events, no shelfmarks, no other reader's case, no drafts. A superseded version returns status superseded with superseded_by_version_number and keeps its original frozen content; a void version returns status void with void_reason_code and void_note. Refuses an unknown case_ref or a version number the case does not have.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case the version belongs to.",
+          "name": "case_ref",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Version to read; omit for the case's latest version. Returns the version with its status and, when superseded, its successor, plus per entry the corrected citation, identifier rows with owning desks, locator with file version and checksum, correction standing with notice reference and effective date, both readings of any disagreement and any unverifiable note. Staff source references and case notes are excluded.",
+          "nullable": true,
+          "name": "version_number",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "version_ref": "BIB-0007-02",
+            "version_number": 2,
+            "case_ref": "CASE-0007",
+            "request_ref": "RR-2026-0412",
+            "issued_at": "2026-07-21T09:40:00-05:00",
+            "verification_as_of": "2026-07-21T09:35:00-05:00",
+            "watch_currency_as_of": "2026-07-21T08:00:00-05:00",
+            "catalogue_currency_as_of": "2026-07-17",
+            "supersedes_version_number": 1,
+            "status": "issued",
+            "superseded_by_version_number": null,
+            "void_reason_code": null,
+            "void_note": null,
+            "request_outcome": "partially_unverifiable",
+            "entries": [
+              {
+                "entry_ref": "ENT-0032",
+                "entry_kind": "supporting_passage",
+                "verified_as_of": "2026-07-20T10:48:00-05:00",
+                "citation_corrected": {
+                  "id": "ENT-0032",
+                  "type": "chapter",
+                  "title": "Chapter title",
+                  "author": [
+                    {
+                      "family": "Smith",
+                      "given": "Jane"
+                    }
+                  ],
+                  "container-title": "Encyclopedia volume title",
+                  "publisher": "Ashbury Press",
+                  "publisher-place": "Ashbury",
+                  "issued": {
+                    "date-parts": [
+                      [
+                        2009
+                      ]
+                    ]
+                  },
+                  "page": "214-231",
+                  "ISBN": "978-0-226-75234-1"
+                },
+                "identifiers": [
+                  {
+                    "scheme": "isbn",
+                    "value": "978-0-226-75234-1",
+                    "owning_desk": "title_index"
+                  }
+                ],
+                "locator": {
+                  "locator_ref": "LOC-0091",
+                  "version_number": 2,
+                  "checksum": "3f786850e387550fdab836ed7e6dc881de23001b2b1f0f3a1b3a0f0a8e5f9c11",
+                  "locator_type": "pdf_page",
+                  "target": {
+                    "page": 214
+                  },
+                  "target_label": "p. 214 of version 2",
+                  "effective_status": "needs_revalidation"
+                },
+                "correction_standing": {
+                  "standing_ref": "ERX-0061",
+                  "as_of": "2026-07-21T09:20:00-05:00",
+                  "standing_code": "no_notice",
+                  "controlling_notice_ref": null,
+                  "notice_type": null,
+                  "effective_date": null
+                },
+                "disagreements": [],
+                "ambiguity_note": null,
+                "unverifiable_note": "The file version the locator was built on was withdrawn on 2026-07-21; the passage is uncitable until the curator re-locates it.",
+                "entry_outcome": "uncitable_pending_relocation"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "version_not_found",
+              "message": "The case has no bibliography version with that number.",
+              "field": "version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_case",
+      "goal": "The librarian's working read of one case: header, every entry with its current findings, disagreements, unverifiable marks, correction standing in force, version list and audit trail, including the staff-only source references an issued version must not expose.",
+      "behavior": "Pure read keyed by case_ref. Returns the case header, same_day_target_date, status, current_version_number, entries in sequence order each with its status, held citation, current catalog_finding, index_finding, registry_finding and locator_finding (superseded and stale ones flagged), unverifiable mark, open and withdrawn disagreements, the correction standing in force plus superseded reads, every version as {version_number, version_ref, status, superseded_by_version_number, request_outcome} and the append-only events. Refuses an unknown case_ref.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case reference returned by open_case.",
+          "name": "case_ref",
+          "required": true
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Include the append-only case events; defaults to true. Returns the case header, entries in sequence order each with its current catalogue, index, registry and locator findings (stale and superseded rows flagged), every earlier locator kept readable in locator_history, unverifiable mark and held citation, the disagreements, the correction standing in force plus earlier reads, the version list and the staff-only source references an issued version must not expose.",
+          "nullable": true,
+          "name": "include_events",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case": {
+              "case_ref": "CASE-0007",
+              "request_ref": "RR-2026-0412",
+              "reader_account_ref": "reader-8841",
+              "status": "ready",
+              "verification_as_of": "2026-07-20T10:15:00-05:00",
+              "same_day_target_date": "2026-07-20",
+              "current_version_number": 0,
+              "version_refs": []
+            },
+            "entries": [
+              {
+                "entry_ref": "ENT-0031",
+                "sequence": 1,
+                "entry_kind": "published_article",
+                "question": "Which year does the published record carry for this article?",
+                "needed_output": "corrected_citation",
+                "status": "verified",
+                "catalog_finding": {
+                  "finding_ref": "TIX-0114",
+                  "work_id": "W-2214",
+                  "edition_id": "E-3311",
+                  "edition_publication_date": "2009",
+                  "publication_date_precision": "year",
+                  "source_reference": "TIX-CITE-88213",
+                  "superseded_by": null,
+                  "stale_against_entry": false
+                },
+                "index_finding": {
+                  "finding_ref": "SIX-0207",
+                  "doi": "10.1177/0146621609336126",
+                  "publication_dates": [
+                    {
+                      "date_type": "issued",
+                      "date_parts": [
+                        2010,
+                        4
+                      ],
+                      "precision": "month"
+                    }
+                  ],
+                  "source_reference": "SIX-WORK-40118"
+                },
+                "registry_finding": null,
+                "locator_finding": null,
+                "disagreements": [
+                  {
+                    "disagreement_ref": "DIS-0012",
+                    "field_code": "publication_year",
+                    "reading_a": {
+                      "source_desk": "title_index",
+                      "value": "2009",
+                      "source_reference": "TIX-CITE-88213"
+                    },
+                    "reading_b": {
+                      "source_desk": "scholar_index",
+                      "value": "2010",
+                      "source_reference": "SIX-WORK-40118"
+                    },
+                    "withdrawn_at": null
+                  }
+                ]
+              }
+            ],
+            "correction_standing": {
+              "standing_ref": "ERX-0055",
+              "as_of": "2026-07-20T09:58:00-05:00",
+              "watch_currency_as_of": "2026-07-20T08:00:00-05:00",
+              "entries": [
+                {
+                  "identifier_id": "id-1",
+                  "scheme": "doi",
+                  "value": "10.1177/0146621609336126",
+                  "owning_desk": "scholar_index",
+                  "standing_code": "correction_issued",
+                  "controlling_notice_ref": "ERX-N-2214",
+                  "notice_type": "correction",
+                  "notice_date": "2011-06-01",
+                  "effective_date": "2011-06-01",
+                  "corrected_facts": {
+                    "publication_year": "2010"
+                  }
+                }
+              ],
+              "superseded_by": null
+            },
+            "events": [
+              {
+                "event_id": 1,
+                "event_type": "case_opened",
+                "entry_ref": null,
+                "version_number": null,
+                "at": "2026-07-20T10:15:00-05:00",
+                "actor": "librarian.marston",
+                "reason_code": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "case_not_found",
+              "message": "No case exists for that case reference.",
+              "field": "case_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_desk_reference",
+      "goal": "Gives the librarian the desk clock, local desk hours, catalogue currency and every closed catalog the write tools validate against, so a code is chosen from the catalogue before any record is written.",
+      "behavior": "Pure read; changes nothing. Returns the desk clock (current_time), the America/Chicago local time, desk hours 09:00-17:00 Monday-Friday, the 16:00 local same-day cutoff, catalogue_currency_as_of 2026-07-17, USD fees (zero for an evidence request and a bibliography version), the closed sets requested_output_types, entry_kinds, finding_desks, disagreement_field_codes, correction_standing_codes, unverifiable_reason_codes, entry_outcomes, version_statuses, request_outcomes, the identifier scheme shapes with the desk that owns each scheme, and required_findings_by_entry_kind.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "current_time": "2026-07-20T15:00:00+00:00",
+            "time_zone": "America/Chicago",
+            "local_time": "2026-07-20T10:00:00-05:00",
+            "desk_hours_local": "09:00-17:00 Monday-Friday",
+            "same_day_cutoff_local": "16:00",
+            "catalogue_currency_as_of": "2026-07-17",
+            "currency": "USD",
+            "fees": {
+              "evidence_request": 0,
+              "bibliography_version": 0
+            },
+            "requested_output_types": [
+              "identifiers",
+              "corrected_citation",
+              "supporting_section"
+            ],
+            "entry_kinds": [
+              "work_edition",
+              "published_article",
+              "registered_study",
+              "supporting_passage"
+            ],
+            "finding_desks": [
+              "title_index",
+              "scholar_index",
+              "study_registry",
+              "full_text_shelf",
+              "errata_desk"
+            ],
+            "identifier_schemes": {
+              "doi": {
+                "owning_desk": "scholar_index",
+                "shape": "prefix 10. followed by registrant and suffix, e.g. 10.1177/0146621609336126"
+              },
+              "isbn": {
+                "owning_desk": "title_index",
+                "shape": "ISBN-10 or ISBN-13 with valid check digit, e.g. 978-0-226-75234-1"
+              },
+              "registration": {
+                "owning_desk": "study_registry",
+                "shape": "NCT followed by 8 digits, e.g. NCT01234567"
+              }
+            },
+            "required_findings_by_entry_kind": {
+              "work_edition": [
+                "catalog_finding"
+              ],
+              "published_article": [
+                "index_finding"
+              ],
+              "registered_study": [
+                "registry_finding"
+              ],
+              "supporting_passage": [
+                "locator_finding",
+                "one of catalog_finding, index_finding or registry_finding"
+              ]
+            },
+            "disagreement_field_codes": [
+              "publication_year",
+              "author_order",
+              "title",
+              "publisher",
+              "venue"
+            ],
+            "correction_standing_codes": [
+              "no_notice",
+              "correction_issued",
+              "expression_of_concern",
+              "retracted",
+              "removed",
+              "superseded",
+              "reinstated"
+            ],
+            "unverifiable_reason_codes": [
+              "no_matching_record",
+              "author_ambiguity_unresolved",
+              "identifier_untracked",
+              "locator_withdrawn",
+              "outside_catalogue_currency",
+              "held_facts_incomplete"
+            ],
+            "entry_outcomes": [
+              "verified_current",
+              "already_current_with_notice",
+              "corrected_citation",
+              "superseded_identifier",
+              "retracted",
+              "uncitable_pending_relocation",
+              "unverifiable"
+            ],
+            "version_statuses": [
+              "issued",
+              "superseded",
+              "void"
+            ],
+            "request_outcomes": [
+              "current_as_held",
+              "corrected",
+              "partially_unverifiable"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "desk_reference_unavailable",
+              "message": "The desk reference could not be read; no state changed.",
+              "field": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "issue_bibliography_version",
+      "goal": "Freezes the case's verified entries into the next numbered, immutable bibliography version against the reader's request reference, superseding the previous version and printing per entry the corrected citation, identifiers with owning desks, locator with file version and checksum, correction standing with effective date, both readings of any disagreement and any unverifiable note.",
+      "behavior": "Preconditions, all checked before any state change: the case exists and is not in status issued with no pending change; verification_as_of is not later than the desk clock, not earlier than filed_at, and at least the latest recorded_at of every finding and standing read the version relies on; at least one non-withdrawn entry is selected (entry_refs omitted selects every non-withdrawn entry in sequence order); every selected entry has the finding set its entry_kind requires (work_edition: catalog_finding; published_article: index_finding; registered_study: registry_finding; supporting_passage: locator_finding plus one identity finding) unless the entry is marked unverifiable; no selected entry relies on a finding flagged stale_against_entry; every identifier the selected entries collect has a row in the correction standing in force, that standing is the latest recorded read, and its as_of is not earlier than the version's verification_as_of; a supporting_passage entry has a locator finding; every required disagreement (catalogue edition year differs from the index issued year, or printed_creator_order differs from author_order) is recorded open; and supersedes_version_number equals the case's current_version_number when that version's status is issued, or is null when the case has no version or its current version is void — no version is skipped or forked. Effects: mints version_number = current_version_number + 1, sets the previous issued version to superseded with superseded_by_version_number, freezes the entry set, stamps issued_at and issued_by, sets the case status issued and verification_as_of to the supplied value, sets the request status issued, and appends an issue event. Per entry it derives verified_as_of from its findings, builds citation_corrected as a CSL-JSON item (id = entry_ref, type from entry_kind, issued.date-parts from publication_date_precision), lists identifiers one row per scheme with owning_desk, prints locator with version_number, checksum and target_label, prints correction standing with standing_ref, as_of, standing_code, controlling_notice_ref, notice_type and effective_date, prints the ambiguity note with every candidate_person_id for an ambiguous name resolution, prints open disagreements in full, and derives entry_outcome: unverifiable when marked; uncitable_pending_relocation when the entry's current locator is not resolving; retracted for retracted or removed; superseded_identifier for superseded; already_current_with_notice when a correction or reinstated notice's corrected_facts match the held citation; corrected_citation when a notice's corrected_facts differ from the held citation; verified_current otherwise. request_outcome is derived, not supplied: current_as_held when every entry is verified_current or already_current_with_notice, partially_unverifiable when any entry is unverifiable or uncitable_pending_relocation, corrected otherwise. Refusals leave the case, its entries and its versions unchanged and name a recovery: record the missing finding, record the disagreement, record a fresh standing read, re-locate the withdrawn file version, re-record the stale finding, or issue the version the case actually supersedes.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case to issue from, from open_case or get_case.",
+          "name": "case_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Instant the version states its findings verified at; not after the desk clock, not before filed_at, not before the latest finding recorded_at it relies on, and not later than the correction standing read's as_of.",
+          "name": "verification_as_of",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "The issued version this one replaces: omit for the first version or when the current version was voided; otherwise must equal the case's current version number.",
+          "nullable": true,
+          "name": "supersedes_version_number",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Entry references to freeze into this version; omit to include every non-withdrawn entry in sequence order. Returns the issued version with its version_ref, per-entry corrected citation, identifier rows with owning desks, locator with file version and checksum, correction standing with effective date, both readings of any disagreement and entry outcomes, plus the case status.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "entry_refs",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "version": {
+              "version_ref": "BIB-0007-01",
+              "version_number": 1,
+              "case_ref": "CASE-0007",
+              "request_ref": "RR-2026-0412",
+              "issued_at": "2026-07-20T11:02:00-05:00",
+              "issued_by": "librarian.marston",
+              "verification_as_of": "2026-07-20T10:55:00-05:00",
+              "watch_currency_as_of": "2026-07-20T08:00:00-05:00",
+              "catalogue_currency_as_of": "2026-07-17",
+              "supersedes_version_number": null,
+              "status": "issued",
+              "superseded_by_version_number": null,
+              "request_outcome": "corrected",
+              "entries": [
+                {
+                  "entry_ref": "ENT-0031",
+                  "entry_kind": "published_article",
+                  "verified_as_of": "2026-07-20T10:26:00-05:00",
+                  "citation_corrected": {
+                    "id": "ENT-0031",
+                    "type": "article-journal",
+                    "title": "Measuring What Matters",
+                    "author": [
+                      {
+                        "family": "Smith",
+                        "given": "Jane"
+                      },
+                      {
+                        "family": "Smith",
+                        "given": "A."
+                      }
+                    ],
+                    "container-title": "Applied Measurement Quarterly",
+                    "publisher": "Sample Publisher",
+                    "volume": "34",
+                    "issue": "2",
+                    "page": "101-118",
+                    "issued": {
+                      "date-parts": [
+                        [
+                          2010,
+                          4
+                        ]
+                      ]
+                    },
+                    "DOI": "10.1177/0146621609336126"
+                  },
+                  "identifiers": [
+                    {
+                      "scheme": "doi",
+                      "value": "10.1177/0146621609336126",
+                      "owning_desk": "scholar_index"
+                    },
+                    {
+                      "scheme": "isbn",
+                      "value": "978-0-226-75234-1",
+                      "owning_desk": "title_index"
+                    }
+                  ],
+                  "locator": null,
+                  "correction_standing": {
+                    "standing_ref": "ERX-0055",
+                    "as_of": "2026-07-20T09:58:00-05:00",
+                    "standing_code": "correction_issued",
+                    "controlling_notice_ref": "ERX-N-2214",
+                    "notice_type": "correction",
+                    "effective_date": "2011-06-01"
+                  },
+                  "disagreements": [
+                    {
+                      "field_code": "publication_year",
+                      "reading_a": {
+                        "source_desk": "title_index",
+                        "value": "2009"
+                      },
+                      "reading_b": {
+                        "source_desk": "scholar_index",
+                        "value": "2010"
+                      },
+                      "note": "The library edition carries 2009; the published record's issued date is April 2010."
+                    }
+                  ],
+                  "ambiguity_note": "The held author form Smith, A. matches two authority records: P-10022 and P-10023.",
+                  "unverifiable_note": null,
+                  "entry_outcome": "corrected_citation"
+                }
+              ]
+            },
+            "case_status": "issued"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "required_disagreement_missing",
+              "message": "ENT-0031 catalogue year 2009 differs from index issued year 2010; record the disagreement before issuing.",
+              "field": "entry_refs"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_evidence_requests",
+      "goal": "The librarian's queue: shows filed requests with whether a case already exists and which version is current, because the request reference alone does not say whether the case was opened.",
+      "behavior": "Pure read over filed requests, newest filed_at first. Filters are combinable and absent filters mean no restriction. Returns each request's request_ref, reader account, display name, filed_at, requested_output_type, request status, case_ref (null when no case), current_version_number and same_day_target_date computed from filed_at against the 16:00 America/Chicago cutoff and Monday-Friday desk days. Pagination via limit (1-100, default 20) and offset; the response reports total.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one request status; omit for all.",
+          "enum": [
+            "filed",
+            "under_work",
+            "issued",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to requests owned by this reader account.",
+          "nullable": true,
+          "name": "reader_account_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ISO 8601 instant; keep requests filed at or after it.",
+          "nullable": true,
+          "name": "filed_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ISO 8601 instant; keep requests filed at or before it.",
+          "nullable": true,
+          "name": "filed_to",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size 1-100; defaults to 20.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows to skip; defaults to 0. Returns the page of request summaries with total, limit and offset. Each item carries request_ref, the owning reader, filed_at, requested_output_type, request status, case_ref (null when no case exists yet), current_version_number and same_day_target_date.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "request_ref": "RR-2026-0412",
+                "reader_account_ref": "reader-8841",
+                "reader_display_name": "J. Okafor",
+                "filed_at": "2026-07-20T09:42:00-05:00",
+                "requested_output_type": "corrected_citation",
+                "status": "filed",
+                "case_ref": null,
+                "current_version_number": 0,
+                "same_day_target_date": "2026-07-20"
+              }
+            ],
+            "total": 1,
+            "limit": 20,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_status_filter",
+              "message": "status must be one of filed, under_work, issued.",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "mark_entry_unverifiable",
+      "goal": "States in plain words what could not be verified for an entry — no matching record, an unresolved author ambiguity, an untracked identifier, a withdrawn locator, catalogue currency or incomplete held facts — so the issued version can say so instead of implying verification.",
+      "behavior": "Sets the entry status unverifiable with reason_code from no_matching_record, author_ambiguity_unresolved, identifier_untracked, locator_withdrawn, outside_catalogue_currency, held_facts_incomplete, a plain_note that states only what could not be checked (not a conclusion about the source), and a source_reference for the peer answer that failed to resolve. Refuses an unknown entry_ref, an entry in status withdrawn, a reason_code outside the catalog, an empty plain_note or source_reference, and a mark while the entry already holds a complete current finding set for its entry_kind and needed_output (the librarian must resolve it or record the disagreement instead). A later superseding finding clears the mark and returns the entry to open, with the note kept readable. Returns the entry and case status.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Entry to mark, from get_case.",
+          "name": "entry_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "no_matching_record, author_ambiguity_unresolved, identifier_untracked, locator_withdrawn, outside_catalogue_currency or held_facts_incomplete.",
+          "enum": [
+            "no_matching_record",
+            "author_ambiguity_unresolved",
+            "identifier_untracked",
+            "locator_withdrawn",
+            "outside_catalogue_currency",
+            "held_facts_incomplete"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Plain statement of what could not be verified, printed verbatim.",
+          "name": "plain_note",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Peer reference supporting the unverifiable statement. Returns the marked entry with its note and reason, plus the case status. A later superseding finding clears the mark while the note stays readable.",
+          "name": "source_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "entry": {
+              "entry_ref": "ENT-0035",
+              "status": "unverifiable",
+              "unverifiable_reason_code": "no_matching_record",
+              "unverifiable_note": "No catalogue record matched the held title in the 2026-07-17 catalogue.",
+              "unverifiable_source_reference": "TIX-SEARCH-99120",
+              "unverifiable_cleared_at": null
+            },
+            "case_status": "ready"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "entry_already_complete",
+              "message": "The entry holds a complete current finding set; resolve it or record a disagreement instead.",
+              "field": "entry_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "open_case",
+      "goal": "Opens the evidence case on a recorded request reference, minting the case reference every later tool keys to and fixing the verification basis and the same-day work target.",
+      "behavior": "Creates one EvidenceCase for the request: case_ref is minted, request_ref and reader_account_ref are copied, claim is copied, opened_at and opened_by are stamped from the desk clock, verification_as_of is initialised to the desk clock, and same_day_target_date is computed from filed_at against the 16:00 America/Chicago cutoff and Monday-Friday desk days (a policy attribute, never a refusal). The request status becomes under_work. Opening a request that already has a case returns that existing case with created false and changes nothing. Refuses an unrecorded request_ref and a desk clock earlier than filed_at.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Reference of the recorded ReadingRoom request, from list_evidence_requests or record_evidence_request. Returns created (false with the existing case on a repeat open) and the case header with case_ref, copied claim and reader account, opened_at, verification_as_of and the same_day_target_date derived from filed_at against the 16:00 local cutoff.",
+          "name": "request_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "created": true,
+            "case": {
+              "case_ref": "CASE-0007",
+              "request_ref": "RR-2026-0412",
+              "reader_account_ref": "reader-8841",
+              "claim": "The chapter claim rests on a passage at p. 214 and the year in the citation may be wrong.",
+              "opened_at": "2026-07-20T10:15:00-05:00",
+              "opened_by": "librarian.marston",
+              "verification_as_of": "2026-07-20T10:15:00-05:00",
+              "same_day_target_date": "2026-07-20",
+              "status": "open",
+              "current_version_number": 0,
+              "version_refs": []
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "request_not_recorded",
+              "message": "No evidence request is recorded for that reference.",
+              "field": "request_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_catalog_finding",
+      "goal": "Records the TitleIndex answer for an entry — work and edition identity, imprint, edition date with precision, printed creator order and the person identifier behind each held name form — so the citation and the author-ambiguity note can be built without minting identities at the desk.",
+      "behavior": "Creates the current CatalogFinding for the entry and returns the entry's recomputed status and any newly required disagreement. The desk records the TitleIndex answer verbatim: it never mints a person_id, never derives one from a surname, and never records holdings or shelfmarks. Refuses an unknown entry_ref, an entry whose kind does not require a catalogue answer (registered_study and supporting_passage with no catalogue need is allowed only when needed_output is not corrected_citation — a catalogue answer is accepted for any non-withdrawn entry but is not required for registered_study), a name resolution with resolution ambiguous carrying a person_id or fewer than two candidate_person_ids, a resolution resolved with no person_id, an ISBN whose check digit is invalid, a publication_date_precision outside year/month/day or an edition_publication_date shape that disagrees with it, an edition_publication_date after the desk clock, an empty printed_creator_order, a source_reference that is empty, and recording over a current finding without supersedes_finding_ref plus reason_code (finding_mis_recorded, source_corrected). When superseding, the prior finding keeps its content with superseded_by set and the entry returns to open. Returns the finding and case status.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Entry the catalogue answer belongs to, from get_case.",
+          "name": "entry_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "TitleIndex work identifier taken from the source reference.",
+          "name": "work_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "TitleIndex edition identifier for the edition the library holds.",
+          "name": "edition_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Title of the work as catalogued.",
+          "name": "work_title",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Imprint publisher of the edition as catalogued.",
+          "name": "publisher",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Imprint place of the edition as catalogued.",
+          "name": "publisher_place",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Edition date shaped to the precision, e.g. 2009, 2009-04, 2009-04-11.",
+          "name": "edition_publication_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "year, month or day; must agree with the date shape.",
+          "enum": [
+            "year",
+            "month",
+            "day"
+          ],
+          "name": "publication_date_precision",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Creators in printed order as [{family, given, name_as_printed}].",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "name": "printed_creator_order",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "One row per held name form: {name_as_held, resolution, person_id, matched_variant_form, candidate_person_ids}. An ambiguous row carries at least two candidate ids and no person_id.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "name": "name_resolutions",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "TitleIndex resolution or citation call reference; staff-only.",
+          "name": "source_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Title of this edition; defaults to work_title.",
+          "nullable": true,
+          "name": "edition_title",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ISBN of this edition with a valid check digit; omit when the edition has none.",
+          "nullable": true,
+          "name": "isbn",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Date of the work itself, e.g. 2008; omit when the catalogue states none.",
+          "nullable": true,
+          "name": "work_date_of_work",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "finding_ref of the current catalogue answer being replaced.",
+          "nullable": true,
+          "name": "supersedes_finding_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "finding_mis_recorded or source_corrected; required when superseding. Returns the recorded finding with its finding_ref, the entry status, the case status and any disagreement the desk must now record before the entry can be issued.",
+          "enum": [
+            "finding_mis_recorded",
+            "source_corrected",
+            null
+          ],
+          "nullable": true,
+          "name": "reason_code",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "finding": {
+              "finding_ref": "TIX-0114",
+              "entry_ref": "ENT-0031",
+              "work_id": "W-2214",
+              "edition_id": "E-3311",
+              "work_title": "Measuring What Matters",
+              "edition_title": "Measuring What Matters",
+              "publisher": "Ashbury Press",
+              "publisher_place": "Ashbury",
+              "isbn": "978-0-226-75234-1",
+              "edition_publication_date": "2009",
+              "publication_date_precision": "year",
+              "printed_creator_order": [
+                {
+                  "family": "Smith",
+                  "given": "Jane",
+                  "name_as_printed": "Smith, Jane"
+                },
+                {
+                  "family": "Smith",
+                  "given": "A.",
+                  "name_as_printed": "Smith, A."
+                }
+              ],
+              "name_resolutions": [
+                {
+                  "name_as_held": "Smith, J.",
+                  "resolution": "resolved",
+                  "person_id": "P-10021",
+                  "matched_variant_form": "Smith, Jane",
+                  "candidate_person_ids": []
+                },
+                {
+                  "name_as_held": "Smith, A.",
+                  "resolution": "ambiguous",
+                  "person_id": null,
+                  "matched_variant_form": "Smith, A.",
+                  "candidate_person_ids": [
+                    "P-10022",
+                    "P-10023"
+                  ]
+                }
+              ],
+              "source_reference": "TIX-CITE-88213",
+              "recorded_at": "2026-07-20T10:22:00-05:00",
+              "superseded_by": null,
+              "stale_against_entry": false
+            },
+            "entry_status": "open",
+            "case_status": "open"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ambiguous_name_collapsed",
+              "message": "An ambiguous name resolution must carry at least two candidate_person_ids and no single person_id.",
+              "field": "name_resolutions"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_correction_standing",
+      "goal": "Records the ErrataDesk standing read for the identifiers the case has collected, so the librarian knows before issuing whether a notice, retraction or supersession overrides an otherwise complete entry.",
+      "behavior": "Creates a CorrectionStanding for the case; the new read becomes the standing in force and every earlier read stays readable with superseded_by set. as_of must not postdate the desk clock nor precede the request's filed_at, and watch_currency_as_of must not postdate as_of. Each entries row requires a scheme of doi, isbn or registration whose value matches a current finding's identifier of the same scheme on the case (a DOI value in an isbn row is refused), a standing_code from no_notice/correction_issued/expression_of_concern/retracted/removed/superseded/reinstated, and a controlling_notice_ref with notice_type, notice_date and effective_date for every code except no_notice. If a version was already issued and this read's as_of is later than that version's verification_as_of, the case moves to needs_new_version. Returns the standing and the affected entry refs.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case the standing read belongs to.",
+          "name": "case_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Instant ErrataDesk states the standing as of; not after the desk clock and not before the request's filed_at.",
+          "name": "as_of",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Instant ErrataDesk's watch list was current at; not later than as_of.",
+          "name": "watch_currency_as_of",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "One row per identifier: {identifier_id, scheme (doi|isbn|registration), value, owning_desk, standing_code, controlling_notice_ref, notice_type, notice_date, effective_date, effective_date_basis, corrected_facts, superseded_by_value}.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "integer",
+                "string"
+              ]
+            }
+          },
+          "name": "entries",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ErrataDesk standing call reference; staff-only. Returns the new read in force with its standing_ref, the affected entry references and the case status. Earlier reads stay readable and a read later than an issued version's verification moves the case to needs_new_version.",
+          "name": "source_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "standing": {
+              "standing_ref": "ERX-0055",
+              "case_ref": "CASE-0007",
+              "as_of": "2026-07-20T09:58:00-05:00",
+              "watch_currency_as_of": "2026-07-20T08:00:00-05:00",
+              "entries": [
+                {
+                  "identifier_id": "id-1",
+                  "scheme": "doi",
+                  "value": "10.1177/0146621609336126",
+                  "owning_desk": "scholar_index",
+                  "standing_code": "correction_issued",
+                  "controlling_notice_ref": "ERX-N-2214",
+                  "notice_type": "correction",
+                  "notice_date": "2011-06-01",
+                  "effective_date": "2011-06-01",
+                  "effective_date_basis": "notice_published",
+                  "corrected_facts": {
+                    "publication_year": "2010"
+                  },
+                  "superseded_by_value": null
+                }
+              ],
+              "recorded_at": "2026-07-20T10:52:00-05:00",
+              "superseded_by": null
+            },
+            "affected_entry_refs": [
+              "ENT-0031"
+            ],
+            "case_status": "ready"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "standing_scheme_mismatch",
+              "message": "The row's scheme does not match the identifier recorded on the case for that value.",
+              "field": "entries"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_disagreement",
+      "goal": "Records that two owning desks read the same field of one entry differently — the library edition's year versus the published record's, or printed versus published author order — so both readings are carried into the issued version instead of one being silently chosen.",
+      "behavior": "Creates an open Disagreement on an entry and returns it with the entry's recomputed issue eligibility. field_code must be publication_year, author_order, title, publisher or venue. Each reading requires a source_desk from title_index/scholar_index/study_registry/full_text_shelf/errata_desk, a value and a non-empty source_reference, and the two readings must name different desks. The desk records both readings and never selects one. Refuses an unknown entry_ref, an entry in status withdrawn, the same desk on both readings, a reading without a source_reference, an empty value, a field_code outside the closed set, and a duplicate open disagreement for the same entry and field_code. A disagreement is required before issue where the current catalogue finding's edition year differs from the index finding's issued year, or printed_creator_order differs from author_order; issue is refused while a required disagreement is unrecorded.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Entry whose field diverges.",
+          "name": "entry_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "publication_year, author_order, title, publisher or venue.",
+          "enum": [
+            "publication_year",
+            "author_order",
+            "title",
+            "publisher",
+            "venue"
+          ],
+          "name": "field_code",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "{source_desk, value, source_reference} for the first reading.",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "name": "reading_a",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "{source_desk, value, source_reference} for the second reading; the desk must differ from reading_a.",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "name": "reading_b",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Plain note on what diverges, printed with both readings. Returns the open disagreement with its disagreement_ref and the entry and case status. Both readings are carried into the issued version; the desk never selects one.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "disagreement": {
+              "disagreement_ref": "DIS-0012",
+              "entry_ref": "ENT-0031",
+              "field_code": "publication_year",
+              "reading_a": {
+                "source_desk": "title_index",
+                "value": "2009",
+                "source_reference": "TIX-CITE-88213"
+              },
+              "reading_b": {
+                "source_desk": "scholar_index",
+                "value": "2010",
+                "source_reference": "SIX-WORK-40118"
+              },
+              "note": "The library edition carries 2009; the published record's issued date is April 2010.",
+              "recorded_at": "2026-07-20T10:30:00-05:00",
+              "withdrawn_at": null
+            },
+            "entry_status": "open",
+            "case_status": "open"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "same_desk_readings",
+              "message": "A disagreement must name two different owning desks.",
+              "field": "reading_b"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_evidence_request",
+      "goal": "Records the reader's filed request exactly as ReadingRoom handed it over, so the request reference becomes the case key and the claim, held citation and requested output are readable later.",
+      "behavior": "Creates the EvidenceRequest with status filed. request_ref is carried verbatim from ReadingRoom and is never re-derived. filed_at must not be later than the desk clock. requested_output_type must be one of identifiers, corrected_citation, supporting_section. The citation_as_held object is stored verbatim and is not validated or normalised; a mistyped held value is repaired later by correct_request_record or correct_case_entry with the prior value retained. Idempotent on (request_ref, reader_account_ref): a repeat returns the existing record with created false and no duplicate. Refuses a request_ref already recorded for a different reader account, a future filed_at, or an output type outside the closed set, leaving state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Opaque reference ReadingRoom issued; stored verbatim.",
+          "name": "request_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Signed-in reader account that owns the request.",
+          "name": "reader_account_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Reader name as ReadingRoom reported it.",
+          "name": "reader_display_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Filing instant, ISO 8601 with the America/Chicago offset; not later than the desk clock.",
+          "name": "filed_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The reader's own wording of the claim, stored verbatim.",
+          "name": "claim_as_stated",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Held citation keys author_as_held, title_as_held, year_as_held, publisher_as_held, edition_statement_as_held, doi_as_held, isbn_as_held, registration_identifier_as_held, passage_as_held; stored verbatim.",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "name": "citation_as_held",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "identifiers, corrected_citation or supporting_section. Returns the created request (or the existing one with created false on an exact repeat), its status and the same_day_target_date derived from filed_at and the 16:00 local cutoff.",
+          "enum": [
+            "identifiers",
+            "corrected_citation",
+            "supporting_section"
+          ],
+          "name": "requested_output_type",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "created": true,
+            "request": {
+              "request_ref": "RR-2026-0412",
+              "reader_account_ref": "reader-8841",
+              "reader_display_name": "J. Okafor",
+              "filed_at": "2026-07-20T09:42:00-05:00",
+              "claim_as_stated": "The chapter claim rests on a passage at p. 214 and the year in the citation may be wrong.",
+              "citation_as_held": {
+                "author_as_held": "Smith, J. and Smith, A.",
+                "title_as_held": "Measuring What Matters",
+                "year_as_held": "2009",
+                "publisher_as_held": "Ashbury Press",
+                "passage_as_held": "p. 214"
+              },
+              "requested_output_type": "corrected_citation",
+              "status": "filed",
+              "recorded_at": "2026-07-20T10:05:00-05:00"
+            },
+            "same_day_target_date": "2026-07-20"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "request_ref_owned_by_other_reader",
+              "message": "request_ref RR-2026-0412 is already recorded for a different reader account.",
+              "field": "request_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_index_finding",
+      "goal": "Records the ScholarIndex answer for an entry — DOI, venue, typed publication dates, author order and preprint-to-published relation — so the held year and author list can be checked against the published record and any divergence from the library edition recorded rather than picked.",
+      "behavior": "Creates the current IndexFinding and returns the entry and case status plus the disagreement the desk must record when the published issued year or author order differs from the current catalogue finding. Refuses an unknown entry_ref, a doi without the 10. prefix or carrying an ISBN or registration-shaped value, publication_dates with no issued row, a date_type outside published-online/published-print/issued, a precision outside year/month/day or a date_parts shape that disagrees with it, an author_order whose positions are not a contiguous 1..n or whose sequences are not first-then-additional, a version_relation with an empty related_doi, an empty source_reference, and recording over a current finding without supersedes_finding_ref plus reason_code.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Entry the published-record answer belongs to.",
+          "name": "entry_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "DOI as registered, prefix 10.; never an ISBN or a registration identifier.",
+          "name": "doi",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Article title as indexed.",
+          "name": "title",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Container title (journal or proceedings) as indexed.",
+          "name": "venue_title",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Publisher as indexed.",
+          "name": "publisher",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Typed dates [{date_type, date_parts, precision}] with at least one issued row; date_type is published-online, published-print or issued.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "integer"
+                  }
+                }
+              ]
+            }
+          },
+          "name": "publication_dates",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Published author order [{position, sequence, family, given, orcid, name_as_published}].",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "integer",
+                "string"
+              ]
+            }
+          },
+          "name": "author_order",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Standing ScholarIndex reports, e.g. active or updated.",
+          "name": "overall_standing",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Instant ScholarIndex states its index was current at.",
+          "name": "index_currency_as_of",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ScholarIndex call reference; staff-only.",
+          "name": "source_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Volume as indexed, kept as text.",
+          "nullable": true,
+          "name": "volume",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Issue as indexed.",
+          "nullable": true,
+          "name": "issue",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Printed page range, e.g. 101-118.",
+          "nullable": true,
+          "name": "page_range",
+          "required": false
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "{related_doi, relation_type, asserted_by}; omit when there is none.",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "version_relation",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ScholarIndex edition-comparison check reference.",
+          "nullable": true,
+          "name": "index_check_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "finding_ref of the current index answer being replaced.",
+          "nullable": true,
+          "name": "supersedes_finding_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "finding_mis_recorded or source_corrected; required when superseding. Returns the recorded finding, the entry and case status and any publication-year or author-order disagreement the desk must record before issue.",
+          "enum": [
+            "finding_mis_recorded",
+            "source_corrected",
+            null
+          ],
+          "nullable": true,
+          "name": "reason_code",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "finding": {
+              "finding_ref": "SIX-0207",
+              "entry_ref": "ENT-0031",
+              "doi": "10.1177/0146621609336126",
+              "title": "Measuring What Matters",
+              "venue_title": "Applied Measurement Quarterly",
+              "publisher": "Sample Publisher",
+              "volume": "34",
+              "issue": "2",
+              "page_range": "101-118",
+              "publication_dates": [
+                {
+                  "date_type": "published-online",
+                  "date_parts": [
+                    2010,
+                    1,
+                    11
+                  ],
+                  "precision": "day"
+                },
+                {
+                  "date_type": "issued",
+                  "date_parts": [
+                    2010,
+                    4
+                  ],
+                  "precision": "month"
+                }
+              ],
+              "author_order": [
+                {
+                  "position": 1,
+                  "sequence": "first",
+                  "family": "Smith",
+                  "given": "Jane",
+                  "orcid": null,
+                  "name_as_published": "Jane Smith"
+                },
+                {
+                  "position": 2,
+                  "sequence": "additional",
+                  "family": "Smith",
+                  "given": "A.",
+                  "orcid": "0000-0002-1825-0097",
+                  "name_as_published": "A. Smith"
+                }
+              ],
+              "version_relation": {
+                "related_doi": "10.31234/osf.io/abcde",
+                "relation_type": "is-preprint-of",
+                "asserted_by": "subject"
+              },
+              "index_currency_as_of": "2026-07-16T21:11:04+00:00",
+              "source_reference": "SIX-WORK-40118",
+              "recorded_at": "2026-07-20T10:26:00-05:00",
+              "superseded_by": null,
+              "stale_against_entry": false
+            },
+            "entry_status": "open",
+            "case_status": "open",
+            "disagreements_required": [
+              {
+                "field_code": "publication_year",
+                "reason": "catalogue edition year 2009 differs from the index issued year 2010"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "identifier_scheme_mismatch",
+              "message": "doi must be a DOI beginning 10.; a registration identifier or ISBN belongs in its own scheme.",
+              "field": "doi"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_locator_finding",
+      "goal": "Records the FullTextShelf locator for an entry — the exact file version, its SHA-256 and a PDF page, section anchor or LaTeX line range — so a held passage like p. 214 becomes a checkable target of a named revision.",
+      "behavior": "Creates a LocatorFinding and returns the entry and case status. The desk records the curator's locator; it never computes a checksum or converts a page to a file offset. Refuses an unknown entry_ref, a checksum that is not 64 lowercase hex, a locator_type outside pdf_page/section_anchor/latex_line_range, a target whose keys do not match the locator_type (pdf_page needs page; section_anchor needs anchor_id; latex_line_range needs file_path, start_line and end_line with start_line <= end_line), an effective_status outside resolving/needs_revalidation/void, a non-resolving status with no status_reason, a version_number below 1, and a locator recorded as replacing itself. A locator recorded with effective_status needs_revalidation or void leaves the entry uncitable and, when the case was issued, moves it to needs_new_version. Recording a resolving locator with replaces_locator_ref sets the earlier locator's replaced_by_locator_ref and superseded_by and keeps it readable.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Entry the locator supports.",
+          "name": "entry_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "FullTextShelf locator reference, printed in the issued entry.",
+          "name": "locator_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "FullTextShelf deposit reference the file version belongs to.",
+          "name": "deposit_ref",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "File version the locator is bound to, 1 or greater.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SHA-256 of that exact file version: 64 lowercase hex characters.",
+          "name": "checksum",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "pdf_page, section_anchor or latex_line_range; fixes the target keys.",
+          "enum": [
+            "pdf_page",
+            "section_anchor",
+            "latex_line_range"
+          ],
+          "name": "locator_type",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "{page} for pdf_page, {anchor_id} for section_anchor, {file_path, start_line, end_line} for latex_line_range.",
+          "additionalProperties": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "name": "target",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Human descriptor printed in the bibliography, e.g. p. 214 of version 2.",
+          "name": "target_label",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "resolving, needs_revalidation or void; only resolving is citable.",
+          "enum": [
+            "resolving",
+            "needs_revalidation",
+            "void"
+          ],
+          "name": "effective_status",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why the locator is not resolving; required for non-resolving statuses.",
+          "nullable": true,
+          "name": "status_reason",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Earlier locator this one replaces after re-location. Returns the recorded locator, the entry and case status; a non-resolving locator leaves the entry uncitable and moves an issued case to needs_new_version.",
+          "nullable": true,
+          "name": "replaces_locator_ref",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "finding": {
+              "locator_ref": "LOC-0091",
+              "entry_ref": "ENT-0032",
+              "deposit_ref": "DEP-5521",
+              "version_number": 2,
+              "checksum": "3f786850e387550fdab836ed7e6dc881de23001b2b1f0f3a1b3a0f0a8e5f9c11",
+              "locator_type": "pdf_page",
+              "target": {
+                "page": 214
+              },
+              "target_label": "p. 214 of version 2",
+              "effective_status": "resolving",
+              "status_reason": null,
+              "replaces_locator_ref": null,
+              "recorded_at": "2026-07-20T10:48:00-05:00",
+              "superseded_by": null
+            },
+            "entry_status": "verified",
+            "case_status": "ready"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "locator_target_mismatch",
+              "message": "target keys must match locator_type: pdf_page requires page.",
+              "field": "target"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_registry_finding",
+      "goal": "Records the StudyRegistry answer for a study entry — registration identifier, first-posted date, sponsor, protocol version and results standing — cited as a registry identifier separate from any DOI or ISBN.",
+      "behavior": "Creates the current RegistryFinding and returns entry and case status. The registration identifier is stored as a registry identifier only: a DOI or ISBN in that slot is refused, and the desk never converts it. Refuses an unknown entry_ref, a registration_identifier that is not NCT followed by 8 digits, results_standing outside none/current/superseded/withdrawn, results_standing superseded without superseded_by_registration_identifier, a protocol_effective_date later than the desk clock or earlier than registration_date, an overall_status outside COMPLETED/TERMINATED/WITHDRAWN/RECRUITING/ACTIVE_NOT_RECRUITING/ENROLLING_BY_INVITATION/UNKNOWN, an empty source_reference, and recording over a current finding without supersedes_finding_ref plus reason_code. Returns the finding plus any sponsor or date divergence from the held citation that the desk must record as a disagreement.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Entry the registry answer belongs to.",
+          "name": "entry_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "NCT followed by 8 digits, e.g. NCT01234567; never a DOI or ISBN.",
+          "name": "registration_identifier",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "First-posted registration date YYYY-MM-DD, distinct from the last update date.",
+          "name": "registration_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Basis the registry gives, e.g. first_posted_actual.",
+          "name": "registration_date_basis",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Lead sponsor name as registered.",
+          "name": "sponsor_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Lead sponsor class as registered, e.g. OTHER, INDUSTRY, NIH.",
+          "name": "sponsor_class",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Registry-local protocol version in force, e.g. v3.",
+          "name": "protocol_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Date that protocol version became effective, YYYY-MM-DD.",
+          "name": "protocol_effective_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "none, current, superseded or withdrawn; superseded needs a target.",
+          "enum": [
+            "none",
+            "current",
+            "superseded",
+            "withdrawn"
+          ],
+          "name": "results_standing",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Registry overall status enum as reported, e.g. COMPLETED.",
+          "name": "overall_status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Date the registry states its record was verified, e.g. 2026-03.",
+          "name": "status_verified_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "StudyRegistry call reference; staff-only.",
+          "name": "source_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Version label of the results posting in force; omit when none.",
+          "nullable": true,
+          "name": "results_posting_version",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Registry identifier superseding this record's results; required when results_standing is superseded.",
+          "nullable": true,
+          "name": "superseded_by_registration_identifier",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "finding_ref of the current registry answer being replaced.",
+          "nullable": true,
+          "name": "supersedes_finding_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "finding_mis_recorded or source_corrected; required when superseding. Returns the recorded finding, the entry and case status and any sponsor or date divergence from the held citation that the desk must record as a disagreement.",
+          "enum": [
+            "finding_mis_recorded",
+            "source_corrected",
+            null
+          ],
+          "nullable": true,
+          "name": "reason_code",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "finding": {
+              "finding_ref": "SRX-0044",
+              "entry_ref": "ENT-0034",
+              "registration_identifier": "NCT01234567",
+              "registration_date": "2019-04-02",
+              "registration_date_basis": "first_posted_actual",
+              "sponsor_name": "Sample Sponsor",
+              "sponsor_class": "OTHER",
+              "protocol_version": "v3",
+              "protocol_effective_date": "2025-02-14",
+              "results_standing": "current",
+              "results_posting_version": "results-v1",
+              "superseded_by_registration_identifier": null,
+              "overall_status": "COMPLETED",
+              "status_verified_date": "2026-03",
+              "source_reference": "SRX-STUDY-77120",
+              "recorded_at": "2026-07-20T10:40:00-05:00",
+              "superseded_by": null
+            },
+            "entry_status": "open",
+            "case_status": "open",
+            "disagreements_required": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "supersession_target_missing",
+              "message": "results_standing superseded requires superseded_by_registration_identifier.",
+              "field": "superseded_by_registration_identifier"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_bibliography_version",
+      "goal": "Voids a version issued on wrong facts, to the wrong reader or from the wrong entry set, keeping its content readable and forcing the case to a replacement version rather than an edit.",
+      "behavior": "Sets status void with reason_code from wrong_facts, wrong_reader or wrong_entry_set and the supplied note; the frozen content, issue time and entries are unchanged and never edited or deleted. When the voided version was the case's current issued version, the case moves to needs_new_version and the replacement takes the next number with supersedes_version_number null; voiding an already superseded version records the void only and leaves the successor and case status untouched. Refuses an unknown case_ref or version_number, an already void version, and a reason_code outside the catalog.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case the version belongs to.",
+          "name": "case_ref",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version to void, from get_case's version list.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "wrong_facts, wrong_reader or wrong_entry_set.",
+          "enum": [
+            "wrong_facts",
+            "wrong_reader",
+            "wrong_entry_set"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Plain note recorded with the void and readable on the version. Returns the voided version (its frozen content unchanged), the case status and the next version number, which a replacement issue must take with no supersedes value.",
+          "name": "note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "version": {
+              "version_ref": "BIB-0007-01",
+              "version_number": 1,
+              "status": "void",
+              "void_reason_code": "wrong_reader",
+              "void_note": "Issued against a request reference that belonged to another reader's filing.",
+              "superseded_by_version_number": null,
+              "entries_frozen": 2
+            },
+            "case_status": "needs_new_version",
+            "next_version_number": 2
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "version_already_void",
+              "message": "That version is already void.",
+              "field": "version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_case_entry",
+      "goal": "Retires a duplicate or abandoned entry so it can never appear in a version, while keeping it readable with its reason.",
+      "behavior": "Sets the entry status withdrawn with the supplied reason_code (duplicate_entry, claim_not_pursued, wrong_scope) and keeps its findings, held citation and prior values readable. A withdrawn entry is excluded from every later version and from the required-finding check. When the case was issued, the case moves to needs_new_version. Refuses an unknown entry_ref, an entry already withdrawn, and an unknown reason_code.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Entry to retire, from get_case.",
+          "name": "entry_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "duplicate_entry, claim_not_pursued or wrong_scope.",
+          "enum": [
+            "duplicate_entry",
+            "claim_not_pursued",
+            "wrong_scope"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Short plain note recorded with the withdrawal. Returns the withdrawn entry (its findings, held citation and prior values stay readable) and the recomputed case status; a withdrawn entry is excluded from every later version.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "entry": {
+              "entry_ref": "ENT-0033",
+              "status": "withdrawn",
+              "withdraw_reason_code": "duplicate_entry",
+              "withdrawn_at": "2026-07-20T10:34:00-05:00",
+              "note": "Duplicate of ENT-0031."
+            },
+            "case_status": "open"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "entry_already_withdrawn",
+              "message": "That entry is already withdrawn.",
+              "field": "entry_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_disagreement",
+      "goal": "Retires a recorded divergence whose underlying findings have since been superseded and now agree, so a stale disagreement no longer blocks issue, while the withdrawn record stays readable.",
+      "behavior": "Sets withdrawn_at and withdraw_reason_code on the disagreement; the record stays readable in get_case and is not printed in later versions. Refuses an unknown disagreement_ref, an already withdrawn disagreement, and a reason_code outside findings_superseded/readings_reconciled/mis_recorded. When the case was issued, the case moves to needs_new_version so the change is not folded into the issued version.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Disagreement to retire, from record_disagreement or get_case.",
+          "name": "disagreement_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "findings_superseded, readings_reconciled or mis_recorded.",
+          "enum": [
+            "findings_superseded",
+            "readings_reconciled",
+            "mis_recorded"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Short plain note recorded with the withdrawal. Returns the withdrawn disagreement, which stays readable in get_case and is not printed in later versions, and the recomputed case status.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "disagreement": {
+              "disagreement_ref": "DIS-0012",
+              "entry_ref": "ENT-0031",
+              "field_code": "publication_year",
+              "withdrawn_at": "2026-07-20T11:05:00-05:00",
+              "withdraw_reason_code": "findings_superseded"
+            },
+            "case_status": "open"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "disagreement_already_withdrawn",
+              "message": "That disagreement is already withdrawn.",
+              "field": "disagreement_ref"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

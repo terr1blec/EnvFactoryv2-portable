@@ -1,0 +1,2056 @@
+{
+  "name": "PioneerCultivation",
+  "description": "Pioneer Cultivation's cultivation-manager console for its Hadley adult-use cannabis facility, covering harvest and cure records, package lots, sample-order and transfer-manifest versions, COA imports, release decisions, cultivation reports, and CCC recall quarantine.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "LicenseReference",
+      "role": "Local read-only copy of the shared Massachusetts license and facility rows used to validate the cultivator, laboratory, transporter and destination licenses.",
+      "visibility": "direct",
+      "lifecycle": "Shipped at opening and never created or updated by a tool; read through list_reference_data and consumed by create_harvest_batch, export_sample_order, export_transfer_manifest and export_cultivation_report. License status changes are not synchronized from peers.",
+      "fields": [
+        {
+          "name": "license_id",
+          "type": "string",
+          "description": "Exact CCC license ID, e.g. CUL-0142, LAB-0087, TRA-0214 or RET-0311."
+        },
+        {
+          "name": "legal_name",
+          "type": "string",
+          "description": "Legal licensee name exactly as held in the shared reference row."
+        },
+        {
+          "name": "facility_id",
+          "type": "string",
+          "description": "Exact facility ID, e.g. FAC-CUL-0142; consumed as the manifest origin facility for CUL-0142."
+        },
+        {
+          "name": "license_type",
+          "type": "string",
+          "description": "CULTIVATION, TESTING, TRANSPORTER or RETAIL."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE for all opening rows; a non-ACTIVE row causes dependent exports to refuse."
+        },
+        {
+          "name": "valid_until",
+          "type": "string",
+          "description": "Inclusive last valid calendar date in America/New_York, e.g. 2027-03-31; compared with the date of current_time."
+        }
+      ]
+    },
+    {
+      "name": "Strain",
+      "role": "Cultivar master for exact cultivar names referenced by harvest batches.",
+      "visibility": "direct",
+      "lifecycle": "Riverbank Haze is present at opening; create_strain adds new cultivar names; create_harvest_batch requires an existing strain_name; read through list_reference_data.",
+      "fields": [
+        {
+          "name": "strain_name",
+          "type": "string",
+          "description": "Exact cultivar name, e.g. Riverbank Haze; unique and case-sensitive."
+        }
+      ]
+    },
+    {
+      "name": "HarvestBatch",
+      "role": "Cultivation lot that cure, package-lot, testing, release, transfer and reporting records trace to.",
+      "visibility": "direct",
+      "lifecycle": "create_harvest_batch mints the HB ID and status CURING; record_cure_measurement appends cure evidence and sets dry_weight_grams and status CURED; record_destruction appends destruction entries; apply_recall_notice adds or removes quarantine_applications; read through list_harvest_batches.",
+      "fields": [
+        {
+          "name": "harvest_batch_id",
+          "type": "string",
+          "description": "Stable business key, e.g. HB-2026-0142; new batches receive HB-2026-0143 and upward."
+        },
+        {
+          "name": "cultivator_license_id",
+          "type": "string",
+          "description": "Fixed CUL-0142 for every batch in this console."
+        },
+        {
+          "name": "strain_name",
+          "type": "string",
+          "description": "Exact cultivar name from Strain, e.g. Riverbank Haze."
+        },
+        {
+          "name": "harvest_date",
+          "type": "string",
+          "description": "Calendar date in America/New_York; opening HB-2026-0142 is 2026-09-08."
+        },
+        {
+          "name": "wet_weight_grams",
+          "type": "number",
+          "description": "Decimal grams at harvest. Opening HB-2026-0142 uses 18400.0 g as a local simulator choice; the shared dry weight is fixed at 5120.0 g."
+        },
+        {
+          "name": "cure_measurements",
+          "type": "array",
+          "description": "Array of objects {measured_at: date-time, dry_weight_grams: decimal grams}; appended by record_cure_measurement and ordered by measured_at; the latest measurement sets dry_weight_grams."
+        },
+        {
+          "name": "dry_weight_grams",
+          "type": "number",
+          "description": "Latest cured dry weight in decimal grams, or null before the first cure measurement; opening HB-2026-0142 is 5120.0 g."
+        },
+        {
+          "name": "destruction_entries",
+          "type": "array",
+          "description": "Array of objects {destroyed_at: date-time, weight_grams: decimal grams, reason: CONTAMINATION, QUALITY_FAILURE, RECALL or OTHER}; appended by record_destruction."
+        },
+        {
+          "name": "destroyed_weight_grams",
+          "type": "number",
+          "description": "Sum of destruction_entries in decimal grams; zero is a real measured value."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "CURING before any cure measurement, CURED after at least one cure measurement; consumed by create_package_lot and export_cultivation_report."
+        },
+        {
+          "name": "quarantine_applications",
+          "type": "array",
+          "description": "Array of active objects {recall_notice_id, recall_notice_version, instructions, applied_at}; added, updated or removed only by apply_recall_notice."
+        }
+      ]
+    },
+    {
+      "name": "PackageLot",
+      "role": "Shippable packaged subset of a harvest batch; the unit cited by release decisions and transfer manifests.",
+      "visibility": "direct",
+      "lifecycle": "create_package_lot mints the LOT ID after cure; release decisions and manifests reference it; read through list_harvest_batches. The opening lot has 48 packages and a local simulator unit weight of 3.5 g, yielding 168.0 g net; only the 48-package count is fixed by shared facts.",
+      "fields": [
+        {
+          "name": "package_lot_id",
+          "type": "string",
+          "description": "Stable business key, e.g. LOT-2026-0142; new lots receive LOT-2026-0143 and upward."
+        },
+        {
+          "name": "harvest_batch_id",
+          "type": "string",
+          "description": "Parent harvest batch, e.g. HB-2026-0142."
+        },
+        {
+          "name": "package_count",
+          "type": "integer",
+          "description": "Integer package count greater than zero; opening LOT-2026-0142 has 48."
+        },
+        {
+          "name": "unit_package_weight_grams",
+          "type": "number",
+          "description": "Decimal grams per package; opening lot uses 3.5 as a local simulator choice."
+        },
+        {
+          "name": "net_weight_grams",
+          "type": "number",
+          "description": "Derived decimal grams equal to package_count multiplied by unit_package_weight_grams; opening lot is 168.0 g."
+        },
+        {
+          "name": "packaged_at",
+          "type": "date-time",
+          "description": "Timezone-aware instant when the lot was packaged; opening lot uses 2026-09-13T18:00:00Z as a local opening fixture."
+        },
+        {
+          "name": "release_state",
+          "type": "string",
+          "description": "Derived on read: QUARANTINED if the batch has any quarantine_application, else RELEASED if any ACTIVE release decision exists for the lot, else UNRELEASED."
+        }
+      ]
+    },
+    {
+      "name": "SampleOrder",
+      "role": "Cultivator's versioned request for compliance testing sent to Hampden Cannabis Analytical Laboratory.",
+      "visibility": "direct",
+      "lifecycle": "Opening SO-2026-0031 version 1 was exported at 2026-09-14T12:45:00Z; export_sample_order creates, corrects or withdraws versions by incrementing sample_order_version; read through list_sample_orders; COAs cite sample_order_id and sample_order_version.",
+      "fields": [
+        {
+          "name": "sample_order_id",
+          "type": "string",
+          "description": "Stable business key, e.g. SO-2026-0031; new initial orders receive SO-2026-0032 and upward."
+        },
+        {
+          "name": "sample_order_version",
+          "type": "integer",
+          "description": "Positive integer version; the highest version for a sample_order_id is current and each new version is the immediately prior integer plus one."
+        },
+        {
+          "name": "cultivator_license_id",
+          "type": "string",
+          "description": "Fixed CUL-0142."
+        },
+        {
+          "name": "harvest_batch_id",
+          "type": "string",
+          "description": "Harvest batch being sampled."
+        },
+        {
+          "name": "cultivar_name",
+          "type": "string",
+          "description": "Exact cultivar name copied from the harvest batch at export time."
+        },
+        {
+          "name": "harvest_date",
+          "type": "string",
+          "description": "Calendar date copied from the harvest batch at export time."
+        },
+        {
+          "name": "sample_type",
+          "type": "string",
+          "description": "FLOWER or PREROLL."
+        },
+        {
+          "name": "sample_collected_at",
+          "type": "date-time",
+          "description": "Timezone-aware collection instant; must be on or after the harvest date and not after submitted_at."
+        },
+        {
+          "name": "sample_weight_grams",
+          "type": "number",
+          "description": "Decimal grams; must be greater than zero."
+        },
+        {
+          "name": "required_panel",
+          "type": "string",
+          "description": "Fixed COMPLIANCE."
+        },
+        {
+          "name": "requested_tests",
+          "type": "array",
+          "description": "Ordered array drawn from POTENCY, PESTICIDES, MICROBIALS, HEAVY_METALS, MOISTURE_WATER_ACTIVITY; order is preserved and the array must be non-empty."
+        },
+        {
+          "name": "lab_license_id",
+          "type": "string",
+          "description": "Single laboratory license for the order; opening order uses LAB-0087."
+        },
+        {
+          "name": "submitted_at",
+          "type": "date-time",
+          "description": "Timezone-aware submission instant; set to current_time when a version is exported."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "SUBMITTED or WITHDRAWN in this console; PROCESSED is a laboratory-side wire value not written here."
+        },
+        {
+          "name": "exported_at",
+          "type": "date-time",
+          "description": "Local instant when this version was produced; opening version uses 2026-09-14T12:45:00Z."
+        },
+        {
+          "name": "coa_received",
+          "type": "boolean",
+          "description": "Derived on read: true when any imported COA cites this sample_order_id and sample_order_version; used to refuse corrections."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "Derived on read: true for the highest sample_order_version of the sample_order_id."
+        }
+      ]
+    },
+    {
+      "name": "COA",
+      "role": "Imported laboratory evidence for one sample-order version; evidence only, never a release decision.",
+      "visibility": "direct",
+      "lifecycle": "import_coa stores consecutive versions; a later version or VOID marks release decisions citing earlier versions STALE; read through list_coas; record_release_decision cites the exact current coa_id and coa_version.",
+      "fields": [
+        {
+          "name": "coa_id",
+          "type": "string",
+          "description": "Laboratory business key, e.g. COA-2026-0142."
+        },
+        {
+          "name": "coa_version",
+          "type": "integer",
+          "description": "Positive integer version; highest version for a coa_id is current."
+        },
+        {
+          "name": "sample_order_id",
+          "type": "string",
+          "description": "Sample order tested; may be unmatched locally but is preserved."
+        },
+        {
+          "name": "sample_order_version",
+          "type": "integer",
+          "description": "Exact sample-order version tested."
+        },
+        {
+          "name": "harvest_batch_id",
+          "type": "string",
+          "description": "Harvest batch tested; may be unmatched locally but is preserved."
+        },
+        {
+          "name": "cultivator_license_id",
+          "type": "string",
+          "description": "Must be CUL-0142 for this console to import the COA."
+        },
+        {
+          "name": "lab_license_id",
+          "type": "string",
+          "description": "Must be LAB-0087 for this console to import the COA."
+        },
+        {
+          "name": "accession_id",
+          "type": "string",
+          "description": "Laboratory accession identifier, preserved exactly."
+        },
+        {
+          "name": "analysis_completed_at",
+          "type": "date-time",
+          "description": "Timezone-aware completion instant; preserved across corrections and used for the one-year evidence-freshness check."
+        },
+        {
+          "name": "overall_result",
+          "type": "string",
+          "description": "PASS or FAIL."
+        },
+        {
+          "name": "potency",
+          "type": "object",
+          "description": "Object with thca_percent, delta9_thc_percent and total_thc_percent decimal percent values."
+        },
+        {
+          "name": "pesticides",
+          "type": "object",
+          "description": "Object with status PASS or FAIL and detected_analytes array of strings; array order is preserved."
+        },
+        {
+          "name": "microbials",
+          "type": "object",
+          "description": "Object with status PASS or FAIL and detected_organisms array of strings; array order is preserved."
+        },
+        {
+          "name": "heavy_metals",
+          "type": "object",
+          "description": "Object with status PASS or FAIL and detected_metals array of strings; array order is preserved."
+        },
+        {
+          "name": "moisture_percent",
+          "type": "number",
+          "description": "Decimal percent; zero is a real measured value."
+        },
+        {
+          "name": "water_activity",
+          "type": "number",
+          "description": "Decimal fraction, distinct from moisture_percent; zero is a real measured value."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "FINAL, CORRECTED or VOID; a VOID version is terminal."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Null on a first version; otherwise the immediately prior integer version of the same coa_id."
+        },
+        {
+          "name": "received_at",
+          "type": "date-time",
+          "description": "Local instant when import_coa stored this version."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "Derived on read: true for the highest coa_version of the coa_id."
+        },
+        {
+          "name": "sample_order_matched",
+          "type": "boolean",
+          "description": "Derived on read: true when sample_order_id and sample_order_version exist locally."
+        },
+        {
+          "name": "harvest_batch_matched",
+          "type": "boolean",
+          "description": "Derived on read: true when harvest_batch_id exists locally."
+        }
+      ]
+    },
+    {
+      "name": "ReleaseDecision",
+      "role": "Cultivator's local authorization to release a named gram quantity from a package lot, citing an exact COA version.",
+      "visibility": "direct",
+      "lifecycle": "record_release_decision creates RD-2026-0142 and upward as ACTIVE; import_coa marks decisions citing earlier COA versions STALE; a later decision for the same lot marks the prior ACTIVE decision SUPERSEDED; read through list_harvest_batches; export_transfer_manifest requires an ACTIVE decision.",
+      "fields": [
+        {
+          "name": "release_decision_id",
+          "type": "string",
+          "description": "Stable business key, e.g. RD-2026-0142; first new decision uses RD-2026-0142 and then increments."
+        },
+        {
+          "name": "harvest_batch_id",
+          "type": "string",
+          "description": "Derived from the package lot."
+        },
+        {
+          "name": "package_lot_id",
+          "type": "string",
+          "description": "Lot whose product is authorized for release."
+        },
+        {
+          "name": "coa_id",
+          "type": "string",
+          "description": "Cited COA business ID."
+        },
+        {
+          "name": "coa_version",
+          "type": "integer",
+          "description": "Exact COA version cited; must be the current version at creation."
+        },
+        {
+          "name": "coa_result",
+          "type": "string",
+          "description": "PASS, derived from the cited COA and retained for manifest citation."
+        },
+        {
+          "name": "released_grams",
+          "type": "number",
+          "description": "Decimal grams authorized for transfer from the lot; greater than zero and no more than lot net weight."
+        },
+        {
+          "name": "decided_at",
+          "type": "date-time",
+          "description": "Local instant when the decision was recorded; set from current_time."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE, SUPERSEDED or STALE; ACTIVE decisions can back new or corrected manifests."
+        }
+      ]
+    },
+    {
+      "name": "TransferManifest",
+      "role": "Outbound versioned transport authorization to Valley Cannabis Distribution citing the exact COA and release decision.",
+      "visibility": "direct",
+      "lifecycle": "export_transfer_manifest issues, corrects or voids versions; read through list_transfer_manifests; this console never records pickup, delivery or custody.",
+      "fields": [
+        {
+          "name": "manifest_id",
+          "type": "string",
+          "description": "Stable business key; first new manifest uses TM-2026-0088 and then increments."
+        },
+        {
+          "name": "manifest_version",
+          "type": "integer",
+          "description": "Positive integer version; highest version for a manifest_id is current."
+        },
+        {
+          "name": "cultivator_license_id",
+          "type": "string",
+          "description": "Fixed CUL-0142."
+        },
+        {
+          "name": "transporter_license_id",
+          "type": "string",
+          "description": "Licensed transporter, e.g. TRA-0214."
+        },
+        {
+          "name": "harvest_batch_id",
+          "type": "string",
+          "description": "Derived from the release decision and package lot."
+        },
+        {
+          "name": "package_lot_id",
+          "type": "string",
+          "description": "Lot being authorized for transport."
+        },
+        {
+          "name": "coa_id",
+          "type": "string",
+          "description": "COA cited through the release decision."
+        },
+        {
+          "name": "coa_version",
+          "type": "integer",
+          "description": "Exact COA version cited through the release decision."
+        },
+        {
+          "name": "coa_result",
+          "type": "string",
+          "description": "PASS, derived from the cited COA."
+        },
+        {
+          "name": "release_decision_id",
+          "type": "string",
+          "description": "ACTIVE release decision authorizing the quantity."
+        },
+        {
+          "name": "product_form",
+          "type": "string",
+          "description": "FLOWER or PREROLL."
+        },
+        {
+          "name": "package_count",
+          "type": "integer",
+          "description": "Integer packages authorized; greater than zero."
+        },
+        {
+          "name": "net_weight_grams",
+          "type": "number",
+          "description": "Decimal grams; must equal package_count multiplied by the package lot unit weight."
+        },
+        {
+          "name": "origin_facility_id",
+          "type": "string",
+          "description": "Fixed FAC-CUL-0142 from the cultivator license row."
+        },
+        {
+          "name": "destination_license_id",
+          "type": "string",
+          "description": "Licensed destination, e.g. RET-0311."
+        },
+        {
+          "name": "scheduled_pickup_at",
+          "type": "date-time",
+          "description": "Timezone-aware scheduled pickup instant; must not be before current_time when issued or corrected."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ISSUED, CORRECTED or VOID; VOID is terminal."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Null on a first version; otherwise the immediately prior integer version of the same manifest_id."
+        },
+        {
+          "name": "exported_at",
+          "type": "date-time",
+          "description": "Local instant when the version was produced."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "Derived on read: true for the highest manifest_version of the manifest_id."
+        }
+      ]
+    },
+    {
+      "name": "CultivationReport",
+      "role": "Outbound versioned monthly cultivation report to the Commonwealth Cannabis Control Commission.",
+      "visibility": "direct",
+      "lifecycle": "export_cultivation_report creates, corrects or voids versions derived from batch evidence; read through list_cultivation_reports; a report remains readable but is flagged stale when later batch weights differ.",
+      "fields": [
+        {
+          "name": "cultivation_report_id",
+          "type": "string",
+          "description": "Stable business key; first September 2026 report uses CR-2026-09-0142 and then increments for additional new reports in that period."
+        },
+        {
+          "name": "cultivation_report_version",
+          "type": "integer",
+          "description": "Positive integer version; highest version for a report ID is current."
+        },
+        {
+          "name": "cultivator_license_id",
+          "type": "string",
+          "description": "Fixed CUL-0142."
+        },
+        {
+          "name": "reporting_period",
+          "type": "string",
+          "description": "Calendar month as YYYY-MM in America/New_York; must equal the harvest-date month."
+        },
+        {
+          "name": "harvest_batch_id",
+          "type": "string",
+          "description": "Batch being reported."
+        },
+        {
+          "name": "cultivar_name",
+          "type": "string",
+          "description": "Exact cultivar name copied from the batch."
+        },
+        {
+          "name": "harvest_date",
+          "type": "string",
+          "description": "Calendar date copied from the batch."
+        },
+        {
+          "name": "wet_weight_grams",
+          "type": "number",
+          "description": "Decimal grams from the batch wet weight."
+        },
+        {
+          "name": "dry_weight_grams",
+          "type": "number",
+          "description": "Decimal grams from the latest cure measurement."
+        },
+        {
+          "name": "destroyed_weight_grams",
+          "type": "number",
+          "description": "Decimal grams summed from batch destruction entries; zero is a real value."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "FINAL, CORRECTED or VOID; VOID is terminal."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Null on a first version; otherwise the immediately prior integer version of the same report ID."
+        },
+        {
+          "name": "exported_at",
+          "type": "date-time",
+          "description": "Local instant when the version was produced."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "Derived on read: true for the highest cultivation_report_version of the report ID."
+        },
+        {
+          "name": "is_stale",
+          "type": "boolean",
+          "description": "Derived on read: true for a FINAL or CORRECTED version whose dry or destroyed grams differ from the batch's current recorded values."
+        }
+      ]
+    },
+    {
+      "name": "RecallNotice",
+      "role": "Imported CCC regulatory direction; local direction record that can be applied as batch quarantine but never moves or destroys inventory.",
+      "visibility": "direct",
+      "lifecycle": "import_recall_notice stores consecutive versions; apply_recall_notice applies a current FINAL or CORRECTED notice or lifts it with a current VOID; read through list_recall_notices.",
+      "fields": [
+        {
+          "name": "recall_notice_id",
+          "type": "string",
+          "description": "CCC business key, e.g. RC-2026-0007."
+        },
+        {
+          "name": "recall_notice_version",
+          "type": "integer",
+          "description": "Positive integer version; highest version for a recall_notice_id is current."
+        },
+        {
+          "name": "issuing_agency",
+          "type": "string",
+          "description": "Must be CommonwealthCannabisControl."
+        },
+        {
+          "name": "affected_license_ids",
+          "type": "array",
+          "description": "Ordered array of exact license IDs; order is preserved."
+        },
+        {
+          "name": "harvest_batch_id",
+          "type": "string",
+          "description": "Batch named by the recall; may be unmatched locally but is preserved."
+        },
+        {
+          "name": "coa_id",
+          "type": "string",
+          "description": "COA referenced by the recall."
+        },
+        {
+          "name": "coa_version",
+          "type": "integer",
+          "description": "Exact COA version referenced by the recall."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "LABELING_ERROR, CONTAMINATION or LICENSE_ACTION."
+        },
+        {
+          "name": "instructions",
+          "type": "string",
+          "description": "QUARANTINE_AND_RETURN or QUARANTINE_ONLY."
+        },
+        {
+          "name": "issued_at",
+          "type": "date-time",
+          "description": "Timezone-aware issuance instant; must not be after current_time at import."
+        },
+        {
+          "name": "effective_at",
+          "type": "date-time",
+          "description": "Timezone-aware effective instant; apply_recall_notice refuses before this instant."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "FINAL, CORRECTED or VOID; VOID is terminal."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Null on a first version; otherwise the immediately prior integer version of the same recall_notice_id."
+        },
+        {
+          "name": "received_at",
+          "type": "date-time",
+          "description": "Local instant when import_recall_notice stored this version."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "Derived on read: true for the highest recall_notice_version of the recall_notice_id."
+        },
+        {
+          "name": "applied",
+          "type": "boolean",
+          "description": "Derived on read: true when the named batch has a quarantine application for this recall_notice_id and version."
+        },
+        {
+          "name": "harvest_batch_matched",
+          "type": "boolean",
+          "description": "Derived on read: true when harvest_batch_id exists locally."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "apply_recall_notice",
+      "goal": "Apply the current version of an imported recall notice to its named harvest batch, adding or lifting local quarantine so manifest issuance is blocked or cleared.",
+      "behavior": "Requires recall_notice_id to exist, recall_notice_version to equal the current highest version, and effective_at not after current_time. For a current FINAL or CORRECTED notice, requires the named harvest_batch_id to exist, removes any quarantine application for the same recall_notice_id from every batch, then adds or replaces one application on the named batch with the current version, instructions and applied_at set to current_time. For a current VOID notice, removes any quarantine application for the same recall_notice_id from every batch. Does not move, destroy or release inventory and does not alter any COA, release decision or manifest. Returns the applied notice state and the affected batch quarantine applications.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Imported recall business ID, e.g. \"RC-2026-0007\".",
+          "name": "recall_notice_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version to apply; must be the current highest version and at or after the notice's effective_at.",
+          "name": "recall_notice_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "recall_notice_id": "RC-2026-0007",
+            "recall_notice_version": 1,
+            "harvest_batch_id": "HB-2026-0142",
+            "status": "FINAL",
+            "applied": true,
+            "quarantine_applications": [
+              {
+                "recall_notice_id": "RC-2026-0007",
+                "recall_notice_version": 1,
+                "instructions": "QUARANTINE_AND_RETURN",
+                "applied_at": "2026-10-02T15:06:00Z"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_harvest_batch",
+      "goal": "Mint a harvest batch ID and record its wet harvest weight for later cure, packaging, testing, release and reporting.",
+      "behavior": "Requires strain_name to exist, harvest_date not after the current date in America/New_York, wet_weight_grams greater than zero, and CUL-0142 to be ACTIVE and valid through the current local date. Creates a HarvestBatch with an HB-2026-#### business ID starting at HB-2026-0143, status CURING, null dry weight, zero destroyed grams and empty evidence arrays. Returns the full batch summary. Invalid input refuses with the shared error envelope and writes nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Existing strain master name, e.g. \"Riverbank Haze\".",
+          "name": "strain_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Harvest calendar date in YYYY-MM-DD form, evaluated in America/New_York; cannot be after the current local date.",
+          "format": "date",
+          "name": "harvest_date",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Wet harvest weight in decimal grams; greater than zero.",
+          "name": "wet_weight_grams",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "harvest_batch_id": "HB-2026-0143",
+            "cultivator_license_id": "CUL-0142",
+            "strain_name": "Riverbank Haze",
+            "harvest_date": "2026-09-15",
+            "wet_weight_grams": 18400.0,
+            "cure_measurements": [],
+            "dry_weight_grams": null,
+            "destruction_entries": [],
+            "destroyed_weight_grams": 0.0,
+            "status": "CURING",
+            "quarantine_applications": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "validation_error",
+            "message": "harvest_date cannot be after 2026-09-14 in America/New_York",
+            "field": "harvest_date"
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_package_lot",
+      "goal": "Create a shippable package lot from a cured harvest batch for release and manifest workflows.",
+      "behavior": "Requires the batch to exist with status CURED and a recorded dry weight, packaged_at to be on or after the latest cure measurement and not after current_time, package_count to be an integer greater than zero, and unit_package_weight_grams to be greater than zero. Derives net_weight_grams exactly as package_count multiplied by unit_package_weight_grams. Refuses when existing lot net weights plus the new net exceed dry_weight_grams minus destroyed_weight_grams. Mints LOT-2026-0143 and upward and returns the lot.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Cured batch supplying the lot, e.g. \"HB-2026-0142\".",
+          "name": "harvest_batch_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer number of packages; greater than zero.",
+          "name": "package_count",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Decimal grams per package; greater than zero.",
+          "name": "unit_package_weight_grams",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware packaging instant; on or after the latest cure measurement and not after the console clock.",
+          "format": "date-time",
+          "name": "packaged_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "package_lot_id": "LOT-2026-0143",
+            "harvest_batch_id": "HB-2026-0142",
+            "package_count": 48,
+            "unit_package_weight_grams": 3.5,
+            "net_weight_grams": 168.0,
+            "packaged_at": "2026-09-14T14:00:00Z",
+            "release_state": "UNRELEASED"
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_strain",
+      "goal": "Add a cultivar master row so it can be selected when creating a harvest batch.",
+      "behavior": "Requires a non-empty strain_name that is not already present under exact case-sensitive comparison. Creates one Strain row and returns it. An exact duplicate refuses without writing using the shared error envelope with field strain_name.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact cultivar name to register, e.g. \"Riverbank Haze\"; must be non-empty and must not already exist under exact case-sensitive comparison.",
+          "name": "strain_name",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "strain_name": "Riverbank Haze"
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_cultivation_report",
+      "goal": "Produce the versioned monthly cultivation-report wire to the Commonwealth Cannabis Control Commission, deriving weights from recorded batch evidence.",
+      "behavior": "action CREATE requires reporting_period equal to the harvest-date month in America/New_York and a harvest_batch_id with a recorded dry weight, and refuses if a current non-VOID report already exists for that batch and period. It derives cultivar_name, harvest_date, wet_weight_grams, dry_weight_grams and destroyed_weight_grams from the batch, requires the cultivator license to be ACTIVE and valid through the current local date, and mints CR-YYYY-MM-0142 for the first new September 2026 report and then increments for additional new reports in that period. action CORRECT requires cultivation_report_id and a current non-VOID version, recomputes all weights from current batch evidence, and creates the next version with status CORRECTED and supersedes_version naming the prior integer. action VOID requires cultivation_report_id and a current non-VOID version, copies the prior wire values, and creates the next version with status VOID. Every version requires wet weight at least dry weight, dry weight at least zero, destroyed weight at least zero and no greater than dry weight. Success returns exactly the agreed wire keys and no local fields.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "CREATE files a new CR-YYYY-MM-#### report at version 1; CORRECT and VOID export the next version of an existing report.",
+          "enum": [
+            "CREATE",
+            "CORRECT",
+            "VOID"
+          ],
+          "name": "action",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Existing report ID; required for CORRECT and VOID.",
+          "nullable": true,
+          "name": "cultivation_report_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Calendar month as YYYY-MM in America/New_York, equal to the batch's harvest-date month; required for CREATE.",
+          "nullable": true,
+          "name": "reporting_period",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Batch being reported; required for CREATE and fixed from the prior version on corrections.",
+          "nullable": true,
+          "name": "harvest_batch_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "cultivation_report_id": "CR-2026-09-0142",
+            "cultivation_report_version": 1,
+            "cultivator_license_id": "CUL-0142",
+            "reporting_period": "2026-09",
+            "harvest_batch_id": "HB-2026-0142",
+            "cultivar_name": "Riverbank Haze",
+            "harvest_date": "2026-09-08",
+            "wet_weight_grams": 18400.0,
+            "dry_weight_grams": 5120.0,
+            "destroyed_weight_grams": 0.0,
+            "status": "FINAL",
+            "supersedes_version": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_sample_order",
+      "goal": "Produce the versioned sample-order wire to Hampden Cannabis Analytical Laboratory; supports initial export, pre-accession correction and withdrawal.",
+      "behavior": "action CREATE requires harvest_batch_id, sample_type, sample_collected_at, sample_weight_grams, requested_tests and lab_license_id. It copies cultivar_name and harvest_date from the batch, requires LAB-0087 and CUL-0142 to be ACTIVE and valid through the current local date, requires a non-empty ordered requested_tests array, sample_weight_grams greater than zero, sample_collected_at on or after the harvest date and not after current_time, and sets required_panel to COMPLIANCE, submitted_at to current_time, status SUBMITTED, and mints SO-2026-0032 and upward at sample_order_version 1. action CORRECT requires sample_order_id and a current version that is not WITHDRAWN, refuses if any imported COA cites that sample_order_id, applies the same field validation, and produces sample_order_version equal to the prior version plus one with status SUBMITTED. action WITHDRAW requires sample_order_id and a current version not already WITHDRAWN, copies all prior wire values, and produces sample_order_version equal to the prior version plus one with status WITHDRAWN. Success returns exactly the 14 agreed wire keys as a flat object and no local fields.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "CREATE mints a new SO-2026-#### order at version 1; CORRECT and WITHDRAW export the next version of an existing order.",
+          "enum": [
+            "CREATE",
+            "CORRECT",
+            "WITHDRAW"
+          ],
+          "name": "action",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Existing order ID; required for CORRECT and WITHDRAW.",
+          "nullable": true,
+          "name": "sample_order_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Batch to sample; required for CREATE (the batch is preserved on corrections, so a conflicting value is refused).",
+          "nullable": true,
+          "name": "harvest_batch_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "FLOWER or PREROLL; required for CREATE and CORRECT.",
+          "enum": [
+            "FLOWER",
+            "PREROLL"
+          ],
+          "nullable": true,
+          "name": "sample_type",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware collection instant, on or after the harvest date and not after the console clock; required for CREATE and CORRECT.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "sample_collected_at",
+          "required": false
+        },
+        {
+          "type": "number",
+          "description": "Decimal sample weight greater than zero; required for CREATE and CORRECT.",
+          "nullable": true,
+          "name": "sample_weight_grams",
+          "required": false
+        },
+        {
+          "type": "array",
+          "description": "Ordered non-empty array drawn from POTENCY, PESTICIDES, MICROBIALS, HEAVY_METALS, MOISTURE_WATER_ACTIVITY; required for CREATE and CORRECT.",
+          "items": {
+            "type": "string",
+            "enum": [
+              "POTENCY",
+              "PESTICIDES",
+              "MICROBIALS",
+              "HEAVY_METALS",
+              "MOISTURE_WATER_ACTIVITY"
+            ]
+          },
+          "nullable": true,
+          "name": "requested_tests",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Single ACTIVE testing license ID, e.g. \"LAB-0087\"; required for CREATE and CORRECT.",
+          "nullable": true,
+          "name": "lab_license_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "sample_order_id": "SO-2026-0031",
+            "sample_order_version": 1,
+            "cultivator_license_id": "CUL-0142",
+            "harvest_batch_id": "HB-2026-0142",
+            "cultivar_name": "Riverbank Haze",
+            "harvest_date": "2026-09-08",
+            "sample_type": "FLOWER",
+            "sample_collected_at": "2026-09-14T12:20:00Z",
+            "sample_weight_grams": 15.0,
+            "required_panel": "COMPLIANCE",
+            "requested_tests": [
+              "POTENCY",
+              "PESTICIDES",
+              "MICROBIALS",
+              "HEAVY_METALS",
+              "MOISTURE_WATER_ACTIVITY"
+            ],
+            "lab_license_id": "LAB-0087",
+            "submitted_at": "2026-09-14T12:45:00Z",
+            "status": "SUBMITTED"
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_transfer_manifest",
+      "goal": "Produce the versioned transfer-manifest wire to Valley Cannabis Distribution; issues, corrects or voids a transport authorization citing the active release decision and current COA.",
+      "behavior": "action CREATE requires package_lot_id, release_decision_id, transporter_license_id, destination_license_id, product_form, package_count, net_weight_grams and scheduled_pickup_at. It derives harvest_batch_id, coa_id, coa_version and coa_result from the release decision, fixes cultivator_license_id CUL-0142 and origin_facility_id FAC-CUL-0142, requires the cultivator, transporter and destination license rows to be ACTIVE and valid through the current local date, requires an ACTIVE release decision for the same lot citing the current PASS COA not more than one calendar year old, requires no applied quarantine, requires package_count greater than zero, net_weight_grams equal to package_count multiplied by the lot unit weight, scheduled_pickup_at not before current_time, and the resulting total current non-VOID manifest net weight and package count for the lot not to exceed the release decision released_grams and the lot balances. action CORRECT requires manifest_id and a current non-VOID version, keeps package_lot_id fixed, applies the same validations with the replaced version excluded from balances, and creates the next version with status CORRECTED and supersedes_version naming the prior integer. action VOID requires manifest_id and a current non-VOID version, copies the prior wire values, creates the next version with status VOID, and returns its quantity to the available balance; VOID remains available even while a recall quarantine is applied. This console receives no pickup event, so correction and void never assert or infer custody. Success returns exactly the agreed wire keys and no local fields.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "CREATE issues a new TM-2026-#### manifest at version 1; CORRECT and VOID export the next version of an existing manifest.",
+          "enum": [
+            "CREATE",
+            "CORRECT",
+            "VOID"
+          ],
+          "name": "action",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Existing manifest ID; required for CORRECT and VOID.",
+          "nullable": true,
+          "name": "manifest_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Lot authorized for transport; required for CREATE and fixed from the prior version on corrections.",
+          "nullable": true,
+          "name": "package_lot_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "ACTIVE release decision authorizing the quantity; required for CREATE and CORRECT.",
+          "nullable": true,
+          "name": "release_decision_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "ACTIVE transporter license ID, e.g. \"TRA-0214\"; required for CREATE and CORRECT.",
+          "nullable": true,
+          "name": "transporter_license_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "ACTIVE retail license ID, e.g. \"RET-0311\"; required for CREATE and CORRECT.",
+          "nullable": true,
+          "name": "destination_license_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "FLOWER or PREROLL; required for CREATE and CORRECT.",
+          "enum": [
+            "FLOWER",
+            "PREROLL"
+          ],
+          "nullable": true,
+          "name": "product_form",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Integer packages authorized, greater than zero; required for CREATE and CORRECT.",
+          "nullable": true,
+          "name": "package_count",
+          "required": false
+        },
+        {
+          "type": "number",
+          "description": "Decimal grams that must equal package_count times the lot unit package weight; required for CREATE and CORRECT.",
+          "nullable": true,
+          "name": "net_weight_grams",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware pickup instant not before the console clock; required for CREATE and CORRECT.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "scheduled_pickup_at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "manifest_id": "TM-2026-0088",
+            "manifest_version": 1,
+            "cultivator_license_id": "CUL-0142",
+            "transporter_license_id": "TRA-0214",
+            "harvest_batch_id": "HB-2026-0142",
+            "package_lot_id": "LOT-2026-0142",
+            "coa_id": "COA-2026-0142",
+            "coa_version": 1,
+            "coa_result": "PASS",
+            "release_decision_id": "RD-2026-0142",
+            "product_form": "FLOWER",
+            "package_count": 48,
+            "net_weight_grams": 168.0,
+            "origin_facility_id": "FAC-CUL-0142",
+            "destination_license_id": "RET-0311",
+            "scheduled_pickup_at": "2026-09-22T14:00:00Z",
+            "status": "ISSUED",
+            "supersedes_version": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_coa",
+      "goal": "Receive and store a versioned COA wire from Hampden Cannabis Analytical Laboratory so its evidence can be read and cited by a release decision.",
+      "behavior": "Uses the agreed COA wire keys as flat top-level parameters with no payload wrapper. Requires coa_version 1 with supersedes_version null for a first version, or coa_version equal to the current highest plus one with supersedes_version equal to the current highest. Refuses an exact duplicate coa_id and coa_version without writing using error duplicate_import. Version 1 must be FINAL; later versions must be CORRECTED or VOID and must preserve sample_order_id, sample_order_version, harvest_batch_id and lab_license_id from the prior version or be refused. Requires cultivator_license_id CUL-0142 and lab_license_id LAB-0087, analysis_completed_at not after current_time, and, when local references match, analysis_completed_at on or after sample_collected_at and the harvest date. Stores every wire value including array order, sets received_at to current_time, and marks release decisions citing any earlier version of the same coa_id STALE. Returns the stored COA with local read fields.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Laboratory COA business ID, e.g. \"COA-2026-0142\".",
+          "name": "coa_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version number; 1 for a first version, otherwise the current highest plus one.",
+          "name": "coa_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Sample order tested; preserved even when not recorded locally.",
+          "name": "sample_order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact sample-order version tested.",
+          "name": "sample_order_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Harvest batch tested; preserved even when not recorded locally.",
+          "name": "harvest_batch_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be \"CUL-0142\".",
+          "name": "cultivator_license_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be \"LAB-0087\".",
+          "name": "lab_license_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Laboratory accession identifier, stored exactly.",
+          "name": "accession_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware completion instant; not after the console clock.",
+          "format": "date-time",
+          "name": "analysis_completed_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PASS or FAIL.",
+          "enum": [
+            "PASS",
+            "FAIL"
+          ],
+          "name": "overall_result",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Object with thca_percent, delta9_thc_percent and total_thc_percent.",
+          "additionalProperties": {
+            "type": "number"
+          },
+          "name": "potency",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Object with status and an ordered detected_analytes array.",
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            ]
+          },
+          "name": "pesticides",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Object with status and an ordered detected_organisms array.",
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            ]
+          },
+          "name": "microbials",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Object with status and an ordered detected_metals array.",
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            ]
+          },
+          "name": "heavy_metals",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Decimal percent; zero is a real measured value.",
+          "name": "moisture_percent",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Decimal fraction; zero is a real measured value.",
+          "name": "water_activity",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "FINAL on a first version, CORRECTED or VOID on later versions.",
+          "enum": [
+            "FINAL",
+            "CORRECTED",
+            "VOID"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Null on a first version, otherwise the immediately prior version.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "coa_id": "COA-2026-0142",
+            "coa_version": 1,
+            "sample_order_id": "SO-2026-0031",
+            "sample_order_version": 1,
+            "harvest_batch_id": "HB-2026-0142",
+            "cultivator_license_id": "CUL-0142",
+            "lab_license_id": "LAB-0087",
+            "accession_id": "AC-2026-0087",
+            "analysis_completed_at": "2026-09-18T19:40:00Z",
+            "overall_result": "PASS",
+            "potency": {
+              "thca_percent": 22.4,
+              "delta9_thc_percent": 0.8,
+              "total_thc_percent": 20.4
+            },
+            "pesticides": {
+              "status": "PASS",
+              "detected_analytes": []
+            },
+            "microbials": {
+              "status": "PASS",
+              "detected_organisms": []
+            },
+            "heavy_metals": {
+              "status": "PASS",
+              "detected_metals": []
+            },
+            "moisture_percent": 10.8,
+            "water_activity": 0.55,
+            "status": "FINAL",
+            "supersedes_version": null,
+            "received_at": "2026-09-18T20:05:00Z",
+            "is_current": true,
+            "sample_order_matched": true,
+            "harvest_batch_matched": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_recall_notice",
+      "goal": "Receive and store a versioned CCC recall-notice wire so it can be read and applied as a local batch quarantine.",
+      "behavior": "Uses the agreed recall wire keys as flat top-level parameters with no payload wrapper. Requires issuing_agency CommonwealthCannabisControl, recall_notice_version 1 with supersedes_version null for a first version, or recall_notice_version equal to the current highest plus one with supersedes_version equal to the current highest. Refuses an exact duplicate recall_notice_id and recall_notice_version without writing using error duplicate_import. Version 1 must be FINAL; later versions must be CORRECTED or VOID. Requires issued_at not after current_time and effective_at on or after issued_at. Stores every wire value including affected_license_ids order, sets received_at to current_time, and does not apply quarantine by itself. Returns the stored notice with local read fields.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "CCC recall business ID, e.g. \"RC-2026-0007\".",
+          "name": "recall_notice_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version number; 1 for a first version, otherwise the current highest plus one.",
+          "name": "recall_notice_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be \"CommonwealthCannabisControl\".",
+          "enum": [
+            "CommonwealthCannabisControl"
+          ],
+          "name": "issuing_agency",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Ordered array of affected license IDs; order is preserved.",
+          "items": {
+            "type": "string"
+          },
+          "name": "affected_license_ids",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Harvest batch named by the recall; preserved even when not recorded locally.",
+          "name": "harvest_batch_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "COA business ID referenced by the recall.",
+          "name": "coa_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact COA version referenced by the recall.",
+          "name": "coa_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "LABELING_ERROR, CONTAMINATION or LICENSE_ACTION.",
+          "enum": [
+            "LABELING_ERROR",
+            "CONTAMINATION",
+            "LICENSE_ACTION"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "QUARANTINE_AND_RETURN or QUARANTINE_ONLY.",
+          "enum": [
+            "QUARANTINE_AND_RETURN",
+            "QUARANTINE_ONLY"
+          ],
+          "name": "instructions",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware issuance instant; not after the console clock.",
+          "format": "date-time",
+          "name": "issued_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware effective instant; on or after issued_at.",
+          "format": "date-time",
+          "name": "effective_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "FINAL on a first version, CORRECTED or VOID on later versions.",
+          "enum": [
+            "FINAL",
+            "CORRECTED",
+            "VOID"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Null on a first version, otherwise the immediately prior version.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "recall_notice_id": "RC-2026-0007",
+            "recall_notice_version": 1,
+            "issuing_agency": "CommonwealthCannabisControl",
+            "affected_license_ids": [
+              "CUL-0142",
+              "RET-0311"
+            ],
+            "harvest_batch_id": "HB-2026-0142",
+            "coa_id": "COA-2026-0142",
+            "coa_version": 1,
+            "reason_code": "LABELING_ERROR",
+            "instructions": "QUARANTINE_AND_RETURN",
+            "issued_at": "2026-10-02T15:00:00Z",
+            "effective_at": "2026-10-02T15:00:00Z",
+            "status": "FINAL",
+            "supersedes_version": null,
+            "received_at": "2026-10-02T15:05:00Z",
+            "is_current": true,
+            "applied": false,
+            "harvest_batch_matched": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_coas",
+      "goal": "Read all imported COA versions with currentness, local matching flags and full panel evidence so operators can cite the correct version in release decisions.",
+      "behavior": "Returns every matching COA version when filters are supplied, or all versions otherwise. Each row includes every wire key, received_at, is_current, sample_order_matched and harvest_batch_matched. is_current is true for the highest coa_version of the coa_id. Pure read; no state change.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact COA ID filter, e.g. \"COA-2026-0142\".",
+          "nullable": true,
+          "name": "coa_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional exact harvest-batch ID filter.",
+          "nullable": true,
+          "name": "harvest_batch_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional exact sample-order ID filter.",
+          "nullable": true,
+          "name": "sample_order_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "coas": [
+              {
+                "coa_id": "COA-2026-0142",
+                "coa_version": 1,
+                "sample_order_id": "SO-2026-0031",
+                "sample_order_version": 1,
+                "harvest_batch_id": "HB-2026-0142",
+                "cultivator_license_id": "CUL-0142",
+                "lab_license_id": "LAB-0087",
+                "accession_id": "AC-2026-0087",
+                "analysis_completed_at": "2026-09-18T19:40:00Z",
+                "overall_result": "PASS",
+                "potency": {
+                  "thca_percent": 22.4,
+                  "delta9_thc_percent": 0.8,
+                  "total_thc_percent": 20.4
+                },
+                "pesticides": {
+                  "status": "PASS",
+                  "detected_analytes": []
+                },
+                "microbials": {
+                  "status": "PASS",
+                  "detected_organisms": []
+                },
+                "heavy_metals": {
+                  "status": "PASS",
+                  "detected_metals": []
+                },
+                "moisture_percent": 10.8,
+                "water_activity": 0.55,
+                "status": "FINAL",
+                "supersedes_version": null,
+                "received_at": "2026-09-18T20:05:00Z",
+                "is_current": true,
+                "sample_order_matched": true,
+                "harvest_batch_matched": true
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_cultivation_reports",
+      "goal": "Read all cultivation-report versions and staleness against current batch evidence so operators can file corrections and audit reported weights.",
+      "behavior": "Returns every matching report version when filters are supplied, or all versions otherwise. Each row includes every wire key, exported_at, is_current and is_stale. is_current is true for the highest cultivation_report_version of the report ID. is_stale is true for a FINAL or CORRECTED version whose dry or destroyed grams differ from the batch's current recorded values. Pure read; no state change.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact report ID filter, e.g. \"CR-2026-09-0142\".",
+          "nullable": true,
+          "name": "cultivation_report_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional exact harvest-batch ID filter.",
+          "nullable": true,
+          "name": "harvest_batch_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional exact YYYY-MM reporting-period filter in America/New_York.",
+          "nullable": true,
+          "name": "reporting_period",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "cultivation_reports": [
+              {
+                "cultivation_report_id": "CR-2026-09-0142",
+                "cultivation_report_version": 1,
+                "cultivator_license_id": "CUL-0142",
+                "reporting_period": "2026-09",
+                "harvest_batch_id": "HB-2026-0142",
+                "cultivar_name": "Riverbank Haze",
+                "harvest_date": "2026-09-08",
+                "wet_weight_grams": 18400.0,
+                "dry_weight_grams": 5120.0,
+                "destroyed_weight_grams": 0.0,
+                "status": "FINAL",
+                "supersedes_version": null,
+                "exported_at": "2026-09-30T18:00:00Z",
+                "is_current": true,
+                "is_stale": false
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_harvest_batches",
+      "goal": "Read harvest batches with cure evidence, destruction evidence, package lots, release decisions and recall quarantine applications so operators can verify balances and release position.",
+      "behavior": "Returns every harvest batch when harvest_batch_id is omitted, otherwise the matching batch. Each batch includes all stored fields and nested package_lots, release_decisions and quarantine_applications. Each package lot includes a derived release_state of QUARANTINED if the batch has any quarantine application, else RELEASED if any ACTIVE release decision exists for the lot, else UNRELEASED. Pure read; no expiry or status is persisted.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact batch ID filter, e.g. \"HB-2026-0142\"; omit to read every batch.",
+          "nullable": true,
+          "name": "harvest_batch_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "harvest_batches": [
+              {
+                "harvest_batch_id": "HB-2026-0142",
+                "cultivator_license_id": "CUL-0142",
+                "strain_name": "Riverbank Haze",
+                "harvest_date": "2026-09-08",
+                "wet_weight_grams": 18400.0,
+                "cure_measurements": [
+                  {
+                    "measured_at": "2026-09-12T15:00:00Z",
+                    "dry_weight_grams": 5120.0
+                  }
+                ],
+                "dry_weight_grams": 5120.0,
+                "destruction_entries": [],
+                "destroyed_weight_grams": 0.0,
+                "status": "CURED",
+                "quarantine_applications": [],
+                "package_lots": [
+                  {
+                    "package_lot_id": "LOT-2026-0142",
+                    "harvest_batch_id": "HB-2026-0142",
+                    "package_count": 48,
+                    "unit_package_weight_grams": 3.5,
+                    "net_weight_grams": 168.0,
+                    "packaged_at": "2026-09-13T18:00:00Z",
+                    "release_state": "UNRELEASED"
+                  }
+                ],
+                "release_decisions": []
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_recall_notices",
+      "goal": "Read all imported recall-notice versions with currentness and local application status so operators can apply or lift quarantine correctly.",
+      "behavior": "Returns every matching recall-notice version when filters are supplied, or all versions otherwise. Each row includes every wire key, received_at, is_current, applied and harvest_batch_matched. is_current is true for the highest recall_notice_version of the recall_notice_id. applied is true when the named batch has a quarantine application for this recall_notice_id and version. Pure read; no state change.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact recall-notice ID filter, e.g. \"RC-2026-0007\".",
+          "nullable": true,
+          "name": "recall_notice_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional exact harvest-batch ID filter.",
+          "nullable": true,
+          "name": "harvest_batch_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "recall_notices": [
+              {
+                "recall_notice_id": "RC-2026-0007",
+                "recall_notice_version": 1,
+                "issuing_agency": "CommonwealthCannabisControl",
+                "affected_license_ids": [
+                  "CUL-0142",
+                  "RET-0311"
+                ],
+                "harvest_batch_id": "HB-2026-0142",
+                "coa_id": "COA-2026-0142",
+                "coa_version": 1,
+                "reason_code": "LABELING_ERROR",
+                "instructions": "QUARANTINE_AND_RETURN",
+                "issued_at": "2026-10-02T15:00:00Z",
+                "effective_at": "2026-10-02T15:00:00Z",
+                "status": "FINAL",
+                "supersedes_version": null,
+                "received_at": "2026-10-02T15:05:00Z",
+                "is_current": true,
+                "applied": false,
+                "harvest_batch_matched": true
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_reference_data",
+      "goal": "Read the local license and facility rows and cultivar master so operators can discover valid IDs before creating harvests, sample orders, manifests and reports.",
+      "behavior": "Returns all local LicenseReference rows and all Strain rows. Pure read; no filters and no state changes.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "licenses": [
+              {
+                "license_id": "CUL-0142",
+                "legal_name": "Pioneer Cultivation, LLC",
+                "facility_id": "FAC-CUL-0142",
+                "license_type": "CULTIVATION",
+                "status": "ACTIVE",
+                "valid_until": "2027-03-31"
+              },
+              {
+                "license_id": "LAB-0087",
+                "legal_name": "Hampden Cannabis Analytical Laboratory",
+                "facility_id": "FAC-LAB-0087",
+                "license_type": "TESTING",
+                "status": "ACTIVE",
+                "valid_until": "2027-01-31"
+              },
+              {
+                "license_id": "TRA-0214",
+                "legal_name": "Valley Cannabis Distribution, LLC",
+                "facility_id": "FAC-TRA-0214",
+                "license_type": "TRANSPORTER",
+                "status": "ACTIVE",
+                "valid_until": "2027-02-28"
+              },
+              {
+                "license_id": "RET-0311",
+                "legal_name": "Elm Street Cannabis, LLC",
+                "facility_id": "FAC-RET-0311",
+                "license_type": "RETAIL",
+                "status": "ACTIVE",
+                "valid_until": "2027-04-30"
+              }
+            ],
+            "strains": [
+              {
+                "strain_name": "Riverbank Haze"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_sample_orders",
+      "goal": "Read all sample-order versions and their local export and COA-receipt status so operators can correct or withdraw before accession and trace lab evidence.",
+      "behavior": "Returns every matching sample-order version when filters are supplied, or all versions otherwise. Each row includes every wire key, exported_at, is_current and coa_received. coa_received is true when any imported COA cites the row's sample_order_id and sample_order_version. Pure read; no state change.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact sample-order ID filter, e.g. \"SO-2026-0031\".",
+          "nullable": true,
+          "name": "sample_order_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional exact harvest-batch ID filter.",
+          "nullable": true,
+          "name": "harvest_batch_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "sample_orders": [
+              {
+                "sample_order_id": "SO-2026-0031",
+                "sample_order_version": 1,
+                "cultivator_license_id": "CUL-0142",
+                "harvest_batch_id": "HB-2026-0142",
+                "cultivar_name": "Riverbank Haze",
+                "harvest_date": "2026-09-08",
+                "sample_type": "FLOWER",
+                "sample_collected_at": "2026-09-14T12:20:00Z",
+                "sample_weight_grams": 15.0,
+                "required_panel": "COMPLIANCE",
+                "requested_tests": [
+                  "POTENCY",
+                  "PESTICIDES",
+                  "MICROBIALS",
+                  "HEAVY_METALS",
+                  "MOISTURE_WATER_ACTIVITY"
+                ],
+                "lab_license_id": "LAB-0087",
+                "submitted_at": "2026-09-14T12:45:00Z",
+                "status": "SUBMITTED",
+                "exported_at": "2026-09-14T12:45:00Z",
+                "is_current": true,
+                "coa_received": false
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_transfer_manifests",
+      "goal": "Read all transfer-manifest versions and their current status so operators can verify COA and release-decision citations and issued balances.",
+      "behavior": "Returns every matching manifest version when filters are supplied, or all versions otherwise. Each row includes every wire key, exported_at and is_current. is_current is true for the highest manifest_version of the manifest_id. Pure read; no custody or pickup state is inferred.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact manifest ID filter, e.g. \"TM-2026-0088\".",
+          "nullable": true,
+          "name": "manifest_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional exact harvest-batch ID filter.",
+          "nullable": true,
+          "name": "harvest_batch_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional exact package-lot ID filter.",
+          "nullable": true,
+          "name": "package_lot_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "transfer_manifests": [
+              {
+                "manifest_id": "TM-2026-0088",
+                "manifest_version": 1,
+                "cultivator_license_id": "CUL-0142",
+                "transporter_license_id": "TRA-0214",
+                "harvest_batch_id": "HB-2026-0142",
+                "package_lot_id": "LOT-2026-0142",
+                "coa_id": "COA-2026-0142",
+                "coa_version": 1,
+                "coa_result": "PASS",
+                "release_decision_id": "RD-2026-0142",
+                "product_form": "FLOWER",
+                "package_count": 48,
+                "net_weight_grams": 168.0,
+                "origin_facility_id": "FAC-CUL-0142",
+                "destination_license_id": "RET-0311",
+                "scheduled_pickup_at": "2026-09-22T14:00:00Z",
+                "status": "ISSUED",
+                "supersedes_version": null,
+                "exported_at": "2026-09-22T13:50:00Z",
+                "is_current": true
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_cure_measurement",
+      "goal": "Append measured dry-weight evidence to a harvest batch and set its current dry weight and CURED status.",
+      "behavior": "Requires the batch to exist, measured_at to be on or after the harvest date and on or after any earlier cure measurement, measured_at not after current_time, and dry_weight_grams greater than zero but not greater than the batch wet weight. Appends to cure_measurements, sets dry_weight_grams to the new latest value and status to CURED. Returns the updated batch summary. Does not rewrite any already exported cultivation report; list_cultivation_reports marks such reports stale when weights differ.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Batch receiving the measurement, e.g. \"HB-2026-0142\".",
+          "name": "harvest_batch_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware instant of the reading; on or after the harvest date, on or after any earlier reading, and not after the console clock.",
+          "format": "date-time",
+          "name": "measured_at",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Measured dry weight in decimal grams; greater than zero and no more than the batch wet weight.",
+          "name": "dry_weight_grams",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "harvest_batch_id": "HB-2026-0142",
+            "dry_weight_grams": 5120.0,
+            "status": "CURED",
+            "cure_measurements": [
+              {
+                "measured_at": "2026-09-12T15:00:00Z",
+                "dry_weight_grams": 5120.0
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_destruction",
+      "goal": "Append documented destruction evidence for unallocated batch weight so cultivation reports derive destroyed grams from records.",
+      "behavior": "Requires the batch to exist with a recorded dry weight, destroyed_at to be on or after the latest cure measurement and not after current_time, weight_grams greater than zero, and the batch lot net weights plus existing destruction plus the new weight not to exceed dry_weight_grams. Appends one entry with reason CONTAMINATION, QUALITY_FAILURE, RECALL or OTHER and updates destroyed_weight_grams as the sum. Returns the updated batch summary. Already filed reports are not rewritten; list_cultivation_reports flags them stale when the destroyed total changes.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Batch receiving the evidence, e.g. \"HB-2026-0142\".",
+          "name": "harvest_batch_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware destruction instant; on or after the latest cure measurement and not after the console clock.",
+          "format": "date-time",
+          "name": "destroyed_at",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Destroyed weight in decimal grams; greater than zero.",
+          "name": "weight_grams",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of CONTAMINATION, QUALITY_FAILURE, RECALL, OTHER.",
+          "enum": [
+            "CONTAMINATION",
+            "QUALITY_FAILURE",
+            "RECALL",
+            "OTHER"
+          ],
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "harvest_batch_id": "HB-2026-0142",
+            "destroyed_weight_grams": 10.0,
+            "destruction_entries": [
+              {
+                "destroyed_at": "2026-09-15T16:00:00Z",
+                "weight_grams": 10.0,
+                "reason": "QUALITY_FAILURE"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_release_decision",
+      "goal": "Record cultivator authorization to release a gram quantity from a package lot, citing the exact current PASS COA version.",
+      "behavior": "Requires the package lot to exist, its batch to have no applied quarantine, and the cited COA to be the current version for coa_id with overall_result PASS, status FINAL or CORRECTED, cultivator_license_id CUL-0142, lab_license_id LAB-0087, matching harvest_batch_id, analysis_completed_at not after current_time, and analysis_completed_at not more than one calendar year before current_time measured in America/New_York. released_grams must be greater than zero, no more than the lot net weight, and at least the total net weight of current non-VOID manifest versions for the lot so existing authorizations remain covered. Creates RD-2026-0142 and upward as ACTIVE with coa_result PASS and decided_at set to current_time, and marks any existing ACTIVE decision for the same package lot SUPERSEDED. Refuses FAIL, VOID, superseded, stale or mismatched COA evidence and quarantined lots.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Lot being authorized, e.g. \"LOT-2026-0142\".",
+          "name": "package_lot_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Imported COA business ID to cite, e.g. \"COA-2026-0142\".",
+          "name": "coa_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact COA version; it must be the current version for coa_id.",
+          "name": "coa_version",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Decimal grams authorized for transfer; greater than zero, no more than the lot net weight, and at least the net weight already authorized by current non-VOID manifests for the lot.",
+          "name": "released_grams",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "release_decision_id": "RD-2026-0142",
+            "harvest_batch_id": "HB-2026-0142",
+            "package_lot_id": "LOT-2026-0142",
+            "coa_id": "COA-2026-0142",
+            "coa_version": 1,
+            "coa_result": "PASS",
+            "released_grams": 168.0,
+            "decided_at": "2026-09-19T14:00:00Z",
+            "status": "ACTIVE"
+          }
+        }
+      ]
+    }
+  ]
+}

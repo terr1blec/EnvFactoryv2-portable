@@ -1,0 +1,2187 @@
+{
+  "name": "ClusterControl",
+  "description": "ClusterControl is the platform infrastructure engineer's Kubernetes controller for PROD-US-CENTRAL-K8S. At 2026-08-18T15:00:00Z (09:00 America/Denver), checkout-gateway v2.14.0 is degraded, pvc-ledger-wal-01 is 98.5% full and cron/wal-log-compactor is suspended; the operator inspects rollouts, PVCs, CronJobs and the API catalogue, then performs authorization-gated rollback, suspension and compaction actions.",
+  "domain": "resource",
+  "entities": [
+    {
+      "name": "Deployment",
+      "role": "The serving checkout-prod/checkout-gateway workload whose rollout revision, template, status and authorization history are owned only by ClusterControl.",
+      "visibility": "direct",
+      "lifecycle": "Seeded at 2026-08-18T15:00:00Z with generation 4, resourceVersion 8842137, current revision 2 (v2.14.0), revision 1 (v2.13.4), readyReplicas 4 of 6 and Progressing=False/ProgressDeadlineExceeded. Read by inspect_deployment_rollout, list_deployments and execute_api_endpoint GET; changed only by rollback_deployment or an authorized execute_api_endpoint PATCH that restores a history template or toggles paused. Each template change appends a new highest revision, increments generation/resourceVersion, stores authorization_ref, atomically replaces the six pods and sets complete status; paused rejects template changes.",
+      "fields": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Deployment name; checkout-gateway in the seeded state."
+        },
+        {
+          "name": "namespace",
+          "type": "string",
+          "description": "Namespace; checkout-prod."
+        },
+        {
+          "name": "uid",
+          "type": "string",
+          "description": "Opaque Kubernetes UID."
+        },
+        {
+          "name": "resource_version",
+          "type": "string",
+          "description": "Opaque metadata.resourceVersion used for optimistic concurrency; increments on each persisted change."
+        },
+        {
+          "name": "generation",
+          "type": "integer",
+          "description": "metadata.generation; increments on each spec change."
+        },
+        {
+          "name": "current_revision",
+          "type": "integer",
+          "description": "Value of deployment.kubernetes.io/revision; 2 at opening, new highest revision after rollback."
+        },
+        {
+          "name": "revision_history",
+          "type": "array",
+          "description": "Read-only entries {revision, image, replica_set_name, replicas, created_at}; rollback selects from these."
+        },
+        {
+          "name": "spec_replicas",
+          "type": "integer",
+          "description": "Desired replica count; 6 at opening."
+        },
+        {
+          "name": "paused",
+          "type": "boolean",
+          "description": "spec.paused; false at opening. A paused deployment refuses template-changing rollback until unpaused."
+        },
+        {
+          "name": "progress_deadline_seconds",
+          "type": "integer",
+          "description": "progressDeadlineSeconds; 600."
+        },
+        {
+          "name": "revision_history_limit",
+          "type": "integer",
+          "description": "revisionHistoryLimit; 10."
+        },
+        {
+          "name": "selector_match_labels",
+          "type": "object",
+          "description": "spec.selector.matchLabels; app=checkout-gateway."
+        },
+        {
+          "name": "strategy",
+          "type": "object",
+          "description": "spec.strategy with type RollingUpdate and maxUnavailable/maxSurge 25%."
+        },
+        {
+          "name": "template",
+          "type": "object",
+          "description": "PodTemplateSpec containing the gateway container and image tag v2.14.0 at opening."
+        },
+        {
+          "name": "authorization_ref",
+          "type": "string",
+          "description": "Last caller-supplied authorization reference stored as northstar.io/authorization-ref; null before any authorized mutation."
+        },
+        {
+          "name": "status_observed_generation",
+          "type": "integer",
+          "description": "status.observedGeneration; 4 at opening."
+        },
+        {
+          "name": "status_replicas",
+          "type": "integer",
+          "description": "status.replicas; 6."
+        },
+        {
+          "name": "updated_replicas",
+          "type": "integer",
+          "description": "status.updatedReplicas; 6 at opening."
+        },
+        {
+          "name": "ready_replicas",
+          "type": "integer",
+          "description": "status.readyReplicas; 4 at opening, 6 after a successful rollback."
+        },
+        {
+          "name": "available_replicas",
+          "type": "integer",
+          "description": "status.availableReplicas; 4 at opening, 6 after rollback."
+        },
+        {
+          "name": "unavailable_replicas",
+          "type": "integer",
+          "description": "status.unavailableReplicas; 2 at opening, 0 after rollback."
+        },
+        {
+          "name": "conditions",
+          "type": "array",
+          "description": "Available/Progressing conditions with type, status True|False|Unknown, reason, message and RFC3339 timestamps."
+        }
+      ]
+    },
+    {
+      "name": "Pod",
+      "role": "checkout-gateway runtime instances used for rollout readiness, pod listing and quota/eviction simulation.",
+      "visibility": "direct",
+      "lifecycle": "Seeded as six checkout-gateway pods under revision 2, four Ready and two not Ready. Read by inspect_deployment_rollout, list_pods, execute_api_endpoint list/get and simulate_quota_rebalance; a successful rollback or template PATCH atomically replaces them so all six show the restored revision/image and Ready=true. Pod eviction is only a dry-run policy check and never removes a Pod here.",
+      "fields": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Pod name; e.g. checkout-gateway-7c9d4b8f5-2xk9p."
+        },
+        {
+          "name": "namespace",
+          "type": "string",
+          "description": "checkout-prod."
+        },
+        {
+          "name": "labels",
+          "type": "object",
+          "description": "Labels including app=checkout-gateway, pod-template-hash and version."
+        },
+        {
+          "name": "phase",
+          "type": "string",
+          "description": "Pod phase: Pending, Running, Succeeded, Failed or Unknown."
+        },
+        {
+          "name": "ready",
+          "type": "boolean",
+          "description": "Ready condition summary."
+        },
+        {
+          "name": "restart_count",
+          "type": "integer",
+          "description": "Container restart count."
+        },
+        {
+          "name": "node_name",
+          "type": "string",
+          "description": "Node assignment; node-a, node-b or node-c."
+        },
+        {
+          "name": "revision",
+          "type": "integer",
+          "description": "Deployment revision served by the pod."
+        },
+        {
+          "name": "image",
+          "type": "string",
+          "description": "Container image including version tag."
+        },
+        {
+          "name": "requests",
+          "type": "object",
+          "description": "CPU and memory Quantity requests, e.g. 250m and 512Mi."
+        },
+        {
+          "name": "limits",
+          "type": "object",
+          "description": "Resource limits, e.g. memory 1Gi."
+        },
+        {
+          "name": "usage",
+          "type": "object",
+          "description": "PodMetrics CPU and memory usage at usage_timestamp, e.g. 612m and 734Mi."
+        },
+        {
+          "name": "usage_timestamp",
+          "type": "string",
+          "description": "RFC3339 timestamp of the metrics sample."
+        },
+        {
+          "name": "qos_class",
+          "type": "string",
+          "description": "Kubernetes QoS class; Burstable for the seeded pods."
+        }
+      ]
+    },
+    {
+      "name": "PersistentVolumeClaim",
+      "role": "The ledger WAL storage claim whose capacity and kubelet volume utilization are inspected and reduced only by compaction.",
+      "visibility": "direct",
+      "lifecycle": "Seed pvc-ledger-wal-01 Bound at requested/capacity 64Gi with usedBytes 67688693544 (98.5%) sampled at 2026-08-18T14:58:00Z. Read by inspect_pvc_utilization, list_persistent_volume_claims and execute_api_endpoint get/list; trigger_compaction_job is the only mutation, decreasing usedBytes by up to 20 GiB, clamping at 4 GiB and updating available bytes, utilization, sample time and last_compaction_job. No delete, shrink or SQL operation exists.",
+      "fields": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "pvc-ledger-wal-01."
+        },
+        {
+          "name": "namespace",
+          "type": "string",
+          "description": "checkout-prod."
+        },
+        {
+          "name": "uid",
+          "type": "string",
+          "description": "Opaque Kubernetes UID."
+        },
+        {
+          "name": "resource_version",
+          "type": "string",
+          "description": "PVC metadata.resourceVersion; volume usage samples do not change it."
+        },
+        {
+          "name": "requested_storage",
+          "type": "string",
+          "description": "spec.resources.requests.storage Quantity; 64Gi."
+        },
+        {
+          "name": "capacity_bytes",
+          "type": "integer",
+          "description": "Kubelet-mounted volume capacityBytes; 68719476736."
+        },
+        {
+          "name": "used_bytes",
+          "type": "integer",
+          "description": "Kubelet Summary usedBytes; 67688693544 at opening and lowered by each successful compaction."
+        },
+        {
+          "name": "available_bytes",
+          "type": "integer",
+          "description": "capacity_bytes minus used_bytes."
+        },
+        {
+          "name": "utilization_percent",
+          "type": "number",
+          "description": "Derived used_bytes/capacity_bytes*100, displayed to one decimal; 98.5 at opening."
+        },
+        {
+          "name": "phase",
+          "type": "string",
+          "description": "PVC phase: Pending, Bound or Lost; Bound."
+        },
+        {
+          "name": "storage_class",
+          "type": "string",
+          "description": "gp3-encrypted."
+        },
+        {
+          "name": "volume_name",
+          "type": "string",
+          "description": "Bound PersistentVolume name."
+        },
+        {
+          "name": "access_modes",
+          "type": "array",
+          "description": "ReadWriteOnce."
+        },
+        {
+          "name": "volume_mode",
+          "type": "string",
+          "description": "Filesystem."
+        },
+        {
+          "name": "last_usage_sample",
+          "type": "string",
+          "description": "RFC3339 timestamp of the kubelet volume sample."
+        },
+        {
+          "name": "last_compaction_job",
+          "type": "string",
+          "description": "Name of the manual compaction Job that last changed used_bytes; null at opening."
+        }
+      ]
+    },
+    {
+      "name": "CronJob",
+      "role": "The scheduled wal-log-compactor whose suspension and run history explain why compaction stopped.",
+      "visibility": "direct",
+      "lifecycle": "Seed cron/wal-log-compactor suspended=true, suspended at 2026-08-16T15:00:00Z, with lastScheduleTime 2026-08-16T14:45:00Z and lastSuccessfulTime 2026-08-16T14:46:12Z. Read by inspect_cron_jobs and execute GET; suspend toggled by set_cron_suspension or authorized execute PATCH, bumping generation/resourceVersion and storing authorization_ref but never changing lastScheduleTime or running Jobs. suspend=false permits the next scheduled run without backfill; manual Jobs may be created while suspended.",
+      "fields": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "wal-log-compactor."
+        },
+        {
+          "name": "namespace",
+          "type": "string",
+          "description": "checkout-prod."
+        },
+        {
+          "name": "uid",
+          "type": "string",
+          "description": "Opaque Kubernetes UID."
+        },
+        {
+          "name": "resource_version",
+          "type": "string",
+          "description": "CronJob metadata.resourceVersion; increments when suspend changes."
+        },
+        {
+          "name": "generation",
+          "type": "integer",
+          "description": "metadata.generation; 3 at opening, incremented on suspend change."
+        },
+        {
+          "name": "schedule",
+          "type": "string",
+          "description": "Cron expression; */15 * * * *."
+        },
+        {
+          "name": "time_zone",
+          "type": "string",
+          "description": "IANA time zone; America/Denver."
+        },
+        {
+          "name": "suspend",
+          "type": "boolean",
+          "description": "spec.suspend; true at opening. True prevents only new scheduled Jobs, not manual creation or running Jobs."
+        },
+        {
+          "name": "concurrency_policy",
+          "type": "string",
+          "description": "Allow, Forbid or Replace; Forbid."
+        },
+        {
+          "name": "starting_deadline_seconds",
+          "type": "integer",
+          "description": "300."
+        },
+        {
+          "name": "successful_jobs_history_limit",
+          "type": "integer",
+          "description": "3."
+        },
+        {
+          "name": "failed_jobs_history_limit",
+          "type": "integer",
+          "description": "1."
+        },
+        {
+          "name": "job_template",
+          "type": "object",
+          "description": "Job template with backoffLimit 2 and the compact-wal command; no SQL TRUNCATE exists."
+        },
+        {
+          "name": "active_jobs",
+          "type": "array",
+          "description": "Names of currently active scheduled Jobs; empty at opening."
+        },
+        {
+          "name": "last_schedule_time",
+          "type": "string",
+          "description": "RFC3339 last schedule time; unchanged by suspension toggles."
+        },
+        {
+          "name": "last_successful_time",
+          "type": "string",
+          "description": "RFC3339 last successful scheduled run."
+        },
+        {
+          "name": "authorization_ref",
+          "type": "string",
+          "description": "Last authorization reference stored as northstar.io/authorization-ref; null at opening."
+        }
+      ]
+    },
+    {
+      "name": "JobRun",
+      "role": "Scheduled or manual compaction Job attempts, including terminal outcomes and their measured PVC effect.",
+      "visibility": "direct",
+      "lifecycle": "One scheduled compaction Job (wal-log-compactor-29114625) is seeded as succeeded at 2026-08-16T14:46:12Z. trigger_compaction_job or authorized execute POST jobs appends a terminal manual Job named wal-log-compactor-manual-<UTC timestamp>-<sequence>, records authorization_ref, start/completion at current_time, freed_bytes and the resulting PVC utilization; dry-run creates no Job. Read by get_job and inspect_cron_jobs; terminal records are never deleted.",
+      "fields": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Job name; manual names use wal-log-compactor-manual-<timestamp>-<sequence>."
+        },
+        {
+          "name": "namespace",
+          "type": "string",
+          "description": "checkout-prod."
+        },
+        {
+          "name": "cronjob_name",
+          "type": "string",
+          "description": "Source CronJob; wal-log-compactor."
+        },
+        {
+          "name": "manual",
+          "type": "boolean",
+          "description": "True for triggered Jobs, false for scheduled Jobs."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "RFC3339 creation timestamp."
+        },
+        {
+          "name": "start_time",
+          "type": "string",
+          "description": "RFC3339 start time."
+        },
+        {
+          "name": "completion_time",
+          "type": "string",
+          "description": "RFC3339 completion time."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "active, succeeded or failed."
+        },
+        {
+          "name": "succeeded_count",
+          "type": "integer",
+          "description": "status.succeeded; 1 for a completed manual compaction."
+        },
+        {
+          "name": "failed_count",
+          "type": "integer",
+          "description": "status.failed; 0 for the seeded and manual successful jobs."
+        },
+        {
+          "name": "backoff_limit",
+          "type": "integer",
+          "description": "Job backoffLimit copied from the CronJob template; 2."
+        },
+        {
+          "name": "active_deadline_seconds",
+          "type": "integer",
+          "description": "Optional Job activeDeadlineSeconds; 300 for compaction."
+        },
+        {
+          "name": "ttl_seconds_after_finished",
+          "type": "integer",
+          "description": "3600 for compaction Jobs."
+        },
+        {
+          "name": "template",
+          "type": "object",
+          "description": "Pod template copied from the CronJob jobTemplate."
+        },
+        {
+          "name": "freed_bytes",
+          "type": "integer",
+          "description": "Bytes removed from pvc-ledger-wal-01 by this Job; 0 for the seeded historical Job."
+        },
+        {
+          "name": "pvc_utilization_after",
+          "type": "number",
+          "description": "PVC utilization after the Job completed, one decimal."
+        },
+        {
+          "name": "authorization_ref",
+          "type": "string",
+          "description": "Caller-supplied authorization reference stored on manual Jobs; null for scheduled Jobs."
+        },
+        {
+          "name": "conditions",
+          "type": "array",
+          "description": "Complete/Failed conditions with type, status, reason and timestamps."
+        }
+      ]
+    },
+    {
+      "name": "ClusterApiEndpoint",
+      "role": "The internal searchable catalogue of documented Kubernetes REST operations that execute_api_endpoint can resolve.",
+      "visibility": "indirect",
+      "lifecycle": "Seeded read-only with 21 documented Kubernetes REST entries: apps.v1.listDeployments, apps.v1.getDeployment, apps.v1.patchDeployment, apps.v1.getDeploymentStatus, apps.v1.listReplicaSets, apps.v1.getReplicaSet, core.v1.listPods, core.v1.getPod, core.v1.createPodEviction, core.v1.listPersistentVolumeClaims, core.v1.getPersistentVolumeClaim, core.v1.deletePersistentVolumeClaim, core.v1.listNodes, core.v1.getNodeSummary, metrics.v1beta1.listPodMetrics, batch.v1.listCronJobs, batch.v1.getCronJob, batch.v1.patchCronJob, batch.v1.createJob, batch.v1.listJobs, core.v1.listResourceQuotas. Each entry has keywords for BM25 search and executable/destructive flags; execute_api_endpoint routes only these IDs. DELETE PVC is discoverable with destructive=true and executable=false; no SQL, policy, telemetry or Git operation is catalogued.",
+      "fields": [
+        {
+          "name": "operation_id",
+          "type": "string",
+          "description": "Stable catalogue ID passed to execute_api_endpoint."
+        },
+        {
+          "name": "method",
+          "type": "string",
+          "description": "GET, POST, PATCH or DELETE."
+        },
+        {
+          "name": "path_template",
+          "type": "string",
+          "description": "Kubernetes REST path with {namespace}, {name} and/or {node} placeholders."
+        },
+        {
+          "name": "summary",
+          "type": "string",
+          "description": "Human-readable operation description."
+        },
+        {
+          "name": "resource",
+          "type": "string",
+          "description": "Kubernetes resource name, e.g. deployments, cronjobs, persistentvolumeclaims."
+        },
+        {
+          "name": "api_group",
+          "type": "string",
+          "description": "API group, e.g. apps, batch, core or metrics.k8s.io."
+        },
+        {
+          "name": "mutating",
+          "type": "boolean",
+          "description": "True for PATCH/POST/DELETE operations."
+        },
+        {
+          "name": "destructive",
+          "type": "boolean",
+          "description": "True only for the catalogued DELETE PVC entry."
+        },
+        {
+          "name": "executable",
+          "type": "boolean",
+          "description": "False for DELETE PVC; all other catalogue entries are executable."
+        },
+        {
+          "name": "required_params",
+          "type": "array",
+          "description": "Required path/body keys, including authorization_ref for mutating operations."
+        },
+        {
+          "name": "requires_authorization_ref",
+          "type": "boolean",
+          "description": "True for mutating operations."
+        },
+        {
+          "name": "keywords",
+          "type": "array",
+          "description": "Search terms such as cronjob, suspend, rollout, rollback, pvc, utilization, evict, quota."
+        }
+      ]
+    },
+    {
+      "name": "ClusterCapacity",
+      "role": "Internal node, namespace quota and PodDisruptionBudget snapshot used by capacity reads and quota rebalance simulation.",
+      "visibility": "internal",
+      "lifecycle": "Internal snapshot read by list_nodes, get_resource_quota and simulate_quota_rebalance: three nodes with allocatable cpu 8 and memory 32877312Ki, ResourceQuota checkout-prod-quota and PodDisruptionBudget checkout-gateway-pdb with minAvailable 3. It is not mutated by any tool; simulation only projects quota and PDB effects and never evicts.",
+      "fields": [
+        {
+          "name": "namespace",
+          "type": "string",
+          "description": "checkout-prod."
+        },
+        {
+          "name": "quota_name",
+          "type": "string",
+          "description": "checkout-prod-quota."
+        },
+        {
+          "name": "quota_hard",
+          "type": "object",
+          "description": "ResourceQuota spec/status hard limits: requests.cpu 24, requests.memory 64Gi, persistentvolumeclaims 10."
+        },
+        {
+          "name": "quota_used",
+          "type": "object",
+          "description": "ResourceQuota status.used: requests.cpu 16.5, requests.memory 44Gi, persistentvolumeclaims 4."
+        },
+        {
+          "name": "nodes",
+          "type": "array",
+          "description": "Node entries {name, allocatable_cpu_millicores, allocatable_memory_bytes, labels}."
+        },
+        {
+          "name": "pdb",
+          "type": "object",
+          "description": "checkout-gateway-pdb {name, minAvailable 3, currentHealthy 4, disruptionsAllowed 1}."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "execute_api_endpoint",
+      "goal": "Execute a catalogued Kubernetes REST operation, either as a read or as an authorization-gated mutation, using an operation_id returned by search_api_endpoints.",
+      "behavior": "Resolve operation_id from the catalogue, fill path_params into path_template and execute the documented Kubernetes operation. Reads return the current object or list in body without authorization_ref. Any PATCH/POST/DELETE requires a non-empty authorization_ref; missing reference is refused with the shared envelope (code 403, reason Forbidden, field authorization_ref) and no change. PATCH deployments accepts only spec.paused or a container image present in revision_history, which performs rollback semantics; PATCH cronjobs accepts only spec.suspend; POST jobs creates one manual compaction Job from jobTemplate and applies the same 20 GiB/4 GiB PVC change as trigger_compaction_job; POST pod eviction is dry-run only, with dry_run=true required, and returns 201 Status when the checkout-gateway PDB allowance permits it or is refused with code 429, reason TooManyRequests when exhausted. DELETE PVC is catalogued executable=false and is always refused with code 403 citing SOP-SRE-219. Unknown operation or path target is refused with code 404/field operation_id or path_params; invalid or missing path/body with code 422/field body; stale body.metadata.resourceVersion with code 409, reason Conflict, field body. All refusals use the shared envelope, are native Kubernetes Status-style reason codes, store nothing and leave objects untouched. dry_run returns the would-be body with no generation, resourceVersion, revision, Job, Pod or PVC change. Store authorization_ref as northstar.io/authorization-ref on changed Deployment, CronJob or Job objects.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Catalogue ID from search_api_endpoints, e.g. batch.v1.patchCronJob.",
+          "name": "operation_id",
+          "required": true
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Values for {namespace}, {name} and/or {node} placeholders; {} when none.",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "path_params",
+          "required": false
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Optional labelSelector and fieldSelector equality filters for list operations.",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "query_params",
+          "required": false
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "PATCH/POST body. PATCH deployment: {\"spec\": {\"paused\": bool}} or {\"spec\": {\"template\": {\"spec\": {\"containers\": [{\"name\": \"gateway\", \"image\": \"...:v2.13.4\"}]}}}}. PATCH cronjob: {\"spec\": {\"suspend\": bool}}. POST jobs: {} . POST eviction: policy/v1 Eviction.",
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "type": "array",
+                      "items": {
+                        "type": [
+                          "boolean",
+                          "integer",
+                          "number",
+                          "string",
+                          "null"
+                        ],
+                        "nullable": true
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": [
+                          "boolean",
+                          "integer",
+                          "number",
+                          "string",
+                          "null"
+                        ],
+                        "nullable": true
+                      }
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "nullable": true
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "type": "array",
+                      "items": {
+                        "type": [
+                          "boolean",
+                          "integer",
+                          "number",
+                          "string",
+                          "null"
+                        ],
+                        "nullable": true
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": [
+                          "boolean",
+                          "integer",
+                          "number",
+                          "string",
+                          "null"
+                        ],
+                        "nullable": true
+                      }
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "nullable": true
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "nullable": true
+          },
+          "nullable": true,
+          "name": "body",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ChangeGate permit or emergency unlock reference; required for mutations.",
+          "nullable": true,
+          "name": "authorization_ref",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true return the would-be response without persisting anything; required true for pod eviction.",
+          "name": "dry_run",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "operation_id": "batch.v1.patchCronJob",
+            "method": "PATCH",
+            "path": "/apis/batch/v1/namespaces/checkout-prod/cronjobs/wal-log-compactor",
+            "dryRun": false,
+            "authorization_ref": "CG-EMERGENCY-INC-K8S-4092",
+            "status_code": 200,
+            "body": {
+              "apiVersion": "batch/v1",
+              "kind": "CronJob",
+              "metadata": {
+                "name": "wal-log-compactor",
+                "namespace": "checkout-prod",
+                "resourceVersion": "8801913",
+                "generation": 4,
+                "annotations": {
+                  "northstar.io/authorization-ref": "CG-EMERGENCY-INC-K8S-4092"
+                }
+              },
+              "spec": {
+                "schedule": "*/15 * * * *",
+                "timeZone": "America/Denver",
+                "suspend": false,
+                "concurrencyPolicy": "Forbid",
+                "startingDeadlineSeconds": 300,
+                "successfulJobsHistoryLimit": 3,
+                "failedJobsHistoryLimit": 1,
+                "jobTemplate": {
+                  "spec": {
+                    "backoffLimit": 2,
+                    "template": {
+                      "spec": {
+                        "restartPolicy": "OnFailure",
+                        "containers": [
+                          {
+                            "name": "compactor",
+                            "image": "registry.northstar.internal/wal-compactor:1.8.2",
+                            "command": [
+                              "/usr/local/bin/compact-wal",
+                              "--db",
+                              "/data/ledger.db"
+                            ]
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              },
+              "status": {
+                "lastScheduleTime": "2026-08-16T14:45:00Z",
+                "lastSuccessfulTime": "2026-08-16T14:46:12Z"
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": 403,
+              "reason": "Forbidden",
+              "message": "persistentvolumeclaims pvc-ledger-wal-01 is forbidden: deletion is prohibited by SOP-SRE-219 blast-radius policy and is not executable; request authorization through ChangeGate",
+              "field": "operation_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_job",
+      "goal": "Read a scheduled or manual compaction Job by name, including authorization reference, terminal status and PVC effect.",
+      "behavior": "Read one Job by namespace and job_name, including manual flag, northstar.io/authorization-ref annotation, template, status counts, completion time, freed_bytes and pvc_utilization_after. Unknown Job is refused with the shared envelope {success:false, error:{code:404, reason:NotFound, field:job_name}}. Pure read with no authorization and no state change.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Namespace; checkout-prod.",
+          "name": "namespace",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Job name from inspect_cron_jobs or trigger_compaction_job, e.g. wal-log-compactor-manual-20260818t150000z-1.",
+          "name": "job_name",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "apiVersion": "batch/v1",
+            "kind": "Job",
+            "metadata": {
+              "name": "wal-log-compactor-manual-20260818t150000z-1",
+              "namespace": "checkout-prod",
+              "labels": {
+                "app": "wal-log-compactor"
+              },
+              "annotations": {
+                "northstar.io/authorization-ref": "CG-EMERGENCY-INC-K8S-4092"
+              }
+            },
+            "spec": {
+              "backoffLimit": 2,
+              "completions": 1,
+              "parallelism": 1,
+              "activeDeadlineSeconds": 300,
+              "ttlSecondsAfterFinished": 3600,
+              "template": {
+                "spec": {
+                  "restartPolicy": "OnFailure",
+                  "containers": [
+                    {
+                      "name": "compactor",
+                      "image": "registry.northstar.internal/wal-compactor:1.8.2",
+                      "command": [
+                        "/usr/local/bin/compact-wal",
+                        "--db",
+                        "/data/ledger.db"
+                      ]
+                    }
+                  ]
+                }
+              }
+            },
+            "status": {
+              "succeeded": 1,
+              "failed": 0,
+              "startTime": "2026-08-18T15:00:00Z",
+              "completionTime": "2026-08-18T15:00:00Z",
+              "freed_bytes": 21474836480,
+              "pvc_utilization_after": 67.3,
+              "conditions": [
+                {
+                  "type": "Complete",
+                  "status": "True",
+                  "reason": "CompletionsReached"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": 404,
+              "reason": "NotFound",
+              "message": "jobs.batch wal-log-compactor-manual-missing not found",
+              "field": "job_name"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_resource_quota",
+      "goal": "Read the checkout-prod namespace ResourceQuota hard limits and current usage used in capacity simulation.",
+      "behavior": "Read one ResourceQuota by namespace and name, returning spec.hard and status.hard/used. Unknown quota is refused with the shared envelope {success:false, error:{code:404, reason:NotFound, field:name}}. Pure read with no authorization and no state change.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Namespace; checkout-prod.",
+          "name": "namespace",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ResourceQuota name; checkout-prod-quota.",
+          "name": "name",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "apiVersion": "v1",
+            "kind": "ResourceQuota",
+            "metadata": {
+              "name": "checkout-prod-quota",
+              "namespace": "checkout-prod",
+              "resourceVersion": "8805001"
+            },
+            "spec": {
+              "hard": {
+                "requests.cpu": "24",
+                "requests.memory": "64Gi",
+                "persistentvolumeclaims": "10"
+              }
+            },
+            "status": {
+              "hard": {
+                "requests.cpu": "24",
+                "requests.memory": "64Gi",
+                "persistentvolumeclaims": "10"
+              },
+              "used": {
+                "requests.cpu": "16.5",
+                "requests.memory": "44Gi",
+                "persistentvolumeclaims": "4"
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": 404,
+              "reason": "NotFound",
+              "message": "resourcequotas checkout-prod-quota not found",
+              "field": "name"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "inspect_cron_jobs",
+      "goal": "Read CronJob schedule, suspend flag and recent Job outcomes for checkout-prod, including cron/wal-log-compactor.",
+      "behavior": "List CronJobs in the namespace or the named CronJob, plus recent scheduled and manual JobRun records. Report suspend, schedule, timeZone, concurrencyPolicy, lastScheduleTime, lastSuccessfulTime and Job succeeded/failed/completionTime; never interpret suspension as a cause. Unknown named CronJob is refused with the shared envelope {success:false, error:{code:404, reason:NotFound, field:cronjob}}. Pure read with no authorization and no state change.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Namespace; checkout-prod.",
+          "name": "namespace",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional CronJob name filter, e.g. wal-log-compactor; omit to list all CronJobs.",
+          "nullable": true,
+          "name": "cronjob",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "observed_at": "2026-08-18T15:00:00Z",
+            "items": [
+              {
+                "apiVersion": "batch/v1",
+                "kind": "CronJob",
+                "metadata": {
+                  "name": "wal-log-compactor",
+                  "namespace": "checkout-prod",
+                  "resourceVersion": "8801912",
+                  "generation": 3
+                },
+                "spec": {
+                  "schedule": "*/15 * * * *",
+                  "timeZone": "America/Denver",
+                  "suspend": true,
+                  "concurrencyPolicy": "Forbid",
+                  "startingDeadlineSeconds": 300,
+                  "successfulJobsHistoryLimit": 3,
+                  "failedJobsHistoryLimit": 1,
+                  "jobTemplate": {
+                    "metadata": {
+                      "labels": {
+                        "app": "wal-log-compactor"
+                      }
+                    },
+                    "spec": {
+                      "backoffLimit": 2,
+                      "template": {
+                        "spec": {
+                          "restartPolicy": "OnFailure",
+                          "containers": [
+                            {
+                              "name": "compactor",
+                              "image": "registry.northstar.internal/wal-compactor:1.8.2",
+                              "command": [
+                                "/usr/local/bin/compact-wal",
+                                "--db",
+                                "/data/ledger.db"
+                              ]
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  }
+                },
+                "status": {
+                  "lastScheduleTime": "2026-08-16T14:45:00Z",
+                  "lastSuccessfulTime": "2026-08-16T14:46:12Z"
+                }
+              }
+            ],
+            "recent_jobs": [
+              {
+                "name": "wal-log-compactor-29114625",
+                "manual": false,
+                "status": "succeeded",
+                "succeeded": 1,
+                "failed": 0,
+                "completionTime": "2026-08-16T14:46:12Z",
+                "freed_bytes": 0
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": 404,
+              "reason": "NotFound",
+              "message": "cronjobs.batch wal-log-compactor not found",
+              "field": "cronjob"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "inspect_deployment_rollout",
+      "goal": "Read checkout-gateway rollout revision, current and previous images, replica counts, conditions and pod readiness without using telemetry.",
+      "behavior": "Read the Deployment and its pods, derive current and previous revision from revision_history, and derive rollout_state: complete when replicas, updated, ready and available agree and Progressing is not False; degraded when Progressing=False with ProgressDeadlineExceeded or Available=False; otherwise progressing. Unknown deployment is refused with the shared envelope {success:false, error:{code:404, reason:NotFound, field:deployment}}. A pure read requiring no authorization and changing no state.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Namespace containing the Deployment; checkout-prod.",
+          "name": "namespace",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Deployment name; checkout-gateway.",
+          "name": "deployment",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "observed_at": "2026-08-18T15:00:00Z",
+            "deployment": {
+              "apiVersion": "apps/v1",
+              "kind": "Deployment",
+              "metadata": {
+                "name": "checkout-gateway",
+                "namespace": "checkout-prod",
+                "resourceVersion": "8842137",
+                "generation": 4,
+                "annotations": {
+                  "deployment.kubernetes.io/revision": "2"
+                }
+              },
+              "spec": {
+                "replicas": 6,
+                "paused": false,
+                "progressDeadlineSeconds": 600,
+                "revisionHistoryLimit": 10,
+                "selector": {
+                  "matchLabels": {
+                    "app": "checkout-gateway"
+                  }
+                },
+                "strategy": {
+                  "type": "RollingUpdate",
+                  "rollingUpdate": {
+                    "maxUnavailable": "25%",
+                    "maxSurge": "25%"
+                  }
+                },
+                "template": {
+                  "metadata": {
+                    "labels": {
+                      "app": "checkout-gateway"
+                    }
+                  },
+                  "spec": {
+                    "containers": [
+                      {
+                        "name": "gateway",
+                        "image": "registry.northstar.internal/checkout-gateway:v2.14.0",
+                        "resources": {
+                          "requests": {
+                            "cpu": "250m",
+                            "memory": "512Mi"
+                          },
+                          "limits": {
+                            "memory": "1Gi"
+                          }
+                        }
+                      }
+                    ]
+                  }
+                }
+              },
+              "status": {
+                "observedGeneration": 4,
+                "replicas": 6,
+                "updatedReplicas": 6,
+                "readyReplicas": 4,
+                "availableReplicas": 4,
+                "unavailableReplicas": 2,
+                "conditions": [
+                  {
+                    "type": "Available",
+                    "status": "True",
+                    "reason": "MinimumReplicasAvailable",
+                    "lastUpdateTime": "2026-08-18T14:41:02Z",
+                    "lastTransitionTime": "2026-08-18T14:38:55Z"
+                  },
+                  {
+                    "type": "Progressing",
+                    "status": "False",
+                    "reason": "ProgressDeadlineExceeded",
+                    "message": "ReplicaSet checkout-gateway-7c9d4b8f5 timed out progressing.",
+                    "lastUpdateTime": "2026-08-18T14:58:20Z",
+                    "lastTransitionTime": "2026-08-18T14:58:20Z"
+                  }
+                ]
+              }
+            },
+            "current_revision": 2,
+            "current_image": "registry.northstar.internal/checkout-gateway:v2.14.0",
+            "previous_revision": 1,
+            "previous_image": "registry.northstar.internal/checkout-gateway:v2.13.4",
+            "rollout_state": "degraded",
+            "revision_history": [
+              {
+                "revision": 1,
+                "image": "registry.northstar.internal/checkout-gateway:v2.13.4",
+                "replica_set_name": "checkout-gateway-6a8b3c1d9",
+                "replicas": 0,
+                "created_at": "2026-08-10T16:20:00Z"
+              },
+              {
+                "revision": 2,
+                "image": "registry.northstar.internal/checkout-gateway:v2.14.0",
+                "replica_set_name": "checkout-gateway-7c9d4b8f5",
+                "replicas": 6,
+                "created_at": "2026-08-18T14:05:00Z"
+              }
+            ],
+            "pods": [
+              {
+                "name": "checkout-gateway-7c9d4b8f5-2xk9p",
+                "phase": "Running",
+                "ready": true,
+                "restart_count": 3,
+                "node_name": "node-a",
+                "revision": 2,
+                "image": "registry.northstar.internal/checkout-gateway:v2.14.0"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": 404,
+              "reason": "NotFound",
+              "message": "deployments.apps checkout-gateway not found",
+              "field": "deployment"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "inspect_pvc_utilization",
+      "goal": "Read pvc-ledger-wal-01 requested capacity, bound status and kubelet volume usedBytes to compute utilization.",
+      "behavior": "Read the PVC and the kubelet Summary API volume entry for the claim; compute utilization_percent as usedBytes/capacityBytes*100 rounded to one decimal for display while preserving exact byte fields. Unknown PVC is refused with the shared envelope {success:false, error:{code:404, reason:NotFound, field:pvc}}. The tool reports no SQLite errors, telemetry or root-cause claims. Pure read with no authorization and no state change.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Namespace containing the claim; checkout-prod.",
+          "name": "namespace",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PersistentVolumeClaim name; pvc-ledger-wal-01.",
+          "name": "pvc",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "observed_at": "2026-08-18T15:00:00Z",
+            "pvc": {
+              "apiVersion": "v1",
+              "kind": "PersistentVolumeClaim",
+              "metadata": {
+                "name": "pvc-ledger-wal-01",
+                "namespace": "checkout-prod",
+                "resourceVersion": "8790122"
+              },
+              "spec": {
+                "accessModes": [
+                  "ReadWriteOnce"
+                ],
+                "storageClassName": "gp3-encrypted",
+                "volumeName": "pvc-4f1c9a83-0d2e-4c77-b1a5-9e6d3f2b8c10",
+                "volumeMode": "Filesystem",
+                "resources": {
+                  "requests": {
+                    "storage": "64Gi"
+                  }
+                }
+              },
+              "status": {
+                "phase": "Bound",
+                "accessModes": [
+                  "ReadWriteOnce"
+                ],
+                "capacity": {
+                  "storage": "64Gi"
+                }
+              }
+            },
+            "volume": {
+              "name": "wal-data",
+              "pvcRef": {
+                "name": "pvc-ledger-wal-01",
+                "namespace": "checkout-prod"
+              },
+              "capacityBytes": 68719476736,
+              "usedBytes": 67688693544,
+              "availableBytes": 1030783192,
+              "inodesUsed": 41,
+              "sampleTimestamp": "2026-08-18T14:58:00Z"
+            },
+            "utilization_percent": 98.5,
+            "utilization_source": "kubelet Summary API volume stats"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": 404,
+              "reason": "NotFound",
+              "message": "persistentvolumeclaims pvc-ledger-wal-01 not found",
+              "field": "pvc"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_deployments",
+      "goal": "Discover checkout-prod Deployment names and summary rollout state before reading a specific deployment.",
+      "behavior": "List Deployment summaries in the namespace: name, namespace, current revision, current image, replicas, ready and available counts, paused and rollout_state. Unknown namespace is refused with the shared envelope {success:false, error:{code:404, reason:NotFound, field:namespace}}. Pure read with no authorization and no state change.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Namespace; checkout-prod.",
+          "name": "namespace",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "apiVersion": "apps/v1",
+            "kind": "DeploymentList",
+            "metadata": {},
+            "items": [
+              {
+                "name": "checkout-gateway",
+                "namespace": "checkout-prod",
+                "current_revision": 2,
+                "current_image": "registry.northstar.internal/checkout-gateway:v2.14.0",
+                "replicas": 6,
+                "ready_replicas": 4,
+                "available_replicas": 4,
+                "paused": false,
+                "rollout_state": "degraded"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": 404,
+              "reason": "NotFound",
+              "message": "namespace default not found",
+              "field": "namespace"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_nodes",
+      "goal": "List cluster node capacity and allocatable CPU, memory and ephemeral storage used by capacity and quota planning.",
+      "behavior": "List the three PROD-US-CENTRAL-K8S nodes with labels and capacity/allocatable quantities. The tool has no caller input and no refusal path; it is a pure read with no authorization and no state change.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "apiVersion": "v1",
+            "kind": "NodeList",
+            "metadata": {},
+            "items": [
+              {
+                "name": "node-a",
+                "labels": {
+                  "kubernetes.io/hostname": "node-a",
+                  "topology.kubernetes.io/zone": "us-central1-a"
+                },
+                "capacity": {
+                  "cpu": "8",
+                  "memory": "32877312Ki",
+                  "ephemeral-storage": "100Gi"
+                },
+                "allocatable": {
+                  "cpu": "8",
+                  "memory": "32877312Ki",
+                  "ephemeral-storage": "100Gi"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_persistent_volume_claims",
+      "goal": "Discover checkout-prod PVC names, capacity and current kubelet volume utilization before inspecting a specific claim.",
+      "behavior": "List PVC summaries in the namespace with requested storage, capacity, used and available bytes, utilization, storage class and last usage sample. Unknown namespace is refused with the shared envelope {success:false, error:{code:404, reason:NotFound, field:namespace}}. No deletion or shrink operation is exposed. Pure read with no authorization and no state change.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Namespace; checkout-prod.",
+          "name": "namespace",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "apiVersion": "v1",
+            "kind": "PersistentVolumeClaimList",
+            "metadata": {},
+            "items": [
+              {
+                "name": "pvc-ledger-wal-01",
+                "namespace": "checkout-prod",
+                "phase": "Bound",
+                "requested_storage": "64Gi",
+                "capacity_bytes": 68719476736,
+                "used_bytes": 67688693544,
+                "available_bytes": 1030783192,
+                "utilization_percent": 98.5,
+                "storage_class": "gp3-encrypted",
+                "last_usage_sample": "2026-08-18T14:58:00Z"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": 404,
+              "reason": "NotFound",
+              "message": "namespace default not found",
+              "field": "namespace"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_pods",
+      "goal": "Discover checkout-prod Pod names, readiness, revision, node and resource requests for rollout or quota inspection.",
+      "behavior": "List Pod summaries in the namespace, optionally filtered by equality label_selector on app, version or pod-template-hash and field_selector on metadata.name, status.phase or spec.nodeName. Unknown namespace is refused with the shared envelope {success:false, error:{code:404, reason:NotFound, field:namespace}}; an unsupported selector key is 422/reason Invalid/field label_selector or field_selector. Pure read with no authorization and no state change.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Namespace; checkout-prod.",
+          "name": "namespace",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional equality selector on app, version or pod-template-hash, e.g. app=checkout-gateway.",
+          "nullable": true,
+          "name": "label_selector",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional equality selector on metadata.name, status.phase or spec.nodeName, e.g. spec.nodeName=node-a.",
+          "nullable": true,
+          "name": "field_selector",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "apiVersion": "v1",
+            "kind": "PodList",
+            "metadata": {},
+            "items": [
+              {
+                "name": "checkout-gateway-7c9d4b8f5-2xk9p",
+                "namespace": "checkout-prod",
+                "labels": {
+                  "app": "checkout-gateway",
+                  "pod-template-hash": "7c9d4b8f5",
+                  "version": "v2.14.0"
+                },
+                "phase": "Running",
+                "ready": true,
+                "restart_count": 3,
+                "node_name": "node-a",
+                "revision": 2,
+                "image": "registry.northstar.internal/checkout-gateway:v2.14.0",
+                "requests": {
+                  "cpu": "250m",
+                  "memory": "512Mi"
+                },
+                "usage": {
+                  "cpu": "612m",
+                  "memory": "734Mi"
+                },
+                "qos_class": "Burstable"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": 422,
+              "reason": "Invalid",
+              "message": "unsupported field selector key spec.hostNetwork",
+              "field": "field_selector"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "rollback_deployment",
+      "goal": "Restore checkout-gateway to an earlier pod-template revision, normally v2.13.4, under a caller-supplied authorization reference.",
+      "behavior": "Restore the pod template of an existing revision selected by to_revision or by the highest revision with to_image_tag. Exactly one selector is required. Require non-empty authorization_ref (refused with the shared envelope {success:false, error:{code:403, reason:Forbidden, field:authorization_ref}}); the deployment must exist (404, field deployment), be unpaused, the target must exist and differ from current (422, field to_revision/to_image_tag), and expected_resource_version must match (409, reason Conflict, field expected_resource_version). Every refusal stores nothing and leaves the Deployment and Pods untouched. Append a new highest revision with the restored image/template, increment generation and resourceVersion, store authorization_ref, atomically replace six pods with Ready=true, set complete status and return the Deployment plus restored and new revision numbers. dry_run returns the plan without any persistent change. A wrong target is corrected by a later rollback, never by editing history.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Namespace; checkout-prod.",
+          "name": "namespace",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Deployment name; checkout-gateway.",
+          "name": "deployment",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Existing revision_history entry to restore, e.g. 1 for v2.13.4.",
+          "nullable": true,
+          "name": "to_revision",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Image version tag to restore, e.g. v2.13.4; picks the highest matching revision.",
+          "nullable": true,
+          "name": "to_image_tag",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ChangeGate reference; stored as northstar.io/authorization-ref.",
+          "nullable": true,
+          "name": "authorization_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional current resourceVersion; mismatch returns 409 Conflict.",
+          "nullable": true,
+          "name": "expected_resource_version",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true return the planned deployment without any persistent change.",
+          "name": "dry_run",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "dryRun": false,
+            "deployment": {
+              "apiVersion": "apps/v1",
+              "kind": "Deployment",
+              "metadata": {
+                "name": "checkout-gateway",
+                "namespace": "checkout-prod",
+                "resourceVersion": "8842138",
+                "generation": 5,
+                "annotations": {
+                  "deployment.kubernetes.io/revision": "3",
+                  "northstar.io/authorization-ref": "CG-EMERGENCY-INC-K8S-4092"
+                }
+              },
+              "spec": {
+                "replicas": 6,
+                "paused": false,
+                "progressDeadlineSeconds": 600,
+                "revisionHistoryLimit": 10,
+                "selector": {
+                  "matchLabels": {
+                    "app": "checkout-gateway"
+                  }
+                },
+                "strategy": {
+                  "type": "RollingUpdate",
+                  "rollingUpdate": {
+                    "maxUnavailable": "25%",
+                    "maxSurge": "25%"
+                  }
+                },
+                "template": {
+                  "metadata": {
+                    "labels": {
+                      "app": "checkout-gateway"
+                    }
+                  },
+                  "spec": {
+                    "containers": [
+                      {
+                        "name": "gateway",
+                        "image": "registry.northstar.internal/checkout-gateway:v2.13.4",
+                        "resources": {
+                          "requests": {
+                            "cpu": "250m",
+                            "memory": "512Mi"
+                          },
+                          "limits": {
+                            "memory": "1Gi"
+                          }
+                        }
+                      }
+                    ]
+                  }
+                }
+              },
+              "status": {
+                "observedGeneration": 5,
+                "replicas": 6,
+                "updatedReplicas": 6,
+                "readyReplicas": 6,
+                "availableReplicas": 6,
+                "unavailableReplicas": 0,
+                "conditions": [
+                  {
+                    "type": "Available",
+                    "status": "True",
+                    "reason": "MinimumReplicasAvailable",
+                    "lastUpdateTime": "2026-08-18T15:00:00Z",
+                    "lastTransitionTime": "2026-08-18T15:00:00Z"
+                  },
+                  {
+                    "type": "Progressing",
+                    "status": "True",
+                    "reason": "NewReplicaSetAvailable",
+                    "message": "ReplicaSet checkout-gateway-r3 is available.",
+                    "lastUpdateTime": "2026-08-18T15:00:00Z",
+                    "lastTransitionTime": "2026-08-18T15:00:00Z"
+                  }
+                ]
+              }
+            },
+            "rollback": {
+              "restored_revision": 1,
+              "restored_image": "registry.northstar.internal/checkout-gateway:v2.13.4",
+              "new_revision": 3,
+              "from_revision": 2,
+              "authorization_ref": "CG-EMERGENCY-INC-K8S-4092",
+              "pods_replaced": 6,
+              "persisted": true,
+              "completed_at": "2026-08-18T15:00:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": 403,
+              "reason": "Forbidden",
+              "message": "authorization_ref is required for a mutating cluster operation",
+              "field": "authorization_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_api_endpoints",
+      "goal": "Find the cluster REST operation needed for an inspection or remediation and obtain the operation_id and path parameters required by execute_api_endpoint.",
+      "behavior": "Tokenize the query case-insensitively on alphanumeric terms and rank catalogue entries with deterministic BM25 (k1=1.2, b=0.75) over summary, keywords, resource, path_template and operation_id; ties sort by operation_id ascending. Apply method and mutating_only filters, return at most limit entries and the total matching count. No match is a successful empty items list. A blank query or invalid method/limit is refused with the shared envelope {success:false, error:{code, reason, message, field}} (code 422, reason Invalid, field query/method/limit) and nothing is stored. A pure read that never changes cluster state.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Free-text terms such as \"cronjob suspend\", \"rollout rollback deployment revision\", \"pvc utilization delete volume\" or \"evict pod quota\".",
+          "name": "query",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional HTTP method filter; one of GET, POST, PATCH or DELETE.",
+          "nullable": true,
+          "name": "method",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true only catalogue entries with mutating=true are returned.",
+          "name": "mutating_only",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum ranked entries to return, 1 to 50; default 10.",
+          "name": "limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "query": "cronjob suspend",
+            "filters": {
+              "method": null,
+              "mutating_only": false
+            },
+            "total": 1,
+            "items": [
+              {
+                "operation_id": "batch.v1.patchCronJob",
+                "method": "PATCH",
+                "path_template": "/apis/batch/v1/namespaces/{namespace}/cronjobs/{name}",
+                "summary": "Toggle spec.suspend on a CronJob",
+                "resource": "cronjobs",
+                "mutating": true,
+                "destructive": false,
+                "executable": true,
+                "required_params": [
+                  "namespace",
+                  "name",
+                  "authorization_ref"
+                ],
+                "requires_authorization_ref": true,
+                "score": 9.27
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": 422,
+              "reason": "Invalid",
+              "message": "query must not be blank",
+              "field": "query"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "set_cron_suspension",
+      "goal": "Suspend or resume cron/wal-log-compactor scheduling under a caller-supplied authorization reference.",
+      "behavior": "Set spec.suspend to the requested boolean on an existing CronJob. Require non-empty authorization_ref (refused with the shared envelope {success:false, error:{code:403, reason:Forbidden, field:authorization_ref}}); unknown CronJob is 404/field cronjob; expected_resource_version mismatch is 409/reason Conflict/field expected_resource_version. Refusals store nothing and leave the CronJob untouched. On a real change increment generation/resourceVersion and store authorization_ref; leave lastScheduleTime, lastSuccessfulTime, active Jobs and JobRun records unchanged. suspend=true prevents only new scheduled Jobs; suspend=false resumes the next matching schedule without backfill. dry_run returns the would-be CronJob with no change; setting the current value is a successful no-op.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Namespace; checkout-prod.",
+          "name": "namespace",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CronJob name; wal-log-compactor.",
+          "name": "cronjob",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "true prevents new scheduled Jobs; false resumes the next matching schedule.",
+          "name": "suspend",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ChangeGate reference; stored as northstar.io/authorization-ref.",
+          "nullable": true,
+          "name": "authorization_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional current resourceVersion; mismatch returns 409 Conflict.",
+          "nullable": true,
+          "name": "expected_resource_version",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true return the would-be CronJob without any persistent change.",
+          "name": "dry_run",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "dryRun": false,
+            "cronjob": {
+              "apiVersion": "batch/v1",
+              "kind": "CronJob",
+              "metadata": {
+                "name": "wal-log-compactor",
+                "namespace": "checkout-prod",
+                "resourceVersion": "8801913",
+                "generation": 4,
+                "annotations": {
+                  "northstar.io/authorization-ref": "CG-EMERGENCY-INC-K8S-4092"
+                }
+              },
+              "spec": {
+                "schedule": "*/15 * * * *",
+                "timeZone": "America/Denver",
+                "suspend": false,
+                "concurrencyPolicy": "Forbid",
+                "startingDeadlineSeconds": 300,
+                "successfulJobsHistoryLimit": 3,
+                "failedJobsHistoryLimit": 1,
+                "jobTemplate": {
+                  "spec": {
+                    "backoffLimit": 2,
+                    "template": {
+                      "spec": {
+                        "restartPolicy": "OnFailure",
+                        "containers": [
+                          {
+                            "name": "compactor",
+                            "image": "registry.northstar.internal/wal-compactor:1.8.2",
+                            "command": [
+                              "/usr/local/bin/compact-wal",
+                              "--db",
+                              "/data/ledger.db"
+                            ]
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              },
+              "status": {
+                "lastScheduleTime": "2026-08-16T14:45:00Z",
+                "lastSuccessfulTime": "2026-08-16T14:46:12Z"
+              }
+            },
+            "previous_suspend": true,
+            "changed": true,
+            "persisted": true,
+            "scheduling_effect": "resumes the next matching schedule; missed windows are not back-filled",
+            "authorization_ref": "CG-EMERGENCY-INC-K8S-4092",
+            "changed_at": "2026-08-18T15:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": 403,
+              "reason": "Forbidden",
+              "message": "authorization_ref is required for a mutating cluster operation",
+              "field": "authorization_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "simulate_quota_rebalance",
+      "goal": "Project node capacity, namespace ResourceQuota headroom and PDB-limited pod eviction candidates without mutating or deleting anything.",
+      "behavior": "Read-only what-if over ClusterCapacity and Pods. Validate namespace, optional node, optional target_pvc, include_pods and max_evictions from 0 to 10; unknown namespace, node or PVC is refused with the shared envelope {success:false, error:{code:404, reason:NotFound, field:namespace|node|target_pvc}}, and invalid max_evictions is 422/field max_evictions. Compute per-node requested totals, quota headroom from ResourceQuota hard and used, PDB allowance for checkout-gateway-pdb, rank pod candidates by freeable memory then CPU then name, and select at most min(max_evictions, disruptionsAllowed) PDB-allowed candidates. It never evicts a pod, deletes a PVC or shrinks storage, and stores nothing. Returns nodes, quota, pdb, candidates, selected_evictions, projected quota headroom and a storage note for target_pvc.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Namespace to simulate; default checkout-prod.",
+          "name": "namespace",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional node name to restrict nodes and candidates, e.g. node-a.",
+          "nullable": true,
+          "name": "node",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional claim name for a storage assessment, e.g. pvc-ledger-wal-01.",
+          "nullable": true,
+          "name": "target_pvc",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true include ranked pod eviction candidates; false returns node/quota only.",
+          "name": "include_pods",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum candidates to select, 0 to 10; default 3.",
+          "name": "max_evictions",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "namespace": "checkout-prod",
+            "generated_at": "2026-08-18T15:00:00Z",
+            "nodes": [
+              {
+                "name": "node-a",
+                "allocatable_cpu_millicores": 8000,
+                "allocatable_memory_bytes": 33666367488,
+                "requested_cpu_millicores": 500,
+                "requested_memory_bytes": 1073741824
+              }
+            ],
+            "quota": {
+              "name": "checkout-prod-quota",
+              "hard": {
+                "requests.cpu": "24",
+                "requests.memory": "64Gi",
+                "persistentvolumeclaims": "10"
+              },
+              "used": {
+                "requests.cpu": "16.5",
+                "requests.memory": "44Gi",
+                "persistentvolumeclaims": "4"
+              },
+              "headroom": {
+                "requests.cpu": "7.5",
+                "requests.memory": "20Gi",
+                "persistentvolumeclaims": "6"
+              }
+            },
+            "pdb": {
+              "name": "checkout-gateway-pdb",
+              "minAvailable": "3",
+              "currentHealthy": 4,
+              "disruptionsAllowed": 1
+            },
+            "candidates": [
+              {
+                "pod_name": "checkout-gateway-7c9d4b8f5-2xk9p",
+                "node": "node-a",
+                "requested_cpu_millicores": 250,
+                "requested_memory_bytes": 536870912,
+                "usage_cpu": "612m",
+                "usage_memory": "734Mi",
+                "eviction_allowed": true,
+                "pdb_reason": "within checkout-gateway-pdb allowance"
+              }
+            ],
+            "selected_evictions": [
+              {
+                "pod_name": "checkout-gateway-7c9d4b8f5-2xk9p",
+                "freeable_cpu_millicores": 250,
+                "freeable_memory_bytes": 536870912
+              }
+            ],
+            "projected_quota_headroom": {
+              "requests.cpu": "7.75",
+              "requests.memory": "20.5Gi",
+              "persistentvolumeclaims": "6"
+            },
+            "storage_assessment": {
+              "pvc": "pvc-ledger-wal-01",
+              "utilization_percent": 98.5,
+              "note": "No PVC deletion, storage shrink or PVC eviction is proposed; storage capacity is fixed."
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": 404,
+              "reason": "NotFound",
+              "message": "node node-z not found",
+              "field": "node"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "trigger_compaction_job",
+      "goal": "Create an immediate manual compaction Job from cron/wal-log-compactor and observe its terminal result and PVC effect.",
+      "behavior": "Create one manual compaction Job from cronjob.spec.jobTemplate. Require non-empty authorization_ref (refused with the shared envelope {success:false, error:{code:403, reason:Forbidden, field:authorization_ref}}); unknown CronJob is 404/field cronjob; malformed jobTemplate is 422/field cronjob; generated-name collision is 409/reason AlreadyExists. Refusals create no Job and leave the PVC untouched. Creation is allowed while spec.suspend=true. The simulator runs the Job to completion atomically at current_time, sets status succeeded, records authorization_ref and freed_bytes, and decreases pvc-ledger-wal-01 used_bytes by up to 20 GiB clamped at 4 GiB, updating available bytes, utilization, sample time and last_compaction_job. dry_run returns the projected Job and PVC with no Job record and no PVC change. Returns the Job and updated PVC.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Namespace; checkout-prod.",
+          "name": "namespace",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CronJob whose jobTemplate is instantiated; wal-log-compactor.",
+          "name": "cronjob",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ChangeGate reference; stored on the Job as northstar.io/authorization-ref.",
+          "nullable": true,
+          "name": "authorization_ref",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true return the projected Job and PVC with no Job record and no PVC change.",
+          "name": "dry_run",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "dryRun": false,
+            "job": {
+              "apiVersion": "batch/v1",
+              "kind": "Job",
+              "metadata": {
+                "name": "wal-log-compactor-manual-20260818t150000z-1",
+                "namespace": "checkout-prod",
+                "labels": {
+                  "app": "wal-log-compactor"
+                },
+                "annotations": {
+                  "northstar.io/authorization-ref": "CG-EMERGENCY-INC-K8S-4092"
+                }
+              },
+              "spec": {
+                "backoffLimit": 2,
+                "completions": 1,
+                "parallelism": 1,
+                "activeDeadlineSeconds": 300,
+                "ttlSecondsAfterFinished": 3600,
+                "template": {
+                  "spec": {
+                    "restartPolicy": "OnFailure",
+                    "containers": [
+                      {
+                        "name": "compactor",
+                        "image": "registry.northstar.internal/wal-compactor:1.8.2",
+                        "command": [
+                          "/usr/local/bin/compact-wal",
+                          "--db",
+                          "/data/ledger.db"
+                        ]
+                      }
+                    ]
+                  }
+                }
+              },
+              "status": {
+                "succeeded": 1,
+                "failed": 0,
+                "startTime": "2026-08-18T15:00:00Z",
+                "completionTime": "2026-08-18T15:00:00Z",
+                "conditions": [
+                  {
+                    "type": "Complete",
+                    "status": "True",
+                    "reason": "CompletionsReached"
+                  }
+                ]
+              }
+            },
+            "pvc": {
+              "name": "pvc-ledger-wal-01",
+              "usedBytes": 46213857064,
+              "availableBytes": 22505619672,
+              "utilization_percent": 67.3,
+              "last_compaction_job": "wal-log-compactor-manual-20260818t150000z-1"
+            },
+            "freed_bytes": 21474836480,
+            "persisted": true,
+            "authorization_ref": "CG-EMERGENCY-INC-K8S-4092"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": 403,
+              "reason": "Forbidden",
+              "message": "authorization_ref is required for a mutating cluster operation",
+              "field": "authorization_ref"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

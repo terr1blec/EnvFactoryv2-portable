@@ -1,0 +1,2646 @@
+{
+  "name": "StaffRecords",
+  "description": "Cedar Bench Kitchen's employer HR/onboarding desk inside HiringOffice, Boise: the HR operator records PlacementDesk's versioned placement releases and withdrawal notices, opens one employee record per active placement, schedules and completes orientation, I-9, W-4 and food-handler checks, records first-day attendance, and cancels onboarding without deleting evidence.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "PlacementReleaseReceipt",
+      "role": "The HR desk's own copy of one PlacementDesk release version; the only legitimate arrival path for a case and the sole source of the placement-owned terms mirrored onto the employee record.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_placement_release for a first version or record_superseding_release for a later one; the previous receipt becomes superseded. Marked withdrawn by record_withdrawal_notice when no employee record exists, and voided by void_placement_receipt when a reference was mis-keyed (allowed once any record opened from it is cancelled). Read through list_placement_releases and consumed by create_employee_record.",
+      "fields": [
+        {
+          "name": "release_reference",
+          "type": "string",
+          "description": "PlacementDesk's identifier for this release version, e.g. REL-903-V1; unique among non-voided receipts and reusable after the receipt is voided."
+        },
+        {
+          "name": "placement_reference",
+          "type": "string",
+          "description": "PlacementDesk case identifier, e.g. PLC-903; the key every employee record, task and peer readback is joined on."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "PlacementDesk's version number for the placement, starting at 1 and strictly increasing; the only ordering used for releases, never released_at."
+        },
+        {
+          "name": "released_at",
+          "type": "string",
+          "description": "ISO-8601 UTC instant the peer released this version; refused when later than the current clock."
+        },
+        {
+          "name": "supersedes_release_reference",
+          "type": "string",
+          "description": "release_reference of the version this one replaces; null for the first version recorded for the placement."
+        },
+        {
+          "name": "change_reason",
+          "type": "string",
+          "description": "Peer-supplied reason for a later version (start-date or rate change); null for a first version."
+        },
+        {
+          "name": "candidate_reference",
+          "type": "string",
+          "description": "Peer candidate identifier copied verbatim; used to find records and releases by candidate."
+        },
+        {
+          "name": "employer_name",
+          "type": "string",
+          "description": "Employer name copied verbatim, e.g. Cedar Bench Kitchen; the release carries no employer id, job title or candidate contact details."
+        },
+        {
+          "name": "start_date",
+          "type": "string",
+          "description": "America/Boise employment start date copied from the release (2026-08-17 for PLC-903); every task due date is derived from it."
+        },
+        {
+          "name": "pay_rate",
+          "type": "number",
+          "description": "Decimal USD amount per pay_unit, e.g. 22.5; copied from the release and never edited here."
+        },
+        {
+          "name": "pay_unit",
+          "type": "string",
+          "description": "hour or year; hourly rates are quoted in USD unless the requisition states an annual salary."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "USD only."
+        },
+        {
+          "name": "shift",
+          "type": "string",
+          "description": "Shift text copied from the release, e.g. 15:00-23:00."
+        },
+        {
+          "name": "pre_start_conditions",
+          "type": "array",
+          "description": "PlacementDesk-owned condition codes; food_handler_card maps to a catalog task, any other code is preserved verbatim in unmapped_condition_codes."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Peer placement status: active or voided. Only active can open an employee record."
+        },
+        {
+          "name": "acknowledged_by_staff_records",
+          "type": "boolean",
+          "description": "Set true when the operator records the release; this recording is the acknowledgment."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "ISO-8601 instant the receipt was recorded locally."
+        },
+        {
+          "name": "local_status",
+          "type": "string",
+          "description": "acknowledged, superseded, withdrawn or voided; drives whether create_employee_record accepts the release."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "True only for the placement's latest non-voided, non-withdrawn version."
+        },
+        {
+          "name": "employee_reference",
+          "type": "string",
+          "description": "Employee record opened from this receipt, or null while none exists."
+        },
+        {
+          "name": "unmapped_condition_codes",
+          "type": "array",
+          "description": "Pre-start condition codes with no catalog mapping, preserved verbatim and surfaced as PRE_START_CONDITION tasks."
+        }
+      ]
+    },
+    {
+      "name": "WithdrawalNoticeReceipt",
+      "role": "HR's copy of PlacementDesk's notice that an offer or placement no longer stands; it drives cancellation of the employee record and its open tasks, or blocks record creation when none exists yet.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_withdrawal_notice, which also performs the cancellation or blocking action; readable afterwards through list_placement_releases and list_onboarding_events. Never deleted.",
+      "fields": [
+        {
+          "name": "withdrawal_reference",
+          "type": "string",
+          "description": "PlacementDesk's notice identifier, unique per notice."
+        },
+        {
+          "name": "placement_reference",
+          "type": "string",
+          "description": "Placement the notice retires, e.g. PLC-903."
+        },
+        {
+          "name": "offer_reference",
+          "type": "string",
+          "description": "Offer the notice retires, e.g. OFF-2071."
+        },
+        {
+          "name": "application_reference",
+          "type": "string",
+          "description": "Upstream application the offer came from, e.g. APP-3107."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "offer_withdrawn or placement_voided; copied onto the record's cancellation as cancelled_reason."
+        },
+        {
+          "name": "withdrawn_by",
+          "type": "string",
+          "description": "Party recorded by PlacementDesk as withdrawing, e.g. Cedar Bench Kitchen."
+        },
+        {
+          "name": "withdrawn_on",
+          "type": "string",
+          "description": "Business date the withdrawal took effect at the peer."
+        },
+        {
+          "name": "effective_on",
+          "type": "string",
+          "description": "Date from which the placement no longer stands; copied to the record's cancellation."
+        },
+        {
+          "name": "noticed_at",
+          "type": "string",
+          "description": "ISO-8601 UTC instant PlacementDesk issued the notice; refused when later than the current clock."
+        },
+        {
+          "name": "evidence_notice_reference",
+          "type": "string",
+          "description": "Peer document backing the notice, retained as evidence."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "ISO-8601 instant the notice was recorded locally."
+        },
+        {
+          "name": "action_taken",
+          "type": "string",
+          "description": "record_cancelled_and_tasks_cancelled, release_withdrawn_no_record, recorded_after_start_conflict or no_action_already_cancelled."
+        },
+        {
+          "name": "cancelled_task_references",
+          "type": "array",
+          "description": "Tasks cancelled as a direct effect of this notice."
+        },
+        {
+          "name": "conflict_flag",
+          "type": "boolean",
+          "description": "True when the notice arrived after first-day attendance was recorded as reported, so the record was not un-started and PlacementDesk must resolve it."
+        }
+      ]
+    },
+    {
+      "name": "EmployeeRecord",
+      "role": "The employer's HR record of one hire, opened only from a current active release; it mirrors the placement terms and carries the onboarding status that PlacementDesk and RequisitionDesk read back.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_employee_record (status onboarding_started, default plan scheduled), moved to started by record_first_day_attendance with outcome reported, and to cancelled by a pre-start withdrawal notice, a no-show, or cancel_employee_record. Never deleted and never silently revived; identity fields are amended only through correct_employee_record.",
+      "fields": [
+        {
+          "name": "employee_reference",
+          "type": "string",
+          "description": "Locally allocated HR identifier, e.g. EMP-4416; the peer readback key."
+        },
+        {
+          "name": "placement_reference",
+          "type": "string",
+          "description": "Placement the record was opened from, e.g. PLC-903."
+        },
+        {
+          "name": "current_release_reference",
+          "type": "string",
+          "description": "Release version whose terms are currently mirrored; changes only through a superseding release."
+        },
+        {
+          "name": "release_version",
+          "type": "integer",
+          "description": "PlacementDesk version the mirrored terms came from."
+        },
+        {
+          "name": "candidate_reference",
+          "type": "string",
+          "description": "Peer candidate identifier copied from the release."
+        },
+        {
+          "name": "employer_name",
+          "type": "string",
+          "description": "Employer copied from the release, e.g. Cedar Bench Kitchen."
+        },
+        {
+          "name": "start_date",
+          "type": "string",
+          "description": "America/Boise start date mirrored from the current release (2026-08-17 for PLC-903); not editable here."
+        },
+        {
+          "name": "pay_rate",
+          "type": "number",
+          "description": "Decimal USD amount per pay_unit mirrored from the release, e.g. 22.5."
+        },
+        {
+          "name": "pay_unit",
+          "type": "string",
+          "description": "hour or year, mirrored from the release."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "USD, mirrored from the release."
+        },
+        {
+          "name": "shift",
+          "type": "string",
+          "description": "Shift text mirrored from the release, e.g. 15:00-23:00."
+        },
+        {
+          "name": "pre_start_conditions",
+          "type": "array",
+          "description": "Condition codes mirrored from the current release."
+        },
+        {
+          "name": "unmapped_condition_codes",
+          "type": "array",
+          "description": "Condition codes with no catalog task mapping, mirrored from the current release."
+        },
+        {
+          "name": "position_title",
+          "type": "string",
+          "description": "HR-entered local job label taken from the new hire's own paperwork (the release carries no job title); null until entered."
+        },
+        {
+          "name": "legal_name",
+          "type": "string",
+          "description": "Legal name entered by HR from the new hire's identification."
+        },
+        {
+          "name": "preferred_name",
+          "type": "string",
+          "description": "Name the hire prefers, or null."
+        },
+        {
+          "name": "contact_email",
+          "type": "string",
+          "description": "Work-contact email supplied at onboarding."
+        },
+        {
+          "name": "contact_phone",
+          "type": "string",
+          "description": "Contact phone supplied at onboarding."
+        },
+        {
+          "name": "emergency_contact",
+          "type": "object",
+          "description": "Object with name, relationship and phone; null until supplied, then set by correct_employee_record."
+        },
+        {
+          "name": "hr_owner",
+          "type": "string",
+          "description": "HR operator accountable for this onboarding."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO-8601 instant the record was opened."
+        },
+        {
+          "name": "onboarding_status",
+          "type": "string",
+          "description": "onboarding_started, started or cancelled; the exact label get_onboarding_status returns to PlacementDesk."
+        },
+        {
+          "name": "status_changed_at",
+          "type": "string",
+          "description": "ISO-8601 instant of the last onboarding_status change."
+        },
+        {
+          "name": "first_day",
+          "type": "object",
+          "description": "Null, or {outcome: reported|no_show|deferred, recorded_at, local_time, note} from record_first_day_attendance."
+        },
+        {
+          "name": "cancellation",
+          "type": "object",
+          "description": "Null, or {reason_code, note, effective_on, withdrawal_reference, cancelled_at}; reason_code is the cancelled_reason returned to peers."
+        },
+        {
+          "name": "completion",
+          "type": "object",
+          "description": "Null, or {checks_complete_at} once every non-cancelled task on the record is completed."
+        }
+      ]
+    },
+    {
+      "name": "OnboardingTask",
+      "role": "A dated, cancellable obligation on one employee record; the unit the HR operator schedules, corrects, completes against evidence and cancels.",
+      "visibility": "direct",
+      "lifecycle": "Generated with the default plan by create_employee_record, or added by schedule_onboarding_task; amended by correct_onboarding_task while open; closed by complete_onboarding_task against evidence, by cancel_onboarding_task with a coded reason, or automatically when the record is cancelled. A task completed on a verified check reopens if a later non-verified check is recorded for it.",
+      "fields": [
+        {
+          "name": "task_reference",
+          "type": "string",
+          "description": "Local task identifier, e.g. TSK-4416-01."
+        },
+        {
+          "name": "employee_reference",
+          "type": "string",
+          "description": "Record the obligation belongs to."
+        },
+        {
+          "name": "task_code",
+          "type": "string",
+          "description": "Catalog code: ORIENTATION, FOOD_HANDLER_VERIFY, I9_SECTION1, I9_SECTION2, W4_FEDERAL, W4_IDAHO, EMERGENCY_CONTACT, or PRE_START_CONDITION for an unmapped condition code."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Catalog title, or the condition code for PRE_START_CONDITION."
+        },
+        {
+          "name": "owner_type",
+          "type": "string",
+          "description": "hr_operator, new_hire or external_verifier; set from the catalog and correctable while open."
+        },
+        {
+          "name": "due_date",
+          "type": "string",
+          "description": "America/Boise due date derived from the start date by the catalog rule, or set explicitly; null only for an unresolved PRE_START_CONDITION."
+        },
+        {
+          "name": "scheduled_at",
+          "type": "string",
+          "description": "ISO-8601 instant of a booked appointment such as first-day orientation, or null when the task is date-only."
+        },
+        {
+          "name": "due_rule",
+          "type": "string",
+          "description": "Catalog rule that produced the due date (e.g. within_3_business_days_of_start_date), explicit when operator-set, or unmapped_condition."
+        },
+        {
+          "name": "requires_document_code",
+          "type": "string",
+          "description": "Document code a verified DocumentCheck must carry before this task can complete (food_handler_card, form_i9, form_w4_federal, form_w4_idaho), or null when a note suffices."
+        },
+        {
+          "name": "location_detail",
+          "type": "string",
+          "description": "Where the task happens, e.g. Cedar Bench Kitchen, Boise; free text set or corrected by the operator."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "open, completed or cancelled."
+        },
+        {
+          "name": "completion",
+          "type": "object",
+          "description": "Null, or {completed_at, evidence_check_reference, note}."
+        },
+        {
+          "name": "cancellation",
+          "type": "object",
+          "description": "Null, or {reason_code, note, cancelled_at}."
+        },
+        {
+          "name": "corrections",
+          "type": "array",
+          "description": "Append-only list of {field, previous_value, new_value, reason, corrected_at} from correct_onboarding_task."
+        },
+        {
+          "name": "derived_from_release_version",
+          "type": "integer",
+          "description": "PlacementDesk release version whose start date last set this task's date."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO-8601 instant the task was created."
+        }
+      ]
+    },
+    {
+      "name": "DocumentCheck",
+      "role": "Verification evidence for one pre-start or first-day requirement; the only thing that can complete a task that requires a document.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_document_check. Each check is immutable; a rejected or expired check is replaced by a new check rather than edited, and the latest check for a task decides whether it can complete. Recording a non-verified check against a task already completed on a verified check reopens that task.",
+      "fields": [
+        {
+          "name": "check_reference",
+          "type": "string",
+          "description": "Local check identifier, e.g. CHK-4416-02."
+        },
+        {
+          "name": "employee_reference",
+          "type": "string",
+          "description": "Record the evidence belongs to."
+        },
+        {
+          "name": "task_reference",
+          "type": "string",
+          "description": "Task the check was gathered for, or null for a standalone check."
+        },
+        {
+          "name": "document_code",
+          "type": "string",
+          "description": "form_i9, form_w4_federal, form_w4_idaho, food_handler_card or photo_id."
+        },
+        {
+          "name": "document_reference",
+          "type": "string",
+          "description": "Card number, form title or other reference identifying the presented document."
+        },
+        {
+          "name": "issued_on",
+          "type": "string",
+          "description": "Document issue date, or null when unknown."
+        },
+        {
+          "name": "expires_on",
+          "type": "string",
+          "description": "Document expiry date; mandatory for food_handler_card, null for documents that do not expire."
+        },
+        {
+          "name": "result",
+          "type": "string",
+          "description": "verified, rejected, expired or not_presented."
+        },
+        {
+          "name": "checked_at",
+          "type": "string",
+          "description": "ISO-8601 instant the evidence was examined; not later than the current clock."
+        },
+        {
+          "name": "checked_by",
+          "type": "string",
+          "description": "Operator or external verifier who examined the evidence."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Free-text remark on the verification outcome, or null."
+        }
+      ]
+    },
+    {
+      "name": "OnboardingEvent",
+      "role": "Append-only trail that makes every release receipt, version change, correction, cancellation and completion reconstructable without overwriting prior values.",
+      "visibility": "indirect",
+      "lifecycle": "Written by every mutating tool; read through list_onboarding_events. Entries are never edited or removed, including for cancelled cases.",
+      "fields": [
+        {
+          "name": "event_reference",
+          "type": "string",
+          "description": "Local event identifier, e.g. EVT-000012."
+        },
+        {
+          "name": "employee_reference",
+          "type": "string",
+          "description": "Record the event concerns, or null for release-level events before a record exists."
+        },
+        {
+          "name": "placement_reference",
+          "type": "string",
+          "description": "Placement the event concerns, always present."
+        },
+        {
+          "name": "event_type",
+          "type": "string",
+          "description": "release_recorded, release_superseded, release_voided, withdrawal_recorded, employee_record_created, employee_record_corrected, employee_record_cancelled, task_scheduled, task_corrected, task_completed, task_cancelled, task_reopened, document_check_recorded, first_day_recorded or checks_completed."
+        },
+        {
+          "name": "at",
+          "type": "string",
+          "description": "ISO-8601 UTC instant of the event."
+        },
+        {
+          "name": "local_time",
+          "type": "string",
+          "description": "Same instant rendered in America/Boise (MDT, UTC-6 on the shared date)."
+        },
+        {
+          "name": "actor",
+          "type": "string",
+          "description": "The signed-in HR/onboarding operator."
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Operator or peer reason supplied with the change, or null."
+        },
+        {
+          "name": "changed_fields",
+          "type": "array",
+          "description": "Field names changed by the event."
+        },
+        {
+          "name": "peer_reference",
+          "type": "string",
+          "description": "Release, withdrawal or other peer reference that caused the event, or null."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "cancel_employee_record",
+      "goal": "Lets HR cancel onboarding on its own grounds (deferred start, inapplicable condition, duplicate or mis-keyed record), cancelling every open task while keeping the record and completed evidence readable.",
+      "behavior": "Preconditions: the record exists and is not already cancelled. Effect: onboarding_status becomes cancelled, status_changed_at is set, cancellation stores reason_code, note, effective_on (defaults to the current America/Boise date) and a null withdrawal_reference, and every open task is cancelled with the same reason; completed tasks and their document checks remain. Refuses already_cancelled and invalid_reason (allowed: start_deferred, condition_not_applicable, duplicate_record, mis_keyed_placement, mis_keyed_candidate). A peer withdrawal must arrive through record_withdrawal_notice and a no-show through record_first_day_attendance.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Record to cancel, e.g. EMP-4416.",
+          "name": "employee_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "start_deferred, condition_not_applicable, duplicate_record, mis_keyed_placement or mis_keyed_candidate.",
+          "enum": [
+            "start_deferred",
+            "condition_not_applicable",
+            "duplicate_record",
+            "mis_keyed_placement",
+            "mis_keyed_candidate"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Explanation retained on the record and every cancelled task.",
+          "name": "note",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "YYYY-MM-DD date the cancellation takes effect; defaults to the current America/Boise date.",
+          "nullable": true,
+          "name": "effective_on",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "employee_reference": "EMP-4416",
+            "onboarding_status": "cancelled",
+            "status_changed_at": "2026-08-10T16:30:00+00:00",
+            "cancellation": {
+              "reason_code": "start_deferred",
+              "note": "Employer deferred the start pending kitchen reopening; PlacementDesk will re-release.",
+              "effective_on": "2026-08-10",
+              "withdrawal_reference": null,
+              "cancelled_at": "2026-08-10T16:30:00+00:00"
+            },
+            "cancelled_task_references": [
+              "TSK-4416-01",
+              "TSK-4416-03",
+              "TSK-4416-04",
+              "TSK-4416-05",
+              "TSK-4416-06",
+              "TSK-4416-07"
+            ],
+            "retained_completed_task_references": [
+              "TSK-4416-02"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "already_cancelled",
+              "message": "Employee record EMP-4416 is already cancelled with reason offer_withdrawn.",
+              "field": "employee_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "cancel_onboarding_task",
+      "goal": "Cancels one open task that does not apply to this hire, keeping the cancelled task readable on the record and freeing the record to reach checks-complete.",
+      "behavior": "Preconditions: the record exists, the task is open, and the reason is condition_not_applicable or start_deferred. Effect: status cancelled with cancellation {reason_code, note, cancelled_at = now}, a task_cancelled event is written, and the record's checks-complete marker is re-evaluated (a cancelled task no longer blocks it). Refuses task_not_open, record_cancelled and invalid_reason; cancelling the whole case must use cancel_employee_record or record_withdrawal_notice.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Open task to cancel, e.g. TSK-4416-07.",
+          "name": "task_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "condition_not_applicable or start_deferred.",
+          "enum": [
+            "condition_not_applicable",
+            "start_deferred"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Explanation retained on the task.",
+          "name": "note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "task_reference": "TSK-4416-07",
+            "employee_reference": "EMP-4416",
+            "task_code": "EMERGENCY_CONTACT",
+            "status": "cancelled",
+            "cancellation": {
+              "reason_code": "condition_not_applicable",
+              "note": "Contact supplied through the paper new-hire packet.",
+              "cancelled_at": "2026-08-12T17:40:00+00:00"
+            },
+            "record": {
+              "employee_reference": "EMP-4416",
+              "open_task_count": 4,
+              "completion": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "task_not_open",
+              "message": "Task TSK-4416-02 is completed and cannot be cancelled.",
+              "field": "task_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "complete_onboarding_task",
+      "goal": "Closes an open task against recorded evidence — the latest verified document check where the task requires one, an explicit note where it does not — and refreshes the record's checks-complete marker.",
+      "behavior": "Preconditions: the record exists and is not cancelled, the task is open, and the task's evidence requirement is satisfied: when requires_document_code is set the latest DocumentCheck for that task must carry result verified (else evidence_missing, evidence_rejected or evidence_expired), and when it is not set a note must be supplied. Effect: status completed with completion {completed_at = now, evidence_check_reference, note}; when every non-cancelled task on the record is completed the record's completion.checks_complete_at is set and an event checks_completed is written. Refuses task_not_open, record_cancelled and note_required.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Open task to close, e.g. TSK-4416-02.",
+          "name": "task_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Completion note; mandatory when the task requires no document check.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "task_reference": "TSK-4416-02",
+            "employee_reference": "EMP-4416",
+            "task_code": "FOOD_HANDLER_VERIFY",
+            "status": "completed",
+            "completion": {
+              "completed_at": "2026-07-28T17:12:00+00:00",
+              "evidence_check_reference": "CHK-4416-01",
+              "note": null
+            },
+            "record": {
+              "employee_reference": "EMP-4416",
+              "onboarding_status": "onboarding_started",
+              "open_task_count": 6,
+              "completion": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "evidence_missing",
+              "message": "FOOD_HANDLER_VERIFY requires a verified food_handler_card check before it can be completed.",
+              "field": "task_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_employee_record",
+      "goal": "Fixes HR-owned identity and contact fields on a record with a mandatory reason, while refusing any attempt to alter placement-owned terms that only PlacementDesk may change.",
+      "behavior": "Preconditions: the record exists. Effect: each supplied HR-owned field (legal_name, preferred_name, contact_email, contact_phone, emergency_contact, hr_owner, position_title) is replaced, the event employee_record_corrected records the changed field names and reason, and the previous values stay in the event trail. Any key supplied in placement_term_edits is refused with terms_not_editable naming PlacementDesk as the owner, and nothing is changed. An empty correction (no HR field and no placement_term_edits) is refused with nothing_to_correct. Refuses unknown_record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Record to correct, e.g. EMP-4416.",
+          "name": "employee_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the correction is made; retained on the event trail.",
+          "name": "reason",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement legal name; omit to leave unchanged.",
+          "nullable": true,
+          "name": "legal_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement preferred name; omit to leave unchanged.",
+          "nullable": true,
+          "name": "preferred_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement contact email; omit to leave unchanged.",
+          "nullable": true,
+          "name": "contact_email",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement contact phone; omit to leave unchanged.",
+          "nullable": true,
+          "name": "contact_phone",
+          "required": false
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Replacement object with name, relationship and phone.",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "emergency_contact",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement accountable HR operator.",
+          "nullable": true,
+          "name": "hr_owner",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement HR-entered job label.",
+          "nullable": true,
+          "name": "position_title",
+          "required": false
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Not editable here; supplying pay_rate, pay_unit, currency, shift, start_date, employer_name or pre_start_conditions is refused.",
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            ]
+          },
+          "nullable": true,
+          "name": "placement_term_edits",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "employee_reference": "EMP-4416",
+            "changed_fields": [
+              "emergency_contact"
+            ],
+            "reason": "Hire supplied her sister as emergency contact on the first-day form.",
+            "employee_record": {
+              "employee_reference": "EMP-4416",
+              "legal_name": "Maya Chen",
+              "emergency_contact": {
+                "name": "L. Chen",
+                "relationship": "sister",
+                "phone": "+1-208-555-0199"
+              },
+              "onboarding_status": "onboarding_started",
+              "start_date": "2026-08-17",
+              "pay_rate": 22.5,
+              "shift": "15:00-23:00"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "terms_not_editable",
+              "message": "start_date is owned by PlacementDesk; record its new release version instead of editing the record.",
+              "field": "placement_term_edits.start_date"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_onboarding_task",
+      "goal": "Fixes a mis-keyed due date, scheduled time, owner or location on a still-open task with a reason, appending the prior value to the task's corrections so nothing is overwritten.",
+      "behavior": "Preconditions: the record exists and is not cancelled, the task is open, and any new due_date still satisfies the catalog rule against the record's current start_date (invalid_due_date otherwise). Effect: supplied fields are replaced, a corrections entry {field, previous_value, new_value, reason, corrected_at} is appended per changed field, and a task_corrected event is written; completed and cancelled tasks cannot be corrected (task_not_open) because their evidence stands.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Open task to correct, e.g. TSK-4416-01.",
+          "name": "task_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the correction is made; retained in the corrections list.",
+          "name": "reason",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement YYYY-MM-DD America/Boise date; must still satisfy the task's catalog rule against the record's current start date.",
+          "nullable": true,
+          "name": "due_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement ISO-8601 instant inside 08:00-17:00 America/Boise on the due date and before the shift start.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "scheduled_at",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement owner: hr_operator, new_hire or external_verifier.",
+          "enum": [
+            "hr_operator",
+            "new_hire",
+            "external_verifier",
+            null
+          ],
+          "nullable": true,
+          "name": "owner_type",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement location text.",
+          "nullable": true,
+          "name": "location_detail",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "task_reference": "TSK-4416-01",
+            "employee_reference": "EMP-4416",
+            "status": "open",
+            "due_date": "2026-08-17",
+            "scheduled_at": "2026-08-17T16:00:00+00:00",
+            "owner_type": "hr_operator",
+            "location_detail": "Cedar Bench Kitchen, 8th Street, Boise",
+            "corrections": [
+              {
+                "field": "scheduled_at",
+                "previous_value": "2026-08-17T15:00:00+00:00",
+                "new_value": "2026-08-17T16:00:00+00:00",
+                "reason": "Orientation moved to 10:00 local so the chef can attend.",
+                "corrected_at": "2026-07-31T15:05:00+00:00"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "task_not_open",
+              "message": "Task TSK-4416-02 is completed; record a new document check instead of correcting it.",
+              "field": "task_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_employee_record",
+      "goal": "Opens the employer's employee record from a current, active, un-withdrawn release the desk has already recorded, mirroring the placement terms and generating the dated default onboarding plan the HR operator then works.",
+      "behavior": "Preconditions: the placement's current receipt is acknowledged and is_current, its peer status is active, no withdrawal notice has been recorded, and no employee record exists for the placement (a cancelled record is terminal — a re-offer arrives as a new placement_reference). Effect: allocates employee_reference, copies placement-owned terms (placement_reference, current_release_reference, release_version, candidate_reference, employer_name, start_date, pay_rate, pay_unit, currency, shift, pre_start_conditions, unmapped_condition_codes) unedited, stores the HR identity fields, sets onboarding_status onboarding_started, links employee_reference onto the receipt, and creates one open task per plan entry in this order: 01 ORIENTATION (due and scheduled on start_date at orientation_start_local_time, hr_operator), 02 FOOD_HANDLER_VERIFY (due start_date, requires food_handler_card) only when the condition is present, 03 I9_SECTION1 (due start_date, new_hire, requires form_i9), 04 I9_SECTION2 (due 3 business days after start_date, hr_operator, requires form_i9), 05 W4_FEDERAL and 06 W4_IDAHO (due start_date, new_hire, require their form), 07 EMERGENCY_CONTACT (due start_date, new_hire, note suffices), plus one PRE_START_CONDITION task per unmapped condition code with no due date and no evidence requirement. Refuses release_not_received, release_not_current, release_not_active, withdrawal_recorded, record_exists and invalid_orientation_time (not inside 08:00-17:00 local or not before a parseable shift start).",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Placement whose current release the record opens from, e.g. PLC-903.",
+          "name": "placement_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "New hire's legal name from their identification; HR-owned.",
+          "name": "legal_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Work-contact email supplied at onboarding.",
+          "name": "contact_email",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Contact phone supplied at onboarding.",
+          "name": "contact_phone",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "HR operator accountable for this onboarding.",
+          "name": "hr_owner",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Name the hire prefers; omit for null.",
+          "nullable": true,
+          "name": "preferred_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "HR-entered local job label from the hire's paperwork; never derived from the release, which carries no job title.",
+          "nullable": true,
+          "name": "position_title",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "HH:MM America/Boise orientation start on the start date; defaults to 09:00 and must fall inside 08:00-17:00 and before the shift start.",
+          "nullable": true,
+          "name": "orientation_start_local_time",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Where orientation happens; defaults to the employer name.",
+          "nullable": true,
+          "name": "orientation_location",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "employee_reference": "EMP-4416",
+            "placement_reference": "PLC-903",
+            "current_release_reference": "REL-903-V1",
+            "release_version": 1,
+            "candidate_reference": "CAND-88",
+            "employer_name": "Cedar Bench Kitchen",
+            "start_date": "2026-08-17",
+            "pay_rate": 22.5,
+            "pay_unit": "hour",
+            "currency": "USD",
+            "shift": "15:00-23:00",
+            "pre_start_conditions": [
+              "food_handler_card"
+            ],
+            "unmapped_condition_codes": [],
+            "position_title": "Line Cook",
+            "legal_name": "Maya Chen",
+            "preferred_name": "Maya",
+            "contact_email": "maya.chen@example.com",
+            "contact_phone": "+1-208-555-0142",
+            "emergency_contact": null,
+            "hr_owner": "J. Alvarez",
+            "created_at": "2026-07-24T20:05:00+00:00",
+            "onboarding_status": "onboarding_started",
+            "status_changed_at": "2026-07-24T20:05:00+00:00",
+            "first_day": null,
+            "cancellation": null,
+            "completion": null,
+            "tasks": [
+              {
+                "task_reference": "TSK-4416-01",
+                "task_code": "ORIENTATION",
+                "owner_type": "hr_operator",
+                "due_date": "2026-08-17",
+                "scheduled_at": "2026-08-17T15:00:00+00:00",
+                "due_rule": "on_start_date_before_shift_start",
+                "requires_document_code": null,
+                "status": "open"
+              },
+              {
+                "task_reference": "TSK-4416-02",
+                "task_code": "FOOD_HANDLER_VERIFY",
+                "owner_type": "hr_operator",
+                "due_date": "2026-08-17",
+                "scheduled_at": null,
+                "due_rule": "on_or_before_start_date",
+                "requires_document_code": "food_handler_card",
+                "status": "open"
+              },
+              {
+                "task_reference": "TSK-4416-04",
+                "task_code": "I9_SECTION2",
+                "owner_type": "hr_operator",
+                "due_date": "2026-08-20",
+                "scheduled_at": null,
+                "due_rule": "within_3_business_days_of_start_date",
+                "requires_document_code": "form_i9",
+                "status": "open"
+              }
+            ],
+            "open_task_count": 7
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "release_not_current",
+              "message": "Release REL-903-V1 for PLC-903 was superseded by REL-903-V2; open the record from the current release.",
+              "field": "placement_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_employee_record",
+      "goal": "Reads one employee record in full — mirrored placement terms, onboarding status, every task including cancelled ones, all document checks, corrections and the cancellation block — so the operator can work or audit the case.",
+      "behavior": "Pure read by employee_reference. Returns the record with nested tasks (open, completed and cancelled), document_checks and the most recent events summary; refused with unknown_record for an unknown reference.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Record to read, e.g. EMP-4416.",
+          "name": "employee_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "employee_reference": "EMP-4416",
+            "placement_reference": "PLC-903",
+            "current_release_reference": "REL-903-V1",
+            "release_version": 1,
+            "candidate_reference": "CAND-88",
+            "employer_name": "Cedar Bench Kitchen",
+            "start_date": "2026-08-17",
+            "pay_rate": 22.5,
+            "pay_unit": "hour",
+            "currency": "USD",
+            "shift": "15:00-23:00",
+            "pre_start_conditions": [
+              "food_handler_card"
+            ],
+            "unmapped_condition_codes": [],
+            "position_title": "Line Cook",
+            "legal_name": "Maya Chen",
+            "preferred_name": "Maya",
+            "contact_email": "maya.chen@example.com",
+            "contact_phone": "+1-208-555-0142",
+            "emergency_contact": {
+              "name": "L. Chen",
+              "relationship": "sister",
+              "phone": "+1-208-555-0199"
+            },
+            "hr_owner": "J. Alvarez",
+            "created_at": "2026-07-24T20:05:00+00:00",
+            "onboarding_status": "onboarding_started",
+            "status_changed_at": "2026-07-24T20:05:00+00:00",
+            "first_day": null,
+            "cancellation": null,
+            "completion": null,
+            "tasks": [
+              {
+                "task_reference": "TSK-4416-02",
+                "task_code": "FOOD_HANDLER_VERIFY",
+                "title": "Food-handler card verification",
+                "owner_type": "hr_operator",
+                "due_date": "2026-08-17",
+                "scheduled_at": null,
+                "due_rule": "on_or_before_start_date",
+                "requires_document_code": "food_handler_card",
+                "location_detail": "Cedar Bench Kitchen",
+                "status": "completed",
+                "completion": {
+                  "completed_at": "2026-07-28T17:10:00+00:00",
+                  "evidence_check_reference": "CHK-4416-01",
+                  "note": "Card valid through 2028-03-31."
+                },
+                "cancellation": null,
+                "corrections": [],
+                "derived_from_release_version": 1,
+                "created_at": "2026-07-24T20:05:00+00:00"
+              }
+            ],
+            "document_checks": [
+              {
+                "check_reference": "CHK-4416-01",
+                "task_reference": "TSK-4416-02",
+                "document_code": "food_handler_card",
+                "document_reference": "CDH-FH-88214",
+                "issued_on": "2025-04-01",
+                "expires_on": "2028-03-31",
+                "result": "verified",
+                "checked_at": "2026-07-28T17:10:00+00:00",
+                "checked_by": "J. Alvarez",
+                "note": null
+              }
+            ],
+            "open_task_count": 6
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unknown_record",
+              "message": "No employee record EMP-9999.",
+              "field": "employee_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_onboarding_status",
+      "goal": "The peer-facing readback PlacementDesk and RequisitionDesk consume, keyed by placement reference, so the recruiter can see onboarding started, started or cancelled with its reason before and after a record exists.",
+      "behavior": "Pure read by placement_reference. When no employee record exists for a recorded placement it answers successfully with onboarding_status no_employee_record and employee_reference null; when a withdrawal notice has been recorded without a record it also returns latest_release_status withdrawn. Refused with unknown_record only when the placement has never been recorded at all.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Placement to report on, e.g. PLC-903.",
+          "name": "placement_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "placement_reference": "PLC-903",
+            "employee_reference": "EMP-4416",
+            "onboarding_status": "cancelled",
+            "status_changed_at": "2026-07-30T18:22:00+00:00",
+            "open_task_count": 0,
+            "cancelled_reason": "offer_withdrawn",
+            "cancelled_effective_on": "2026-07-30",
+            "latest_release_status": "withdrawn"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unknown_record",
+              "message": "No placement PLC-9999 has been recorded in StaffRecords.",
+              "field": "placement_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Gives the operator every closed catalog a write tool validates against (task codes with due rules, document codes, statuses, reason codes, owner types) so no call has to guess a value.",
+      "behavior": "Pure read with no parameters, so it has no refusal path: it always returns the static catalogs and changes no state. Business-day counting for the I-9 Section 2 rule is Monday-Friday with no holiday calendar (simulator choice).",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "task_catalog": [
+              {
+                "task_code": "ORIENTATION",
+                "title": "First-day orientation",
+                "owner_type": "hr_operator",
+                "due_rule": "on start_date, before the shift start",
+                "requires_document_code": null
+              },
+              {
+                "task_code": "FOOD_HANDLER_VERIFY",
+                "title": "Food-handler card verification",
+                "owner_type": "hr_operator",
+                "due_rule": "on_or_before_start_date",
+                "requires_document_code": "food_handler_card"
+              },
+              {
+                "task_code": "I9_SECTION1",
+                "title": "Form I-9 Section 1 employee information",
+                "owner_type": "new_hire",
+                "due_rule": "on_start_date",
+                "requires_document_code": "form_i9"
+              },
+              {
+                "task_code": "I9_SECTION2",
+                "title": "Form I-9 Section 2 employer review",
+                "owner_type": "hr_operator",
+                "due_rule": "within_3_business_days_of_start_date",
+                "requires_document_code": "form_i9"
+              },
+              {
+                "task_code": "W4_FEDERAL",
+                "title": "Federal Form W-4 withholding election",
+                "owner_type": "new_hire",
+                "due_rule": "on_or_before_start_date",
+                "requires_document_code": "form_w4_federal"
+              },
+              {
+                "task_code": "W4_IDAHO",
+                "title": "Idaho Form W-4 withholding election",
+                "owner_type": "new_hire",
+                "due_rule": "on_or_before_start_date",
+                "requires_document_code": "form_w4_idaho"
+              },
+              {
+                "task_code": "EMERGENCY_CONTACT",
+                "title": "Emergency contact details",
+                "owner_type": "new_hire",
+                "due_rule": "on_or_before_start_date",
+                "requires_document_code": null
+              },
+              {
+                "task_code": "PRE_START_CONDITION",
+                "title": "Unmapped PlacementDesk pre-start condition",
+                "owner_type": "hr_operator",
+                "due_rule": "unmapped_condition",
+                "requires_document_code": null
+              }
+            ],
+            "document_codes": [
+              "form_i9",
+              "form_w4_federal",
+              "form_w4_idaho",
+              "food_handler_card",
+              "photo_id"
+            ],
+            "document_results": [
+              "verified",
+              "rejected",
+              "expired",
+              "not_presented"
+            ],
+            "onboarding_statuses": [
+              "onboarding_started",
+              "started",
+              "cancelled"
+            ],
+            "owner_types": [
+              "hr_operator",
+              "new_hire",
+              "external_verifier"
+            ],
+            "task_statuses": [
+              "open",
+              "completed",
+              "cancelled"
+            ],
+            "release_local_statuses": [
+              "acknowledged",
+              "superseded",
+              "withdrawn",
+              "voided"
+            ],
+            "first_day_outcomes": [
+              "reported",
+              "no_show",
+              "deferred"
+            ],
+            "cancellation_reason_codes": [
+              "offer_withdrawn",
+              "placement_voided",
+              "no_show",
+              "start_deferred",
+              "condition_not_applicable",
+              "duplicate_record",
+              "mis_keyed_placement",
+              "mis_keyed_candidate"
+            ],
+            "event_types": [
+              "release_recorded",
+              "release_superseded",
+              "release_voided",
+              "withdrawal_recorded",
+              "employee_record_created",
+              "employee_record_corrected",
+              "employee_record_cancelled",
+              "task_scheduled",
+              "task_corrected",
+              "task_completed",
+              "task_cancelled",
+              "task_reopened",
+              "document_check_recorded",
+              "first_day_recorded",
+              "checks_completed"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_employee_records",
+      "goal": "Discovery for the HR operator: find employee records by employer, onboarding status, start-date window, candidate reference or placement reference, and see the summary row before opening one in full.",
+      "behavior": "Pure read; all supplied filters combine with AND, results are sorted by start_date ascending. Returns summary rows only (no tasks or checks) with total open and cancelled task counts. An unmatched query returns count 0 with an empty array, not an error; an unrecognised onboarding_status is refused.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact employer name, e.g. Cedar Bench Kitchen.",
+          "nullable": true,
+          "name": "employer_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "onboarding_started, started or cancelled.",
+          "enum": [
+            "onboarding_started",
+            "started",
+            "cancelled",
+            null
+          ],
+          "nullable": true,
+          "name": "onboarding_status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive earliest start_date (YYYY-MM-DD, America/Boise).",
+          "nullable": true,
+          "name": "start_date_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive latest start_date (YYYY-MM-DD, America/Boise).",
+          "nullable": true,
+          "name": "start_date_to",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Peer candidate id, e.g. CAND-88.",
+          "nullable": true,
+          "name": "candidate_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Placement id, e.g. PLC-903.",
+          "nullable": true,
+          "name": "placement_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "count": 1,
+            "records": [
+              {
+                "employee_reference": "EMP-4416",
+                "placement_reference": "PLC-903",
+                "candidate_reference": "CAND-88",
+                "employer_name": "Cedar Bench Kitchen",
+                "legal_name": "Maya Chen",
+                "start_date": "2026-08-17",
+                "shift": "15:00-23:00",
+                "onboarding_status": "onboarding_started",
+                "status_changed_at": "2026-07-24T20:05:00+00:00",
+                "open_task_count": 7,
+                "cancelled_task_count": 0,
+                "cancelled_reason": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_request",
+              "message": "onboarding_status must be one of onboarding_started, started, cancelled.",
+              "field": "onboarding_status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_onboarding_events",
+      "goal": "Reads the append-only trail so the operator can reconstruct a correction, reschedule, supersession or cancellation — including for a cancelled case — by record or placement.",
+      "behavior": "Pure read; filters combine with AND, results are returned newest first. Each row carries the event type, instant, America/Boise rendering, actor, reason, changed fields and the peer reference that caused it. An unmatched query returns count 0 with an empty array; an unrecognised event_type is refused.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Record whose trail to read, e.g. EMP-4416.",
+          "nullable": true,
+          "name": "employee_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Placement whose trail to read, including pre-record events.",
+          "nullable": true,
+          "name": "placement_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "One catalogued event type, e.g. withdrawal_recorded; omit for all.",
+          "enum": [
+            "release_recorded",
+            "release_superseded",
+            "release_voided",
+            "withdrawal_recorded",
+            "employee_record_created",
+            "employee_record_corrected",
+            "employee_record_cancelled",
+            "task_scheduled",
+            "task_corrected",
+            "task_completed",
+            "task_cancelled",
+            "task_reopened",
+            "document_check_recorded",
+            "first_day_recorded",
+            "checks_completed",
+            null
+          ],
+          "nullable": true,
+          "name": "event_type",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive earliest event instant, ISO-8601.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "date_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive latest event instant, ISO-8601.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "date_to",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "count": 2,
+            "events": [
+              {
+                "event_reference": "EVT-000042",
+                "employee_reference": "EMP-4416",
+                "placement_reference": "PLC-903",
+                "event_type": "withdrawal_recorded",
+                "at": "2026-07-30T18:22:00+00:00",
+                "local_time": "2026-07-30 12:22 MDT",
+                "actor": "J. Alvarez",
+                "reason": "offer_withdrawn",
+                "changed_fields": [
+                  "onboarding_status"
+                ],
+                "peer_reference": "WDR-903-1"
+              },
+              {
+                "event_reference": "EVT-000019",
+                "employee_reference": "EMP-4416",
+                "placement_reference": "PLC-903",
+                "event_type": "employee_record_created",
+                "at": "2026-07-24T20:05:00+00:00",
+                "local_time": "2026-07-24 14:05 MDT",
+                "actor": "J. Alvarez",
+                "reason": null,
+                "changed_fields": [
+                  "onboarding_status"
+                ],
+                "peer_reference": "REL-903-V1"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_request",
+              "message": "event_type must be a catalogued event type.",
+              "field": "event_type"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_placement_releases",
+      "goal": "Discovery and detail read for the operator's received PlacementDesk handoffs: locate placement PLC-903 by placement or candidate reference, then read its full version chain, withdrawal notices and the employee record it produced before acting.",
+      "behavior": "Pure read, newest current version first, filtered by any supplied parameter (all combined with AND); returns one bundle per placement, each with every version received, every withdrawal notice and the linked employee summary. An unknown or empty result returns an empty array with count 0, not an error; an unrecognised local_status value is refused.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Placement case id, e.g. PLC-903; omit to search all.",
+          "nullable": true,
+          "name": "placement_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Peer candidate id carried on the release; omit to ignore.",
+          "nullable": true,
+          "name": "candidate_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact employer name, e.g. Cedar Bench Kitchen.",
+          "nullable": true,
+          "name": "employer_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter on the placement's latest receipt: acknowledged, superseded, withdrawn or voided.",
+          "enum": [
+            "acknowledged",
+            "superseded",
+            "withdrawn",
+            "voided",
+            null
+          ],
+          "nullable": true,
+          "name": "local_status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive earliest start_date (YYYY-MM-DD) on the current release.",
+          "nullable": true,
+          "name": "start_date_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive latest start_date (YYYY-MM-DD) on the current release.",
+          "nullable": true,
+          "name": "start_date_to",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "count": 1,
+            "placements": [
+              {
+                "placement_reference": "PLC-903",
+                "current_release_reference": "REL-903-V1",
+                "latest_local_status": "acknowledged",
+                "versions": [
+                  {
+                    "release_reference": "REL-903-V1",
+                    "version": 1,
+                    "released_at": "2026-07-24T19:20:00+00:00",
+                    "supersedes_release_reference": null,
+                    "change_reason": null,
+                    "candidate_reference": "CAND-88",
+                    "employer_name": "Cedar Bench Kitchen",
+                    "start_date": "2026-08-17",
+                    "pay_rate": 22.5,
+                    "pay_unit": "hour",
+                    "currency": "USD",
+                    "shift": "15:00-23:00",
+                    "pre_start_conditions": [
+                      "food_handler_card"
+                    ],
+                    "status": "active",
+                    "acknowledged_by_staff_records": true,
+                    "received_at": "2026-07-24T19:41:00+00:00",
+                    "local_status": "acknowledged",
+                    "is_current": true,
+                    "employee_reference": "EMP-4416",
+                    "unmapped_condition_codes": []
+                  }
+                ],
+                "withdrawal_notices": [],
+                "employee": {
+                  "employee_reference": "EMP-4416",
+                  "onboarding_status": "onboarding_started"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_request",
+              "message": "local_status must be one of acknowledged, superseded, withdrawn, voided.",
+              "field": "local_status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_document_check",
+      "goal": "Records one verification attempt against a document code — the food-handler card, I-9, W-4 forms or photo ID — producing the evidence complete_onboarding_task consumes and re-opening a task when later evidence is not verified.",
+      "behavior": "Preconditions: the record exists and is not cancelled; task_reference, when supplied, belongs to that record; checked_at is not later than the current clock; food_handler_card requires expires_on. Local rule: a food_handler_card whose expires_on is on or before the record's start_date is recorded as expired, so a caller-supplied verified result is refused with expiry_precludes_verification. Effect: an immutable DocumentCheck is stored with result verified, rejected, expired or not_presented; if the linked task is completed on an earlier verified check and this new check is not verified, that task is re-opened (status open, completion cleared, event task_reopened) and any record completion is cleared, while the earlier check stays readable. A verified check on an open task does not close it by itself. Refuses record_cancelled, unknown_task, future_dated and expiry_precludes_verification.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Record the evidence belongs to, e.g. EMP-4416.",
+          "name": "employee_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "form_i9, form_w4_federal, form_w4_idaho, food_handler_card or photo_id.",
+          "enum": [
+            "form_i9",
+            "form_w4_federal",
+            "form_w4_idaho",
+            "food_handler_card",
+            "photo_id"
+          ],
+          "name": "document_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Card number, form title or other identifier of the document.",
+          "name": "document_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "verified, rejected, expired or not_presented.",
+          "enum": [
+            "verified",
+            "rejected",
+            "expired",
+            "not_presented"
+          ],
+          "name": "result",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO-8601 instant the evidence was examined; not in the future.",
+          "format": "date-time",
+          "name": "checked_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Operator or external verifier who examined the evidence.",
+          "name": "checked_by",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Task the check was gathered for, e.g. TSK-4416-02; omit for standalone.",
+          "nullable": true,
+          "name": "task_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Document issue date YYYY-MM-DD, or omit when unknown.",
+          "nullable": true,
+          "name": "issued_on",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Expiry YYYY-MM-DD; mandatory for food_handler_card, which must expire after the start date to be verified; an earlier card is recorded only as expired, rejected or not_presented.",
+          "nullable": true,
+          "name": "expires_on",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Remark on the outcome, e.g. why a card was rejected; omit for none.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "check_reference": "CHK-4416-01",
+            "employee_reference": "EMP-4416",
+            "task_reference": "TSK-4416-02",
+            "document_code": "food_handler_card",
+            "document_reference": "CDH-FH-88214",
+            "issued_on": "2025-04-01",
+            "expires_on": "2028-03-31",
+            "result": "verified",
+            "checked_at": "2026-07-28T17:10:00+00:00",
+            "checked_by": "J. Alvarez",
+            "note": null,
+            "task_status": "open",
+            "task_reopened": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "expiry_precludes_verification",
+              "message": "Card expiring 2026-08-17 on or before start_date 2026-08-17 cannot be recorded as verified.",
+              "field": "expires_on"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_first_day_attendance",
+      "goal": "Records whether the hire reported on the placement start date, moving the record to started, cancelling onboarding after a no-show, or holding it for a deferred start; the result is the start evidence PlacementDesk and RequisitionDesk rely on.",
+      "behavior": "Preconditions: the record exists, is not cancelled, attendance_date equals the record's current start_date (else start_date_mismatch — a moved start arrives as a new release version), and recorded_at is not earlier than 00:00 America/Boise on that date nor later than the current clock. Effect by outcome: reported sets onboarding_status started with status_changed_at, stores first_day {outcome, recorded_at, local_time, note} and a first_day_recorded event; no_show stores the same block, sets onboarding_status cancelled with reason no_show and effective_on start_date, and cancels every open task with no_show; deferred stores the block, leaves onboarding_status onboarding_started so a later attendance call can replace it, and appends an event. Refuses already_started when the record is started, and invalid_local_time when local_time is not inside 00:00-23:59 America/Boise on attendance_date.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Record whose first day is recorded, e.g. EMP-4416.",
+          "name": "employee_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "reported, no_show or deferred.",
+          "enum": [
+            "reported",
+            "no_show",
+            "deferred"
+          ],
+          "name": "outcome",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "YYYY-MM-DD America/Boise date; must equal the record's start_date.",
+          "name": "attendance_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "HH:MM America/Boise time the hire was seen or the no-show determined.",
+          "name": "local_time",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ISO-8601 UTC instant of the observation; defaults to the current time.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "recorded_at",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Context for the outcome, e.g. which manager met the hire; omit for none.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "employee_reference": "EMP-4416",
+            "placement_reference": "PLC-903",
+            "onboarding_status": "started",
+            "status_changed_at": "2026-08-17T15:20:00+00:00",
+            "first_day": {
+              "outcome": "reported",
+              "recorded_at": "2026-08-17T15:20:00+00:00",
+              "local_time": "09:20",
+              "note": "Reported to the kitchen manager."
+            },
+            "open_task_count": 3,
+            "cancelled_task_references": [],
+            "start_confirmed_for_peers": {
+              "placement_reference": "PLC-903",
+              "start_date": "2026-08-17",
+              "onboarding_status": "started"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "start_date_mismatch",
+              "message": "Attendance date 2026-08-24 does not match the current start_date 2026-08-17; record the new release version first.",
+              "field": "attendance_date"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_placement_release",
+      "goal": "Records the explicit business read of a first release from PlacementDesk, storing the peer payload verbatim and acknowledging it so an employee record can be opened; later versions go through record_superseding_release.",
+      "behavior": "Preconditions: no non-voided receipt exists yet for the placement, released_at is not later than the current clock, currency is USD, pay_unit is hour or year, status is active or voided, and pre_start_conditions is a list of peer codes. Stores the fields verbatim as version 1+ of the placement with local_status acknowledged, is_current true, acknowledged_by_staff_records true, received_at = now, and pre-start condition codes with no catalog mapping in unmapped_condition_codes. Refuses a release_reference already recorded (duplicate_release), a placement that already has a receipt (use record_superseding_release), or a future released_at (future_dated). Returns the stored receipt.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Peer release id, e.g. REL-903-V1; reusable once voided.",
+          "name": "release_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Peer placement id, e.g. PLC-903; the key for later reads.",
+          "name": "placement_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Peer version number, 1 for a first release.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO-8601 UTC instant the peer released it; not in the future.",
+          "format": "date-time",
+          "name": "released_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Peer candidate id, e.g. CAND-88.",
+          "name": "candidate_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Employer name as stated by the peer, e.g. Cedar Bench Kitchen.",
+          "name": "employer_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Employment start date YYYY-MM-DD in America/Boise, e.g. 2026-08-17.",
+          "name": "start_date",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Decimal pay amount per pay_unit, e.g. 22.5.",
+          "name": "pay_rate",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "hour or year.",
+          "enum": [
+            "hour",
+            "year"
+          ],
+          "name": "pay_unit",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "USD.",
+          "enum": [
+            "USD"
+          ],
+          "name": "currency",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Shift text, e.g. 15:00-23:00.",
+          "name": "shift",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Peer condition codes, e.g. [\"food_handler_card\"].",
+          "items": {
+            "type": "string"
+          },
+          "name": "pre_start_conditions",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Peer placement status: active or voided.",
+          "enum": [
+            "active",
+            "voided"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Must be omitted for a first release.",
+          "nullable": true,
+          "name": "supersedes_release_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Peer reason for a later version; not used for a first release.",
+          "nullable": true,
+          "name": "change_reason",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "release_reference": "REL-903-V1",
+            "placement_reference": "PLC-903",
+            "version": 1,
+            "released_at": "2026-07-24T19:20:00+00:00",
+            "supersedes_release_reference": null,
+            "change_reason": null,
+            "candidate_reference": "CAND-88",
+            "employer_name": "Cedar Bench Kitchen",
+            "start_date": "2026-08-17",
+            "pay_rate": 22.5,
+            "pay_unit": "hour",
+            "currency": "USD",
+            "shift": "15:00-23:00",
+            "pre_start_conditions": [
+              "food_handler_card"
+            ],
+            "status": "active",
+            "acknowledged_by_staff_records": true,
+            "received_at": "2026-07-24T19:41:00+00:00",
+            "local_status": "acknowledged",
+            "is_current": true,
+            "employee_reference": null,
+            "unmapped_condition_codes": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "duplicate_release",
+              "message": "Release REL-903-V1 is already recorded for placement PLC-903.",
+              "field": "release_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_superseding_release",
+      "goal": "Records a later PlacementDesk release version for a placement already received (for example a changed start date), refreshing mirrored terms and re-deriving still-open task dates instead of editing the record in place.",
+      "behavior": "Preconditions: the placement's current receipt (not withdrawn or voided) has release_reference equal to supersedes_release_reference, version is strictly greater than the current version, released_at is not later than the current clock, and any employee record for the placement is not cancelled. Effect: the previous receipt becomes local_status superseded and is_current false; the new receipt is stored acknowledged and current; if an employee record exists its mirrored terms (employer_name, start_date, pay_rate, pay_unit, currency, shift, pre_start_conditions, unmapped_condition_codes, current_release_reference, release_version) are refreshed, every still-open task whose due date came from a catalog rule or a previous release is re-dated against the new start_date with derived_from_release_version updated, completed and cancelled tasks and their evidence are untouched, and a PRE_START_CONDITION task is added for each newly appearing unmapped code. A withdrawn or voided placement is terminal: a re-offer arrives as a new placement_reference through record_placement_release. Refuses stale_version, invalid_supersession, record_cancelled, future_dated, release_not_active and release_terminal.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "New peer release id, e.g. REL-903-V2.",
+          "name": "release_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Placement already received, e.g. PLC-903.",
+          "name": "placement_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Peer version number strictly greater than the version held.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO-8601 UTC instant the peer released it; not in the future.",
+          "format": "date-time",
+          "name": "released_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must equal the placement's current release id.",
+          "name": "supersedes_release_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Peer reason, e.g. start_date_change.",
+          "name": "change_reason",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Peer candidate id on the new version.",
+          "name": "candidate_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Employer name on the new version.",
+          "name": "employer_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Start date on the new version, YYYY-MM-DD America/Boise.",
+          "name": "start_date",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Pay amount per pay_unit on the new version.",
+          "name": "pay_rate",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "hour or year.",
+          "enum": [
+            "hour",
+            "year"
+          ],
+          "name": "pay_unit",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "USD.",
+          "enum": [
+            "USD"
+          ],
+          "name": "currency",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Shift text, e.g. 15:00-23:00.",
+          "name": "shift",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Condition codes on the new version.",
+          "items": {
+            "type": "string"
+          },
+          "name": "pre_start_conditions",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Peer status on the new version: active or voided.",
+          "enum": [
+            "active",
+            "voided"
+          ],
+          "name": "status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "release": {
+              "release_reference": "REL-903-V2",
+              "placement_reference": "PLC-903",
+              "version": 2,
+              "released_at": "2026-07-29T16:05:00+00:00",
+              "supersedes_release_reference": "REL-903-V1",
+              "change_reason": "start_date_change",
+              "candidate_reference": "CAND-88",
+              "employer_name": "Cedar Bench Kitchen",
+              "start_date": "2026-08-24",
+              "pay_rate": 22.5,
+              "pay_unit": "hour",
+              "currency": "USD",
+              "shift": "15:00-23:00",
+              "pre_start_conditions": [
+                "food_handler_card"
+              ],
+              "status": "active",
+              "acknowledged_by_staff_records": true,
+              "received_at": "2026-07-29T16:12:00+00:00",
+              "local_status": "acknowledged",
+              "is_current": true,
+              "employee_reference": "EMP-4416",
+              "unmapped_condition_codes": []
+            },
+            "superseded_release_reference": "REL-903-V1",
+            "rescheduled_tasks": [
+              {
+                "task_reference": "TSK-4416-04",
+                "task_code": "I9_SECTION2",
+                "previous_due_date": "2026-08-20",
+                "due_date": "2026-08-27"
+              }
+            ],
+            "employee_record": {
+              "employee_reference": "EMP-4416",
+              "start_date": "2026-08-24",
+              "release_version": 2,
+              "onboarding_status": "onboarding_started"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "stale_version",
+              "message": "Version 1 is not newer than the version already recorded for PLC-903 (2).",
+              "field": "version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_withdrawal_notice",
+      "goal": "Records PlacementDesk's notice that an offer or placement no longer stands and immediately applies its consequence: cancelling a not-yet-started employee record and its open tasks, or blocking record creation when none exists yet.",
+      "behavior": "Preconditions: at least one non-voided receipt exists for the placement, noticed_at is not later than the current clock, and withdrawal_reference has not been recorded. Effect: the notice is stored; when an employee record exists and no first-day attendance has been recorded as reported, the record's onboarding_status becomes cancelled with reason_code, effective_on and withdrawal_reference, and every open task is cancelled with that reason while completed tasks and their checks stay readable (action record_cancelled_and_tasks_cancelled); when the record already shows first-day reported attendance the notice is stored with conflict_flag true and action recorded_after_start_conflict and the record is not un-started; when no record exists every non-voided receipt becomes local_status withdrawn and no record can later be created for that placement (release_withdrawn_no_record); an already cancelled record yields no_action_already_cancelled. Refuses unknown_record, future_dated and duplicate_notice. Returns the notice with the resulting action, cancelled and retained-completed task references.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Peer notice id, e.g. WDR-903-1; unique per notice.",
+          "name": "withdrawal_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Placement the notice retires, e.g. PLC-903.",
+          "name": "placement_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Offer the notice retires, e.g. OFF-2071.",
+          "name": "offer_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Upstream application, e.g. APP-3107.",
+          "name": "application_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "offer_withdrawn or placement_voided.",
+          "enum": [
+            "offer_withdrawn",
+            "placement_voided"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Party recorded by PlacementDesk as withdrawing.",
+          "name": "withdrawn_by",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Business date the withdrawal took effect, YYYY-MM-DD.",
+          "name": "withdrawn_on",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Date from which the placement no longer stands, YYYY-MM-DD.",
+          "name": "effective_on",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO-8601 UTC instant the notice was issued; not in the future.",
+          "format": "date-time",
+          "name": "noticed_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Peer document backing the notice.",
+          "name": "evidence_notice_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "withdrawal_notice": {
+              "withdrawal_reference": "WDR-903-1",
+              "placement_reference": "PLC-903",
+              "offer_reference": "OFF-2071",
+              "application_reference": "APP-3107",
+              "reason_code": "offer_withdrawn",
+              "withdrawn_by": "Cedar Bench Kitchen",
+              "withdrawn_on": "2026-07-30",
+              "effective_on": "2026-07-30",
+              "noticed_at": "2026-07-30T18:15:00+00:00",
+              "evidence_notice_reference": "NOTE-4411",
+              "received_at": "2026-07-30T18:22:00+00:00",
+              "action_taken": "record_cancelled_and_tasks_cancelled",
+              "cancelled_task_references": [
+                "TSK-4416-01",
+                "TSK-4416-03",
+                "TSK-4416-04",
+                "TSK-4416-05",
+                "TSK-4416-06",
+                "TSK-4416-07"
+              ],
+              "retained_completed_task_references": [
+                "TSK-4416-02"
+              ],
+              "conflict_flag": false
+            },
+            "employee_record": {
+              "employee_reference": "EMP-4416",
+              "onboarding_status": "cancelled",
+              "cancelled_reason": "offer_withdrawn",
+              "status_changed_at": "2026-07-30T18:22:00+00:00"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "future_dated",
+              "message": "noticed_at 2026-08-05T17:00:00+00:00 is later than the current time.",
+              "field": "noticed_at"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "schedule_onboarding_task",
+      "goal": "Adds a dated obligation from the task catalog, or a task for an unmapped pre-start condition code, deriving its due date from the record's start date so the plan stays consistent with the placement terms.",
+      "behavior": "Preconditions: the record exists and is not cancelled. The due date is derived by the catalog rule from the current start_date (ORIENTATION: start_date, before shift start; FOOD_HANDLER_VERIFY, I9_SECTION1, W4_FEDERAL, W4_IDAHO, EMERGENCY_CONTACT: on or before start_date; I9_SECTION2: 3 business days after start_date, Monday-Friday with no holiday calendar) unless due_date is supplied, which must equal the derived date or be on or before start_date for the on-or-before rules and within the 3-business-day window for I9_SECTION2. PRE_START_CONDITION requires condition_code and accepts no derived rule. Refuses duplicate_task (same task_code or condition_code already on the record in any status other than cancelled), invalid_due_date, record_cancelled and unknown_task_code.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Record the task belongs to, e.g. EMP-4416.",
+          "name": "employee_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ORIENTATION, FOOD_HANDLER_VERIFY, I9_SECTION1, I9_SECTION2, W4_FEDERAL, W4_IDAHO, EMERGENCY_CONTACT or PRE_START_CONDITION.",
+          "enum": [
+            "ORIENTATION",
+            "FOOD_HANDLER_VERIFY",
+            "I9_SECTION1",
+            "I9_SECTION2",
+            "W4_FEDERAL",
+            "W4_IDAHO",
+            "EMERGENCY_CONTACT",
+            "PRE_START_CONDITION"
+          ],
+          "name": "task_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Required only for PRE_START_CONDITION; the unmapped PlacementDesk condition code to track verbatim.",
+          "nullable": true,
+          "name": "condition_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "YYYY-MM-DD America/Boise override; must still satisfy the catalog rule against the current start date; omit to use the derived date.",
+          "nullable": true,
+          "name": "due_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ISO-8601 instant of a booked slot; must fall inside 08:00-17:00 America/Boise on the due date and before the shift start.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "scheduled_at",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "hr_operator, new_hire or external_verifier; defaults to the catalog owner.",
+          "enum": [
+            "hr_operator",
+            "new_hire",
+            "external_verifier",
+            null
+          ],
+          "nullable": true,
+          "name": "owner_type",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Where the task happens, e.g. Cedar Bench Kitchen, Boise.",
+          "nullable": true,
+          "name": "location_detail",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "task_reference": "TSK-4416-08",
+            "employee_reference": "EMP-4416",
+            "task_code": "I9_SECTION2",
+            "title": "Form I-9 Section 2 employer review",
+            "owner_type": "hr_operator",
+            "due_date": "2026-08-20",
+            "scheduled_at": "2026-08-18T16:00:00+00:00",
+            "due_rule": "within_3_business_days_of_start_date",
+            "requires_document_code": "form_i9",
+            "location_detail": "Cedar Bench Kitchen, Boise",
+            "status": "open",
+            "completion": null,
+            "cancellation": null,
+            "corrections": [],
+            "derived_from_release_version": 1,
+            "created_at": "2026-07-27T16:20:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_due_date",
+              "message": "I9_SECTION2 for start_date 2026-08-17 must be due on or before 2026-08-20.",
+              "field": "due_date"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_placement_receipt",
+      "goal": "Corrects a mis-keyed placement or candidate reference by voiding the local receipt before it is used to open an employee record (or after a mis-keyed record has been cancelled), so the release reference can be recorded again against the right case.",
+      "behavior": "Preconditions: the receipt exists and any employee record opened from it is cancelled (or none was opened). Effect: local_status becomes voided, is_current false, acknowledged_by_staff_records false, an event release_voided is written with the reason, and the release_reference becomes available to record again. Refuses record_exists when a non-cancelled employee record exists (record_withdrawal_notice handles a peer withdrawal, cancel_employee_record an HR cancellation) and unknown_record for an unknown reference.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Receipt to void, e.g. REL-903-V1.",
+          "name": "release_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "mis_keyed_placement or mis_keyed_candidate.",
+          "enum": [
+            "mis_keyed_placement",
+            "mis_keyed_candidate"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Short explanation of the mis-key, kept on the receipt and event trail.",
+          "name": "note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "release_reference": "REL-903-V1",
+            "placement_reference": "PLC-903",
+            "local_status": "voided",
+            "is_current": false,
+            "acknowledged_by_staff_records": false,
+            "void_reason_code": "mis_keyed_placement",
+            "void_note": "Release quoted PLC-903 for the wrong candidate; re-recording against PLC-903.",
+            "employee_reference": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "record_exists",
+              "message": "Employee record EMP-4416 was opened from this release and is not cancelled; void is not available.",
+              "field": "release_reference"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

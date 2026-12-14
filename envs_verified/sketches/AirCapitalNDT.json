@@ -1,0 +1,1557 @@
+{
+  "name": "AirCapitalNDT",
+  "description": "Air Capital NDT's NAS 410 Level III desk in Wichita: it receives Stearman Aero's versioned C-check inspection requests, records fluorescent-penetrant, eddy-current and magnetic-particle examinations against calibrated equipment and current examiner certifications, and exports one versioned result report per requested method, including corrections and terminal voids.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "SharedReference",
+      "role": "Static cluster identity rows this lab legitimately holds, used to identify the lab and the repair station that sends inspections.",
+      "visibility": "indirect",
+      "lifecycle": "Shipped with the environment; read by list_shared_references; no tool creates, edits or versions these rows.",
+      "fields": [
+        {
+          "name": "reference_id",
+          "type": "string",
+          "description": "NDT-118 (Air Capital NDT) or CRS-145-2214 (Stearman Aero); a display identifier, never a business document number."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Air Capital NDT or Stearman Aero."
+        }
+      ]
+    },
+    {
+      "name": "ReceivedInspectionRequest",
+      "role": "Immutable local copy of every imported Stearman Aero inspection-request version; the highest version held is the only one that can ground examinations and report versions.",
+      "visibility": "direct",
+      "lifecycle": "Created only by import_ndt_request, one row per wire version, never edited; read by list_inspection_requests and get_inspection_request; cited by record_examination and export_ndt_report as the current version.",
+      "fields": [
+        {
+          "name": "inspection_request_id",
+          "type": "string",
+          "description": "Stearman Aero's business ID for the request, e.g. NDT-2026-0088; report versions cite it."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Integer >= 1 supplied by the producer; the highest version held is current and a late lower version stays history."
+        },
+        {
+          "name": "request_status",
+          "type": "string",
+          "description": "OPEN or CANCELLED; CANCELLED blocks new examinations and new report versions but leaves existing evidence readable."
+        },
+        {
+          "name": "work_order_id",
+          "type": "string",
+          "description": "Carried verbatim from the wire, e.g. WO-2026-0142; this lab holds no work-order record, so it is never validated."
+        },
+        {
+          "name": "work_order_version",
+          "type": "integer",
+          "description": "Carried verbatim from the wire; not validated locally."
+        },
+        {
+          "name": "tail_number",
+          "type": "string",
+          "description": "Exact aircraft string from the wire, e.g. N742PC; no aircraft record exists here."
+        },
+        {
+          "name": "subject_type",
+          "type": "string",
+          "description": "AIRCRAFT_STRUCTURE or SERIALIZED_COMPONENT; copied into every report version."
+        },
+        {
+          "name": "subject_serial_number",
+          "type": "string",
+          "description": "Null exactly when subject_type is AIRCRAFT_STRUCTURE; non-null only for SERIALIZED_COMPONENT. Mismatch with subject_type is recorded as a discrepancy, not silently accepted."
+        },
+        {
+          "name": "zone",
+          "type": "string",
+          "description": "Exact zone string, e.g. LEFT_WING_TO_BODY_FAIRING; compared with an existing report's cited request version to detect a location change."
+        },
+        {
+          "name": "inspection_area",
+          "type": "string",
+          "description": "Exact inspection-area string, e.g. MLG_TRUNNION_BORE; selects the procedure and detects a location change."
+        },
+        {
+          "name": "methods",
+          "type": "array",
+          "description": "Requested methods, values from FLUORESCENT_PENETRANT, EDDY_CURRENT, MAGNETIC_PARTICLE; one report per requested method."
+        },
+        {
+          "name": "requested_by_date",
+          "type": "string",
+          "description": "Calendar date YYYY-MM-DD in America/Chicago; used only to compute whether work is overdue."
+        },
+        {
+          "name": "requested_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant the producer issued the request; an examination cannot complete before it."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Local instant the version was imported (current_time at import)."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "Derived: true only for the highest version held for this inspection_request_id."
+        }
+      ]
+    },
+    {
+      "name": "InspectionDiscrepancy",
+      "role": "Local record that flags an imported request version as internally inconsistent instead of silently accepting it; a flagged version cannot ground examinations or reports.",
+      "visibility": "indirect",
+      "lifecycle": "Created by import_ndt_request when a stored version fails a consistency check; read with get_inspection_request; never edited, and a corrected request version supersedes it.",
+      "fields": [
+        {
+          "name": "code",
+          "type": "string",
+          "description": "SUBJECT_SERIAL_MISMATCH, METHOD_NOT_IN_ENUM, METHODS_EMPTY or DUPLICATE_METHOD."
+        },
+        {
+          "name": "message",
+          "type": "string",
+          "description": "Short human explanation naming the offending value."
+        },
+        {
+          "name": "inspection_request_id",
+          "type": "string",
+          "description": "Business ID of the flagged request."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Version of the flagged request; only discrepancies on the current version block work."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Instant the discrepancy was raised (current_time at import)."
+        }
+      ]
+    },
+    {
+      "name": "ExaminationRecord",
+      "role": "The lab's own method evidence: exactly one record per current request version and method, holding procedure, technique, examiner, equipment, indication and method-parameter evidence that every report value is derived from.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_examination against the current OPEN, discrepancy-free request version; changed by amend_examination while unpublished or while its report is VOID; retired by void_examination; consumed by export_ndt_report; listed by list_examinations.",
+      "fields": [
+        {
+          "name": "examination_id",
+          "type": "string",
+          "description": "Local identifier assigned by record_examination, e.g. EX-2026-0007; never appears on the wire."
+        },
+        {
+          "name": "inspection_request_id",
+          "type": "string",
+          "description": "Pinned business ID of the request the evidence was recorded against."
+        },
+        {
+          "name": "inspection_request_version",
+          "type": "integer",
+          "description": "Pinned request version; validation and report derivation use this version, not the latest."
+        },
+        {
+          "name": "method",
+          "type": "string",
+          "description": "FLUORESCENT_PENETRANT, EDDY_CURRENT or MAGNETIC_PARTICLE; must be listed on the pinned request version and cannot change after creation."
+        },
+        {
+          "name": "procedure_id",
+          "type": "string",
+          "description": "ID of the ProcedureAcceptanceReference applied, e.g. NDT118-PT-101."
+        },
+        {
+          "name": "procedure_revision",
+          "type": "string",
+          "description": "Exact revision string of that procedure row."
+        },
+        {
+          "name": "technique",
+          "type": "string",
+          "description": "Exact technique wording from the procedure, e.g. METHOD_C_POST_EMULSIFIABLE_HYDROPHILIC."
+        },
+        {
+          "name": "performed_by_certification_id",
+          "type": "string",
+          "description": "ExaminerCertification row of the Level I/II/III who performed the test; must be effective for the method on the Chicago date of completed_at."
+        },
+        {
+          "name": "certified_by_certification_id",
+          "type": "string",
+          "description": "Derived: the Level III certification row for the method that dispositions the result; its certification_number becomes the report's level_iii_certification."
+        },
+        {
+          "name": "equipment_ids",
+          "type": "array",
+          "description": "EquipmentRecord IDs cited as used; each must exist with the same method, and the earliest calibration_due among them becomes the report's equipment_calibration_due."
+        },
+        {
+          "name": "indication_count",
+          "type": "integer",
+          "description": "Integer >= 0, copied to the report and compared with the length of indications."
+        },
+        {
+          "name": "indications",
+          "type": "array",
+          "description": "Objects {classification: LINEAR|ROUNDED, length_mm: number > 0, location: string}; exactly indication_count entries, empty when the count is 0."
+        },
+        {
+          "name": "penetrant_evidence",
+          "type": "object",
+          "description": "Fluorescent-penetrant parameters: penetrant_type (1-4), penetrant_sensitivity_level (0.5-4), emulsifier_batch (null for non-emulsifier methods), developer_batch, dwell_time_minutes, surface_temperature_c, uva_irradiance_uw_cm2 (>= 1000); required for FLUORESCENT_PENETRANT, null otherwise."
+        },
+        {
+          "name": "eddy_current_evidence",
+          "type": "object",
+          "description": "Eddy-current parameters: probe_type and test_frequency_khz (> 0); required for EDDY_CURRENT, null otherwise. The reference-standard feature size comes from the cited REFERENCE_STANDARD equipment row."
+        },
+        {
+          "name": "completed_at",
+          "type": "string",
+          "description": "Instant the examination finished; not before requested_at and not after current_time; its America/Chicago date drives calibration and certification checks and it is copied verbatim to the report."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "RECORDED or VOID; a VOID record can no longer ground a report."
+        },
+        {
+          "name": "void_reason",
+          "type": "string",
+          "description": "Null while RECORDED; the recorded reason once void_examination retires the record."
+        },
+        {
+          "name": "voided_at",
+          "type": "string",
+          "description": "Null while RECORDED; current_time at the void."
+        }
+      ]
+    },
+    {
+      "name": "NdtReport",
+      "role": "The exported business object: one business ID per inspection request and method whose versions carry the lab's result evidence to Stearman Aero; every stored version keeps exactly the agreed wire values.",
+      "visibility": "direct",
+      "lifecycle": "Created and versioned only by export_ndt_report for the named inspection request and method (version 1, corrections, terminal VOID); read by get_ndt_report and list_ndt_reports; a VOID current version is terminal and permits one replacement ID for the same request and method.",
+      "fields": [
+        {
+          "name": "inspection_report_id",
+          "type": "string",
+          "description": "The lab's business ID, e.g. NDTR-2026-0088 for the PT report; distinct per request and method."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Integer >= 1 assigned by export_ndt_report (previous + 1); highest stored version is current."
+        },
+        {
+          "name": "inspection_request_id",
+          "type": "string",
+          "description": "Business ID of the request this report answers; fixed for the ID's life and supplied explicitly to export_ndt_report."
+        },
+        {
+          "name": "inspection_request_version",
+          "type": "integer",
+          "description": "Request version the version was built against; equals the highest request version held for the named request at export."
+        },
+        {
+          "name": "subject_type",
+          "type": "string",
+          "description": "AIRCRAFT_STRUCTURE or SERIALIZED_COMPONENT, derived from the cited request version."
+        },
+        {
+          "name": "subject_serial_number",
+          "type": "string",
+          "description": "Null for AIRCRAFT_STRUCTURE, non-null only for SERIALIZED_COMPONENT, derived from the cited request version."
+        },
+        {
+          "name": "method",
+          "type": "string",
+          "description": "FLUORESCENT_PENETRANT, EDDY_CURRENT or MAGNETIC_PARTICLE; fixed for the ID's life."
+        },
+        {
+          "name": "result",
+          "type": "string",
+          "description": "ACCEPTED, REJECTED, INCONCLUSIVE or VOID; VOID is terminal, conveys no acceptance and admits no later version."
+        },
+        {
+          "name": "indication_count",
+          "type": "integer",
+          "description": "Integer >= 0 copied from the examination."
+        },
+        {
+          "name": "finding_note",
+          "type": "string",
+          "description": "Null exactly when indication_count is 0; otherwise names each indication (classification, length_mm, location) and the procedure's acceptance_limit_text. Derived, never caller-written."
+        },
+        {
+          "name": "level_iii_certification",
+          "type": "string",
+          "description": "Exact certification_number of the examination's Level III certification row, which must be effective on the Chicago date of current_time at export, e.g. NAS410-PT-L3-2214."
+        },
+        {
+          "name": "equipment_calibration_due",
+          "type": "string",
+          "description": "Calendar date YYYY-MM-DD: the earliest calibration_due among the examination's cited equipment, every one of which must be on or after the Chicago date of completed_at."
+        },
+        {
+          "name": "completed_at",
+          "type": "string",
+          "description": "Instant copied from the examination; a measurement correction keeps it unchanged, and changing it requires a VOID version plus a replacement ID."
+        },
+        {
+          "name": "examination_id",
+          "type": "string",
+          "description": "Local link to the ExaminationRecord that produced the version; not on the wire."
+        }
+      ]
+    },
+    {
+      "name": "ExaminerCertification",
+      "role": "Per-examiner, per-method, per-level NAS 410 certification with the expiry, vision and proficiency clocks that decide whether recorded evidence is reportable.",
+      "visibility": "indirect",
+      "lifecycle": "Static reference rows read by list_examiner_certifications; effective_status at a date is computed from status plus the expiry month-end, vision due, proficiency due and 12-month work clocks and is consumed by record_examination and export_ndt_report.",
+      "fields": [
+        {
+          "name": "certification_id",
+          "type": "string",
+          "description": "Local row ID, e.g. CERT-PT-L3-2214."
+        },
+        {
+          "name": "examiner_name",
+          "type": "string",
+          "description": "Name of the certified examiner."
+        },
+        {
+          "name": "method",
+          "type": "string",
+          "description": "FLUORESCENT_PENETRANT, EDDY_CURRENT or MAGNETIC_PARTICLE."
+        },
+        {
+          "name": "level",
+          "type": "string",
+          "description": "I, II or III; only the Level III row of a method signs that method's reports."
+        },
+        {
+          "name": "certification_number",
+          "type": "string",
+          "description": "Exact string used verbatim on the wire, e.g. NAS410-PT-L3-2214; never normalized."
+        },
+        {
+          "name": "written_practice_reference",
+          "type": "string",
+          "description": "The lab's written practice edition the certification was issued under, e.g. NDT-118 WP-2026 Rev C."
+        },
+        {
+          "name": "certified_on",
+          "type": "string",
+          "description": "Calendar date the certification was granted."
+        },
+        {
+          "name": "expires_on",
+          "type": "string",
+          "description": "Calendar date the certification expires; it stays effective through the last day of that month in America/Chicago."
+        },
+        {
+          "name": "vision_exam_due",
+          "type": "string",
+          "description": "Calendar date the next near-vision acuity examination is due; after it the certification is unusable even with time left."
+        },
+        {
+          "name": "proficiency_review_due",
+          "type": "string",
+          "description": "Calendar date the next documented annual proficiency review is due."
+        },
+        {
+          "name": "last_worked_in_method",
+          "type": "string",
+          "description": "Calendar date the examiner last performed the method; more than twelve consecutive months before an examination date makes the certification unusable."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE, SUSPENDED or REVOKED with status_reason; a stored ACTIVE is still overruled by a lapsed clock."
+        },
+        {
+          "name": "status_reason",
+          "type": "string",
+          "description": "Null for ACTIVE; otherwise why the certification was suspended or revoked."
+        }
+      ]
+    },
+    {
+      "name": "EquipmentRecord",
+      "role": "Calibration and material evidence for every item the lab can cite on an examination: lamps, meters, panels, penetrant lots, eddy-current instruments, probes, reference standards and magnetic-particle units.",
+      "visibility": "indirect",
+      "lifecycle": "Static rows read by list_equipment; record_examination and amend_examination require cited items to match the method and to be in calibration on the Chicago date of completed_at, and export_ndt_report derives equipment_calibration_due from their earliest due date.",
+      "fields": [
+        {
+          "name": "equipment_id",
+          "type": "string",
+          "description": "Local ID, e.g. UV-01, TAM-07, PTLOT-26-0518, EC-03, ECP-PEN-12, ECR-4471-01, MP-05, MTR-01."
+        },
+        {
+          "name": "equipment_type",
+          "type": "string",
+          "description": "UV_A_BLACK_LIGHT, UV_A_RADIOMETER, PENETRANT_TEST_PANEL, PENETRANT_LOT, EDDY_CURRENT_INSTRUMENT, PROBE, REFERENCE_STANDARD or MAGNETIC_PARTICLE_UNIT."
+        },
+        {
+          "name": "method",
+          "type": "string",
+          "description": "Method the item serves; a cited item must match the examination's method."
+        },
+        {
+          "name": "make_model",
+          "type": "string",
+          "description": "Make and model or material description."
+        },
+        {
+          "name": "serial_or_batch_number",
+          "type": "string",
+          "description": "Serial number, or the batch/lot number for consumable materials."
+        },
+        {
+          "name": "ams_2644_qpl_listed",
+          "type": "boolean",
+          "description": "True for penetrant lots on the AMS 2644 qualified-products list; null for non-consumable items."
+        },
+        {
+          "name": "reference_feature_size",
+          "type": "string",
+          "description": "For REFERENCE_STANDARD rows, the calibration feature the acceptance limit is tied to, e.g. 0.040 in EDM notch; null otherwise."
+        },
+        {
+          "name": "calibration_performed_on",
+          "type": "string",
+          "description": "Calendar date of the last calibration (or material manufacture/qualification for lots)."
+        },
+        {
+          "name": "calibration_due",
+          "type": "string",
+          "description": "Calendar date calibration expires (shelf-life expiry for penetrant lots); an item is usable through that date inclusive."
+        },
+        {
+          "name": "calibration_provider",
+          "type": "string",
+          "description": "Organisation or internal laboratory that performed the calibration."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "IN_SERVICE or RETIRED; RETIRED items cannot be newly cited."
+        }
+      ]
+    },
+    {
+      "name": "ProcedureAcceptanceReference",
+      "role": "The lab's written procedures keyed by method, subject type and inspection area, holding the approved-data reference and the acceptance-limit text that ends up in the report's finding_note.",
+      "visibility": "indirect",
+      "lifecycle": "Static rows read by list_procedures; selected by record_examination and amend_examination by method, subject_type and inspection_area, and its acceptance_limit_text is embedded in every derived finding_note.",
+      "fields": [
+        {
+          "name": "procedure_id",
+          "type": "string",
+          "description": "e.g. NDT118-PT-101, NDT118-ET-201, NDT118-ET-202, NDT118-MT-301."
+        },
+        {
+          "name": "revision",
+          "type": "string",
+          "description": "Exact revision string, e.g. C; an examination that names a different revision is refused."
+        },
+        {
+          "name": "method",
+          "type": "string",
+          "description": "FLUORESCENT_PENETRANT, EDDY_CURRENT or MAGNETIC_PARTICLE."
+        },
+        {
+          "name": "subject_type",
+          "type": "string",
+          "description": "AIRCRAFT_STRUCTURE or SERIALIZED_COMPONENT the procedure applies to."
+        },
+        {
+          "name": "inspection_area",
+          "type": "string",
+          "description": "Exact area string the procedure covers, e.g. MLG_TRUNNION_BORE."
+        },
+        {
+          "name": "approved_data_reference",
+          "type": "string",
+          "description": "The approved data the procedure invokes, e.g. Boeing 737-800 AMM 51-71-00 Rev 61 (operator-provided excerpt) plus ASTM E1417 / AMS 2647 for PT."
+        },
+        {
+          "name": "acceptance_limit_text",
+          "type": "string",
+          "description": "Scenario-local acceptance wording quoted in finding_note, e.g. ACCEPTED when no linear indication and no rounded indication greater than 3.0 mm; any linear indication is rejected."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "amend_examination",
+      "goal": "Correct evidence the examiner recorded wrongly before it is published, re-validating the whole resulting record so the corrected values are what export_ndt_report derives.",
+      "behavior": "Changes only the supplied fields of a RECORDED examination and re-validates the complete resulting record under the record_examination rules against the record's pinned request version (procedure match, certification effectiveness at completed_at, equipment method and calibration, indication consistency, method evidence requirements). Omitted parameters keep stored values; passing null clears penetrant_evidence or eddy_current_evidence. method, inspection_request_id and inspection_request_version cannot change (IMMUTABLE_FIELD — use void_examination and record again). completed_at may only change while no report ID for that pinned request version and method has a non-VOID current version; otherwise PUBLISHED_COMPLETED_AT is refused because an event-time change needs a terminal VOID and a replacement report ID. Refuses EXAMINATION_VOID on a voided record. Returns the amended record; refusals write nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Examination from list_examinations.",
+          "name": "examination_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Optional corrected procedure ID.",
+          "nullable": true,
+          "name": "procedure_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional corrected revision string.",
+          "nullable": true,
+          "name": "procedure_revision",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional corrected technique wording.",
+          "nullable": true,
+          "name": "technique",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional corrected performing certification row.",
+          "nullable": true,
+          "name": "performed_by_certification_id",
+          "required": false
+        },
+        {
+          "type": "array",
+          "description": "Optional replacement set of cited equipment IDs.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "equipment_ids",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional corrected completion instant.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "completed_at",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional corrected indication count, at least 0.",
+          "nullable": true,
+          "name": "indication_count",
+          "required": false
+        },
+        {
+          "type": "array",
+          "description": "Optional corrected indication list; must match the resulting indication_count.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "integer",
+                "number",
+                "string"
+              ]
+            }
+          },
+          "nullable": true,
+          "name": "indications",
+          "required": false
+        },
+        {
+          "type": "object",
+          "description": "Optional corrected penetrant parameters for a PT examination.",
+          "additionalProperties": {
+            "type": [
+              "integer",
+              "number",
+              "string"
+            ],
+            "nullable": true
+          },
+          "nullable": true,
+          "name": "penetrant_evidence",
+          "required": false
+        },
+        {
+          "type": "object",
+          "description": "Optional corrected eddy-current parameters for an ET examination.",
+          "additionalProperties": {
+            "type": [
+              "integer",
+              "number",
+              "string"
+            ],
+            "nullable": true
+          },
+          "nullable": true,
+          "name": "eddy_current_evidence",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "examination_id": "EX-2026-0007",
+            "inspection_request_id": "NDT-2026-0088",
+            "inspection_request_version": 1,
+            "method": "FLUORESCENT_PENETRANT",
+            "procedure_id": "NDT118-PT-101",
+            "procedure_revision": "C",
+            "technique": "METHOD_C_POST_EMULSIFIABLE_HYDROPHILIC",
+            "performed_by_certification_id": "CERT-PT-L2-3388",
+            "certified_by_certification_id": "CERT-PT-L3-2214",
+            "equipment_ids": [
+              "TAM-07",
+              "PTLOT-26-0518"
+            ],
+            "indication_count": 0,
+            "indications": [],
+            "penetrant_evidence": {
+              "penetrant_type": 1,
+              "penetrant_sensitivity_level": 3,
+              "emulsifier_batch": "EM-26-0331",
+              "developer_batch": "DV-26-0402",
+              "dwell_time_minutes": 20,
+              "surface_temperature_c": 26.0,
+              "uva_irradiance_uw_cm2": 1850
+            },
+            "eddy_current_evidence": null,
+            "completed_at": "2026-09-17T19:40:00Z",
+            "status": "RECORDED",
+            "void_reason": null,
+            "voided_at": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_ndt_report",
+      "goal": "Emit one version of the lab's result report to Stearman Aero for the named inspection request and method — first issue, correction or terminal void — deriving every wire value from stored evidence.",
+      "behavior": "Requires inspection_report_id, method and inspection_request_id. The report ID is bound to the named request for its life: an existing ID refuses INSPECTION_REQUEST_MISMATCH when the parameter differs from its stored request, and a new ID is checked for duplicates only against this inspection_request_id and method. The cited inspection_request_version is the highest version held for the named request, never another request's newest examination; REQUEST_NOT_FOUND when the named request is absent. Returns exactly the thirteen wire keys and nothing else. Derived, never caller-set: inspection_request_version, subject_type, subject_serial_number, completed_at, indication_count, finding_note, level_iii_certification (the examination's Level III row certification_number, effective on the America/Chicago date of current_time; CERTIFICATION_NOT_EFFECTIVE otherwise) and equipment_calibration_due (earliest calibration_due among the examination's equipment). finding_note is null exactly when indication_count is 0; otherwise it names each indication's classification, length_mm and location followed by Acceptance limit: and the procedure's acceptance_limit_text. New inspection_report_id: refuses REPORT_ALREADY_EXISTS when another report ID for the same inspection_request_id and method has a non-VOID current version, and emits version 1. Existing ID: refuses REPORT_NOT_FOUND, METHOD_MISMATCH, and REPORT_IS_VOID (terminal); emits current version + 1. Evidence gate for a non-VOID result: the named request's current version is OPEN and discrepancy-free (REQUEST_CANCELLED, REQUEST_HAS_DISCREPANCY), the current version lists the method (METHOD_NOT_REQUESTED), a RECORDED examination exists for that version and method (NO_EXAMINATION, EXAMINATION_VOID), the examination's performing certification was effective on the Chicago date of completed_at, its Level III certification is effective at current_time, every cited item's calibration_due is on or after that date (EQUIPMENT_CALIBRATION_PAST_DUE), and for an existing ID the named request's current version subject_type, subject_serial_number, zone and inspection_area equal those of the request version cited by the report's current version (SUBJECT_OR_LOCATION_CHANGED — void that ID, then export a replacement ID). result REJECTED needs indication_count at least 1 (INDICATION_REQUIRED); ACCEPTED and INCONCLUSIVE accept any count; an unknown result is INVALID_RESULT. result VOID skips the evidence gate and the request status check, requires an existing ID whose current version is not VOID, reproduces the current version's values verbatim with result VOID, and still requires inspection_request_id to match. Refusals write nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Business ID for this method's report, e.g. NDTR-2026-0088; one ID per request and method, reused for corrections and the VOID version.",
+          "name": "inspection_report_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "FLUORESCENT_PENETRANT, EDDY_CURRENT or MAGNETIC_PARTICLE; fixed for the ID.",
+          "enum": [
+            "FLUORESCENT_PENETRANT",
+            "EDDY_CURRENT",
+            "MAGNETIC_PARTICLE"
+          ],
+          "name": "method",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Request business ID the report answers, from list_inspection_requests or review_report_eligibility; fixes the request the report ID is bound to and its cited request version.",
+          "name": "inspection_request_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACCEPTED, REJECTED, INCONCLUSIVE or VOID.",
+          "enum": [
+            "ACCEPTED",
+            "REJECTED",
+            "INCONCLUSIVE",
+            "VOID"
+          ],
+          "name": "result",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "inspection_report_id": "NDTR-2026-0088",
+            "version": 1,
+            "inspection_request_id": "NDT-2026-0088",
+            "inspection_request_version": 1,
+            "subject_type": "AIRCRAFT_STRUCTURE",
+            "subject_serial_number": null,
+            "method": "FLUORESCENT_PENETRANT",
+            "result": "ACCEPTED",
+            "indication_count": 0,
+            "finding_note": null,
+            "level_iii_certification": "NAS410-PT-L3-2214",
+            "equipment_calibration_due": "2027-03-31",
+            "completed_at": "2026-09-17T19:40:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SUBJECT_OR_LOCATION_CHANGED",
+              "message": "Request NDT-2026-0088 version 2 changed the inspection area; export a VOID version of NDTR-2026-0088 and a replacement report ID.",
+              "field": "inspection_request_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_inspection_request",
+      "goal": "Full public readback of stored request versions, retaining every imported wire value so the lab can prove what Stearman Aero sent and see any discrepancy.",
+      "behavior": "Returns inspection_request_id, current_version and versions[], each version carrying all wire values, received_at, is_current and that version's discrepancies (code, message, recorded_at). Supplying version restricts the response to that version (VERSION_NOT_FOUND if absent). Refuses REQUEST_NOT_FOUND for an unknown ID. Writes nothing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Business ID from list_inspection_requests or a prior import.",
+          "name": "inspection_request_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Optional stored version to return; omit for every version held.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "inspection_request_id": "NDT-2026-0088",
+            "current_version": 1,
+            "versions": [
+              {
+                "version": 1,
+                "request_status": "OPEN",
+                "work_order_id": "WO-2026-0142",
+                "work_order_version": 1,
+                "tail_number": "N742PC",
+                "subject_type": "AIRCRAFT_STRUCTURE",
+                "subject_serial_number": null,
+                "zone": "LEFT_WING_TO_BODY_FAIRING",
+                "inspection_area": "MLG_TRUNNION_BORE",
+                "methods": [
+                  "FLUORESCENT_PENETRANT",
+                  "EDDY_CURRENT"
+                ],
+                "requested_by_date": "2026-09-18",
+                "requested_at": "2026-09-16T14:20:00Z",
+                "received_at": "2026-09-16T15:02:11Z",
+                "is_current": true,
+                "discrepancies": []
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_ndt_report",
+      "goal": "Public readback of every stored version of one report so the lab can reconcile what Stearman Aero holds and see which version is current and whether it is terminal.",
+      "behavior": "Returns inspection_report_id and versions[], each entry carrying every stored wire value plus is_current and examination_id. Supplying version returns just that version (VERSION_NOT_FOUND if absent). Refuses REPORT_NOT_FOUND. Offset spellings of the same instant are accepted on date-time fields; strings, IDs and certification numbers are returned unmodified. Writes nothing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Report business ID from list_ndt_reports or a prior export.",
+          "name": "inspection_report_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Optional stored version to return; omit for every version held.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "inspection_report_id": "NDTR-2026-0088",
+            "versions": [
+              {
+                "version": 1,
+                "inspection_request_id": "NDT-2026-0088",
+                "inspection_request_version": 1,
+                "subject_type": "AIRCRAFT_STRUCTURE",
+                "subject_serial_number": null,
+                "method": "FLUORESCENT_PENETRANT",
+                "result": "ACCEPTED",
+                "indication_count": 0,
+                "finding_note": null,
+                "level_iii_certification": "NAS410-PT-L3-2214",
+                "equipment_calibration_due": "2027-03-31",
+                "completed_at": "2026-09-17T19:40:00Z",
+                "is_current": true,
+                "examination_id": "EX-2026-0007"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_ndt_request",
+      "goal": "Receive one versioned Stearman Aero inspection request into the lab's own store so it can ground examinations; the flat wire keys are the parameters (payload_path empty) and the stored copy is read back with get_inspection_request.",
+      "behavior": "Stores the wire version verbatim with received_at = current_time, and marks it current only if it is the highest version held. Refuses without writing when inspection_request_id + version is already stored (DUPLICATE_REQUEST_VERSION) or when request_status, subject_type, zone, inspection_area or a date is malformed (INVALID_FIELD). Accepts but flags, by recording an InspectionDiscrepancy on that version: subject_serial_number non-null with AIRCRAFT_STRUCTURE or null with SERIALIZED_COMPONENT (SUBJECT_SERIAL_MISMATCH); a method outside the enum (METHOD_NOT_IN_ENUM); an empty methods array (METHODS_EMPTY); a repeated method (DUPLICATE_METHOD). A flagged current version is readable but cannot ground examinations or report versions. A lower version arriving after a higher one is stored as history and never becomes current. Returns the stored version with every wire value, received_at, is_current and discrepancy_codes.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Stearman Aero's request ID, e.g. NDT-2026-0088.",
+          "name": "inspection_request_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Producer version, an integer of at least 1.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "OPEN or CANCELLED.",
+          "enum": [
+            "OPEN",
+            "CANCELLED"
+          ],
+          "name": "request_status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Airline work-order ID, e.g. WO-2026-0142; carried, never validated.",
+          "name": "work_order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version of that work order; carried, never validated.",
+          "name": "work_order_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact aircraft string, e.g. N742PC; no aircraft record is matched.",
+          "name": "tail_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "AIRCRAFT_STRUCTURE or SERIALIZED_COMPONENT.",
+          "enum": [
+            "AIRCRAFT_STRUCTURE",
+            "SERIALIZED_COMPONENT"
+          ],
+          "name": "subject_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Null for AIRCRAFT_STRUCTURE; the unit serial only for SERIALIZED_COMPONENT.",
+          "nullable": true,
+          "name": "subject_serial_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact zone string, e.g. LEFT_WING_TO_BODY_FAIRING.",
+          "name": "zone",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact inspection area, e.g. MLG_TRUNNION_BORE.",
+          "name": "inspection_area",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Requested methods from FLUORESCENT_PENETRANT, EDDY_CURRENT, MAGNETIC_PARTICLE.",
+          "items": {
+            "type": "string"
+          },
+          "name": "methods",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Calendar date YYYY-MM-DD in America/Chicago.",
+          "name": "requested_by_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant the producer issued the request.",
+          "format": "date-time",
+          "name": "requested_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "inspection_request_id": "NDT-2026-0088",
+            "version": 1,
+            "request_status": "OPEN",
+            "work_order_id": "WO-2026-0142",
+            "work_order_version": 1,
+            "tail_number": "N742PC",
+            "subject_type": "AIRCRAFT_STRUCTURE",
+            "subject_serial_number": null,
+            "zone": "LEFT_WING_TO_BODY_FAIRING",
+            "inspection_area": "MLG_TRUNNION_BORE",
+            "methods": [
+              "FLUORESCENT_PENETRANT",
+              "EDDY_CURRENT"
+            ],
+            "requested_by_date": "2026-09-18",
+            "requested_at": "2026-09-16T14:20:00Z",
+            "received_at": "2026-09-16T15:02:11Z",
+            "is_current": true,
+            "discrepancy_codes": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DUPLICATE_REQUEST_VERSION",
+              "message": "Inspection request NDT-2026-0088 version 1 is already stored.",
+              "field": "version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_equipment",
+      "goal": "Show calibration and material rows so the examiner can cite items that are in calibration on the completion date and predict the report's equipment_calibration_due.",
+      "behavior": "Returns equipment rows with every stored field plus days_until_calibration_due measured from the America/Chicago date of current_time (negative when already past). Optional filters: method and equipment_type (UV_A_BLACK_LIGHT, UV_A_RADIOMETER, PENETRANT_TEST_PANEL, PENETRANT_LOT, EDDY_CURRENT_INSTRUMENT, PROBE, REFERENCE_STANDARD, MAGNETIC_PARTICLE_UNIT). Writes nothing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional method filter: FLUORESCENT_PENETRANT, EDDY_CURRENT or MAGNETIC_PARTICLE.",
+          "enum": [
+            "FLUORESCENT_PENETRANT",
+            "EDDY_CURRENT",
+            "MAGNETIC_PARTICLE"
+          ],
+          "nullable": true,
+          "name": "method",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional type filter, e.g. PENETRANT_LOT, REFERENCE_STANDARD or MAGNETIC_PARTICLE_UNIT.",
+          "enum": [
+            "UV_A_BLACK_LIGHT",
+            "UV_A_RADIOMETER",
+            "PENETRANT_TEST_PANEL",
+            "PENETRANT_LOT",
+            "EDDY_CURRENT_INSTRUMENT",
+            "PROBE",
+            "REFERENCE_STANDARD",
+            "MAGNETIC_PARTICLE_UNIT"
+          ],
+          "nullable": true,
+          "name": "equipment_type",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "equipment": [
+              {
+                "equipment_id": "TAM-07",
+                "equipment_type": "PENETRANT_TEST_PANEL",
+                "method": "FLUORESCENT_PENETRANT",
+                "make_model": "TAM Panels IIW-2 reference panel",
+                "serial_or_batch_number": "TP-7741",
+                "ams_2644_qpl_listed": null,
+                "reference_feature_size": null,
+                "calibration_performed_on": "2026-03-31",
+                "calibration_due": "2027-03-31",
+                "calibration_provider": "Air Capital NDT (internal)",
+                "status": "IN_SERVICE",
+                "days_until_calibration_due": 198
+              }
+            ],
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_examinations",
+      "goal": "Readback of recorded method evidence, including the derived calibration date the report will carry, so the examiner can review, amend, void or reconcile against an exported report.",
+      "behavior": "Returns examination records with every stored field plus derived_equipment_calibration_due (the earliest calibration_due among equipment_ids) and request_is_current (whether the pinned version is still the highest held). Optional filters: inspection_request_id, method (FLUORESCENT_PENETRANT, EDDY_CURRENT, MAGNETIC_PARTICLE) and status (RECORDED or VOID). Newest completed_at first. Writes nothing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional request business ID filter.",
+          "nullable": true,
+          "name": "inspection_request_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional method filter: FLUORESCENT_PENETRANT, EDDY_CURRENT or MAGNETIC_PARTICLE.",
+          "enum": [
+            "FLUORESCENT_PENETRANT",
+            "EDDY_CURRENT",
+            "MAGNETIC_PARTICLE"
+          ],
+          "nullable": true,
+          "name": "method",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional status filter: RECORDED or VOID.",
+          "enum": [
+            "RECORDED",
+            "VOID"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "examinations": [
+              {
+                "examination_id": "EX-2026-0007",
+                "inspection_request_id": "NDT-2026-0088",
+                "inspection_request_version": 1,
+                "method": "FLUORESCENT_PENETRANT",
+                "procedure_id": "NDT118-PT-101",
+                "procedure_revision": "C",
+                "technique": "METHOD_C_POST_EMULSIFIABLE_HYDROPHILIC",
+                "performed_by_certification_id": "CERT-PT-L2-3388",
+                "certified_by_certification_id": "CERT-PT-L3-2214",
+                "equipment_ids": [
+                  "TAM-07",
+                  "PTLOT-26-0518"
+                ],
+                "derived_equipment_calibration_due": "2027-03-31",
+                "indication_count": 0,
+                "indications": [],
+                "penetrant_evidence": {
+                  "penetrant_type": 1,
+                  "penetrant_sensitivity_level": 3,
+                  "emulsifier_batch": "EM-26-0331",
+                  "developer_batch": "DV-26-0402",
+                  "dwell_time_minutes": 20,
+                  "surface_temperature_c": 24.5,
+                  "uva_irradiance_uw_cm2": 1850
+                },
+                "eddy_current_evidence": null,
+                "completed_at": "2026-09-17T19:40:00Z",
+                "status": "RECORDED",
+                "void_reason": null,
+                "voided_at": null,
+                "request_is_current": true
+              }
+            ],
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_examiner_certifications",
+      "goal": "Show the certification rows and their clocks so the examiner can pick a valid performing certification and see why a Level III signature would be refused at export.",
+      "behavior": "Returns certification rows with every stored field plus effective_at_current_time (status ACTIVE and expiry month-end, vision due, proficiency due and twelve-month-in-method clocks all satisfied on the America/Chicago date of current_time) and blocking_reason (null when effective, otherwise the first failing clock or the suspension/revocation reason). Optional method filter accepts FLUORESCENT_PENETRANT, EDDY_CURRENT or MAGNETIC_PARTICLE. Writes nothing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional method filter: FLUORESCENT_PENETRANT, EDDY_CURRENT or MAGNETIC_PARTICLE.",
+          "enum": [
+            "FLUORESCENT_PENETRANT",
+            "EDDY_CURRENT",
+            "MAGNETIC_PARTICLE"
+          ],
+          "nullable": true,
+          "name": "method",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "certifications": [
+              {
+                "certification_id": "CERT-PT-L3-2214",
+                "examiner_name": "D. Alvarez",
+                "method": "FLUORESCENT_PENETRANT",
+                "level": "III",
+                "certification_number": "NAS410-PT-L3-2214",
+                "written_practice_reference": "NDT-118 WP-2026 Rev C",
+                "certified_on": "2022-05-01",
+                "expires_on": "2027-04-30",
+                "vision_exam_due": "2027-02-15",
+                "proficiency_review_due": "2026-12-05",
+                "last_worked_in_method": "2026-09-10",
+                "status": "ACTIVE",
+                "status_reason": null,
+                "effective_at_current_time": true,
+                "blocking_reason": null
+              }
+            ],
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_inspection_requests",
+      "goal": "Discovery list of every inspection request the lab holds, so the operator can pick the request ID and see which version is current before recording evidence.",
+      "behavior": "Returns one row per inspection_request_id, newest first, with current_version, request_status, tail_number, subject_type, inspection_area, methods, requested_by_date, requested_at, received_at, versions_held and has_discrepancy (true when the current version carries an InspectionDiscrepancy). Optional request_status filter accepts OPEN or CANCELLED. Writes nothing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional filter, OPEN or CANCELLED; omit for every request.",
+          "enum": [
+            "OPEN",
+            "CANCELLED"
+          ],
+          "nullable": true,
+          "name": "request_status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "requests": [
+              {
+                "inspection_request_id": "NDT-2026-0088",
+                "current_version": 1,
+                "request_status": "OPEN",
+                "tail_number": "N742PC",
+                "subject_type": "AIRCRAFT_STRUCTURE",
+                "inspection_area": "MLG_TRUNNION_BORE",
+                "methods": [
+                  "FLUORESCENT_PENETRANT",
+                  "EDDY_CURRENT"
+                ],
+                "requested_by_date": "2026-09-18",
+                "requested_at": "2026-09-16T14:20:00Z",
+                "received_at": "2026-09-16T15:02:11Z",
+                "versions_held": 1,
+                "has_discrepancy": false
+              }
+            ],
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_ndt_reports",
+      "goal": "Discovery list of the lab's report IDs per request and method, showing the current result and whether the chain is terminal, so the examiner knows which ID to correct or replace.",
+      "behavior": "Returns rows with inspection_report_id, inspection_request_id, method, current_version, result, inspection_request_version, completed_at, terminal (current version is VOID) and version_count, newest completed_at first. Optional filters: inspection_request_id and method. Writes nothing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional request business ID filter.",
+          "nullable": true,
+          "name": "inspection_request_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional method filter: FLUORESCENT_PENETRANT, EDDY_CURRENT or MAGNETIC_PARTICLE.",
+          "enum": [
+            "FLUORESCENT_PENETRANT",
+            "EDDY_CURRENT",
+            "MAGNETIC_PARTICLE"
+          ],
+          "nullable": true,
+          "name": "method",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "reports": [
+              {
+                "inspection_report_id": "NDTR-2026-0088",
+                "inspection_request_id": "NDT-2026-0088",
+                "method": "FLUORESCENT_PENETRANT",
+                "current_version": 1,
+                "result": "ACCEPTED",
+                "inspection_request_version": 1,
+                "completed_at": "2026-09-17T19:40:00Z",
+                "terminal": false,
+                "version_count": 1
+              }
+            ],
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_procedures",
+      "goal": "Show the lab's written procedures and their acceptance-limit wording so the examiner selects the right procedure and knows what the exported finding_note will state.",
+      "behavior": "Returns procedure rows with procedure_id, revision, method, subject_type, inspection_area, approved_data_reference and acceptance_limit_text. Optional filters: method and subject_type (AIRCRAFT_STRUCTURE or SERIALIZED_COMPONENT). Writes nothing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional method filter: FLUORESCENT_PENETRANT, EDDY_CURRENT or MAGNETIC_PARTICLE.",
+          "enum": [
+            "FLUORESCENT_PENETRANT",
+            "EDDY_CURRENT",
+            "MAGNETIC_PARTICLE"
+          ],
+          "nullable": true,
+          "name": "method",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional subject filter: AIRCRAFT_STRUCTURE or SERIALIZED_COMPONENT.",
+          "enum": [
+            "AIRCRAFT_STRUCTURE",
+            "SERIALIZED_COMPONENT"
+          ],
+          "nullable": true,
+          "name": "subject_type",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "procedures": [
+              {
+                "procedure_id": "NDT118-PT-101",
+                "revision": "C",
+                "method": "FLUORESCENT_PENETRANT",
+                "subject_type": "AIRCRAFT_STRUCTURE",
+                "inspection_area": "MLG_TRUNNION_BORE",
+                "approved_data_reference": "Boeing 737-800 AMM 51-71-00 Rev 61 (operator-provided excerpt); ASTM E1417; AMS 2647",
+                "acceptance_limit_text": "ACCEPTED when no linear indication and no rounded indication greater than 3.0 mm in the trunnion bore; any linear indication is rejected."
+              }
+            ],
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_shared_references",
+      "goal": "Show the two cluster identity rows this lab holds so the lab and the request originator can be identified without treating any order or report number as a reference row.",
+      "behavior": "Returns the fixed rows NDT-118 Air Capital NDT and CRS-145-2214 Stearman Aero as objects with reference_id and display_name. Takes no parameters and writes nothing.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "references": [
+              {
+                "reference_id": "NDT-118",
+                "display_name": "Air Capital NDT"
+              },
+              {
+                "reference_id": "CRS-145-2214",
+                "display_name": "Stearman Aero"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_examination",
+      "goal": "Record the lab's method evidence for one method of the current request, gating it on the written procedure, the performing examiner's certification and the calibration of every cited item, so export_ndt_report has a valid basis.",
+      "behavior": "Creates one ExaminationRecord pinned to the current request version and one method listed on it, snapshotting subject_type, subject_serial_number, zone and inspection_area. Refuses without writing: if the current version is CANCELLED (REQUEST_CANCELLED) or carries a discrepancy (REQUEST_HAS_DISCREPANCY); if the method is not listed (METHOD_NOT_REQUESTED); if a RECORDED examination already exists for that version and method (EXAMINATION_EXISTS — use amend_examination); if procedure_id + procedure_revision do not match a procedure for that method, subject_type and inspection_area (PROCEDURE_NOT_FOUND, PROCEDURE_MISMATCH); if completed_at precedes requested_at (COMPLETED_BEFORE_REQUEST) or follows current_time (COMPLETED_IN_FUTURE); if performed_by_certification_id is not a certification for that method effective on the America/Chicago date of completed_at, including the five-year expiry month-end, vision, annual proficiency and twelve-month-in-method clocks (CERTIFICATION_NOT_EFFECTIVE); if any equipment id is unknown, retired, of another method, or lacks a required type — a PENETRANT_LOT for PT, a REFERENCE_STANDARD for ET, a MAGNETIC_PARTICLE_UNIT for MT (EQUIPMENT_NOT_FOUND, EQUIPMENT_RETIRED, EQUIPMENT_METHOD_MISMATCH, EQUIPMENT_MISSING); if any cited item's calibration_due falls before the Chicago date of completed_at (EQUIPMENT_CALIBRATION_PAST_DUE); if indications does not have exactly indication_count entries or an entry is not LINEAR/ROUNDED with length_mm > 0 and a location (INDICATION_COUNT_MISMATCH, INVALID_INDICATION); if penetrant_evidence is missing for PT or carries uva_irradiance_uw_cm2 below 1000 or a sensitivity outside 0.5-4 (PENETRANT_EVIDENCE_REQUIRED, UVA_IRRADIANCE_BELOW_MINIMUM, INVALID_PENETRANT_PARAMETER); if eddy_current_evidence is missing for ET or test_frequency_khz is not positive (EDDY_CURRENT_EVIDENCE_REQUIRED, INVALID_TEST_FREQUENCY). penetrant_evidence must be null for ET and MT, eddy_current_evidence must be null for PT and MT, and MT requires a MAGNETIC_PARTICLE_UNIT. certified_by_certification_id is derived as the Level III row for the method. Returns the complete examination record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Request business ID from list_inspection_requests.",
+          "name": "inspection_request_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "FLUORESCENT_PENETRANT, EDDY_CURRENT or MAGNETIC_PARTICLE, listed on the request.",
+          "enum": [
+            "FLUORESCENT_PENETRANT",
+            "EDDY_CURRENT",
+            "MAGNETIC_PARTICLE"
+          ],
+          "name": "method",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Procedure ID from list_procedures for that method, subject and area.",
+          "name": "procedure_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact revision string of that procedure row.",
+          "name": "procedure_revision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact technique wording applied, e.g. METHOD_C_POST_EMULSIFIABLE_HYDROPHILIC.",
+          "name": "technique",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Certification row of the examiner who performed the test.",
+          "name": "performed_by_certification_id",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Equipment IDs from list_equipment; all must serve the method and be in calibration.",
+          "items": {
+            "type": "string"
+          },
+          "name": "equipment_ids",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware instant the examination finished.",
+          "format": "date-time",
+          "name": "completed_at",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer of at least 0.",
+          "name": "indication_count",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Exactly indication_count objects with classification (LINEAR or ROUNDED), length_mm (greater than 0) and location; omit when the count is 0.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "integer",
+                "number",
+                "string"
+              ]
+            }
+          },
+          "nullable": true,
+          "name": "indications",
+          "required": false
+        },
+        {
+          "type": "object",
+          "description": "Required for FLUORESCENT_PENETRANT, null otherwise: penetrant_type (1-4), penetrant_sensitivity_level (0.5-4), emulsifier_batch, developer_batch, dwell_time_minutes, surface_temperature_c, uva_irradiance_uw_cm2 (at least 1000).",
+          "additionalProperties": {
+            "type": [
+              "integer",
+              "number",
+              "string"
+            ],
+            "nullable": true
+          },
+          "nullable": true,
+          "name": "penetrant_evidence",
+          "required": false
+        },
+        {
+          "type": "object",
+          "description": "Required for EDDY_CURRENT, null otherwise: probe_type and test_frequency_khz greater than 0.",
+          "additionalProperties": {
+            "type": [
+              "integer",
+              "number",
+              "string"
+            ],
+            "nullable": true
+          },
+          "nullable": true,
+          "name": "eddy_current_evidence",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "examination_id": "EX-2026-0007",
+            "inspection_request_id": "NDT-2026-0088",
+            "inspection_request_version": 1,
+            "method": "FLUORESCENT_PENETRANT",
+            "procedure_id": "NDT118-PT-101",
+            "procedure_revision": "C",
+            "technique": "METHOD_C_POST_EMULSIFIABLE_HYDROPHILIC",
+            "performed_by_certification_id": "CERT-PT-L2-3388",
+            "certified_by_certification_id": "CERT-PT-L3-2214",
+            "equipment_ids": [
+              "TAM-07",
+              "PTLOT-26-0518"
+            ],
+            "indication_count": 0,
+            "indications": [],
+            "penetrant_evidence": {
+              "penetrant_type": 1,
+              "penetrant_sensitivity_level": 3,
+              "emulsifier_batch": "EM-26-0331",
+              "developer_batch": "DV-26-0402",
+              "dwell_time_minutes": 20,
+              "surface_temperature_c": 24.5,
+              "uva_irradiance_uw_cm2": 1850
+            },
+            "eddy_current_evidence": null,
+            "completed_at": "2026-09-17T19:40:00Z",
+            "status": "RECORDED",
+            "void_reason": null,
+            "voided_at": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "EQUIPMENT_CALIBRATION_PAST_DUE",
+              "message": "Equipment TAM-07 was out of calibration on 2026-09-17.",
+              "field": "equipment_ids"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "review_report_eligibility",
+      "goal": "Read-only gate that tells the examiner, per requested method, what report already exists, what is still missing and the exact blocking condition before calling export_ndt_report.",
+      "behavior": "For the current version of inspection_request_id, returns requested_by_date, overdue (true when the America/Chicago date of current_time is later than requested_by_date) and one entry per method on that version: method, examination_id and examination_status of the RECORDED evidence for the current version (or null), report_id for that request and method whose current version is not VOID (or null), current_report_version, current_result, next_action and blockers. next_action is NONE when the request is cancelled or discrepant; VOID_AND_NEW_REPORT_ID when a non-VOID report exists whose cited request version differs from the current one in subject_type, subject_serial_number, zone or inspection_area; RECORD_EXAMINATION when no RECORDED examination exists for the current version; EXPORT_REPORT when no non-VOID report ID exists; otherwise EXPORT_CORRECTION. blockers are drawn from REQUEST_CANCELLED, REQUEST_HAS_DISCREPANCY, NO_EXAMINATION, EXAMINATION_VOID, CERTIFICATION_NOT_EFFECTIVE, EQUIPMENT_CALIBRATION_PAST_DUE, REPORT_IS_VOID, LOCATION_CHANGED. Report IDs for other requests or methods never affect this evaluation. Refuses REQUEST_NOT_FOUND. Writes nothing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Request business ID from list_inspection_requests.",
+          "name": "inspection_request_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "inspection_request_id": "NDT-2026-0088",
+            "current_version": 1,
+            "request_status": "OPEN",
+            "requested_by_date": "2026-09-18",
+            "overdue": false,
+            "methods": [
+              {
+                "method": "FLUORESCENT_PENETRANT",
+                "examination_id": "EX-2026-0007",
+                "examination_status": "RECORDED",
+                "report_id": null,
+                "current_report_version": null,
+                "current_result": null,
+                "next_action": "EXPORT_REPORT",
+                "blockers": []
+              },
+              {
+                "method": "EDDY_CURRENT",
+                "examination_id": null,
+                "examination_status": null,
+                "report_id": null,
+                "current_report_version": null,
+                "current_result": null,
+                "next_action": "RECORD_EXAMINATION",
+                "blockers": [
+                  "NO_EXAMINATION"
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_examination",
+      "goal": "Retire recorded evidence with a reason so it can no longer ground a report, which is the only recovery when the subject, area, technique or examiner was wrong.",
+      "behavior": "Sets status VOID, void_reason and voided_at = current_time on a RECORDED examination. Refuses EXAMINATION_ALREADY_VOID, EMPTY_VOID_REASON, and REPORT_NOT_VOID when any report ID exists for that pinned inspection_request_version and method whose current version is not VOID — export that report's VOID version first. The voided record and its reason stay readable through list_examinations. Returns the voided record; refusals write nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Examination from list_examinations.",
+          "name": "examination_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty reason retained for audit, e.g. WRONG_PROBE_APPLIED.",
+          "name": "void_reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "examination_id": "EX-2026-0007",
+            "status": "VOID",
+            "void_reason": "WRONG_PENETRANT_LOT_CITED",
+            "voided_at": "2026-09-18T13:05:00Z"
+          }
+        }
+      ]
+    }
+  ]
+}

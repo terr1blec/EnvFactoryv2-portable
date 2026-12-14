@@ -1,0 +1,1108 @@
+{
+  "name": "SalesLedger",
+  "description": "Rio Grande Outfitters' sales-and-sharing desk in Santa Fe. The sales-operations analyst posts and corrects in-store purchases, records or revokes each customer's authorization to share a sale with Camino Media, and issues the minimal authorized-event read the agency's tracking specialist matches on. Campaign, channel and conversion references are never held here.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "SalesEvent",
+      "role": "One posted sale in Rio Grande Outfitters' own books — the store-side record of a purchase, its corrections, its void standing and its link to a sharing consent — that the analyst authorizes and serves to the agency without carrying any agency-side reference.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_sale; corrected by correct_sale through append-only revisions; voided by void_sale; read by get_sales_event and search_sales_events; evaluated by serve_authorized_events, which serves it only while POSTED and AUTHORIZED. The ledger opens with exactly one POSTED event: event_reference SE-20260720-0001, order_reference RGO-20260720-0418, customer_email marisol.quintana@example.com, event_time 2026-07-20T08:47:00-06:00, amount_usd 214.60, store RGO-PLAZA, sales_channel IN_STORE.",
+      "fields": [
+        {
+          "name": "event_reference",
+          "type": "string",
+          "description": "Store-minted stable key `SE-YYYYMMDD-NNNN`, assigned at posting and never reused; used by correct_sale, void_sale and the authorization tools, and returned only on internal reads, never on the served share."
+        },
+        {
+          "name": "order_reference",
+          "type": "string",
+          "description": "The store's receipt/order number and the key the agency cites; unique among non-voided events at posting and after every correction, and reusable once its holder is VOIDED. Prior values stay in revisions."
+        },
+        {
+          "name": "customer_email",
+          "type": "string",
+          "description": "Customer email exactly as keyed (trimmed); changed only through correct_sale, with the prior value retained in revisions."
+        },
+        {
+          "name": "customer_email_normalized",
+          "type": "string",
+          "description": "Trimmed, lower-cased form used as the sole match key by search_sales_events and serve_authorized_events; recomputed on every email correction. No fuzzy, household or name matching."
+        },
+        {
+          "name": "event_time",
+          "type": "string",
+          "description": "ISO 8601 instant of the sale with an explicit UTC offset, normalized to `-06:00` (America/Denver, MDT in July) and never later than the desk clock; correctable with the prior value retained."
+        },
+        {
+          "name": "business_date",
+          "type": "string",
+          "description": "America/Denver calendar date derived from event_time; drives business-date search and share numbering."
+        },
+        {
+          "name": "amount_usd",
+          "type": "number",
+          "description": "Sale total in USD, greater than 0 with at most two decimal places; corrected through correct_sale with the prior value retained."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Always `USD`; set by the ledger and never caller-supplied."
+        },
+        {
+          "name": "sales_channel",
+          "type": "string",
+          "description": "`IN_STORE` or `ONLINE`; the current local campaign workflow posts `IN_STORE`."
+        },
+        {
+          "name": "store_location_code",
+          "type": "string",
+          "description": "`RGO-PLAZA` or `RGO-SOUTHSIDE`; correctable with the prior value retained."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "`POSTED` at creation; `VOIDED` after void_sale. Only POSTED events can be authorized or served; a voided event stays readable with its history."
+        },
+        {
+          "name": "void_reason_code",
+          "type": "string",
+          "description": "`DUPLICATE_ENTRY`, `MISKEYED_EVENT` or `OTHER`, set by void_sale; null while POSTED."
+        },
+        {
+          "name": "voided_at",
+          "type": "string",
+          "description": "Desk-clock instant of void_sale, stored with `-06:00` offset; null while POSTED."
+        },
+        {
+          "name": "posted_at",
+          "type": "string",
+          "description": "Desk-clock instant the event was recorded, stored with `-06:00` offset; immutable."
+        },
+        {
+          "name": "revisions",
+          "type": "array",
+          "description": "Append-only correction chain; each item is {revision_number, corrected_at, reason_code, prior_values, new_values} where prior_values and new_values hold only the changed keys among customer_email, event_time, amount_usd, order_reference and store_location_code. Empty until the first correction."
+        }
+      ]
+    },
+    {
+      "name": "SharingAuthorization",
+      "role": "The customer's decision about sharing one exact SalesEvent with Camino Media — the authoritative standing the served read consults, never a claim supplied by the agency.",
+      "visibility": "direct",
+      "lifecycle": "Created with its SalesEvent as NOT_RECORDED; set AUTHORIZED by record_sharing_authorization; superseded by correct_sharing_authorization; set REVOKED by revoke_sharing_authorization; re-authorized only through a fresh record_sharing_authorization after revocation. Read by get_sales_event and search_sales_events and evaluated by serve_authorized_events and get_authorized_share. The opening event carries AUTH-20260720-0001, AUTHORIZED via IN_STORE_WRITTEN at 2026-07-20T08:52:00-06:00 for CAMINO_MEDIA / CAMPAIGN_MEASUREMENT.",
+      "fields": [
+        {
+          "name": "authorization_reference",
+          "type": "string",
+          "description": "`AUTH-YYYYMMDD-NNNN`, minted with the event and identifying this consent record on internal reads."
+        },
+        {
+          "name": "event_reference",
+          "type": "string",
+          "description": "The one SalesEvent this authorization covers; a later authorization for the same event supersedes this record rather than creating a second one."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "`NOT_RECORDED` from event posting, `AUTHORIZED` after record_sharing_authorization, `REVOKED` after revoke_sharing_authorization; only AUTHORIZED events are servable."
+        },
+        {
+          "name": "recipient_party_code",
+          "type": "string",
+          "description": "Always `CAMINO_MEDIA` once authorized — the named party, never a campaign reference; null while NOT_RECORDED."
+        },
+        {
+          "name": "purpose_code",
+          "type": "string",
+          "description": "Always `CAMPAIGN_MEASUREMENT` once authorized; null while NOT_RECORDED."
+        },
+        {
+          "name": "method_code",
+          "type": "string",
+          "description": "How consent was obtained: `IN_STORE_WRITTEN`, `IN_STORE_VERBAL_WITNESSED`, `EMAIL_CONFIRMATION` or `RECEIPT_CONSENT_CODE`; null while NOT_RECORDED."
+        },
+        {
+          "name": "authorized_at",
+          "type": "string",
+          "description": "Instant consent was given, with explicit offset; at or after event_time and at or after any prior revocation, never after the desk clock; null while NOT_RECORDED."
+        },
+        {
+          "name": "revoked_at",
+          "type": "string",
+          "description": "Instant of the current revocation, with explicit offset; at or after authorized_at and never after the desk clock; null unless REVOKED."
+        },
+        {
+          "name": "revocation_method_code",
+          "type": "string",
+          "description": "`AT_COUNTER`, `BY_EMAIL`, `BY_PHONE` or `WRITTEN_REQUEST`; null unless REVOKED."
+        },
+        {
+          "name": "revocation_reason_code",
+          "type": "string",
+          "description": "`NO_LONGER_WANTS_SHARING`, `PRIVACY_CONCERN`, `AUTHORIZATION_RECORDED_IN_ERROR` or `OTHER`; null unless REVOKED."
+        },
+        {
+          "name": "revision_number",
+          "type": "integer",
+          "description": "Count of recorded authorization changes; 0 while NOT_RECORDED."
+        },
+        {
+          "name": "revisions",
+          "type": "array",
+          "description": "Append-only consent history; each item is {revision_number, recorded_at, action, reason_code, prior_status, new_status, prior_values, new_values} with action `AUTHORIZE`, `CORRECT`, `REVOKE` or `REAUTHORIZE`. Earlier consent facts stay readable after revocation."
+        }
+      ]
+    },
+    {
+      "name": "AuthorizedEventShare",
+      "role": "The issued, numbered, minimal read that crosses from the store to Camino Media's tracking specialist — frozen at issue and later read back with each served event's current standing.",
+      "visibility": "direct",
+      "lifecycle": "Issued only by serve_authorized_events, read by get_authorized_share and discovered by list_authorized_shares; never updated, edited or withdrawn. The ledger opens with no share issued, so the first share is SHARE-20260720-0001.",
+      "fields": [
+        {
+          "name": "share_reference",
+          "type": "string",
+          "description": "`SHARE-YYYYMMDD-NNNN`, a per-America/Denver-date sequence minted by serve_authorized_events; the key get_authorized_share and list_authorized_shares use."
+        },
+        {
+          "name": "requested_email",
+          "type": "string",
+          "description": "Email exactly as the caller supplied it, retained even when it differs from the normalized form."
+        },
+        {
+          "name": "requested_email_normalized",
+          "type": "string",
+          "description": "Trimmed lower-case email actually matched against SalesEvent.customer_email_normalized."
+        },
+        {
+          "name": "window_from",
+          "type": "string",
+          "description": "Inclusive lower bound of the requested event-time window, with explicit offset; null when open-ended."
+        },
+        {
+          "name": "window_to",
+          "type": "string",
+          "description": "Inclusive upper bound of the requested event-time window, with explicit offset; null when open-ended."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "Desk-clock instant the share was issued, stored with `-06:00` offset."
+        },
+        {
+          "name": "as_of_instant",
+          "type": "string",
+          "description": "The instant authorization standing was evaluated for this issue; equals issued_at."
+        },
+        {
+          "name": "included_events",
+          "type": "array",
+          "description": "Frozen entries {order_reference, event_time, amount_usd, customer_email} exactly as served; readback adds current_standing, current_order_reference, current_customer_email, current_event_time, current_amount_usd and diverged."
+        },
+        {
+          "name": "excluded_events",
+          "type": "array",
+          "description": "Events matching the requested email but withheld, each {order_reference, event_time, exclusion_code} with code `AUTHORIZATION_REVOKED`, `AUTHORIZATION_NEVER_RECORDED`, `EVENT_VOIDED` or `OUTSIDE_WINDOW`."
+        },
+        {
+          "name": "included_count",
+          "type": "integer",
+          "description": "Number of frozen included entries."
+        },
+        {
+          "name": "included_amount_usd",
+          "type": "number",
+          "description": "Sum of included amount_usd at issue, in USD."
+        },
+        {
+          "name": "excluded_count",
+          "type": "integer",
+          "description": "Number of excluded entries."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "correct_sale",
+      "goal": "Fix a mis-keyed email, event time, amount, order reference or store location on a posted sale without deleting the original values, so later authorized reads serve correct data and the agency can see what changed.",
+      "behavior": "Requires an existing POSTED event (voided events are refused with code EVENT_VOIDED) and at least one of customer_email, event_time, amount_usd, order_reference, store_location_code. Validates each supplied value as record_sale does, keeps event_time at or before the desk clock, and refuses an order_reference held by another POSTED event (code DUPLICATE_ORDER_REFERENCE). Appends one revision recording reason_code, prior_values and new_values for the changed keys only, updates the current values and recomputes business_date and the normalized email. Already-issued AuthorizedEventShare records are untouched; their readback shows the frozen value beside the current one with diverged = true. Returns the internal event view including the new revision.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Target event, from search_sales_events, get_sales_event or record_sale.",
+          "name": "event_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "MISKEYED_EMAIL, MISKEYED_TIME, MISKEYED_AMOUNT, MISKEYED_ORDER_REFERENCE, MISKEYED_LOCATION or OTHER.",
+          "enum": [
+            "MISKEYED_EMAIL",
+            "MISKEYED_TIME",
+            "MISKEYED_AMOUNT",
+            "MISKEYED_ORDER_REFERENCE",
+            "MISKEYED_LOCATION",
+            "OTHER"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement email as keyed; omit to leave unchanged.",
+          "nullable": true,
+          "name": "customer_email",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement sale instant with explicit offset, not later than the desk clock and not later than the current sharing authorization's authorized_at; omit to leave unchanged.",
+          "nullable": true,
+          "name": "event_time",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Replacement USD total greater than 0 with at most two decimals; omit to leave unchanged.",
+          "nullable": true,
+          "name": "amount_usd",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement receipt/order number, unique among posted events; omit to leave unchanged.",
+          "nullable": true,
+          "name": "order_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "RGO-PLAZA or RGO-SOUTHSIDE; omit to leave unchanged.",
+          "enum": [
+            "RGO-PLAZA",
+            "RGO-SOUTHSIDE",
+            null
+          ],
+          "nullable": true,
+          "name": "store_location_code",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "event_reference": "SE-20260720-0001",
+            "order_reference": "RGO-20260720-0418",
+            "customer_email": "marisol.quintana@gmail.com",
+            "customer_email_normalized": "marisol.quintana@gmail.com",
+            "event_time": "2026-07-20T08:47:00-06:00",
+            "business_date": "2026-07-20",
+            "amount_usd": 214.6,
+            "currency": "USD",
+            "sales_channel": "IN_STORE",
+            "store_location_code": "RGO-PLAZA",
+            "status": "POSTED",
+            "posted_at": "2026-07-20T08:49:00-06:00",
+            "revision_count": 1,
+            "revisions": [
+              {
+                "revision_number": 1,
+                "corrected_at": "2026-07-20T09:20:00-06:00",
+                "reason_code": "MISKEYED_EMAIL",
+                "prior_values": {
+                  "customer_email": "marisol.quintana@example.com"
+                },
+                "new_values": {
+                  "customer_email": "marisol.quintana@gmail.com"
+                }
+              }
+            ],
+            "authorization": {
+              "authorization_reference": "AUTH-20260720-0001",
+              "status": "AUTHORIZED",
+              "recipient_party_code": "CAMINO_MEDIA",
+              "purpose_code": "CAMPAIGN_MEASUREMENT",
+              "method_code": "IN_STORE_WRITTEN",
+              "authorized_at": "2026-07-20T08:52:00-06:00",
+              "revoked_at": null,
+              "revocation_method_code": null,
+              "revocation_reason_code": null,
+              "revision_number": 1
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_sharing_authorization",
+      "goal": "Supersede an authorization recorded with the wrong method or instant so the ledger reflects the customer's real consent rather than an overwritten guess.",
+      "behavior": "Requires an existing event whose authorization is currently AUTHORIZED (NOT_RECORDED → AUTHORIZATION_NOT_RECORDED; REVOKED → AUTHORIZATION_REVOKED, which needs a fresh record_sharing_authorization). Accepts any of method_code and authorized_at; validated as in record_sharing_authorization. Appends a CORRECT revision with prior and new values, keeps authorization_reference stable, increments revision_number, and never alters any AuthorizedEventShare already issued. Returns the internal event view.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Event whose authorization is being corrected.",
+          "name": "event_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "AUTHORIZATION_RECORDED_IN_ERROR, WRONG_METHOD, WRONG_TIME or OTHER.",
+          "enum": [
+            "AUTHORIZATION_RECORDED_IN_ERROR",
+            "WRONG_METHOD",
+            "WRONG_TIME",
+            "OTHER"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement method (IN_STORE_WRITTEN, IN_STORE_VERBAL_WITNESSED, EMAIL_CONFIRMATION or RECEIPT_CONSENT_CODE); omit to leave unchanged.",
+          "enum": [
+            "IN_STORE_WRITTEN",
+            "IN_STORE_VERBAL_WITNESSED",
+            "EMAIL_CONFIRMATION",
+            "RECEIPT_CONSENT_CODE",
+            null
+          ],
+          "nullable": true,
+          "name": "method_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement consent instant with explicit offset; omit to leave unchanged.",
+          "nullable": true,
+          "name": "authorized_at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "event_reference": "SE-20260720-0001",
+            "order_reference": "RGO-20260720-0418",
+            "status": "POSTED",
+            "revision_count": 0,
+            "authorization": {
+              "authorization_reference": "AUTH-20260720-0001",
+              "status": "AUTHORIZED",
+              "recipient_party_code": "CAMINO_MEDIA",
+              "purpose_code": "CAMPAIGN_MEASUREMENT",
+              "method_code": "RECEIPT_CONSENT_CODE",
+              "authorized_at": "2026-07-20T08:52:00-06:00",
+              "revoked_at": null,
+              "revocation_method_code": null,
+              "revocation_reason_code": null,
+              "revision_number": 2
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_authorized_share",
+      "goal": "Read back an issued share with its frozen contents and each included event's current standing, so the receiving desk can honour a later revocation or void without re-querying the store's books.",
+      "behavior": "Pure read by share_reference. Returns the frozen requested email, window, issue instant, included entries exactly as served with their amount sum, excluded entries with codes, and for each included event the current standing (`AUTHORIZED`, `REVOKED` or `EVENT_VOIDED`), the current order_reference, event_time, amount_usd and customer_email, and a diverged flag that is true when any current value differs from the served value or the standing is no longer AUTHORIZED. Never edits the share; refuses an unknown reference with code SHARE_NOT_FOUND.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Share identifier such as SHARE-20260720-0001, from serve_authorized_events or list_authorized_shares.",
+          "name": "share_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "share_reference": "SHARE-20260720-0001",
+            "requested_email": "marisol.quintana@example.com",
+            "window_from": null,
+            "window_to": null,
+            "issued_at": "2026-07-20T09:25:00-06:00",
+            "as_of_instant": "2026-07-20T09:25:00-06:00",
+            "included_count": 1,
+            "included_amount_usd": 214.6,
+            "excluded_count": 0,
+            "included_events": [
+              {
+                "order_reference": "RGO-20260720-0418",
+                "event_time": "2026-07-20T08:47:00-06:00",
+                "amount_usd": 214.6,
+                "customer_email": "marisol.quintana@example.com",
+                "current_standing": "REVOKED",
+                "current_order_reference": "RGO-20260720-0418",
+                "current_event_time": "2026-07-20T08:47:00-06:00",
+                "current_amount_usd": 214.6,
+                "current_customer_email": "marisol.quintana@example.com",
+                "diverged": true
+              }
+            ],
+            "excluded_events": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Serve the closed code vocabularies the analyst and the agency must use when posting sales, recording consent and reading exclusion codes.",
+      "behavior": "Pure read of the ledger's fixed catalogs: sales_channel, event_status, void_reason, authorization_status, authorization_method, authorization_correction_reason, revocation_method, revocation_reason, recipient_party, purpose, share_exclusion_reason and store_location. Optionally narrowed to one catalog by name; an unknown catalog name is refused with code UNKNOWN_CATALOG. Takes no other input and never mutates state.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional catalog name such as authorization_method, event_status or share_exclusion_reason; omit to return every catalog.",
+          "nullable": true,
+          "name": "catalog",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "catalogs": {
+              "authorization_method": [
+                "IN_STORE_WRITTEN",
+                "IN_STORE_VERBAL_WITNESSED",
+                "EMAIL_CONFIRMATION",
+                "RECEIPT_CONSENT_CODE"
+              ],
+              "recipient_party": [
+                "CAMINO_MEDIA"
+              ],
+              "purpose": [
+                "CAMPAIGN_MEASUREMENT"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_sales_event",
+      "goal": "Read one sale with its current values, full correction chain, void standing and current authorization standing, so the analyst can answer what a customer bought and whether it may be shared.",
+      "behavior": "Pure read by event_reference. Returns the internal event view including every revision and the current SharingAuthorization with its revision count. Never mutates state; refuses an unknown event_reference with code EVENT_NOT_FOUND. This is the store-side view and is not the served share.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Event identifier such as SE-20260720-0001, from search_sales_events or record_sale.",
+          "name": "event_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "event_reference": "SE-20260720-0001",
+            "order_reference": "RGO-20260720-0418",
+            "customer_email": "marisol.quintana@example.com",
+            "customer_email_normalized": "marisol.quintana@example.com",
+            "event_time": "2026-07-20T08:47:00-06:00",
+            "business_date": "2026-07-20",
+            "amount_usd": 214.6,
+            "currency": "USD",
+            "sales_channel": "IN_STORE",
+            "store_location_code": "RGO-PLAZA",
+            "status": "POSTED",
+            "void_reason_code": null,
+            "voided_at": null,
+            "posted_at": "2026-07-20T08:49:00-06:00",
+            "revision_count": 0,
+            "revisions": [],
+            "authorization": {
+              "authorization_reference": "AUTH-20260720-0001",
+              "status": "AUTHORIZED",
+              "recipient_party_code": "CAMINO_MEDIA",
+              "purpose_code": "CAMPAIGN_MEASUREMENT",
+              "method_code": "IN_STORE_WRITTEN",
+              "authorized_at": "2026-07-20T08:52:00-06:00",
+              "revoked_at": null,
+              "revocation_method_code": null,
+              "revocation_reason_code": null,
+              "revision_number": 1
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_authorized_shares",
+      "goal": "List issued shares by customer email or issue date so the analyst can find the share reference the agency already holds, including a share issued earlier for the same customer.",
+      "behavior": "Pure read over issued shares. Optional customer_email matches the normalized requested email; optional date_from/date_to bound the America/Denver business date of issued_at, inclusive. Returns rows newest first with share_reference, requested_email, issued_at, included_count, included_amount_usd, excluded_count and whether any included event has since diverged, plus total, limit and offset. No criteria returns all shares. Never mutates state.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Email to match on the normalized requested email; optional.",
+          "nullable": true,
+          "name": "customer_email",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive America/Denver issue date, YYYY-MM-DD; optional.",
+          "nullable": true,
+          "name": "date_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive America/Denver issue date, YYYY-MM-DD; optional.",
+          "nullable": true,
+          "name": "date_to",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Maximum rows, 1-100; defaults to 25.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows to skip, 0 or greater; defaults to 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "rows": [
+              {
+                "share_reference": "SHARE-20260720-0001",
+                "requested_email": "marisol.quintana@example.com",
+                "issued_at": "2026-07-20T09:25:00-06:00",
+                "included_count": 1,
+                "included_amount_usd": 214.6,
+                "excluded_count": 0,
+                "has_divergence": false
+              }
+            ],
+            "total": 1,
+            "limit": 25,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_sale",
+      "goal": "Post a sale from Rio Grande Outfitters' books as a new SalesEvent so the analyst can later authorize and serve it; this is the only way an event enters the ledger.",
+      "behavior": "Requires a plausible email, amount_usd > 0 with at most two decimals, an explicit UTC offset on event_time, a known sales_channel, a known store_location_code, and an order_reference not held by a currently POSTED event (a VOIDED holder releases it). event_time must not be later than the desk clock. Creates a POSTED SalesEvent with a freshly minted event_reference, currency USD, derived business_date, posted_at = now, and a SharingAuthorization at NOT_RECORDED. Refuses, changing nothing, when the order reference is still posted (code DUPLICATE_ORDER_REFERENCE), the amount, email, channel, location or timestamp is invalid or offsetless, or the time is in the future. Returns the internal event view.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Store receipt/order number, 3-40 characters, unique among posted events (a voided holder releases it).",
+          "name": "order_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Customer email as keyed; stored trimmed with a lower-case normalized copy used for matching.",
+          "name": "customer_email",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Sale instant, ISO 8601 with an explicit offset such as 2026-07-20T08:47:00-06:00; never later than the desk clock.",
+          "name": "event_time",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Sale total in USD, greater than 0, at most two decimal places.",
+          "name": "amount_usd",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "IN_STORE or ONLINE.",
+          "enum": [
+            "IN_STORE",
+            "ONLINE"
+          ],
+          "name": "sales_channel",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "RGO-PLAZA or RGO-SOUTHSIDE.",
+          "enum": [
+            "RGO-PLAZA",
+            "RGO-SOUTHSIDE"
+          ],
+          "name": "store_location_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "event_reference": "SE-20260720-0002",
+            "order_reference": "RGO-20260720-0419",
+            "customer_email": "dana.reyes@example.com",
+            "customer_email_normalized": "dana.reyes@example.com",
+            "event_time": "2026-07-20T09:05:00-06:00",
+            "business_date": "2026-07-20",
+            "amount_usd": 58.25,
+            "currency": "USD",
+            "sales_channel": "IN_STORE",
+            "store_location_code": "RGO-SOUTHSIDE",
+            "status": "POSTED",
+            "void_reason_code": null,
+            "voided_at": null,
+            "posted_at": "2026-07-20T09:12:31-06:00",
+            "revision_count": 0,
+            "revisions": [],
+            "authorization": {
+              "authorization_reference": "AUTH-20260720-0002",
+              "status": "NOT_RECORDED",
+              "recipient_party_code": null,
+              "purpose_code": null,
+              "method_code": null,
+              "authorized_at": null,
+              "revoked_at": null,
+              "revocation_method_code": null,
+              "revocation_reason_code": null,
+              "revision_number": 0
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DUPLICATE_ORDER_REFERENCE",
+              "message": "Order reference is already held by a posted event.",
+              "field": "order_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_sharing_authorization",
+      "goal": "Record that the customer authorized sharing one exact posted sale with Camino Media, which is the standing that makes the event servable to the agency.",
+      "behavior": "Requires an existing POSTED event (voided event → EVENT_VOIDED) whose current authorization is NOT_RECORDED or REVOKED; a currently AUTHORIZED event is refused with AUTHORIZATION_ALREADY_ACTIVE and must be corrected instead. authorized_at needs an explicit offset, must not precede the event's event_time, and must not be later than the desk clock (code INVALID_AUTHORIZED_AT). Sets status AUTHORIZED with recipient_party_code CAMINO_MEDIA, purpose_code CAMPAIGN_MEASUREMENT, method_code, authorized_at, increments revision_number and appends an AUTHORIZE (or REAUTHORIZE after a revocation) history entry; a prior revocation's facts stay readable. Returns the internal event view.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The exact event the customer authorized, from search_sales_events.",
+          "name": "event_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "IN_STORE_WRITTEN, IN_STORE_VERBAL_WITNESSED, EMAIL_CONFIRMATION or RECEIPT_CONSENT_CODE.",
+          "enum": [
+            "IN_STORE_WRITTEN",
+            "IN_STORE_VERBAL_WITNESSED",
+            "EMAIL_CONFIRMATION",
+            "RECEIPT_CONSENT_CODE"
+          ],
+          "name": "method_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Instant consent was given, ISO 8601 with offset; at or after the sale's event_time and the prior revocation (if any), never later than the desk clock.",
+          "name": "authorized_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "event_reference": "SE-20260720-0002",
+            "order_reference": "RGO-20260720-0419",
+            "customer_email": "dana.reyes@example.com",
+            "event_time": "2026-07-20T09:05:00-06:00",
+            "amount_usd": 58.25,
+            "status": "POSTED",
+            "revision_count": 0,
+            "authorization": {
+              "authorization_reference": "AUTH-20260720-0002",
+              "status": "AUTHORIZED",
+              "recipient_party_code": "CAMINO_MEDIA",
+              "purpose_code": "CAMPAIGN_MEASUREMENT",
+              "method_code": "IN_STORE_WRITTEN",
+              "authorized_at": "2026-07-20T09:18:00-06:00",
+              "revoked_at": null,
+              "revocation_method_code": null,
+              "revocation_reason_code": null,
+              "revision_number": 1
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "revoke_sharing_authorization",
+      "goal": "Record the customer's withdrawal of sharing consent so the sale stops appearing in any later authorized read while the fact that it was once authorized stays on the record.",
+      "behavior": "Requires an existing event whose authorization is currently AUTHORIZED (NOT_RECORDED → AUTHORIZATION_NOT_RECORDED, nothing to revoke; already REVOKED → AUTHORIZATION_ALREADY_REVOKED, no state change). revoked_at needs an explicit offset, must be at or after the current authorized_at and not later than the desk clock (code INVALID_REVOKED_AT). Sets status REVOKED with revocation_method_code, revocation_reason_code and revoked_at, appends a REVOKE revision, and leaves issued shares untouched — their readback shows current_standing REVOKED. Returns the internal event view.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Event whose live authorization the customer withdraws.",
+          "name": "event_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Instant of withdrawal, ISO 8601 with offset; at or after the current authorized_at and never later than the desk clock.",
+          "name": "revoked_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "AT_COUNTER, BY_EMAIL, BY_PHONE or WRITTEN_REQUEST.",
+          "enum": [
+            "AT_COUNTER",
+            "BY_EMAIL",
+            "BY_PHONE",
+            "WRITTEN_REQUEST"
+          ],
+          "name": "revocation_method_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "NO_LONGER_WANTS_SHARING, PRIVACY_CONCERN, AUTHORIZATION_RECORDED_IN_ERROR or OTHER.",
+          "enum": [
+            "NO_LONGER_WANTS_SHARING",
+            "PRIVACY_CONCERN",
+            "AUTHORIZATION_RECORDED_IN_ERROR",
+            "OTHER"
+          ],
+          "name": "revocation_reason_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "event_reference": "SE-20260720-0001",
+            "order_reference": "RGO-20260720-0418",
+            "status": "POSTED",
+            "revision_count": 0,
+            "authorization": {
+              "authorization_reference": "AUTH-20260720-0001",
+              "status": "REVOKED",
+              "recipient_party_code": "CAMINO_MEDIA",
+              "purpose_code": "CAMPAIGN_MEASUREMENT",
+              "method_code": "IN_STORE_WRITTEN",
+              "authorized_at": "2026-07-20T08:52:00-06:00",
+              "revoked_at": "2026-07-20T09:40:00-06:00",
+              "revocation_method_code": "BY_PHONE",
+              "revocation_reason_code": "NO_LONGER_WANTS_SHARING",
+              "revision_number": 2
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_sales_events",
+      "goal": "Find the sales events for a customer email, an order reference or an America/Denver business-date window so the analyst can locate the same case the agency is asking about and see whether each event may be shared.",
+      "behavior": "Pure read over the store's books. At least one of customer_email, order_reference or date_from/date_to must be supplied (code NO_SEARCH_CRITERIA otherwise); filters combine with AND. customer_email matches the normalized form exactly. date_from/date_to are inclusive America/Denver business dates. Results include POSTED and VOIDED events, newest business date then event_time first, each row carrying current values, status, void reason, revision count and current authorization status. Returns rows, total, limit, offset and the echoed filters; an unmatched search returns an empty rows array, not an error.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Email to match on the trimmed lower-case form; optional.",
+          "nullable": true,
+          "name": "customer_email",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact store receipt/order number; optional.",
+          "nullable": true,
+          "name": "order_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive America/Denver business date, YYYY-MM-DD; optional.",
+          "nullable": true,
+          "name": "date_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive America/Denver business date, YYYY-MM-DD; optional.",
+          "nullable": true,
+          "name": "date_to",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Maximum rows to return, 1-100; defaults to 25.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows to skip for paging, 0 or greater; defaults to 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "rows": [
+              {
+                "event_reference": "SE-20260720-0001",
+                "order_reference": "RGO-20260720-0418",
+                "customer_email": "marisol.quintana@example.com",
+                "event_time": "2026-07-20T08:47:00-06:00",
+                "business_date": "2026-07-20",
+                "amount_usd": 214.6,
+                "sales_channel": "IN_STORE",
+                "store_location_code": "RGO-PLAZA",
+                "status": "POSTED",
+                "void_reason_code": null,
+                "revision_count": 0,
+                "authorization_status": "AUTHORIZED"
+              }
+            ],
+            "total": 1,
+            "limit": 25,
+            "offset": 0,
+            "filters": {
+              "customer_email": "marisol.quintana@example.com",
+              "order_reference": null,
+              "date_from": null,
+              "date_to": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "serve_authorized_events",
+      "goal": "Issue the numbered, minimal authorized-event read that the agency's tracking specialist works from: only posted, currently authorized sales for one customer email inside an optional event-time window, with anything withheld explained by an exclusion code.",
+      "behavior": "Requires customer_email; window_from/window_to are optional inclusive event-time bounds with explicit offsets and must not precede each other (code INVALID_WINDOW). Issues an immutable AuthorizedEventShare with share_reference `SHARE-YYYYMMDD-NNNN` sequenced per America/Denver business date of issued_at, as_of_instant = issued_at = desk clock, and the requested email as supplied plus its normalized form. Included entries carry only order_reference, event_time, amount_usd and customer_email as served. Every other event matching the normalized email is listed in excluded_events with `AUTHORIZATION_REVOKED`, `AUTHORIZATION_NEVER_RECORDED`, `EVENT_VOIDED` or `OUTSIDE_WINDOW`. An email with no events still yields an issued share with zero included and zero excluded. No campaign, channel, audience or conversion value is accepted or returned. Returns the share read view.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Email the agency is matching on; compared on its trimmed lower-case form, no fuzzy matching.",
+          "name": "customer_email",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional inclusive lower bound on event_time, ISO 8601 with offset, e.g. 2026-06-20T00:00:00-06:00.",
+          "nullable": true,
+          "name": "window_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional inclusive upper bound on event_time, ISO 8601 with offset.",
+          "nullable": true,
+          "name": "window_to",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "share_reference": "SHARE-20260720-0001",
+            "requested_email": "marisol.quintana@example.com",
+            "requested_email_normalized": "marisol.quintana@example.com",
+            "window_from": null,
+            "window_to": null,
+            "issued_at": "2026-07-20T09:25:00-06:00",
+            "as_of_instant": "2026-07-20T09:25:00-06:00",
+            "included_count": 1,
+            "included_amount_usd": 214.6,
+            "excluded_count": 0,
+            "included_events": [
+              {
+                "order_reference": "RGO-20260720-0418",
+                "event_time": "2026-07-20T08:47:00-06:00",
+                "amount_usd": 214.6,
+                "customer_email": "marisol.quintana@example.com",
+                "current_standing": "AUTHORIZED",
+                "diverged": false
+              }
+            ],
+            "excluded_events": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_WINDOW",
+              "message": "window_from must not be later than window_to.",
+              "field": "window_from"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_sale",
+      "goal": "Retire a double-entered or unusable sale so it can never be served again, while its history and any share already issued stay readable.",
+      "behavior": "Requires an existing POSTED event. Sets status VOIDED with void_reason_code and voided_at = desk clock, releases the order_reference for reuse, and drops the event from every later authorized read while leaving existing AuthorizedEventShare records readable with current_standing EVENT_VOIDED. Refuses an unknown event_reference (code EVENT_NOT_FOUND) and refuses an already voided event (code EVENT_ALREADY_VOIDED) with no state change. A voided event cannot be corrected, authorized or re-authorized. Returns the internal event view.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Event to void, from search_sales_events or get_sales_event.",
+          "name": "event_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "DUPLICATE_ENTRY, MISKEYED_EVENT or OTHER.",
+          "enum": [
+            "DUPLICATE_ENTRY",
+            "MISKEYED_EVENT",
+            "OTHER"
+          ],
+          "name": "reason_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "event_reference": "SE-20260720-0003",
+            "order_reference": "RGO-20260720-0420",
+            "customer_email": "dana.reyes@example.com",
+            "customer_email_normalized": "dana.reyes@example.com",
+            "event_time": "2026-07-20T09:05:00-06:00",
+            "business_date": "2026-07-20",
+            "amount_usd": 58.25,
+            "currency": "USD",
+            "sales_channel": "IN_STORE",
+            "store_location_code": "RGO-SOUTHSIDE",
+            "status": "VOIDED",
+            "void_reason_code": "DUPLICATE_ENTRY",
+            "voided_at": "2026-07-20T09:30:00-06:00",
+            "posted_at": "2026-07-20T09:12:31-06:00",
+            "revision_count": 0,
+            "revisions": [],
+            "authorization": {
+              "authorization_reference": "AUTH-20260720-0003",
+              "status": "NOT_RECORDED",
+              "recipient_party_code": null,
+              "purpose_code": null,
+              "method_code": null,
+              "authorized_at": null,
+              "revoked_at": null,
+              "revocation_method_code": null,
+              "revocation_reason_code": null,
+              "revision_number": 0
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "EVENT_ALREADY_VOIDED",
+              "message": "Event is already voided.",
+              "field": "event_reference"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

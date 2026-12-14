@@ -1,0 +1,1813 @@
+{
+  "name": "ReceiptVault",
+  "description": "ReceiptVault is the document-evidence registry of Harlow Foods' benefits office in Ithaca, New York, worked by the document clerk. It files uploaded itemized statements against a reimbursement claim, pins SHA-256 file identity, records page-by-page review, accepts, rejects, replaces or voids each version, and answers whether a claim's billed amount is substantiated.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "ReceiptDocument",
+      "role": "The registry's header record for one documentary submission filed against one reimbursement claim: it carries the claim's asserted keys, the stable receipt_reference the claim coordinator pins, the document-level verdict, and the void/supersession links. It is what the substantiation read answers for.",
+      "visibility": "direct",
+      "lifecycle": "Created by register_receipt_document (status PENDING_REVIEW, version 1 SUBMITTED, integrity NOT_VERIFIED, no page reviews). Moves to IN_REVIEW when record_page_review stores a complete page manifest for the current version, to ACCEPTED via accept_document_version, to REJECTED via reject_document_version (last_rejection populated), and back to PENDING_REVIEW when replace_document_version attaches version n+1 (accepted_version_number cleared, last_rejection kept as history). Terminal VOID via void_receipt_document, including supersession by a provider's corrected statement (void_reason_code SUPERSEDED_BY_CORRECTED_STATEMENT plus superseded_by_receipt_reference). A VOID document's versions, page reviews and checksums stay readable and resolve by reference but substantiate nothing. Read by list_receipt_documents, get_receipt_document and get_substantiation_read.",
+      "fields": [
+        {
+          "name": "receipt_reference",
+          "type": "string",
+          "description": "Stable registry identifier minted at intake (simulator format RCPT-2026-NNNN, sequential from RCPT-2026-0041); never reused, survives every replacement version, and is the value a claim cites."
+        },
+        {
+          "name": "claim_reference",
+          "type": "string",
+          "description": "Opaque peer key quoted from ClaimDesk; simulator format CLM-YYYY-MMDD-NNNN (opening CLM-2026-0714-2481)."
+        },
+        {
+          "name": "employee_number",
+          "type": "string",
+          "description": "Opaque peer key, 4-8 digits (opening \"2481\"); the registry keeps no employee name or other identity field."
+        },
+        {
+          "name": "plan_year",
+          "type": "integer",
+          "description": "Plan year quoted from the claim; only 2026 is accepted."
+        },
+        {
+          "name": "service_date",
+          "type": "string",
+          "description": "America/New_York calendar date of service asserted by the claim (opening 2026-06-29); the baseline the documented date is compared against."
+        },
+        {
+          "name": "provider_name",
+          "type": "string",
+          "description": "Provider asserted by the claim (opening \"Riverbend Urgent Care\"); compared case-insensitively after trimming against the documented provider at acceptance."
+        },
+        {
+          "name": "claimed_billed_amount_usd",
+          "type": "number",
+          "description": "USD amount the claim asserts it was billed, 2 dp (opening 486.00); the baseline for the substantiated amount and variance."
+        },
+        {
+          "name": "document_type_code",
+          "type": "string",
+          "description": "One of ITEMIZED_STATEMENT, RECEIPT, EXPLANATION_OF_BENEFITS, SUPERBILL, CARD_RECEIPT; ITEMIZED_STATEMENT is preferred when designating the primary substantiating document."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Document verdict: PENDING_REVIEW, IN_REVIEW, ACCEPTED, REJECTED or VOID (supersession is VOID with a successor link); only the newest version's verdict drives the non-terminal values."
+        },
+        {
+          "name": "current_version_number",
+          "type": "integer",
+          "description": "Newest attached version, starts at 1 and increases by one on each replacement."
+        },
+        {
+          "name": "accepted_version_number",
+          "type": "integer",
+          "description": "Version whose verdict is ACCEPTED, or null; retained for audit after voiding or replacement but only counts while status is ACCEPTED."
+        },
+        {
+          "name": "accepted_at",
+          "type": "string",
+          "description": "Instant the accepted version was accepted, or null; cleared when a replacement version is attached."
+        },
+        {
+          "name": "last_rejection",
+          "type": "object",
+          "description": "Null, or {version_number, reason_codes[], note, rejected_at} describing the most recent rejection; retained after replacement so ClaimDesk can derive AWAITING-DOCS and the substantiation read can report it."
+        },
+        {
+          "name": "superseded_by_receipt_reference",
+          "type": "string",
+          "description": "Null, or the receipt_reference of the provider-issued corrected statement that replaced this document on void."
+        },
+        {
+          "name": "void_reason_code",
+          "type": "string",
+          "description": "Null, or one of MISFILED_WRONG_CLAIM, WRONG_EMPLOYEE, DUPLICATE_DOCUMENT, SUPERSEDED_BY_CORRECTED_STATEMENT, WITHDRAWN_BY_EMPLOYEE."
+        },
+        {
+          "name": "void_note",
+          "type": "string",
+          "description": "Clerk's explanation recorded with the void, or null."
+        },
+        {
+          "name": "voided_at",
+          "type": "string",
+          "description": "Instant the document was voided, or null."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Instant the version-1 upload reached the office (opening 2026-07-14T13:20:00Z); never later than current_time."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Instant the document was registered."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Instant of the most recent change to the document header or verdict."
+        }
+      ]
+    },
+    {
+      "name": "DocumentVersion",
+      "role": "Immutable numbered snapshot of one uploaded file for a receipt_reference, holding its byte identity, its per-version integrity verification and its review verdict. It is what acceptance and integrity checks act on.",
+      "visibility": "direct",
+      "lifecycle": "Version 1 is created by register_receipt_document and version n+1 by replace_document_version (which sets the previous version SUPERSEDED). SUBMITTED -> IN_REVIEW via record_page_review -> ACCEPTED via accept_document_version or REJECTED via reject_document_version; SUPERSEDED when a later version is attached or the document is voided. No transition edits file_name, size_bytes, page_count or checksum_sha256; integrity_status is set only by verify_document_file (NOT_VERIFIED until then) and a FAILED version can never be accepted.",
+      "fields": [
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "1-based position within the receipt_reference; new replacements always append."
+        },
+        {
+          "name": "receipt_reference",
+          "type": "string",
+          "description": "Owning document reference."
+        },
+        {
+          "name": "file_name",
+          "type": "string",
+          "description": "Uploaded file name as declared at intake (opening \"riverbend-urgent-care-statement-2026-06-29.pdf\")."
+        },
+        {
+          "name": "content_type",
+          "type": "string",
+          "description": "One of application/pdf, image/jpeg, image/png, image/tiff."
+        },
+        {
+          "name": "size_bytes",
+          "type": "integer",
+          "description": "Declared upload size in bytes, 1..15728640 (15 MiB office ceiling; opening 184320)."
+        },
+        {
+          "name": "page_count",
+          "type": "integer",
+          "description": "Declared page manifest length (opening 2); every page 1..page_count must receive a page review before acceptance."
+        },
+        {
+          "name": "checksum_sha256",
+          "type": "string",
+          "description": "Lowercase 64-character hex SHA-256 of the uploaded bytes, recorded at intake; simulator divergence from FHIR's base64 SHA-1."
+        },
+        {
+          "name": "integrity_status",
+          "type": "string",
+          "description": "NOT_VERIFIED, VERIFIED or FAILED; set only by verify_document_file and required to be VERIFIED for acceptance."
+        },
+        {
+          "name": "integrity_verified_at",
+          "type": "string",
+          "description": "Instant of the latest verification, or null."
+        },
+        {
+          "name": "integrity_verified_checksum_sha256",
+          "type": "string",
+          "description": "Checksum observed during the latest verification (equal to checksum_sha256 when VERIFIED), or null."
+        },
+        {
+          "name": "integrity_note",
+          "type": "string",
+          "description": "Simulator note naming the mismatch when integrity_status is FAILED, else null."
+        },
+        {
+          "name": "version_status",
+          "type": "string",
+          "description": "SUBMITTED, IN_REVIEW, ACCEPTED, REJECTED or SUPERSEDED; SUPERSEDED versions keep their verdict, page reviews and checksum readable but never substantiate."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Instant this version's upload arrived; for version 1 equal to the document received_at."
+        },
+        {
+          "name": "reviewed_at",
+          "type": "string",
+          "description": "Instant the page review for this version was recorded, or null."
+        },
+        {
+          "name": "reviewer_note",
+          "type": "string",
+          "description": "Clerk's note from the page review or verdict, or null."
+        },
+        {
+          "name": "replacement_reason_code",
+          "type": "string",
+          "description": "Null for version 1; otherwise MISSING_PAGE_SUPPLIED, ILLEGIBLE_RESCAN, TRUNCATED_FILE, WRONG_FILE_ATTACHED or CORRECTED_PROVIDER_STATEMENT."
+        },
+        {
+          "name": "replacement_note",
+          "type": "string",
+          "description": "Clerk's explanation for the replacement, or null."
+        },
+        {
+          "name": "supersedes_version_number",
+          "type": "integer",
+          "description": "Version this one replaces, or null for version 1."
+        },
+        {
+          "name": "documented_provider_name",
+          "type": "string",
+          "description": "Provider name read off the document during page review, or null; must match the claim's provider_name for acceptance."
+        },
+        {
+          "name": "documented_service_date",
+          "type": "string",
+          "description": "Date of service shown on the document, or null; must equal the claim's service_date for acceptance."
+        },
+        {
+          "name": "documented_billed_amount_usd",
+          "type": "number",
+          "description": "Billed total shown on the document, or null; a difference from claimed_billed_amount_usd is recorded as a variance, not a refusal."
+        },
+        {
+          "name": "documented_patient_responsibility_usd",
+          "type": "number",
+          "description": "Optional patient-responsibility amount printed on the statement, or null; recorded for the reviewer and never treated as a card fact."
+        },
+        {
+          "name": "documented_card_payment_usd",
+          "type": "number",
+          "description": "Optional card payment amount printed on the statement, or null; informational only, CardLedger owns actual posted transactions."
+        }
+      ]
+    },
+    {
+      "name": "PageReview",
+      "role": "One clerk-recorded outcome per declared page per version, with page-anchored element findings, so the office can evidence which page carried the provider, the service date and the billed total, and whether a declared page was missing, illegible or duplicated.",
+      "visibility": "indirect",
+      "lifecycle": "Created in one batch by record_page_review for the current version (complete manifest required). correct_page_review supersedes a single row while the version is IN_REVIEW with no verdict, appending a higher revision_number and a correction_reason; earlier revisions stay readable and are flagged is_current false. Rows never change after the version reaches ACCEPTED, REJECTED or SUPERSEDED. Read through get_receipt_document and consumed by accept_document_version and get_substantiation_read.",
+      "fields": [
+        {
+          "name": "receipt_reference",
+          "type": "string",
+          "description": "Owning document reference."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "Version this page row belongs to."
+        },
+        {
+          "name": "page_number",
+          "type": "integer",
+          "description": "1..page_count of that version."
+        },
+        {
+          "name": "stated_page_label",
+          "type": "string",
+          "description": "The document's own printed label, e.g. \"Page 2 of 2\", used to evidence that a declared page was never supplied; nullable."
+        },
+        {
+          "name": "page_outcome_code",
+          "type": "string",
+          "description": "PRESENT_LEGIBLE, PRESENT_ILLEGIBLE, MISSING, BLANK, DUPLICATE or WRONG_DOCUMENT."
+        },
+        {
+          "name": "element_findings",
+          "type": "array",
+          "description": "Array of {element_code, outcome, value_text} where element_code is PROVIDER_NAME, SERVICE_DATE, BILLED_AMOUNT, PATIENT_RESPONSIBILITY or LINE_ITEM_DETAIL and outcome is FOUND, NOT_FOUND or UNREADABLE; value_text is the text read or null."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Clerk's per-page note, or null."
+        },
+        {
+          "name": "reviewed_at",
+          "type": "string",
+          "description": "Instant this revision was recorded."
+        },
+        {
+          "name": "reviewed_by",
+          "type": "string",
+          "description": "Actor label of the signed-in document clerk (fixed office operator)."
+        },
+        {
+          "name": "revision_number",
+          "type": "integer",
+          "description": "1 for the original row, incremented by each correction."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "True only for the revision that governs the page."
+        },
+        {
+          "name": "corrected_at",
+          "type": "string",
+          "description": "Instant the revision superseded the prior one, or null for revision 1."
+        },
+        {
+          "name": "correction_reason",
+          "type": "string",
+          "description": "Mandatory explanation when a correction supersedes a row, else null."
+        }
+      ]
+    },
+    {
+      "name": "ReceiptEvent",
+      "role": "Append-only audit trail of every registration, verification, review, correction, verdict, replacement and void on a document, so the sequence behind an accepted or rejected receipt can be reconstructed after the fact.",
+      "visibility": "indirect",
+      "lifecycle": "Written by every mutating tool in the same operation as the change it records; never updated or deleted. Read by list_document_events for one document or one claim, oldest first.",
+      "fields": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Monotonic event identifier, simulator format EVT-000001."
+        },
+        {
+          "name": "receipt_reference",
+          "type": "string",
+          "description": "Document the event belongs to."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "Version affected, or null for document-level events such as a void."
+        },
+        {
+          "name": "event_type",
+          "type": "string",
+          "description": "registered, integrity-verified, integrity-failed, reviewed, corrected, accepted, rejected, replaced, voided or superseded."
+        },
+        {
+          "name": "occurred_at",
+          "type": "string",
+          "description": "Instant of the event (current_time at the mutating call)."
+        },
+        {
+          "name": "actor",
+          "type": "string",
+          "description": "Actor label of the signed-in document clerk."
+        },
+        {
+          "name": "field_name",
+          "type": "string",
+          "description": "Field changed for correction events, else null."
+        },
+        {
+          "name": "previous_value",
+          "type": "string",
+          "description": "Prior value for correction events, else null."
+        },
+        {
+          "name": "new_value",
+          "type": "string",
+          "description": "New value for correction events, else null."
+        },
+        {
+          "name": "summary",
+          "type": "string",
+          "description": "Short human-readable description of what happened, e.g. \"version 1 accepted; receipt substantiates 486.00 USD\"."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "accept_document_version",
+      "goal": "Issues the acceptance verdict for one version, minting the substantiated receipt basis the claim coordinator pins and the reviewer relies on, but only when the file, the complete page review and the three required elements actually support this claim's provider and service date.",
+      "behavior": "Preconditions, each a distinct refusal that stores nothing: unknown receipt_reference -> DOCUMENT_NOT_FOUND; version not on the document -> VERSION_NOT_FOUND; document VOID -> DOCUMENT_VOID; version not the current version -> VERSION_NOT_CURRENT; version SUPERSEDED or already ACCEPTED -> VERSION_NOT_ACCEPTABLE; integrity_status NOT_VERIFIED -> INTEGRITY_NOT_VERIFIED (call verify_document_file first); integrity_status FAILED -> INTEGRITY_FAILED (attach correct bytes with replace_document_version); no page review -> PAGE_REVIEW_MISSING; a declared page without a current row -> PAGE_MANIFEST_INCOMPLETE; a page carrying a required element with outcome MISSING, BLANK, DUPLICATE, WRONG_DOCUMENT or PRESENT_ILLEGIBLE -> PAGE_NOT_ACCEPTABLE (field page_number); a required element (PROVIDER_NAME, SERVICE_DATE, BILLED_AMOUNT) not FOUND on a PRESENT_LEGIBLE page -> REQUIRED_ELEMENT_NOT_FOUND (field element_code); documented provider differing from the claim's provider_name after trimming and case-folding -> PROVIDER_MISMATCH; documented service date differing from the claim's service_date -> SERVICE_DATE_MISMATCH; document_type_code CARD_RECEIPT -> WRONG_DOCUMENT_TYPE (a card slip alone does not substantiate an expense). A documented billed total different from claimed_billed_amount_usd does NOT block acceptance; it is kept and surfaces as a variance. Effect: version_status ACCEPTED, document status ACCEPTED, accepted_version_number and accepted_at set, any earlier accepted version of the same document set SUPERSEDED, 'accepted' ReceiptEvent written. Returns the version readback, the document header and the recomputed substantiation for the claim.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Document whose current version is being accepted.",
+          "name": "receipt_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Current version number to accept, from get_receipt_document.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional clerk note stored on the version.",
+          "nullable": true,
+          "name": "reviewer_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "receipt_reference": "RCPT-2026-0041",
+            "status": "ACCEPTED",
+            "accepted_version_number": 1,
+            "accepted_at": "2026-07-20T14:35:00Z",
+            "version": {
+              "version_number": 1,
+              "version_status": "ACCEPTED",
+              "integrity_status": "VERIFIED",
+              "documented_provider_name": "Riverbend Urgent Care",
+              "documented_service_date": "2026-06-29",
+              "documented_billed_amount_usd": 486.0
+            },
+            "substantiation": {
+              "outcome": "SUBSTANTIATED",
+              "billed_amount_substantiated": true,
+              "substantiated_amount_usd": 486.0,
+              "variance_usd": 0.0,
+              "primary_receipt_reference": "RCPT-2026-0041",
+              "primary_version_number": 1,
+              "evaluated_at": "2026-07-20T14:35:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "REQUIRED_ELEMENT_NOT_FOUND",
+            "code": "REQUIRED_ELEMENT_NOT_FOUND",
+            "message": "BILLED_AMOUNT was not found on any legible page of RCPT-2026-0041 version 1.",
+            "field": "element_code"
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_page_review",
+      "goal": "Supersedes one page review row, or the documented header values read from it, with a mandatory reason when the clerk mis-keyed an outcome, an element finding or a documented amount, so a wrong verdict resting on a transcription error can be repaired without forging the original evidence.",
+      "behavior": "Preconditions and refusals: unknown receipt_reference -> DOCUMENT_NOT_FOUND; version_number not on the document -> VERSION_NOT_FOUND; document VOID or version SUPERSEDED -> CORRECTION_NOT_ALLOWED (void or replace instead); page_number outside 1..page_count -> INVALID_PAGE_NUMBER; no page review exists for that page -> PAGE_REVIEW_MISSING; blank correction_reason -> CORRECTION_REASON_REQUIRED; invalid outcome/element codes, a FOUND element on a non-PRESENT_LEGIBLE page, or a documented value unsupported by a FOUND element -> the same refusals as record_page_review. Effect: appends a new PageReview revision with revision_number + 1 and is_current true, marks the prior revision is_current false (its values stay readable), updates the version's documented_* values when supplied, and reopens the verdict: version_status returns to IN_REVIEW, document status returns to IN_REVIEW, accepted_version_number/accepted_at are cleared if the version had been accepted, and any last_rejection for this version gets cleared_at set while its reasons and rejected_at remain readable history. Writes a 'corrected' ReceiptEvent naming the field, previous and new value. The clerk must re-accept or re-reject after correcting. Returns the document readback with all page review revisions.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Document holding the page row being corrected.",
+          "name": "receipt_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version the page row belongs to.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Page whose row is superseded, 1..page_count.",
+          "name": "page_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Mandatory explanation of the mis-key.",
+          "name": "correction_reason",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected outcome; omitted means the previous outcome stands.",
+          "nullable": true,
+          "name": "page_outcome_code",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Corrected findings for this page; omitted means the previous findings stand.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "nullable": true
+            }
+          },
+          "nullable": true,
+          "name": "element_findings",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected per-page note; omitted means the previous note stands.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected provider name read off the document.",
+          "nullable": true,
+          "name": "documented_provider_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected documented date of service, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "documented_service_date",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Corrected documented billed total, positive USD.",
+          "nullable": true,
+          "name": "documented_billed_amount_usd",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Corrected optional patient-responsibility amount.",
+          "nullable": true,
+          "name": "documented_patient_responsibility_usd",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Corrected optional card payment amount.",
+          "nullable": true,
+          "name": "documented_card_payment_usd",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "receipt_reference": "RCPT-2026-0041",
+            "status": "IN_REVIEW",
+            "accepted_version_number": null,
+            "accepted_at": null,
+            "last_rejection": {
+              "version_number": 1,
+              "reason_codes": [
+                "AMOUNT_UNREADABLE"
+              ],
+              "note": "Total keyed from the wrong line.",
+              "rejected_at": "2026-07-20T14:20:00Z",
+              "cleared_at": "2026-07-20T14:31:00Z"
+            },
+            "version": {
+              "version_number": 1,
+              "version_status": "IN_REVIEW",
+              "documented_billed_amount_usd": 486.0
+            },
+            "page_reviews": [
+              {
+                "page_number": 2,
+                "revision_number": 1,
+                "is_current": false,
+                "element_findings": [
+                  {
+                    "element_code": "BILLED_AMOUNT",
+                    "outcome": "UNREADABLE",
+                    "value_text": null
+                  }
+                ],
+                "corrected_at": "2026-07-20T14:31:00Z",
+                "correction_reason": "Billed total mis-keyed from a line item."
+              },
+              {
+                "page_number": 2,
+                "revision_number": 2,
+                "is_current": true,
+                "element_findings": [
+                  {
+                    "element_code": "BILLED_AMOUNT",
+                    "outcome": "FOUND",
+                    "value_text": "TOTAL BILLED 486.00"
+                  }
+                ],
+                "corrected_at": "2026-07-20T14:31:00Z",
+                "correction_reason": "Billed total mis-keyed from a line item."
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "CORRECTION_NOT_ALLOWED",
+            "code": "CORRECTION_NOT_ALLOWED",
+            "message": "RCPT-2026-0041 is VOID; a voided document cannot be corrected. Register a new document instead.",
+            "field": "receipt_reference"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_receipt_document",
+      "goal": "Full readback of one receipt reference - header, every version with its file identity and verdict, every page review revision, void and supersession links and the current substantiation state - so the clerk can act on the exact document a claim cites and audit what a correction changed.",
+      "behavior": "Pure read by receipt_reference; an unknown reference is refused with DOCUMENT_NOT_FOUND. Versions are returned oldest first and include superseded and rejected ones with their page reviews and checksums intact. page_reviews includes every revision of every page of every version with is_current marking the governing row. substantiation is computed for the document's own claim_reference at current_time and never mutates anything. It reports only documentary facts: it does not state coverage, card transactions, eligible amounts or payments.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Registry reference such as RCPT-2026-0041, from list_receipt_documents or from a claim record.",
+          "name": "receipt_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "receipt_reference": "RCPT-2026-0041",
+            "claim_reference": "CLM-2026-0714-2481",
+            "employee_number": "2481",
+            "plan_year": 2026,
+            "service_date": "2026-06-29",
+            "provider_name": "Riverbend Urgent Care",
+            "claimed_billed_amount_usd": 486.0,
+            "document_type_code": "ITEMIZED_STATEMENT",
+            "status": "PENDING_REVIEW",
+            "current_version_number": 1,
+            "accepted_version_number": null,
+            "accepted_at": null,
+            "last_rejection": null,
+            "superseded_by_receipt_reference": null,
+            "void_reason_code": null,
+            "void_note": null,
+            "voided_at": null,
+            "received_at": "2026-07-14T13:20:00Z",
+            "created_at": "2026-07-14T13:20:00Z",
+            "updated_at": "2026-07-14T13:20:00Z",
+            "versions": [
+              {
+                "version_number": 1,
+                "file_name": "riverbend-urgent-care-statement-2026-06-29.pdf",
+                "content_type": "application/pdf",
+                "size_bytes": 184320,
+                "page_count": 2,
+                "checksum_sha256": "a3f1c9d47b2e80569c6d0e2f4b8a13575e7d2c4b8a690f310c9b4a70e2d6f831",
+                "integrity_status": "NOT_VERIFIED",
+                "integrity_verified_at": null,
+                "integrity_verified_checksum_sha256": null,
+                "integrity_note": null,
+                "version_status": "SUBMITTED",
+                "received_at": "2026-07-14T13:20:00Z",
+                "reviewed_at": null,
+                "reviewer_note": null,
+                "replacement_reason_code": null,
+                "replacement_note": null,
+                "supersedes_version_number": null,
+                "documented_provider_name": null,
+                "documented_service_date": null,
+                "documented_billed_amount_usd": null,
+                "documented_patient_responsibility_usd": null,
+                "documented_card_payment_usd": null
+              }
+            ],
+            "page_reviews": [],
+            "substantiation": {
+              "outcome": "NOT_SUBSTANTIATED",
+              "billed_amount_substantiated": false,
+              "substantiated_amount_usd": null,
+              "variance_usd": null,
+              "primary_receipt_reference": null,
+              "rejection": null,
+              "evaluated_at": "2026-07-20T14:00:00Z"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Supplies the closed code catalogs, file constraints and clock context the clerk needs to compose valid register, review, reject and void calls, and to check whether a service date or received_at is in the past.",
+      "behavior": "Pure read, no state change. Returns the document types, required/optional element codes, page outcome codes, rejection reasons, void reasons, replacement reasons, supported content types, the 15 MiB upload ceiling and the SHA-256 algorithm note, plus the office clock context: current_time (UTC instant), local_date and local_time in America/New_York, office hours 08:00-17:00 Monday-Friday, and the plan-year window 2026-01-01..2026-12-31. It never returns coverage, claim state, card or payment facts, which other desks own.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "current_time": "2026-07-20T14:00:00Z",
+            "local_date": "2026-07-20",
+            "local_time": "10:00",
+            "time_zone": "America/New_York",
+            "office_hours": "08:00-17:00 Mon-Fri",
+            "plan_year_window": {
+              "start": "2026-01-01",
+              "end": "2026-12-31"
+            },
+            "document_type_codes": [
+              "ITEMIZED_STATEMENT",
+              "RECEIPT",
+              "EXPLANATION_OF_BENEFITS",
+              "SUPERBILL",
+              "CARD_RECEIPT"
+            ],
+            "element_codes": [
+              {
+                "element_code": "PROVIDER_NAME",
+                "required": true
+              },
+              {
+                "element_code": "SERVICE_DATE",
+                "required": true
+              },
+              {
+                "element_code": "BILLED_AMOUNT",
+                "required": true
+              },
+              {
+                "element_code": "PATIENT_RESPONSIBILITY",
+                "required": false
+              },
+              {
+                "element_code": "LINE_ITEM_DETAIL",
+                "required": false
+              }
+            ],
+            "page_outcome_codes": [
+              "PRESENT_LEGIBLE",
+              "PRESENT_ILLEGIBLE",
+              "MISSING",
+              "BLANK",
+              "DUPLICATE",
+              "WRONG_DOCUMENT"
+            ],
+            "rejection_reason_codes": [
+              "PAGE_MISSING",
+              "PAGE_ILLEGIBLE",
+              "AMOUNT_UNREADABLE",
+              "PROVIDER_MISMATCH",
+              "SERVICE_DATE_MISMATCH",
+              "NOT_PROVIDER_DOCUMENT",
+              "WRONG_DOCUMENT_TYPE",
+              "DUPLICATE_SUBMISSION",
+              "WRONG_CLAIM",
+              "CHECKSUM_MISMATCH"
+            ],
+            "void_reason_codes": [
+              "MISFILED_WRONG_CLAIM",
+              "WRONG_EMPLOYEE",
+              "DUPLICATE_DOCUMENT",
+              "SUPERSEDED_BY_CORRECTED_STATEMENT",
+              "WITHDRAWN_BY_EMPLOYEE"
+            ],
+            "replacement_reason_codes": [
+              "MISSING_PAGE_SUPPLIED",
+              "ILLEGIBLE_RESCAN",
+              "TRUNCATED_FILE",
+              "WRONG_FILE_ATTACHED",
+              "CORRECTED_PROVIDER_STATEMENT"
+            ],
+            "supported_content_types": [
+              "application/pdf",
+              "image/jpeg",
+              "image/png",
+              "image/tiff"
+            ],
+            "max_upload_bytes": 15728640,
+            "checksum_algorithm": "SHA-256 (lowercase hex, 64 characters)"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_substantiation_read",
+      "goal": "Answers whether a claim's billed amount is substantiated by an accepted, integrity-verified, provider-and-date-matching document, and reports a pinned reference's standing, so the claim coordinator can pin the read and the reviewer can see the documented total and any variance.",
+      "behavior": "Pure read, nothing mutated, never asserts coverage, card payment, eligibility or payout. Filters documents by claim_reference; a claim_reference with no registered documents returns outcome NOT_SUBSTANTIATED with an empty accepted_documents list rather than an error. A document qualifies only when status is ACCEPTED, its accepted version's integrity_status is VERIFIED, its documented provider equals the claim's provider_name after trimming and case-folding, its documented service date equals the claim's service_date, and it is not VOID. When pinned_receipt_reference is supplied, that document is evaluated first and pin_standing reports CURRENT, SUPERSEDED, VOID, REJECTED, INTEGRITY_FAILED or NOT_ACCEPTED for it; a pin that no longer qualifies never revives substantiation but the response still reports the qualifying basis. Simulator choice: substantiated_amount_usd is the single primary document's documented billed total and documents are never summed; primary_receipt_reference is the most recently accepted qualifying document, preferring ITEMIZED_STATEMENT over other types. billed_amount_substantiated is true only when that documented total equals claimed_billed_amount_usd; a different total yields PARTIALLY_SUBSTANTIATED with variance_usd = documented minus claimed (signed); no qualifying document yields NOT_SUBSTANTIATED with rejection carrying the claim's latest rejection if one exists. required_elements reports each required code with located and the page_number carrying it. Every response carries evaluated_at = current_time.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "ClaimDesk claim reference, e.g. CLM-2026-0714-2481.",
+          "name": "claim_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional receipt reference the claim has pinned; its standing is reported even when it no longer qualifies.",
+          "nullable": true,
+          "name": "pinned_receipt_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Optional pinned version number; defaults to the accepted or current version.",
+          "nullable": true,
+          "name": "pinned_version_number",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "claim_reference": "CLM-2026-0714-2481",
+            "employee_number": "2481",
+            "service_date": "2026-06-29",
+            "claimed_billed_amount_usd": 486.0,
+            "outcome": "SUBSTANTIATED",
+            "billed_amount_substantiated": true,
+            "substantiated_amount_usd": 486.0,
+            "variance_usd": 0.0,
+            "primary_receipt_reference": "RCPT-2026-0041",
+            "primary_version_number": 1,
+            "accepted_at": "2026-07-20T14:35:00Z",
+            "documented_provider_name": "Riverbend Urgent Care",
+            "documented_service_date": "2026-06-29",
+            "documented_billed_amount_usd": 486.0,
+            "required_elements": [
+              {
+                "element_code": "PROVIDER_NAME",
+                "located": true,
+                "page_number": 1
+              },
+              {
+                "element_code": "SERVICE_DATE",
+                "located": true,
+                "page_number": 1
+              },
+              {
+                "element_code": "BILLED_AMOUNT",
+                "located": true,
+                "page_number": 2
+              }
+            ],
+            "accepted_documents": [
+              {
+                "receipt_reference": "RCPT-2026-0041",
+                "version_number": 1,
+                "document_type_code": "ITEMIZED_STATEMENT",
+                "documented_billed_amount_usd": 486.0
+              }
+            ],
+            "rejection": null,
+            "pin_standing": "CURRENT",
+            "evaluated_at": "2026-07-20T14:36:00Z"
+          }
+        },
+        {
+          "label": "success_not_substantiated",
+          "return": {
+            "claim_reference": "CLM-2026-0714-2481",
+            "employee_number": "2481",
+            "service_date": "2026-06-29",
+            "claimed_billed_amount_usd": 486.0,
+            "outcome": "NOT_SUBSTANTIATED",
+            "billed_amount_substantiated": false,
+            "substantiated_amount_usd": null,
+            "variance_usd": null,
+            "primary_receipt_reference": null,
+            "primary_version_number": null,
+            "accepted_at": null,
+            "documented_provider_name": null,
+            "documented_service_date": null,
+            "documented_billed_amount_usd": null,
+            "required_elements": [],
+            "accepted_documents": [],
+            "rejection": {
+              "receipt_reference": "RCPT-2026-0041",
+              "version_number": 1,
+              "reason_codes": [
+                "PAGE_MISSING",
+                "AMOUNT_UNREADABLE"
+              ],
+              "rejected_at": "2026-07-20T14:18:00Z"
+            },
+            "pin_standing": "REJECTED",
+            "evaluated_at": "2026-07-20T14:19:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_document_events",
+      "goal": "Returns the append-only audit for one document or every document on one claim, so the clerk and the claim coordinator can reconstruct the exact sequence of registration, verification, review, correction, verdict, replacement and void behind a receipt reference.",
+      "behavior": "Pure read, oldest first. Exactly one of receipt_reference or claim_reference is required; supplying neither or both -> INVALID_FILTER. An unknown receipt_reference -> DOCUMENT_NOT_FOUND; a claim_reference with no documents returns an empty items array. Optional event_type filters to one of registered, integrity-verified, integrity-failed, reviewed, corrected, accepted, rejected, replaced, voided, superseded (anything else -> INVALID_FILTER). Results page with limit 1-100 (default 50) and offset (default 0), and total counts all matching events. Events are never edited or removed, including for voided documents.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Document whose audit trail is returned; exclusive with claim_reference.",
+          "nullable": true,
+          "name": "receipt_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Claim whose documents' audit events are returned; exclusive with receipt_reference.",
+          "nullable": true,
+          "name": "claim_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter: registered, integrity-verified, integrity-failed, reviewed, corrected, accepted, rejected, replaced, voided or superseded.",
+          "nullable": true,
+          "name": "event_type",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size 1-100, default 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Events to skip, default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "event_id": "EVT-000118",
+                "receipt_reference": "RCPT-2026-0041",
+                "version_number": 1,
+                "event_type": "registered",
+                "occurred_at": "2026-07-14T13:20:00Z",
+                "actor": "document_clerk",
+                "field_name": null,
+                "previous_value": null,
+                "new_value": null,
+                "summary": "Version 1 registered against claim CLM-2026-0714-2481; 2 pages, 184320 bytes."
+              },
+              {
+                "event_id": "EVT-000131",
+                "receipt_reference": "RCPT-2026-0041",
+                "version_number": 1,
+                "event_type": "integrity-verified",
+                "occurred_at": "2026-07-20T14:04:30Z",
+                "actor": "document_clerk",
+                "field_name": "integrity_status",
+                "previous_value": "NOT_VERIFIED",
+                "new_value": "VERIFIED",
+                "summary": "Stored bytes re-hash to the recorded SHA-256."
+              }
+            ],
+            "total": 2,
+            "limit": 50,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "INVALID_FILTER",
+            "code": "INVALID_FILTER",
+            "message": "Supply exactly one of receipt_reference or claim_reference.",
+            "field": "claim_reference"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_receipt_documents",
+      "goal": "Lets the clerk find the document reference for a claim, employee, service-date window or status, so a claim coordinator's claim_reference can be traced to the receipt_reference that must be pinned and cited.",
+      "behavior": "Pure read over document headers, newest received_at first. Every filter is optional and combines with AND; service_date_from/service_date_to bound the claim's asserted service date inclusively, received_from/received_to bound received_at inclusively (ISO-8601 instants), and provider_name matches case-insensitively after trimming. Voided and rejected documents are included so a claim's history is discoverable. Returns items (header summary plus current version's verdict fields) and pagination metadata; an unknown status or document_type_code is refused with INVALID_FILTER. It never answers eligibility or substantiation - call get_substantiation_read for that.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ClaimDesk claim reference, e.g. CLM-2026-0714-2481.",
+          "nullable": true,
+          "name": "claim_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Employee number quoted from the claim, e.g. \"2481\".",
+          "nullable": true,
+          "name": "employee_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "PENDING_REVIEW, IN_REVIEW, ACCEPTED, REJECTED or VOID.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ITEMIZED_STATEMENT, RECEIPT, EXPLANATION_OF_BENEFITS, SUPERBILL or CARD_RECEIPT.",
+          "nullable": true,
+          "name": "document_type_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Earliest asserted service date, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "service_date_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Latest asserted service date, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "service_date_to",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Earliest received instant, ISO-8601, e.g. 2026-07-01T00:00:00Z.",
+          "nullable": true,
+          "name": "received_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Latest received instant, ISO-8601.",
+          "nullable": true,
+          "name": "received_to",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Provider name to match case-insensitively after trimming.",
+          "nullable": true,
+          "name": "provider_name",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size 1-100, default 25.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip, default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "receipt_reference": "RCPT-2026-0041",
+                "claim_reference": "CLM-2026-0714-2481",
+                "employee_number": "2481",
+                "service_date": "2026-06-29",
+                "provider_name": "Riverbend Urgent Care",
+                "claimed_billed_amount_usd": 486.0,
+                "document_type_code": "ITEMIZED_STATEMENT",
+                "status": "PENDING_REVIEW",
+                "current_version_number": 1,
+                "current_version_status": "SUBMITTED",
+                "integrity_status": "NOT_VERIFIED",
+                "accepted_version_number": null,
+                "last_rejection": null,
+                "received_at": "2026-07-14T13:20:00Z"
+              }
+            ],
+            "total": 1,
+            "limit": 25,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_page_review",
+      "goal": "Records the clerk's page-by-page reading of the current version - the complete page manifest with outcomes and page-anchored findings for provider, service date and billed amount, plus the documented header values - so acceptance has evidence to test and the reviewer can see which page carried the total.",
+      "behavior": "Preconditions and refusals: unknown receipt_reference -> DOCUMENT_NOT_FOUND; version_number not the current version -> VERSION_NOT_CURRENT; document VOID or version ACCEPTED/SUPERSEDED -> VERSION_NOT_REVIEWABLE; version already carries a complete page review -> PAGE_REVIEW_EXISTS (use correct_page_review); any page_number outside 1..page_count or repeated -> INVALID_PAGE_NUMBER; any page 1..page_count missing from the batch -> PAGE_MANIFEST_INCOMPLETE; page_outcome_code outside the catalog -> INVALID_PAGE_OUTCOME; element_code outside the catalog -> INVALID_ELEMENT_CODE; an element marked FOUND on a page whose outcome is not PRESENT_LEGIBLE -> ELEMENT_NOT_ON_LEGIBLE_PAGE; a documented_provider_name, documented_service_date or documented_billed_amount_usd supplied while that element is not FOUND on a PRESENT_LEGIBLE page -> DOCUMENTED_VALUE_UNSUPPORTED; documented_service_date later than today's local date -> INVALID_SERVICE_DATE; documented amounts not positive 2-dp USD -> INVALID_AMOUNT. Effect: stores one PageReview row per declared page (revision_number 1, is_current true), sets the version's documented_* values, version_status IN_REVIEW, document status IN_REVIEW, reviewed_at and reviewer_note; writes a 'reviewed' ReceiptEvent. A page whose outcome is MISSING, BLANK, DUPLICATE, WRONG_DOCUMENT or PRESENT_ILLEGIBLE is recorded as found - it is acceptance that later refuses. Documenting a billed total different from the claim's amount is allowed and surfaces as a variance in get_substantiation_read. Returns the version readback with its page_reviews.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Document being reviewed, e.g. RCPT-2026-0041.",
+          "name": "receipt_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version being reviewed; must equal the document's current version.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "One entry per declared page, 1..page_count, no gaps or repeats. Each entry takes page_number, stated_page_label (the document's own label such as \"Page 2 of 2\", or null), page_outcome_code (PRESENT_LEGIBLE, PRESENT_ILLEGIBLE, MISSING, BLANK, DUPLICATE or WRONG_DOCUMENT), element_findings (array of {element_code, outcome: FOUND|NOT_FOUND|UNREADABLE, value_text}) and note (or null).",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "nullable": true
+                    }
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "nullable": true
+            }
+          },
+          "name": "pages",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Provider name read off the document; requires PROVIDER_NAME FOUND on a legible page.",
+          "nullable": true,
+          "name": "documented_provider_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Date of service shown on the document, YYYY-MM-DD; not later than today.",
+          "nullable": true,
+          "name": "documented_service_date",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Billed total shown on the document, positive USD with at most 2 decimal places; requires BILLED_AMOUNT FOUND on a legible page.",
+          "nullable": true,
+          "name": "documented_billed_amount_usd",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Optional patient-responsibility amount printed on the statement.",
+          "nullable": true,
+          "name": "documented_patient_responsibility_usd",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Optional card payment amount printed on the statement; informational only.",
+          "nullable": true,
+          "name": "documented_card_payment_usd",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Clerk's overall note on this version.",
+          "nullable": true,
+          "name": "reviewer_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "receipt_reference": "RCPT-2026-0041",
+            "status": "IN_REVIEW",
+            "current_version_number": 1,
+            "version": {
+              "version_number": 1,
+              "version_status": "IN_REVIEW",
+              "reviewed_at": "2026-07-20T14:12:00Z",
+              "reviewer_note": "Two-page itemized statement; totals read on page 2.",
+              "documented_provider_name": "Riverbend Urgent Care",
+              "documented_service_date": "2026-06-29",
+              "documented_billed_amount_usd": 486.0,
+              "documented_patient_responsibility_usd": 338.0,
+              "documented_card_payment_usd": 148.0
+            },
+            "page_reviews": [
+              {
+                "page_number": 1,
+                "stated_page_label": "Page 1 of 2",
+                "page_outcome_code": "PRESENT_LEGIBLE",
+                "element_findings": [
+                  {
+                    "element_code": "PROVIDER_NAME",
+                    "outcome": "FOUND",
+                    "value_text": "Riverbend Urgent Care"
+                  },
+                  {
+                    "element_code": "SERVICE_DATE",
+                    "outcome": "FOUND",
+                    "value_text": "06/29/2026"
+                  }
+                ],
+                "note": null,
+                "revision_number": 1,
+                "is_current": true
+              },
+              {
+                "page_number": 2,
+                "stated_page_label": "Page 2 of 2",
+                "page_outcome_code": "PRESENT_LEGIBLE",
+                "element_findings": [
+                  {
+                    "element_code": "BILLED_AMOUNT",
+                    "outcome": "FOUND",
+                    "value_text": "TOTAL BILLED 486.00"
+                  },
+                  {
+                    "element_code": "LINE_ITEM_DETAIL",
+                    "outcome": "FOUND",
+                    "value_text": "99213 office visit 486.00"
+                  }
+                ],
+                "note": null,
+                "revision_number": 1,
+                "is_current": true
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "PAGE_MANIFEST_INCOMPLETE",
+            "code": "PAGE_MANIFEST_INCOMPLETE",
+            "message": "The manifest declares 2 pages; page 2 has no outcome.",
+            "field": "pages"
+          }
+        }
+      ]
+    },
+    {
+      "name": "register_receipt_document",
+      "goal": "Intake step: records an upload that already reached the office against the claim it was filed for, minting the stable receipt_reference the claim coordinator cites and pinning version 1's file identity so the clerk can verify and review it.",
+      "behavior": "Preconditions and refusals (nothing is stored on refusal): claim_reference not matching CLM-YYYY-MMDD-NNNN -> INVALID_CLAIM_REFERENCE; employee_number not 4-8 digits -> INVALID_EMPLOYEE_NUMBER; plan_year other than 2026 -> OUTSIDE_PLAN_YEAR; service_date later than today's America/New_York date or outside 2026-01-01..2026-12-31 -> INVALID_SERVICE_DATE; received_at after current_time or before the local date of service -> INVALID_RECEIVED_AT; claimed_billed_amount_usd not a positive 2-dp USD amount -> INVALID_AMOUNT; document_type_code outside the catalog -> INVALID_DOCUMENT_TYPE; content_type outside application/pdf, image/jpeg, image/png, image/tiff -> UNSUPPORTED_CONTENT_TYPE; size_bytes not 1..15728640 -> FILE_TOO_LARGE; page_count below 1 -> INVALID_PAGE_COUNT; checksum_sha256 not 64 lowercase hex characters -> INVALID_CHECKSUM; the same claim_reference already holding a document with the same checksum_sha256 (in any version, including a voided one) -> DUPLICATE_DOCUMENT, whose message names the existing receipt_reference and which creates nothing. Effect: mints receipt_reference, status PENDING_REVIEW, current_version_number 1, accepted fields null, and version 1 with version_status SUBMITTED, integrity_status NOT_VERIFIED and no documented values; writes a 'registered' ReceiptEvent. Returns the created document with its versions array and an empty page_reviews array. Registering the same file for a different claim is allowed; page review and acceptance still govern whether it substantiates anything.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "ClaimDesk claim reference, format CLM-YYYY-MMDD-NNNN, quoted opaquely and not validated against a claim master.",
+          "name": "claim_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Employee number quoted from the claim, 4-8 digits, e.g. \"2481\".",
+          "name": "employee_number",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Plan year quoted from the claim; only 2026 is accepted.",
+          "name": "plan_year",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The claim's asserted service date, YYYY-MM-DD America/New_York calendar date, not later than today and within 2026.",
+          "name": "service_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The claim's asserted provider, e.g. \"Riverbend Urgent Care\".",
+          "name": "provider_name",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "The amount the claim asserts it was billed, positive USD with at most 2 decimal places, e.g. 486.00.",
+          "name": "claimed_billed_amount_usd",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ITEMIZED_STATEMENT, RECEIPT, EXPLANATION_OF_BENEFITS, SUPERBILL or CARD_RECEIPT.",
+          "name": "document_type_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO-8601 instant the upload reached the office, at or before current_time and not before the service date, e.g. 2026-07-14T13:20:00Z.",
+          "name": "received_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Name of the uploaded file as received.",
+          "name": "file_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "application/pdf, image/jpeg, image/png or image/tiff.",
+          "name": "content_type",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Upload size in bytes, 1 to 15728640 (15 MiB office ceiling).",
+          "name": "size_bytes",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Pages in the file; this becomes the manifest every page of which must be reviewed before acceptance.",
+          "name": "page_count",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Lowercase 64-character hex SHA-256 of the uploaded bytes.",
+          "name": "checksum_sha256",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "receipt_reference": "RCPT-2026-0042",
+            "claim_reference": "CLM-2026-0714-2481",
+            "employee_number": "2481",
+            "plan_year": 2026,
+            "service_date": "2026-06-29",
+            "provider_name": "Riverbend Urgent Care",
+            "claimed_billed_amount_usd": 486.0,
+            "document_type_code": "ITEMIZED_STATEMENT",
+            "status": "PENDING_REVIEW",
+            "current_version_number": 1,
+            "accepted_version_number": null,
+            "accepted_at": null,
+            "last_rejection": null,
+            "superseded_by_receipt_reference": null,
+            "void_reason_code": null,
+            "void_note": null,
+            "voided_at": null,
+            "received_at": "2026-07-20T13:05:00Z",
+            "created_at": "2026-07-20T14:02:11Z",
+            "updated_at": "2026-07-20T14:02:11Z",
+            "versions": [
+              {
+                "version_number": 1,
+                "file_name": "riverbend-statement-rescan.pdf",
+                "content_type": "application/pdf",
+                "size_bytes": 201455,
+                "page_count": 2,
+                "checksum_sha256": "5d0b7c1e9a2438f6c0b5d7e18a3f49260c7b8d1e5f2a4936b8c0d7e1f4a62539",
+                "integrity_status": "NOT_VERIFIED",
+                "integrity_verified_at": null,
+                "integrity_verified_checksum_sha256": null,
+                "integrity_note": null,
+                "version_status": "SUBMITTED",
+                "received_at": "2026-07-20T13:05:00Z",
+                "reviewed_at": null,
+                "reviewer_note": null,
+                "replacement_reason_code": null,
+                "replacement_note": null,
+                "supersedes_version_number": null,
+                "documented_provider_name": null,
+                "documented_service_date": null,
+                "documented_billed_amount_usd": null,
+                "documented_patient_responsibility_usd": null,
+                "documented_card_payment_usd": null
+              }
+            ],
+            "page_reviews": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "DUPLICATE_DOCUMENT",
+            "code": "DUPLICATE_DOCUMENT",
+            "message": "These bytes are already registered for claim CLM-2026-0714-2481 as RCPT-2026-0041 (version 1).",
+            "field": "checksum_sha256"
+          }
+        }
+      ]
+    },
+    {
+      "name": "reject_document_version",
+      "goal": "Records the refusal verdict with closed-catalog reasons after the clerk has looked at the pages, which is the single fact ClaimDesk turns into an AWAITING-DOCS return with a documents-due date, and which a later replacement version repairs.",
+      "behavior": "Preconditions and refusals: unknown receipt_reference -> DOCUMENT_NOT_FOUND; version not on the document -> VERSION_NOT_FOUND; document VOID -> DOCUMENT_VOID; version not current -> VERSION_NOT_CURRENT; version SUPERSEDED -> VERSION_NOT_REJECTABLE; version already ACCEPTED -> VERSION_ALREADY_ACCEPTED (correct the page review or attach a replacement); no page review recorded -> PAGE_REVIEW_MISSING; reason_codes empty or more than three -> INVALID_REASON_CODES; a code outside PAGE_MISSING, PAGE_ILLEGIBLE, AMOUNT_UNREADABLE, PROVIDER_MISMATCH, SERVICE_DATE_MISMATCH, NOT_PROVIDER_DOCUMENT, WRONG_DOCUMENT_TYPE, DUPLICATE_SUBMISSION, WRONG_CLAIM, CHECKSUM_MISMATCH -> INVALID_REASON_CODES; blank note -> REJECTION_NOTE_REQUIRED. Effect: version_status REJECTED, document status REJECTED, last_rejection set to {version_number, reason_codes, note, rejected_at, cleared_at: null}, 'rejected' ReceiptEvent written. Nothing is deleted: the file identity, checksum and every page review stay readable and the reference still resolves. The document computes no documents-due date, claim state or filing deadline; recovery is replace_document_version with the missing page or a legible rescan.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Document being rejected.",
+          "name": "receipt_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Current version being rejected.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "One to three of PAGE_MISSING, PAGE_ILLEGIBLE, AMOUNT_UNREADABLE, PROVIDER_MISMATCH, SERVICE_DATE_MISMATCH, NOT_PROVIDER_DOCUMENT, WRONG_DOCUMENT_TYPE, DUPLICATE_SUBMISSION, WRONG_CLAIM, CHECKSUM_MISMATCH.",
+          "items": {
+            "type": "string"
+          },
+          "name": "reason_codes",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Explanation of the refusal, e.g. which page or total was unusable.",
+          "name": "note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "receipt_reference": "RCPT-2026-0041",
+            "status": "REJECTED",
+            "current_version_number": 1,
+            "accepted_version_number": null,
+            "last_rejection": {
+              "version_number": 1,
+              "reason_codes": [
+                "PAGE_MISSING",
+                "AMOUNT_UNREADABLE"
+              ],
+              "note": "Statement is labelled Page 2 of 2 but only one page was supplied.",
+              "rejected_at": "2026-07-20T14:18:00Z",
+              "cleared_at": null
+            },
+            "version": {
+              "version_number": 1,
+              "version_status": "REJECTED",
+              "integrity_status": "VERIFIED",
+              "documented_provider_name": "Riverbend Urgent Care",
+              "documented_service_date": "2026-06-29",
+              "documented_billed_amount_usd": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "INVALID_REASON_CODES",
+            "code": "INVALID_REASON_CODES",
+            "message": "Provide one to three reason codes from the document-review catalog.",
+            "field": "reason_codes"
+          }
+        }
+      ]
+    },
+    {
+      "name": "replace_document_version",
+      "goal": "Attaches corrected or complete bytes as version n+1 of the same receipt reference after a rejection, an unreadable scan or a failed integrity check, so the earlier version and its verdict stay auditable while the new upload is verified and reviewed on its own merits.",
+      "behavior": "Preconditions and refusals (nothing stored on refusal): unknown receipt_reference -> DOCUMENT_NOT_FOUND; document VOID -> DOCUMENT_VOID; content_type outside application/pdf, image/jpeg, image/png, image/tiff -> UNSUPPORTED_CONTENT_TYPE; size_bytes not 1..15728640 -> FILE_TOO_LARGE; page_count below 1 -> INVALID_PAGE_COUNT; checksum_sha256 not 64 lowercase hex characters -> INVALID_CHECKSUM; checksum equal to the current version's checksum -> CHECKSUM_UNCHANGED (nothing was corrected); checksum matching any other version of the same claim_reference -> DUPLICATE_DOCUMENT; replacement_reason_code outside MISSING_PAGE_SUPPLIED, ILLEGIBLE_RESCAN, TRUNCATED_FILE, WRONG_FILE_ATTACHED, CORRECTED_PROVIDER_STATEMENT -> INVALID_REPLACEMENT_REASON; received_at after current_time -> INVALID_RECEIVED_AT. Effect: current version set SUPERSEDED (its verdict, page reviews and checksum stay readable and can never substantiate), new version appended as SUBMITTED with supersedes_version_number, integrity_status NOT_VERIFIED and no page reviews, document status PENDING_REVIEW, accepted_version_number and accepted_at cleared, last_rejection retained as history with cleared_at left null until the new version is accepted; 'replaced' and 'superseded' ReceiptEvents written. The new version needs its own verify_document_file, record_page_review and accept/reject. Returns the document readback with all versions.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Document receiving the new version, e.g. RCPT-2026-0041.",
+          "name": "receipt_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Name of the replacement file as received.",
+          "name": "file_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "application/pdf, image/jpeg, image/png or image/tiff.",
+          "name": "content_type",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Replacement file size in bytes, 1 to 15728640.",
+          "name": "size_bytes",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Pages in the replacement file; becomes its review manifest.",
+          "name": "page_count",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Lowercase 64-character hex SHA-256; must differ from every other version of this claim.",
+          "name": "checksum_sha256",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "MISSING_PAGE_SUPPLIED, ILLEGIBLE_RESCAN, TRUNCATED_FILE, WRONG_FILE_ATTACHED or CORRECTED_PROVIDER_STATEMENT.",
+          "name": "replacement_reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Explanation of why a new version is needed.",
+          "nullable": true,
+          "name": "replacement_note",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ISO-8601 instant the replacement arrived, at or before current_time; defaults to current_time.",
+          "nullable": true,
+          "name": "received_at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "receipt_reference": "RCPT-2026-0041",
+            "status": "PENDING_REVIEW",
+            "current_version_number": 2,
+            "accepted_version_number": null,
+            "accepted_at": null,
+            "last_rejection": {
+              "version_number": 1,
+              "reason_codes": [
+                "PAGE_MISSING"
+              ],
+              "note": "Statement is labelled Page 2 of 2 but only one page was supplied.",
+              "rejected_at": "2026-07-20T14:18:00Z",
+              "cleared_at": null
+            },
+            "versions": [
+              {
+                "version_number": 1,
+                "version_status": "SUPERSEDED",
+                "integrity_status": "VERIFIED",
+                "checksum_sha256": "a3f1c9d47b2e80569c6d0e2f4b8a13575e7d2c4b8a690f310c9b4a70e2d6f831",
+                "page_count": 1
+              },
+              {
+                "version_number": 2,
+                "file_name": "riverbend-statement-complete.pdf",
+                "content_type": "application/pdf",
+                "size_bytes": 205112,
+                "page_count": 2,
+                "checksum_sha256": "5d0b7c1e9a2438f6c0b5d7e18a3f49260c7b8d1e5f2a4936b8c0d7e1f4a62539",
+                "integrity_status": "NOT_VERIFIED",
+                "version_status": "SUBMITTED",
+                "replacement_reason_code": "MISSING_PAGE_SUPPLIED",
+                "replacement_note": "Complete two-page statement from the provider portal.",
+                "supersedes_version_number": 1,
+                "received_at": "2026-07-20T14:40:00Z",
+                "reviewed_at": null,
+                "documented_billed_amount_usd": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "CHECKSUM_UNCHANGED",
+            "code": "CHECKSUM_UNCHANGED",
+            "message": "These bytes match current version 1 of RCPT-2026-0041; attach the corrected file.",
+            "field": "checksum_sha256"
+          }
+        }
+      ]
+    },
+    {
+      "name": "verify_document_file",
+      "goal": "Checks that the bytes stored for one version still hash to the checksum recorded at intake, so a document whose file changed after upload can never be accepted and the clerk knows to attach the correct bytes as a replacement version.",
+      "behavior": "Preconditions: receipt_reference must exist (else DOCUMENT_NOT_FOUND) and version_number must exist on it (else VERSION_NOT_FOUND); a VOID or SUPERSEDED version may still be verified for audit. Effect: compares the observed SHA-256 with the version's recorded checksum_sha256 and sets integrity_status VERIFIED (digests equal) or FAILED (they differ, with integrity_note naming both), recording integrity_verified_at and integrity_verified_checksum_sha256; writes an integrity-verified or integrity-failed ReceiptEvent. Simulator choice: the stored copy is re-hashed from the recorded bytes when recomputed_checksum_sha256 is omitted (so a normal verification returns VERIFIED); passing the digest produced by the office hashing utility compares that observation instead, which is how a tampered file is detected. A FAILED version cannot be accepted; recovery is replace_document_version with the correct bytes. Returns the version readback with the document's current status.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Document whose stored file is being verified, e.g. RCPT-2026-0041.",
+          "name": "receipt_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version to verify, from get_receipt_document.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional lowercase 64-character hex SHA-256 produced by the office hashing utility; when omitted the simulator re-hashes its stored copy of the recorded bytes.",
+          "nullable": true,
+          "name": "recomputed_checksum_sha256",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "receipt_reference": "RCPT-2026-0041",
+            "status": "PENDING_REVIEW",
+            "version": {
+              "version_number": 1,
+              "checksum_sha256": "a3f1c9d47b2e80569c6d0e2f4b8a13575e7d2c4b8a690f310c9b4a70e2d6f831",
+              "integrity_status": "VERIFIED",
+              "integrity_verified_at": "2026-07-20T14:04:30Z",
+              "integrity_verified_checksum_sha256": "a3f1c9d47b2e80569c6d0e2f4b8a13575e7d2c4b8a690f310c9b4a70e2d6f831",
+              "integrity_note": null,
+              "version_status": "SUBMITTED"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "VERSION_NOT_FOUND",
+            "code": "VERSION_NOT_FOUND",
+            "message": "RCPT-2026-0041 has no version 3.",
+            "field": "version_number"
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_receipt_document",
+      "goal": "Withdraws a whole document that must not be relied on - misfiled against the wrong claim, wrong employee, a duplicate, a provider's corrected statement or an employee withdrawal - while keeping its reference, versions, checksums and page reviews readable so the mistake explains itself.",
+      "behavior": "Preconditions and refusals: unknown receipt_reference -> DOCUMENT_NOT_FOUND; already VOID -> DOCUMENT_ALREADY_VOID; void_reason_code outside MISFILED_WRONG_CLAIM, WRONG_EMPLOYEE, DUPLICATE_DOCUMENT, SUPERSEDED_BY_CORRECTED_STATEMENT, WITHDRAWN_BY_EMPLOYEE -> INVALID_VOID_REASON; blank note -> VOID_NOTE_REQUIRED; void_reason_code SUPERSEDED_BY_CORRECTED_STATEMENT without superseded_by_receipt_reference -> SUCCESSOR_REQUIRED; superseded_by_receipt_reference that does not exist, equals this document, or belongs to a different claim_reference -> INVALID_SUCCESSOR. Effect: status VOID, accepted_version_number/accepted_at kept for audit but no longer qualifying, every version set SUPERSEDED so nothing substantiates, void_reason_code/void_note/voided_at and superseded_by_receipt_reference set; 'voided' ReceiptEvent written. Any pending rejection history stays readable. A claim's later registration of a new document is unaffected: the voided reference is not reused and the corrected document gets its own reference. Returns the voided document readback.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Document being voided, e.g. RCPT-2026-0041.",
+          "name": "receipt_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "MISFILED_WRONG_CLAIM, WRONG_EMPLOYEE, DUPLICATE_DOCUMENT, SUPERSEDED_BY_CORRECTED_STATEMENT or WITHDRAWN_BY_EMPLOYEE.",
+          "name": "void_reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Explanation of the withdrawal.",
+          "name": "note",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "For SUPERSEDED_BY_CORRECTED_STATEMENT, the already registered corrected statement for the same claim; ignored otherwise.",
+          "nullable": true,
+          "name": "superseded_by_receipt_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "receipt_reference": "RCPT-2026-0041",
+            "claim_reference": "CLM-2026-0714-2481",
+            "employee_number": "2481",
+            "service_date": "2026-06-29",
+            "status": "VOID",
+            "current_version_number": 2,
+            "accepted_version_number": null,
+            "accepted_at": null,
+            "void_reason_code": "SUPERSEDED_BY_CORRECTED_STATEMENT",
+            "void_note": "Provider reissued the statement with a corrected total; replaced by the corrected document.",
+            "voided_at": "2026-07-20T15:02:00Z",
+            "superseded_by_receipt_reference": "RCPT-2026-0042",
+            "versions": [
+              {
+                "version_number": 1,
+                "version_status": "SUPERSEDED",
+                "integrity_status": "VERIFIED",
+                "page_count": 2
+              },
+              {
+                "version_number": 2,
+                "version_status": "SUPERSEDED",
+                "integrity_status": "NOT_VERIFIED",
+                "page_count": 2
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "DOCUMENT_ALREADY_VOID",
+            "code": "DOCUMENT_ALREADY_VOID",
+            "message": "RCPT-2026-0041 is already VOID as of 2026-07-20T15:02:00Z.",
+            "field": "receipt_reference"
+          }
+        }
+      ]
+    }
+  ]
+}

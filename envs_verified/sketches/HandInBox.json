@@ -1,0 +1,1807 @@
+{
+  "name": "HandInBox",
+  "description": "The signed-in adult learner's hand-in desk for Northbridge Evening School's Summer 2026 evening term. It mirrors roster, assignment-basis and extension facts, then lets Maya Chen stage a draft, submit numbered versions with a checksummed attachment and a server-stamped receipt instant, withdraw a version, and expose the exact submission version a tutor assesses.",
+  "domain": "academic",
+  "entities": [
+    {
+      "name": "LearnerAccount",
+      "role": "The single signed-in adult learner whose identity scopes every HandInBox read and write; no tool accepts a learner identity from the caller.",
+      "visibility": "direct",
+      "lifecycle": "Provisioned with the account and read by get_learner_profile; its learner_ref is stamped on every case, draft and submission version and is the scope key every write is bound to. Never created or edited by a HandInBox tool.",
+      "fields": [
+        {
+          "name": "learner_ref",
+          "type": "string",
+          "description": "Learner reference NS-2026-00417; the scope key every read and write is bound to and the learner_ref echoed on cases, drafts and versions."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Maya Chen; shown on the profile read so the operator can confirm whose desk this is."
+        },
+        {
+          "name": "sign_in_email",
+          "type": "string",
+          "description": "maya.chen@example.edu; the signed-in address reported by get_learner_profile. Not a contact channel for notices."
+        }
+      ]
+    },
+    {
+      "name": "RosterEnrollmentMirror",
+      "role": "Read-only mirror of the RosterDesk roster version that authorizes submission: the learner must be ACTIVE in the course/section/term the marking basis belongs to, and the same version names the tutor who will assess.",
+      "visibility": "direct",
+      "lifecycle": "Created and replaced only by record_roster_enrollment; the newest roster_version governs (is_governing true) and older versions stay readable. Consumed by save_submission_draft, check_submission_readiness, submit_assignment and get_submission_basis; a non-ACTIVE governing status blocks new submissions but never alters recorded versions.",
+      "fields": [
+        {
+          "name": "roster_ref",
+          "type": "string",
+          "description": "RosterDesk roster reference, e.g. RST-2026-0142, cited by every submission-permission decision."
+        },
+        {
+          "name": "roster_version",
+          "type": "integer",
+          "description": "Monotone version number; only a strictly greater value is accepted and only the highest governs."
+        },
+        {
+          "name": "learner_ref",
+          "type": "string",
+          "description": "Must equal the signed-in learner's reference, otherwise the mirror is refused."
+        },
+        {
+          "name": "course_code",
+          "type": "string",
+          "description": "DATA-110-EN; must match the marking basis course for a submission to be admitted."
+        },
+        {
+          "name": "section_code",
+          "type": "string",
+          "description": "01; must match the marking basis section."
+        },
+        {
+          "name": "term_code",
+          "type": "string",
+          "description": "2026-SU; must match the marking basis term."
+        },
+        {
+          "name": "tutor_staff_ref",
+          "type": "string",
+          "description": "Daniel Ortiz; the tutor named in the read the assessing desk uses."
+        },
+        {
+          "name": "enrollment_status",
+          "type": "string",
+          "description": "ACTIVE, SUSPENDED, WITHDRAWN or COMPLETED; only ACTIVE admits a new submission."
+        },
+        {
+          "name": "effective_from",
+          "type": "string",
+          "description": "Timezone-aware instant the enrollment takes effect; a value later than current_time is refused so a future roster cannot clear a current blocker."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Instant the mirror was recorded in HandInBox (from current_time)."
+        },
+        {
+          "name": "is_governing",
+          "type": "boolean",
+          "description": "True only for the newest recorded roster_version."
+        }
+      ]
+    },
+    {
+      "name": "AssignmentBasisMirror",
+      "role": "Read-only mirror of the AssignmentBoard assignment version that is the marking basis a draft pins and a submission is graded against, carrying the due instant, submission window, rubric and assignment-file digests.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_assignment_version; recording a newer version for the same assignment_ref with mirror_standing CURRENT flips the previous CURRENT to SUPERSEDED, and a version recorded as SUPERSEDED or WITHDRAWN never changes which version is CURRENT. Consumed by draft pinning, readiness, submission and get_submission_basis.",
+      "fields": [
+        {
+          "name": "assignment_ref",
+          "type": "string",
+          "description": "Assignment identity, e.g. A3; the key drafts and submissions pin to."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "Assignment version number (1 for A3-v1); a value not greater than the highest stored version is refused."
+        },
+        {
+          "name": "version_label",
+          "type": "string",
+          "description": "Display label such as A3-v1, copied onto every submission version pinned to it."
+        },
+        {
+          "name": "assignment_status",
+          "type": "string",
+          "description": "DRAFT, PUBLISHED or CLOSED; only PUBLISHED admits submission and a DRAFT version cannot be pinned by a draft."
+        },
+        {
+          "name": "course_code",
+          "type": "string",
+          "description": "DATA-110-EN; compared with the governing roster for admission."
+        },
+        {
+          "name": "section_code",
+          "type": "string",
+          "description": "01; compared with the governing roster for admission."
+        },
+        {
+          "name": "term_code",
+          "type": "string",
+          "description": "2026-SU; compared with the governing roster for admission."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Assignment title, e.g. Cleaning a Public Dataset."
+        },
+        {
+          "name": "due_at",
+          "type": "string",
+          "description": "Base due instant, e.g. 2026-07-24T23:59:00-04:00; the effective due instant when no APPROVED extension governs."
+        },
+        {
+          "name": "due_time_zone",
+          "type": "string",
+          "description": "America/New_York; the zone every deadline comparison is rendered in."
+        },
+        {
+          "name": "submission_window_open_at",
+          "type": "string",
+          "description": "Earliest instant a submission is admissible; an extension never moves it."
+        },
+        {
+          "name": "submission_window_close_at",
+          "type": "string",
+          "description": "Latest instant a submission is admissible; set at or after the approved extension's new due instant so extended work can still be handed in."
+        },
+        {
+          "name": "max_points",
+          "type": "number",
+          "description": "Total rubric points for the assignment, reported with the basis."
+        },
+        {
+          "name": "rubric_criteria",
+          "type": "array",
+          "description": "Ordered rubric objects {criterion_ref, position, description, points} the tutor marks against."
+        },
+        {
+          "name": "attachments",
+          "type": "array",
+          "description": "Assignment-file objects {file_name, role_code, sha256} published with this version."
+        },
+        {
+          "name": "published_at",
+          "type": "string",
+          "description": "Instant AssignmentBoard published the version."
+        },
+        {
+          "name": "mirror_standing",
+          "type": "string",
+          "description": "CURRENT, SUPERSEDED or WITHDRAWN; only the CURRENT version can be pinned by a draft."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Instant the mirror was recorded in HandInBox (from current_time)."
+        }
+      ]
+    },
+    {
+      "name": "ExtensionDecisionMirror",
+      "role": "Read-only mirror of the ExtensionDesk decision that moves the effective due instant used for the lateness verdict; HandInBox never approves, declines or withdraws an extension.",
+      "visibility": "direct",
+      "lifecycle": "Created and re-stated by record_extension_decision; a later decision on the same extension_ref replaces that extension's standing, and the governing decision is the most recently decided among distinct extension_refs for the learner+assignment. Any change to the governing basis recomputes late_status, due_basis_at and seconds_late on every non-withdrawn version of that learner+assignment and appends a LATE_STATUS_CHANGED event. Withdrawn or DECLINED reverts the effective due to the assignment due_at.",
+      "fields": [
+        {
+          "name": "extension_ref",
+          "type": "string",
+          "description": "ExtensionDesk reference, e.g. EXT-2026-0311; the identity whose standing a later decision replaces."
+        },
+        {
+          "name": "learner_ref",
+          "type": "string",
+          "description": "Must equal the signed-in learner's reference, otherwise the mirror is refused."
+        },
+        {
+          "name": "assignment_ref",
+          "type": "string",
+          "description": "Assignment the decision applies to, e.g. A3; must already have a recorded basis mirror."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "REQUESTED, APPROVED, DECLINED or WITHDRAWN; only APPROVED moves the effective due instant."
+        },
+        {
+          "name": "original_due_at",
+          "type": "string",
+          "description": "The assignment due instant the request was made against; must not be later than new_due_at when APPROVED."
+        },
+        {
+          "name": "new_due_at",
+          "type": "string",
+          "description": "The approved due instant, present only for APPROVED; must not be earlier than original_due_at."
+        },
+        {
+          "name": "requested_at",
+          "type": "string",
+          "description": "Instant the learner requested the extension (peer-supplied)."
+        },
+        {
+          "name": "decided_at",
+          "type": "string",
+          "description": "Instant the administrator decided; governs recency ordering and may not be in the future."
+        },
+        {
+          "name": "decided_by_staff_ref",
+          "type": "string",
+          "description": "Administrator staff reference that made the decision."
+        },
+        {
+          "name": "reason_note",
+          "type": "string",
+          "description": "Administrator's note accompanying the decision; nullable."
+        },
+        {
+          "name": "is_governing",
+          "type": "boolean",
+          "description": "True for the most recently decided extension_ref for the learner+assignment; its standing supplies the effective due instant."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Instant the mirror was recorded in HandInBox (from current_time)."
+        }
+      ]
+    },
+    {
+      "name": "SubmissionCase",
+      "role": "The shared case key for one learner's submission history on one assignment; names the case the tutor's desk cites and holds the dense version counter and current-version pointer.",
+      "visibility": "direct",
+      "lifecycle": "Created on the first successful submit_assignment for a learner+assignment and never deleted. latest_version_number advances on each submission; current_version_number is the latest version unless that version is WITHDRAWN, in which case it is null and never regresses to an earlier version. Read by get_current_submission, list_submission_versions and every submission write.",
+      "fields": [
+        {
+          "name": "submission_ref",
+          "type": "string",
+          "description": "Case reference, e.g. S-2026-0719; version refs are formed as <submission_ref>-v<n>."
+        },
+        {
+          "name": "learner_ref",
+          "type": "string",
+          "description": "The signed-in learner's reference; a case is only ever reachable by its owner."
+        },
+        {
+          "name": "assignment_ref",
+          "type": "string",
+          "description": "Assignment identity the case belongs to."
+        },
+        {
+          "name": "latest_version_number",
+          "type": "integer",
+          "description": "Highest dense version number minted so far; 0 before the first submission."
+        },
+        {
+          "name": "current_version_number",
+          "type": "integer",
+          "description": "Number of the version the tutor should assess, or null when the latest version is withdrawn."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Instant the case was created by the first submission."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Instant of the last change to the case (submission or withdrawal)."
+        }
+      ]
+    },
+    {
+      "name": "SubmissionDraft",
+      "role": "The learner's single unsent working copy for one assignment: where a mistaken file, digest or basis is corrected or discarded before any version is consumed. Never visible to the tutor.",
+      "visibility": "direct",
+      "lifecycle": "Created or replaced by save_submission_draft, validated by check_submission_readiness, frozen into a version and cleared by submit_assignment, or thrown away by discard_submission_draft. A refusal never clears or mutates it. A draft consumes no version number and appears in no submission read.",
+      "fields": [
+        {
+          "name": "draft_id",
+          "type": "string",
+          "description": "Draft identifier, e.g. DRF-2026-0719-01; stable while the draft is edited in place."
+        },
+        {
+          "name": "learner_ref",
+          "type": "string",
+          "description": "Owner; always the signed-in learner."
+        },
+        {
+          "name": "assignment_ref",
+          "type": "string",
+          "description": "Assignment the draft pins; one draft per learner+assignment."
+        },
+        {
+          "name": "assignment_version_number",
+          "type": "integer",
+          "description": "Pinned assignment version; must equal the CURRENT published basis or the save is refused."
+        },
+        {
+          "name": "assignment_version_label",
+          "type": "string",
+          "description": "Derived label of the pinned version, e.g. A3-v1."
+        },
+        {
+          "name": "note_to_tutor",
+          "type": "string",
+          "description": "Optional message the learner wants carried onto the version; nullable."
+        },
+        {
+          "name": "attachment",
+          "type": "object",
+          "description": "The single attached file {file_name, content_type, byte_size, sha256, content_text?, content_mode}. complete binds exact full UTF-8 text, size and computed digest; preview carries unverified external metadata and an optional excerpt shorter than byte_size."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Instant the draft was first saved."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Instant of the last in-place edit."
+        }
+      ]
+    },
+    {
+      "name": "SubmissionVersion",
+      "role": "The immutable numbered submission record the tutor assesses; carries the server-stamped receipt instant, the late verdict against the governing extension and the pinned marking basis.",
+      "visibility": "direct",
+      "lifecycle": "Minted only by submit_assignment as latest_version_number + 1 with received_at stamped from current_time; read by get_current_submission, list_submission_versions and get_submission_version. Its attachment, receipt instant, note and digest are never edited: a wrong file, digest or basis is retired by withdraw_submission (late_status becomes WITHDRAWN, terminal for that version) and replaced by a new numbered version. late_status, due_basis_at and seconds_late are recomputed when record_extension_decision changes the governing extension standing, appending a LATE_STATUS_CHANGED event; late_status_at_receipt always preserves the verdict computed at submission, received_at and the digest never change, and WITHDRAWN is never overwritten.",
+      "fields": [
+        {
+          "name": "submission_version_ref",
+          "type": "string",
+          "description": "Exact version identifier, e.g. S-2026-0719-v2; the value the tutor's desk cites."
+        },
+        {
+          "name": "submission_ref",
+          "type": "string",
+          "description": "Owning case reference, e.g. S-2026-0719."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "Dense 1-based version number; v1 and v2 exist at the opening instant."
+        },
+        {
+          "name": "learner_ref",
+          "type": "string",
+          "description": "Owner; always the signed-in learner's reference."
+        },
+        {
+          "name": "assignment_ref",
+          "type": "string",
+          "description": "Assignment identity, e.g. A3."
+        },
+        {
+          "name": "assignment_version_number",
+          "type": "integer",
+          "description": "Assignment version pinned at submission (1 for A3-v1); its due_at is this version's snapshotted base due instant, so a later assignment version does not re-base it."
+        },
+        {
+          "name": "assignment_version_label",
+          "type": "string",
+          "description": "Label of the pinned assignment version, e.g. A3-v1."
+        },
+        {
+          "name": "extension_ref_used",
+          "type": "string",
+          "description": "The governing APPROVED extension whose new_due_at set due_basis_at, or null when the pinned version's due_at applied; nullable."
+        },
+        {
+          "name": "due_basis_at",
+          "type": "string",
+          "description": "The effective due instant actually compared for this version: governing APPROVED extension's new_due_at, otherwise the pinned version's due_at."
+        },
+        {
+          "name": "late_status",
+          "type": "string",
+          "description": "Current verdict: RECEIVED, LATE or WITHDRAWN. LATE iff received_at is after due_basis_at; WITHDRAWN is terminal."
+        },
+        {
+          "name": "late_status_at_receipt",
+          "type": "string",
+          "description": "The verdict computed at submission (RECEIVED or LATE), preserved even after a later extension change flips late_status."
+        },
+        {
+          "name": "seconds_late",
+          "type": "integer",
+          "description": "Whole seconds received_at is after due_basis_at, 0 when not late; recomputed with late_status."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Server-stamped receipt instant from current_time, timezone-aware; never caller-supplied and never rewritten."
+        },
+        {
+          "name": "received_at_local",
+          "type": "string",
+          "description": "America/New_York rendering of received_at, e.g. 2026-07-20T17:42:00-04:00."
+        },
+        {
+          "name": "attachment_ref",
+          "type": "string",
+          "description": "Reference to the SubmissionAttachment that is the handed-in evidence for this version."
+        },
+        {
+          "name": "note_to_tutor",
+          "type": "string",
+          "description": "Message carried over from the draft at submission; nullable."
+        },
+        {
+          "name": "supersedes_version_number",
+          "type": "integer",
+          "description": "Previous latest version number this version replaces, or null for v1."
+        },
+        {
+          "name": "is_replacement",
+          "type": "boolean",
+          "description": "True for every version minted after v1."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "Derived: true only for the version the tutor should assess — the latest version when it is not WITHDRAWN."
+        },
+        {
+          "name": "withdrawn_at",
+          "type": "string",
+          "description": "Instant the version was withdrawn, or null; nullable."
+        },
+        {
+          "name": "withdrawal_reason_code",
+          "type": "string",
+          "description": "WRONG_FILE, WRONG_ASSIGNMENT_VERSION, DUPLICATE_SUBMISSION, REPLACED_BY_NEW_VERSION or SUBMITTED_IN_ERROR, or null; nullable."
+        },
+        {
+          "name": "withdrawal_note",
+          "type": "string",
+          "description": "Learner's explanation for the withdrawal, or null; nullable."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Instant the record was minted (same as received_at)."
+        }
+      ]
+    },
+    {
+      "name": "SubmissionAttachment",
+      "role": "Independently inspectable attachment: complete UTF-8 content verified against size and digest, or explicitly unverified external metadata and optional short preview.",
+      "visibility": "direct",
+      "lifecycle": "Created by submit_assignment from the draft; all recorded content, metadata and digest are immutable. Reads expose content_mode, content_verified and verification_status. verify_submission_checksum hashes complete stored bytes; preview/external comparisons never claim unseen bytes verified. Withdrawal keeps the attachment readable.",
+      "fields": [
+        {
+          "name": "attachment_ref",
+          "type": "string",
+          "description": "Attachment identifier, e.g. ATT-2026-0719-v2."
+        },
+        {
+          "name": "submission_version_ref",
+          "type": "string",
+          "description": "The version this file belongs to."
+        },
+        {
+          "name": "file_name",
+          "type": "string",
+          "description": "Original file name, e.g. maya_chen_a3_v2.xlsx."
+        },
+        {
+          "name": "content_type",
+          "type": "string",
+          "description": "One of application/vnd.openxmlformats-officedocument.spreadsheetml.sheet, application/pdf, text/csv, application/zip, application/x-ipynb+json."
+        },
+        {
+          "name": "byte_size",
+          "type": "integer",
+          "description": "File size in bytes, greater than 0 and no more than 26214400."
+        },
+        {
+          "name": "sha256",
+          "type": "string",
+          "description": "Required lowercase 64-hex SHA-256; verified against complete UTF-8 bytes, otherwise only an unverified external declaration. Immutable after submission."
+        },
+        {
+          "name": "content_text",
+          "type": "string",
+          "description": "Exact full UTF-8 artifact in complete mode; optional excerpt shorter than byte_size in preview mode; nullable only for preview."
+        },
+        {
+          "name": "content_mode",
+          "type": "string",
+          "description": "preview (default) or complete. complete supports text/csv and application/x-ipynb+json only and requires exact UTF-8 text, size and digest. Preview cannot satisfy complete-artifact proof."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Instant the attachment was recorded with its version."
+        }
+      ]
+    },
+    {
+      "name": "SubmissionEvent",
+      "role": "Append-only trail per case so a superseded late label, a discarded draft and a recorded checksum comparison stay readable after later changes.",
+      "visibility": "direct",
+      "lifecycle": "Appended by submit_assignment, withdraw_submission, discard_submission_draft, verify_submission_checksum and by record_extension_decision when a new governing standing changes a recorded verdict; read by list_submission_events. Entries are never edited or deleted.",
+      "fields": [
+        {
+          "name": "event_ref",
+          "type": "string",
+          "description": "Event identifier, e.g. EVT-2026-0719-07."
+        },
+        {
+          "name": "submission_ref",
+          "type": "string",
+          "description": "Case the event belongs to."
+        },
+        {
+          "name": "event_type",
+          "type": "string",
+          "description": "SUBMITTED, WITHDRAWN, LATE_STATUS_CHANGED, CHECKSUM_VERIFIED, CHECKSUM_COMPARED or DRAFT_DISCARDED. Only a successful complete-byte comparison emits CHECKSUM_VERIFIED."
+        },
+        {
+          "name": "submission_version_ref",
+          "type": "string",
+          "description": "Version the event concerns, or null for a discarded draft; nullable."
+        },
+        {
+          "name": "occurred_at",
+          "type": "string",
+          "description": "Instant the event was recorded (current_time)."
+        },
+        {
+          "name": "summary",
+          "type": "string",
+          "description": "One-line human summary, e.g. late status changed RECEIVED to LATE after EXT-2026-0311 WITHDRAWN."
+        },
+        {
+          "name": "detail",
+          "type": "object",
+          "description": "Structured detail: lateness changes retain the previous/current verdict and due basis; checksum comparisons retain match (null for unseen bytes), declaration_matches, content_verified, verification_status, expected/provided/computed SHA-256 and computed_byte_size; withdrawals retain the reason code."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "check_submission_readiness",
+      "goal": "Validates the current draft without submitting it, so the learner can see the effective due instant, the verdict and version number the hand-in would take, and every blocking reason before committing.",
+      "behavior": "Pure read over the signed-in learner's draft, governing roster, current basis and governing extension. Returns effective_due_at, would_be_late_status (RECEIVED or LATE) and seconds_late for a receipt at current_time, window_open, next_version_number, supersedes_version_number, is_replacement, the pinned basis label, and blocking_codes drawn from NO_DRAFT, DRAFT_ATTACHMENT_MISSING, WINDOW_NOT_OPEN, WINDOW_CLOSED, ASSIGNMENT_CLOSED, ASSIGNMENT_NOT_PUBLISHED, ENROLLMENT_NOT_ACTIVE, ROSTER_NOT_RECORDED, BASIS_NOT_RECORDED, STALE_ASSIGNMENT_VERSION and BASIS_WITHDRAWN. submission_permitted is true only when blocking_codes is empty. Persists nothing, including no expiry or verdict.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Assignment whose draft is being checked, e.g. A3.",
+          "name": "assignment_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "assignment_ref": "A3",
+            "has_draft": true,
+            "assignment_version_number": 1,
+            "assignment_version_label": "A3-v1",
+            "effective_due_at": "2026-07-27T23:59:00-04:00",
+            "governing_extension_ref": "EXT-2026-0311",
+            "window_open": true,
+            "would_be_late_status": "RECEIVED",
+            "seconds_late": 0,
+            "next_version_number": 3,
+            "supersedes_version_number": 2,
+            "is_replacement": true,
+            "submission_permitted": true,
+            "blocking_codes": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_submission_draft",
+      "goal": "Throws away the unsent draft so a mistaken file, wrong digest or wrong pinned basis never becomes a submission version; the learner can then save a fresh draft.",
+      "behavior": "Deletes the signed-in learner's draft for assignment_ref, releasing nothing else. Refuses NO_DRAFT when no draft exists for that assignment (nothing is stored on refusal). On success appends a DRAFT_DISCARDED SubmissionEvent carrying the discarded file name, digest and pinned version, so the discarded attempt stays visible in list_submission_events; the version counter and every recorded version are untouched.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Assignment whose draft is to be discarded, e.g. A3.",
+          "name": "assignment_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "discarded": true,
+            "draft_id": "DRF-2026-0720-01",
+            "assignment_ref": "A3",
+            "discarded_attachment": {
+              "file_name": "maya_chen_a3_v3.xlsx",
+              "sha256": "c4a7e1d2093b5f6879a0b1c2d3e4f5061728394a5b6c7d8e9f0a1b2c3d4e5f60"
+            },
+            "event_ref": "EVT-2026-0719-08",
+            "latest_version_number": 2
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_current_submission",
+      "goal": "Gives the tutor the exact handoff value for assessment: the current submission version with its attachment digest, receipt instant and late basis for this learner and assignment, or an explicit statement that no version is current.",
+      "behavior": "Pure read. Returns the version whose is_current is true for the signed-in learner and assignment_ref, with the full handoff set: submission_version_ref, submission_ref, version_number, assignment_ref, assignment_version_number, learner_ref, received_at, received_at_local, late_status, late_status_at_receipt, due_basis_at, seconds_late, extension_ref_used, note_to_tutor, and the attachment {attachment_ref, file_name, content_type, byte_size, sha256}. When the latest version is withdrawn, returns current_version: null plus latest_version_number and latest_version with its WITHDRAWN status and withdrawal reason, so the reader sees that replacement work is required. When no case exists, returns current_version: null with latest_version_number 0.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Assignment identity, e.g. A3.",
+          "name": "assignment_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "submission_ref": "S-2026-0719",
+            "latest_version_number": 2,
+            "current_version": {
+              "submission_version_ref": "S-2026-0719-v2",
+              "version_number": 2,
+              "learner_ref": "NS-2026-00417",
+              "assignment_ref": "A3",
+              "assignment_version_number": 1,
+              "assignment_version_label": "A3-v1",
+              "received_at": "2026-07-20T21:42:00Z",
+              "received_at_local": "2026-07-20T17:42:00-04:00",
+              "late_status": "RECEIVED",
+              "late_status_at_receipt": "RECEIVED",
+              "due_basis_at": "2026-07-27T23:59:00-04:00",
+              "extension_ref_used": "EXT-2026-0311",
+              "seconds_late": 0,
+              "note_to_tutor": null,
+              "attachment": {
+                "attachment_ref": "ATT-2026-0719-v2",
+                "file_name": "maya_chen_a3_v2.xlsx",
+                "content_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                "byte_size": 48213,
+                "sha256": "3b1f0a6c9d2e8457ba0c6f1d3e5a79082b4c6d8e0f1a2b3c4d5e6f708192a3b4"
+              }
+            },
+            "latest_version": {
+              "submission_version_ref": "S-2026-0719-v2",
+              "version_number": 2,
+              "late_status": "RECEIVED"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_learner_profile",
+      "goal": "Tells the operator whose desk this is: the signed-in learner, the governing roster enrollment that authorizes hand-in, the cases she already has, and the drafts she has not sent; every identifier used by the other tools is discovered here or in the case reads.",
+      "behavior": "Pure read scoped to the signed-in learner; accepts no learner identifier. Returns the learner account, the governing roster mirror (or null when none is recorded) with its learner_ref, section, term and tutor, the ordered list of submission cases with their current version pointers, and the list of unsent drafts with their pinned assignment version. Never mutates state and never reveals another learner's records.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "learner": {
+              "learner_ref": "NS-2026-00417",
+              "display_name": "Maya Chen",
+              "sign_in_email": "maya.chen@example.edu"
+            },
+            "governing_roster": {
+              "roster_ref": "RST-2026-0142",
+              "roster_version": 3,
+              "course_code": "DATA-110-EN",
+              "section_code": "01",
+              "term_code": "2026-SU",
+              "tutor_staff_ref": "Daniel Ortiz",
+              "enrollment_status": "ACTIVE",
+              "effective_from": "2026-07-06T00:00:00-04:00"
+            },
+            "submission_cases": [
+              {
+                "submission_ref": "S-2026-0719",
+                "assignment_ref": "A3",
+                "latest_version_number": 2,
+                "current_version_number": 2
+              }
+            ],
+            "drafts": [
+              {
+                "draft_id": "DRF-2026-0720-01",
+                "assignment_ref": "A3",
+                "assignment_version_number": 1,
+                "updated_at": "2026-07-20T18:05:00-04:00"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Gives the learner or a checking operator the closed code sets, file limits and time-zone convention every write validates against, plus the current local clock, so a code or limit can be looked up before a hand-in is attempted.",
+      "behavior": "Pure read with no parameters. Returns the submission statuses RECEIVED/LATE/WITHDRAWN, extension statuses REQUESTED/APPROVED/DECLINED/WITHDRAWN, assignment statuses DRAFT/PUBLISHED/CLOSED, mirror standings CURRENT/SUPERSEDED/WITHDRAWN, withdrawal reason codes WRONG_FILE/WRONG_ASSIGNMENT_VERSION/DUPLICATE_SUBMISSION/REPLACED_BY_NEW_VERSION/SUBMITTED_IN_ERROR, accepted content types, max_attachment_bytes 26214400, the time_zone America/New_York with the term dates 2026-07-06 to 2026-08-28, and current_time rendered both in UTC and local. Persists nothing.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "submission_statuses": [
+              "RECEIVED",
+              "LATE",
+              "WITHDRAWN"
+            ],
+            "extension_statuses": [
+              "REQUESTED",
+              "APPROVED",
+              "DECLINED",
+              "WITHDRAWN"
+            ],
+            "assignment_statuses": [
+              "DRAFT",
+              "PUBLISHED",
+              "CLOSED"
+            ],
+            "mirror_standings": [
+              "CURRENT",
+              "SUPERSEDED",
+              "WITHDRAWN"
+            ],
+            "withdrawal_reason_codes": [
+              "WRONG_FILE",
+              "WRONG_ASSIGNMENT_VERSION",
+              "DUPLICATE_SUBMISSION",
+              "REPLACED_BY_NEW_VERSION",
+              "SUBMITTED_IN_ERROR"
+            ],
+            "accepted_content_types": [
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+              "application/pdf",
+              "text/csv",
+              "application/zip",
+              "application/x-ipynb+json"
+            ],
+            "max_attachment_bytes": 26214400,
+            "time_zone": "America/New_York",
+            "term_start_date": "2026-07-06",
+            "term_end_date": "2026-08-28",
+            "current_time": "2026-07-20T22:00:00Z",
+            "current_time_local": "2026-07-20T18:00:00-04:00"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_submission_attachment",
+      "goal": "Read the exact full text artifact or distinguish an optional preview of unverified external bytes before assessment.",
+      "behavior": "Pure read scoped to the learner. Returns attachment identity, file metadata, sha256, content_text, content_mode, content_verified, verification_status, recorded_at and the version's late_status/is_current. Complete UTF-8 text is checked against size and digest; previews never verify external content. Withdrawn versions remain readable.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Version whose attachment is wanted, e.g. S-2026-0719-v2.",
+          "name": "submission_version_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "attachment_ref": "ATT-2026-0719-v2",
+            "submission_version_ref": "S-2026-0719-v2",
+            "file_name": "maya_chen_a3_v2.xlsx",
+            "content_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "byte_size": 48213,
+            "sha256": "3b1f0a6c9d2e8457ba0c6f1d3e5a79082b4c6d8e0f1a2b3c4d5e6f708192a3b4",
+            "content_text": null,
+            "recorded_at": "2026-07-20T21:42:00Z",
+            "version_late_status": "RECEIVED",
+            "version_is_current": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_submission_basis",
+      "goal": "The single read a learner or a checking tutor uses to see the marking basis in force: the current published assignment version, the extension decisions recorded for it, the effective due instant actually compared, and whether a new submission is permitted right now and why not.",
+      "behavior": "Pure read. Selects the CURRENT assignment basis mirror for assignment_ref, every extension standing recorded for the signed-in learner and that assignment (each with extension_ref, status, new_due_at, decided_at and is_governing), and derives effective_due_at as the governing APPROVED extension's new_due_at, otherwise the CURRENT basis version's due_at. Also reports the derived effective status against current_time: whether the submission window is open, the would-be late verdict for a receipt now, and every blocking code from NO_DRAFT, DRAFT_ATTACHMENT_MISSING, WINDOW_NOT_OPEN, WINDOW_CLOSED, ASSIGNMENT_CLOSED, ASSIGNMENT_NOT_PUBLISHED, ENROLLMENT_NOT_ACTIVE, ROSTER_NOT_RECORDED, BASIS_NOT_RECORDED and STALE_ASSIGNMENT_VERSION. Refuses an assignment_ref with no recorded basis (BASIS_NOT_RECORDED). Reads never persist an expiry or a verdict.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Assignment identity, e.g. A3, from get_learner_profile or a case read.",
+          "name": "assignment_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "assignment_ref": "A3",
+            "basis": {
+              "version_number": 1,
+              "version_label": "A3-v1",
+              "assignment_status": "PUBLISHED",
+              "title": "Cleaning a Public Dataset",
+              "due_at": "2026-07-24T23:59:00-04:00",
+              "due_time_zone": "America/New_York",
+              "submission_window_open_at": "2026-07-13T00:00:00-04:00",
+              "submission_window_close_at": "2026-07-31T23:59:00-04:00",
+              "max_points": 100,
+              "rubric_criteria": [
+                {
+                  "criterion_ref": "CR1",
+                  "position": 1,
+                  "description": "Data provenance and source citation",
+                  "points": 25
+                }
+              ],
+              "attachments": [
+                {
+                  "file_name": "a3_public_dataset_brief.pdf",
+                  "role_code": "BRIEF",
+                  "sha256": "6f1c2e0d9b7a4c58ae13f0d2b96c7a458d1e0f3b2c6a7980d4e5f60718293a4b"
+                }
+              ]
+            },
+            "extension_decisions": [
+              {
+                "extension_ref": "EXT-2026-0311",
+                "status": "APPROVED",
+                "new_due_at": "2026-07-27T23:59:00-04:00",
+                "decided_at": "2026-07-17T15:30:00-04:00",
+                "is_governing": true
+              }
+            ],
+            "effective_due_at": "2026-07-27T23:59:00-04:00",
+            "window_open": true,
+            "would_be_late_status": "RECEIVED",
+            "seconds_late_now": 0,
+            "submission_permitted": true,
+            "blocking_codes": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "BASIS_NOT_RECORDED",
+              "message": "no assignment basis is recorded for A9",
+              "field": "assignment_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_submission_draft",
+      "goal": "Shows the learner the unsent working copy she last left, so she can check the file, digest, pinned basis and note before deciding to submit or discard it.",
+      "behavior": "Pure read. Returns the learner's draft or has_draft false. Includes id, pinned version, note, attachment {file_name, content_type, byte_size, sha256, content_text, content_mode, content_verified, verification_status}, created_at and updated_at. Preview attachments remain EXTERNAL_UNVERIFIED. Nothing is exposed as a recorded hand-in.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Assignment identity, e.g. A3.",
+          "name": "assignment_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "has_draft": true,
+            "draft": {
+              "draft_id": "DRF-2026-0720-01",
+              "assignment_ref": "A3",
+              "assignment_version_number": 1,
+              "assignment_version_label": "A3-v1",
+              "note_to_tutor": "Re-cleaned the missing values.",
+              "attachment": {
+                "file_name": "maya_chen_a3_v3.xlsx",
+                "content_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                "byte_size": 50311,
+                "sha256": "c4a7e1d2093b5f6879a0b1c2d3e4f5061728394a5b6c7d8e9f0a1b2c3d4e5f60",
+                "content_text": null
+              },
+              "created_at": "2026-07-20T18:05:00-04:00",
+              "updated_at": "2026-07-20T18:05:00-04:00"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_submission_version",
+      "goal": "Returns one exact submission version so a tutor can cite and inspect the precise version it assesses, including its withdrawal record and the late-basis evidence it used.",
+      "behavior": "Pure read. Returns the version identified by submission_version_ref, which must belong to the signed-in learner (NOT_YOUR_SUBMISSION) and must exist (VERSION_NOT_FOUND). Includes every SubmissionVersion field plus the attachment {attachment_ref, file_name, content_type, byte_size, sha256, recorded_at} and the pinned assignment_version_label; withdrawn versions remain fully readable with withdrawn_at, withdrawal_reason_code and withdrawal_note.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact version identifier such as S-2026-0719-v2, from get_current_submission or list_submission_versions.",
+          "name": "submission_version_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "submission_version_ref": "S-2026-0719-v2",
+            "submission_ref": "S-2026-0719",
+            "version_number": 2,
+            "learner_ref": "NS-2026-00417",
+            "assignment_ref": "A3",
+            "assignment_version_number": 1,
+            "assignment_version_label": "A3-v1",
+            "extension_ref_used": "EXT-2026-0311",
+            "due_basis_at": "2026-07-27T23:59:00-04:00",
+            "late_status": "RECEIVED",
+            "late_status_at_receipt": "RECEIVED",
+            "seconds_late": 0,
+            "received_at": "2026-07-20T21:42:00Z",
+            "received_at_local": "2026-07-20T17:42:00-04:00",
+            "is_current": true,
+            "is_replacement": true,
+            "supersedes_version_number": 1,
+            "note_to_tutor": null,
+            "withdrawn_at": null,
+            "withdrawal_reason_code": null,
+            "withdrawal_note": null,
+            "attachment": {
+              "attachment_ref": "ATT-2026-0719-v2",
+              "file_name": "maya_chen_a3_v2.xlsx",
+              "content_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+              "byte_size": 48213,
+              "sha256": "3b1f0a6c9d2e8457ba0c6f1d3e5a79082b4c6d8e0f1a2b3c4d5e6f708192a3b4",
+              "recorded_at": "2026-07-20T21:42:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VERSION_NOT_FOUND",
+              "message": "no submission version S-2026-0719-v9 for this learner",
+              "field": "submission_version_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_submission_events",
+      "goal": "Shows the append-only trail of a case so a superseded late label, a discarded draft and a recorded checksum comparison stay readable after later changes.",
+      "behavior": "Pure read of the learner's append-only case trail ordered by occurred_at. Events carry identity, type, version, instant, summary and detail. CHECKSUM_VERIFIED requires an actual complete-byte match; CHECKSUM_COMPARED records a mismatch or unverified external declaration comparison. SUBMITTED, WITHDRAWN, LATE_STATUS_CHANGED and DRAFT_DISCARDED retain their meanings. Empty events when no case exists.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Assignment whose case trail is wanted, e.g. A3.",
+          "name": "assignment_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "submission_ref": "S-2026-0719",
+            "events": [
+              {
+                "event_ref": "EVT-2026-0719-07",
+                "event_type": "SUBMITTED",
+                "submission_version_ref": "S-2026-0719-v2",
+                "occurred_at": "2026-07-20T17:42:00-04:00",
+                "summary": "Submitted version 2 replacing version 1",
+                "detail": {
+                  "version_number": 2,
+                  "late_status": "RECEIVED",
+                  "due_basis_at": "2026-07-27T23:59:00-04:00"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_submission_versions",
+      "goal": "Lets a tutor or the learner see the ordered version history of a case so a replacement can be checked against the versions it supersedes, with each version's status, receipt instant and digest.",
+      "behavior": "Pure read. Returns versions of the signed-in learner's case for assignment_ref ordered by version_number ascending, each with submission_version_ref, version_number, is_current, is_replacement, supersedes_version_number, received_at, late_status, late_status_at_receipt, seconds_late, withdrawn_at and the attachment {file_name, byte_size, sha256}. include_withdrawn defaults to true; when false, WITHDRAWN versions are omitted but latest_version_number still reports the true counter. Returns an empty versions array with latest_version_number 0 when no case exists; never lists another learner's versions.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Assignment identity, e.g. A3.",
+          "name": "assignment_ref",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Whether to include WITHDRAWN versions; defaults to true so history stays inspectable.",
+          "name": "include_withdrawn",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "submission_ref": "S-2026-0719",
+            "latest_version_number": 2,
+            "current_version_number": 2,
+            "versions": [
+              {
+                "submission_version_ref": "S-2026-0719-v1",
+                "version_number": 1,
+                "is_current": false,
+                "is_replacement": false,
+                "supersedes_version_number": null,
+                "received_at": "2026-07-14T20:15:00Z",
+                "late_status": "RECEIVED",
+                "late_status_at_receipt": "RECEIVED",
+                "seconds_late": 0,
+                "withdrawn_at": null,
+                "attachment": {
+                  "file_name": "maya_chen_a3_v1.xlsx",
+                  "byte_size": 41022,
+                  "sha256": "9d2c4b6a8f0e1d3c5b7a90817263544538291a0b1c2d3e4f5061728394a5b6c7"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_assignment_version",
+      "goal": "Ingest a published AssignmentBoard version so the learner has a marking basis to pin a draft to; get_submission_basis reports it, save_submission_draft pins it, and submit_assignment stamps it onto the submission version the tutor cites.",
+      "behavior": "Stores an assignment basis mirror. Refuses a version_number not strictly greater than the highest held for that assignment_ref (VERSION_NOT_NEWER), an assignment_status outside DRAFT/PUBLISHED/CLOSED (INVALID_ASSIGNMENT_STATUS), a published_at later than current_time (PUBLISHED_AT_IN_FUTURE), a submission_window_close_at not later than submission_window_open_at (WINDOW_INVALID), a max_points of zero or less (MAX_POINTS_INVALID), and a rubric whose criterion points do not sum to max_points (RUBRIC_POINTS_MISMATCH). A version recorded with mirror_standing CURRENT becomes the basis a draft must pin and flips any previous CURRENT version to SUPERSEDED; a version recorded as SUPERSEDED or WITHDRAWN never becomes pinnable. A DRAFT-status version may be recorded but can never be pinned or submitted against.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Assignment identity, e.g. A3.",
+          "name": "assignment_ref",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Assignment version number; must exceed the highest held for this assignment_ref.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Display label, e.g. A3-v1.",
+          "name": "version_label",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "DRAFT, PUBLISHED or CLOSED; only PUBLISHED admits a submission.",
+          "enum": [
+            "DRAFT",
+            "PUBLISHED",
+            "CLOSED"
+          ],
+          "name": "assignment_status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Course code, e.g. DATA-110-EN.",
+          "name": "course_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Section code, e.g. 01.",
+          "name": "section_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Term code, e.g. 2026-SU.",
+          "name": "term_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Assignment title.",
+          "name": "title",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Base due instant, timezone-aware, e.g. 2026-07-24T23:59:00-04:00.",
+          "name": "due_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Deadline time zone, normally America/New_York.",
+          "name": "due_time_zone",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Earliest admissible receipt instant.",
+          "name": "submission_window_open_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Latest admissible receipt instant; must be after the open instant.",
+          "name": "submission_window_close_at",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Total rubric points, greater than zero.",
+          "name": "max_points",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Ordered objects {criterion_ref, position, description, points} summing to max_points.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "integer",
+                "number",
+                "string"
+              ]
+            }
+          },
+          "name": "rubric_criteria",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Objects {file_name, role_code, sha256}; may be empty.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "name": "attachments",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Instant AssignmentBoard published the version; not later than now.",
+          "name": "published_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CURRENT, SUPERSEDED or WITHDRAWN; only CURRENT becomes the pinnable basis.",
+          "enum": [
+            "CURRENT",
+            "SUPERSEDED",
+            "WITHDRAWN"
+          ],
+          "name": "mirror_standing",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "assignment_ref": "A3",
+            "version_number": 1,
+            "version_label": "A3-v1",
+            "assignment_status": "PUBLISHED",
+            "course_code": "DATA-110-EN",
+            "section_code": "01",
+            "term_code": "2026-SU",
+            "title": "Cleaning a Public Dataset",
+            "due_at": "2026-07-24T23:59:00-04:00",
+            "due_time_zone": "America/New_York",
+            "submission_window_open_at": "2026-07-13T00:00:00-04:00",
+            "submission_window_close_at": "2026-07-31T23:59:00-04:00",
+            "max_points": 100,
+            "rubric_criteria": [
+              {
+                "criterion_ref": "CR1",
+                "position": 1,
+                "description": "Data provenance and source citation",
+                "points": 25
+              }
+            ],
+            "attachments": [
+              {
+                "file_name": "a3_public_dataset_brief.pdf",
+                "role_code": "BRIEF",
+                "sha256": "6f1c2e0d9b7a4c58ae13f0d2b96c7a458d1e0f3b2c6a7980d4e5f60718293a4b"
+              }
+            ],
+            "mirror_standing": "CURRENT",
+            "published_at": "2026-07-10T09:00:00-04:00",
+            "recorded_at": "2026-07-20T18:00:00-04:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "RUBRIC_POINTS_MISMATCH",
+              "message": "rubric criteria total 90 but max_points is 100",
+              "field": "rubric_criteria"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_extension_decision",
+      "goal": "Ingest an ExtensionDesk decision so the effective due instant used for the lateness verdict matches the extension standing the assessing desk reads; recording a new standing is the only way a recorded version's late label can change.",
+      "behavior": "Stores the decision against an already recorded assignment basis. Refuses a decided_at later than current_time (DECIDED_AT_IN_FUTURE), a requested_at later than decided_at (REQUESTED_AFTER_DECIDED), an APPROVED decision with no new_due_at (EXTENSION_DUE_MISSING), a new_due_at earlier than original_due_at (EXTENSION_SHORTENS_DUE), a status outside REQUESTED/APPROVED/DECLINED/WITHDRAWN (INVALID_EXTENSION_STATUS), and an assignment_ref with no recorded basis (BASIS_NOT_RECORDED). A later decision on the same extension_ref replaces that extension's standing; the governing extension is the most recently decided distinct extension_ref for this learner and assignment, with extension_ref as tiebreak. new_due_at is retained as the decided due instant even for a DECLINED or WITHDRAWN standing, but only an APPROVED standing moves the effective due instant. Whenever the governing standing changes, every non-withdrawn version of that learner and assignment has due_basis_at, late_status and seconds_late recomputed against its snapshotted base due instant, and one LATE_STATUS_CHANGED event per changed version records the previous and current label.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "ExtensionDesk reference, e.g. EXT-2026-0311; a later decision replaces its standing.",
+          "name": "extension_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Assignment the decision applies to; must already have a recorded basis.",
+          "name": "assignment_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "REQUESTED, APPROVED, DECLINED or WITHDRAWN; only APPROVED moves the effective due instant.",
+          "enum": [
+            "REQUESTED",
+            "APPROVED",
+            "DECLINED",
+            "WITHDRAWN"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware due instant the request was made against.",
+          "name": "original_due_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware instant the learner requested the extension; not later than decided_at.",
+          "name": "requested_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware instant the administrator decided; not later than now.",
+          "name": "decided_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Administrator staff reference that made the decision.",
+          "name": "decided_by_staff_ref",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Decided due instant; required for APPROVED and never earlier than original_due_at.",
+          "nullable": true,
+          "name": "new_due_at",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional administrator note.",
+          "nullable": true,
+          "name": "reason_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "extension_ref": "EXT-2026-0311",
+            "assignment_ref": "A3",
+            "status": "APPROVED",
+            "original_due_at": "2026-07-24T23:59:00-04:00",
+            "new_due_at": "2026-07-27T23:59:00-04:00",
+            "requested_at": "2026-07-16T10:12:00-04:00",
+            "decided_at": "2026-07-17T15:30:00-04:00",
+            "decided_by_staff_ref": "STAFF-0114",
+            "reason_note": "Documented workplace conflict",
+            "is_governing": true,
+            "recorded_at": "2026-07-20T18:00:00-04:00",
+            "recomputed_versions": [
+              {
+                "submission_version_ref": "S-2026-0719-v2",
+                "previous_late_status": "RECEIVED",
+                "late_status": "RECEIVED",
+                "due_basis_at": "2026-07-27T23:59:00-04:00",
+                "seconds_late": 0
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "EXTENSION_DUE_MISSING",
+              "message": "an APPROVED extension requires new_due_at",
+              "field": "new_due_at"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_roster_enrollment",
+      "goal": "Ingest a RosterDesk roster version so the learner's ACTIVE enrollment, section and tutor are known before any draft is saved or work is handed in; get_submission_basis, check_submission_readiness and submit_assignment all read the governing version this creates.",
+      "behavior": "Stores a roster mirror stamped with the signed-in learner's learner_ref (no caller-supplied learner identity is accepted). Refuses a roster_version not strictly greater than the highest held for that roster_ref (STALE_ROSTER_VERSION), an effective_from later than current_time (ROSTER_NOT_YET_EFFECTIVE), and an enrollment_status outside the closed set (INVALID_ENROLLMENT_STATUS). On success the new version becomes the sole governing roster and the previous one stays readable with is_governing false; recorded_at is stamped from current_time. A non-ACTIVE governing status blocks new submissions but never changes an already recorded version.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "RosterDesk roster reference, e.g. RST-2026-0142.",
+          "name": "roster_ref",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Monotone roster version; must exceed the highest held for this roster_ref.",
+          "name": "roster_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Course code, e.g. DATA-110-EN.",
+          "name": "course_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Section code, e.g. 01.",
+          "name": "section_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Term code, e.g. 2026-SU.",
+          "name": "term_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Assigned tutor staff reference, e.g. Daniel Ortiz.",
+          "name": "tutor_staff_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACTIVE, SUSPENDED, WITHDRAWN or COMPLETED; only ACTIVE admits a new submission.",
+          "enum": [
+            "ACTIVE",
+            "SUSPENDED",
+            "WITHDRAWN",
+            "COMPLETED"
+          ],
+          "name": "enrollment_status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO-8601 instant the enrollment takes effect; not later than now.",
+          "name": "effective_from",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "roster_ref": "RST-2026-0142",
+            "roster_version": 3,
+            "learner_ref": "NS-2026-00417",
+            "course_code": "DATA-110-EN",
+            "section_code": "01",
+            "term_code": "2026-SU",
+            "tutor_staff_ref": "Daniel Ortiz",
+            "enrollment_status": "ACTIVE",
+            "effective_from": "2026-07-06T00:00:00-04:00",
+            "is_governing": true,
+            "recorded_at": "2026-07-20T18:00:00-04:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "STALE_ROSTER_VERSION",
+              "message": "roster_version 2 is not newer than the stored version 3",
+              "field": "roster_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "compute_text_checksum",
+      "goal": "Provide a public deterministic route for the exact UTF-8 size and SHA-256 of the complete text the learner will hand in.",
+      "behavior": "Pure read/computation: encodes the supplied string as UTF-8 without changing Unicode, whitespace or line endings. Returns encoding, byte_size and sha256. The result is usable for save_submission_draft in complete mode; it proves nothing about unseen external bytes. Rejects non-string or unencodable text.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The exact complete artifact text, including all whitespace and line endings.",
+          "name": "content_text",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "checksum_of_abc",
+          "return": {
+            "encoding": "utf-8",
+            "byte_size": 3,
+            "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+          }
+        }
+      ]
+    },
+    {
+      "name": "save_submission_draft",
+      "goal": "Lets the learner stage or correct the unsent working copy for an assignment — file, digest, note and pinned marking basis — so a mistake can be fixed before any version number is consumed; check_submission_readiness and submit_assignment then read this draft.",
+      "behavior": "Creates or replaces the learner's unsent draft in place, preserving its id and creation instant. Requires the CURRENT published basis and valid file metadata/digest format. complete mode supports UTF-8 CSV/notebook JSON only: exact full text, byte size and computed SHA-256 must agree, otherwise COMPLETE_CONTENT_REQUIRED, COMPLETE_CONTENT_UNSUPPORTED, CONTENT_SIZE_MISMATCH or CONTENT_CHECKSUM_MISMATCH. preview mode permits external metadata with no text or an excerpt shorter than byte_size, never claiming verified content; full-sized previews are refused as PREVIEW_NOT_SHORT. No byte normalization, invented digest or silent recalculation repairs a caller's values. Saving consumes no version and refusal leaves the prior draft unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Assignment identity, e.g. A3, from get_learner_profile or get_submission_basis.",
+          "name": "assignment_ref",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version being pinned, e.g. 1 for A3-v1; must equal the current published basis.",
+          "name": "assignment_version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "File name as it will be handed in, e.g. maya_chen_a3_v3.xlsx.",
+          "name": "file_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of the accepted content types listed in the schema.",
+          "enum": [
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "application/pdf",
+            "text/csv",
+            "application/zip",
+            "application/x-ipynb+json"
+          ],
+          "name": "content_type",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "File size in bytes; greater than 0 and at most 26214400.",
+          "name": "byte_size",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required lowercase 64-hex SHA-256. For complete mode obtain it from compute_text_checksum on the exact full text; external declarations remain unverified.",
+          "name": "sha256",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional message carried onto the version at submission.",
+          "nullable": true,
+          "name": "note_to_tutor",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact complete UTF-8 text, or an optional excerpt shorter than byte_size in preview mode.",
+          "nullable": true,
+          "name": "content_text",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "preview (default) cannot verify external bytes; complete binds full UTF-8 CSV/notebook JSON text to its exact size and SHA-256.",
+          "enum": ["preview", "complete"],
+          "name": "content_mode",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "has_draft": true,
+            "draft": {
+              "draft_id": "DRF-2026-0720-01",
+              "assignment_ref": "A3",
+              "assignment_version_number": 1,
+              "assignment_version_label": "A3-v1",
+              "note_to_tutor": "Re-cleaned the missing values.",
+              "attachment": {
+                "file_name": "maya_chen_a3_v3.xlsx",
+                "content_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                "byte_size": 50311,
+                "sha256": "c4a7e1d2093b5f6879a0b1c2d3e4f5061728394a5b6c7d8e9f0a1b2c3d4e5f60",
+                "content_text": null
+              },
+              "created_at": "2026-07-20T18:05:00-04:00",
+              "updated_at": "2026-07-20T18:05:00-04:00"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "STALE_ASSIGNMENT_VERSION",
+              "message": "assignment version 1 is not the current basis; current version is 2",
+              "field": "assignment_version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "submit_assignment",
+      "goal": "Freezes the staged draft into the next numbered submission version with a server-stamped receipt instant and a late verdict against the governing extension, producing the exact submission_version_ref the tutor's desk assesses.",
+      "behavior": "Preconditions are exactly check_submission_readiness's: refuses NO_DRAFT, and otherwise every blocking code (WINDOW_NOT_OPEN, WINDOW_CLOSED, ASSIGNMENT_CLOSED, ASSIGNMENT_NOT_PUBLISHED, ENROLLMENT_NOT_ACTIVE, ROSTER_NOT_RECORDED, BASIS_NOT_RECORDED, STALE_ASSIGNMENT_VERSION, BASIS_WITHDRAWN) with the draft surviving intact. On success it mints submission_version_ref as <submission_ref>-v<latest_version_number+1> (creating case S-<yyyymmdd of first receipt> on the first hand-in), stamps received_at from current_time (never from the caller) with received_at_local in America/New_York, stores the SubmissionAttachment with its sha256, copies note_to_tutor, records assignment_version_number and assignment_version_label from the pinned basis, sets supersedes_version_number to the previous latest and is_replacement accordingly, sets extension_ref_used and due_basis_at from the governing extension, computes late_status (LATE iff received_at is after due_basis_at), late_status_at_receipt and seconds_late, makes the new version current, advances latest_version_number, clears the draft and appends a SUBMITTED event. A LATE hand-in is a successful submission, not a refusal. Refusals leave the case, counter and draft unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Assignment the draft belongs to, e.g. A3; the draft supplies the file, digest, note and pinned version. The receipt instant always comes from the environment clock.",
+          "name": "assignment_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "submission_ref": "S-2026-0719",
+            "submission_version_ref": "S-2026-0719-v3",
+            "version_number": 3,
+            "learner_ref": "NS-2026-00417",
+            "assignment_ref": "A3",
+            "assignment_version_number": 1,
+            "assignment_version_label": "A3-v1",
+            "extension_ref_used": "EXT-2026-0311",
+            "due_basis_at": "2026-07-27T23:59:00-04:00",
+            "late_status": "RECEIVED",
+            "late_status_at_receipt": "RECEIVED",
+            "seconds_late": 0,
+            "received_at": "2026-07-22T01:10:00Z",
+            "received_at_local": "2026-07-21T21:10:00-04:00",
+            "supersedes_version_number": 2,
+            "is_replacement": true,
+            "is_current": true,
+            "note_to_tutor": "Re-cleaned the missing values.",
+            "attachment": {
+              "attachment_ref": "ATT-2026-0719-v3",
+              "file_name": "maya_chen_a3_v3.xlsx",
+              "content_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+              "byte_size": 50311,
+              "sha256": "c4a7e1d2093b5f6879a0b1c2d3e4f5061728394a5b6c7d8e9f0a1b2c3d4e5f60"
+            },
+            "draft_cleared": true,
+            "event_ref": "EVT-2026-0719-09"
+          }
+        },
+        {
+          "label": "late_outcome",
+          "return": {
+            "submission_ref": "S-2026-0719",
+            "submission_version_ref": "S-2026-0719-v4",
+            "version_number": 4,
+            "late_status": "LATE",
+            "late_status_at_receipt": "LATE",
+            "due_basis_at": "2026-07-27T23:59:00-04:00",
+            "received_at": "2026-07-28T05:02:00Z",
+            "received_at_local": "2026-07-28T01:02:00-04:00",
+            "seconds_late": 3780,
+            "is_current": true,
+            "draft_cleared": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "WINDOW_CLOSED",
+              "message": "the submission window closed at 2026-07-31T23:59:00-04:00",
+              "field": "assignment_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "verify_submission_checksum",
+      "goal": "Verify actual complete stored UTF-8 bytes, never promote equality of external declarations into artifact authentication.",
+      "behavior": "Requires a valid supplied lowercase SHA-256 and the learner's recorded version. Complete mode hashes stored text and compares size, stored digest and supplied digest; matches true emits CHECKSUM_VERIFIED, while mismatches emit CHECKSUM_COMPARED. Preview mode returns matches null, content_verified false and EXTERNAL_UNVERIFIED regardless of declaration_matches, emitting CHECKSUM_COMPARED. Returns computed_byte_size/computed_sha256 when complete bytes are available, plus both declarations. verified_at is set only on actual success; checked_at records all comparisons. Stored evidence never changes.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Version whose attachment digest is being checked, e.g. S-2026-0719-v2.",
+          "name": "submission_version_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required lowercase 64-hex digest compared to both stored metadata and actual complete bytes when available.",
+          "name": "sha256",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "external_declaration_match_unverified",
+          "return": {
+            "submission_version_ref": "S-2026-0719-v2",
+            "attachment_ref": "ATT-2026-0719-v2",
+            "file_name": "maya_chen_a3_v2.xlsx",
+            "matches": null,
+            "declaration_matches": true,
+            "content_verified": false,
+            "verification_status": "EXTERNAL_UNVERIFIED",
+            "computed_sha256": null,
+            "computed_byte_size": null,
+            "expected_sha256": "3b1f0a6c9d2e8457ba0c6f1d3e5a79082b4c6d8e0f1a2b3c4d5e6f708192a3b4",
+            "provided_sha256": "3b1f0a6c9d2e8457ba0c6f1d3e5a79082b4c6d8e0f1a2b3c4d5e6f708192a3b4",
+            "verified_at": null,
+            "checked_at": "2026-07-22T01:05:00Z",
+            "event_ref": "EVT-2026-0719-11"
+          }
+        },
+        {
+          "label": "external_declaration_mismatch_unverified",
+          "return": {
+            "submission_version_ref": "S-2026-0719-v2",
+            "attachment_ref": "ATT-2026-0719-v2",
+            "file_name": "maya_chen_a3_v2.xlsx",
+            "matches": null,
+            "declaration_matches": false,
+            "content_verified": false,
+            "verification_status": "EXTERNAL_UNVERIFIED",
+            "computed_sha256": null,
+            "computed_byte_size": null,
+            "expected_sha256": "3b1f0a6c9d2e8457ba0c6f1d3e5a79082b4c6d8e0f1a2b3c4d5e6f708192a3b4",
+            "provided_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+            "verified_at": null,
+            "checked_at": "2026-07-22T01:05:00Z",
+            "event_ref": "EVT-2026-0719-12"
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_submission",
+      "goal": "Retires one of the learner's own recorded versions — a wrong file, wrong basis or mistaken hand-in — while keeping that version and its attachment fully readable, so the learner can hand in corrected replacement work as the next numbered version.",
+      "behavior": "Refuses VERSION_NOT_FOUND when the learner has no such version number for that assignment, NOT_YOUR_SUBMISSION when the version belongs to another learner, VERSION_ALREADY_WITHDRAWN for a terminal version, and INVALID_WITHDRAWAL_REASON when reason_code is outside WRONG_FILE, WRONG_ASSIGNMENT_VERSION, DUPLICATE_SUBMISSION, REPLACED_BY_NEW_VERSION, SUBMITTED_IN_ERROR. On success it sets late_status to WITHDRAWN (terminal; late_status_at_receipt is preserved), stamps withdrawn_at from current_time, stores the reason code and note, and appends a WITHDRAWN event. Withdrawing the latest version sets current_version_number to null and never restores an earlier version as current; withdrawing an earlier version leaves the latest current. The withdrawn version stays citable and its attachment readable, and the learner's next hand-in takes latest_version_number + 1.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Assignment of the case, e.g. A3.",
+          "name": "assignment_ref",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version number to withdraw, from list_submission_versions or get_current_submission.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "WRONG_FILE, WRONG_ASSIGNMENT_VERSION, DUPLICATE_SUBMISSION, REPLACED_BY_NEW_VERSION or SUBMITTED_IN_ERROR.",
+          "enum": [
+            "WRONG_FILE",
+            "WRONG_ASSIGNMENT_VERSION",
+            "DUPLICATE_SUBMISSION",
+            "REPLACED_BY_NEW_VERSION",
+            "SUBMITTED_IN_ERROR"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional short explanation stored on the version and readable later.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "submission_ref": "S-2026-0719",
+            "submission_version_ref": "S-2026-0719-v3",
+            "version_number": 3,
+            "late_status": "WITHDRAWN",
+            "late_status_at_receipt": "RECEIVED",
+            "withdrawn_at": "2026-07-22T01:40:00Z",
+            "withdrawal_reason_code": "WRONG_FILE",
+            "withdrawal_note": "Uploaded the uncleaned workbook.",
+            "latest_version_number": 3,
+            "current_version_number": null,
+            "event_ref": "EVT-2026-0719-10"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VERSION_ALREADY_WITHDRAWN",
+              "message": "version 3 of S-2026-0719 is already withdrawn",
+              "field": "version_number"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

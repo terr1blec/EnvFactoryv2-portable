@@ -1,0 +1,1641 @@
+{
+  "name": "CalcDesk",
+  "description": "The analyst's calculation desk at Bellwether Data Workshop: mirrors a case's unit commitments, evaluates arithmetic expressions, converts dwell minutes to hours (and weight/distance units) and computes count, weighted mean, median and percentiles, saving numbered, unit-labeled calculations that the delivery lead cites and supersedes when corrected figures arrive.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "CaseUnitPolicy",
+      "role": "Mirror of the engagement brief's unit commitments for one case; the gate deciding whether a figure may be saved as that case's citable value, keeping earlier commitments readable after correction.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_case_unit_policy against a case_reference issued by the brief; read by get_case_unit_policy and list_case_unit_policies; corrected by recording again with a correction_reason, which increments revision and pushes the prior commitment into history. Read at save_calculation and supersede_calculation.",
+      "fields": [
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "Opaque case identifier issued by the engagement brief and echoed verbatim; one policy per case_reference."
+        },
+        {
+          "name": "client_name",
+          "type": "string",
+          "description": "Client display name from the brief, e.g. Halverson Freight."
+        },
+        {
+          "name": "dwell_capture_unit",
+          "type": "string",
+          "description": "Time unit code the source records dwell in, e.g. MINUTE; a saved dwell calculation's source_unit_code must equal it."
+        },
+        {
+          "name": "dwell_reporting_unit",
+          "type": "string",
+          "description": "Time unit code the client reads dwell in, e.g. HOUR; a saved dwell calculation must target it."
+        },
+        {
+          "name": "weight_unit",
+          "type": "string",
+          "description": "Mass unit code declared for weight, e.g. POUND."
+        },
+        {
+          "name": "distance_unit",
+          "type": "string",
+          "description": "Length unit code declared for distance, e.g. MILE."
+        },
+        {
+          "name": "revision",
+          "type": "integer",
+          "description": "Starts at 1 and increments by one on each correction."
+        },
+        {
+          "name": "correction_reason",
+          "type": "string",
+          "description": "Reason for the latest correction; null on an uncorrected first recording."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "UTC ISO-8601 timestamp of the first recording; never changes."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "UTC ISO-8601 timestamp of the most recent recording or correction."
+        },
+        {
+          "name": "history",
+          "type": "array",
+          "description": "Prior revisions newest first, each {revision, dwell_capture_unit, dwell_reporting_unit, weight_unit, distance_unit, correction_reason, recorded_at, updated_at}; empty at revision 1."
+        }
+      ]
+    },
+    {
+      "name": "UnitDefinition",
+      "role": "Closed reference catalog of convertible units supplying the exact factors and the only legal unit_code values.",
+      "visibility": "indirect",
+      "lifecycle": "Static, shipped with the environment and never mutated; read through list_units and consumed by convert_values, compute_statistics, save_calculation, supersede_calculation and record_case_unit_policy validation.",
+      "fields": [
+        {
+          "name": "unit_code",
+          "type": "string",
+          "description": "One of MINUTE, HOUR, POUND, KILOGRAM, MILE, KILOMETRE."
+        },
+        {
+          "name": "symbol",
+          "type": "string",
+          "description": "Display symbol: min, h, lb, kg, mi, km; returned on every unit-bearing result row."
+        },
+        {
+          "name": "quantity",
+          "type": "string",
+          "description": "Dimension, one of time, mass, length; conversions across dimensions are refused."
+        },
+        {
+          "name": "to_base_factor",
+          "type": "string",
+          "description": "Exact decimal multiplier to the base unit: MINUTE 1, HOUR 60, POUND 0.45359237, KILOGRAM 1, MILE 1.609344, KILOMETRE 1."
+        },
+        {
+          "name": "base_unit_code",
+          "type": "string",
+          "description": "Canonical unit of the quantity: MINUTE, KILOGRAM or KILOMETRE."
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "description": "Human label, e.g. \"minute (time)\"."
+        }
+      ]
+    },
+    {
+      "name": "StatisticDefinition",
+      "role": "Closed catalog of statistic codes fixing which inputs each needs and how its unit is reported.",
+      "visibility": "internal",
+      "lifecycle": "Static reference data read through list_statistic_catalog and consumed by compute_statistics and the save tools; never mutated.",
+      "fields": [
+        {
+          "name": "statistic_code",
+          "type": "string",
+          "description": "One of count, sum, mean, weighted_mean, median, min, max, percentile; returned as that result_label."
+        },
+        {
+          "name": "unit_behavior",
+          "type": "string",
+          "description": "DIMENSIONLESS for count (unit_code COUNT) or SOURCE_UNIT, which is carried into the target unit when one is supplied."
+        },
+        {
+          "name": "requires_weights",
+          "type": "boolean",
+          "description": "True only for weighted_mean."
+        },
+        {
+          "name": "requires_percentiles",
+          "type": "boolean",
+          "description": "True only for percentile."
+        },
+        {
+          "name": "definition",
+          "type": "string",
+          "description": "Arithmetic definition applied to unrounded decimals, e.g. weighted_mean = sum(w*x)/sum(w)."
+        }
+      ]
+    },
+    {
+      "name": "PercentileMethod",
+      "role": "Closed catalog of the two percentile definitions, so the method travels with every percentile figure.",
+      "visibility": "internal",
+      "lifecycle": "Static reference data read through list_statistic_catalog and consumed by compute_statistics and the save tools; the chosen method_code is frozen into each saved calculation.",
+      "fields": [
+        {
+          "name": "method_code",
+          "type": "string",
+          "description": "NEAREST_RANK (default) or LINEAR_TYPE7."
+        },
+        {
+          "name": "definition",
+          "type": "string",
+          "description": "NEAREST_RANK: rank = ceil((p/100)*n) in the ascending 1-based list, p in (0,100]. LINEAR_TYPE7: h = (n-1)*p/100 + 1, linearly interpolated."
+        },
+        {
+          "name": "reference",
+          "type": "string",
+          "description": "NIST/SEMATECH e-Handbook 1.3.5.6 for NEAREST_RANK; Hyndman and Fan (1996) type 7 for LINEAR_TYPE7."
+        },
+        {
+          "name": "consequence_note",
+          "type": "string",
+          "description": "Stated behaviour: NEAREST_RANK returns the maximum when ceil((p/100)*n) = n (P90 is the maximum for n < 10) and can differ from median at p=50 for even n."
+        }
+      ]
+    },
+    {
+      "name": "Calculation",
+      "role": "The saved, numbered, citable record freezing one computation's exact inputs, unit pair, method and figures so the delivery lead cites the reference instead of re-deriving a unit from memory.",
+      "visibility": "direct",
+      "lifecycle": "Created only by save_calculation or supersede_calculation, which recompute from supplied inputs; read by get_calculation and list_calculations; retired by supersede_calculation (ACTIVE to SUPERSEDED with a replacement reference) or void_calculation (ACTIVE to VOIDED, no replacement). No tool edits a frozen input or figure, so a correction is always a new numbered record; both terminal states stay fully readable.",
+      "fields": [
+        {
+          "name": "calculation_reference",
+          "type": "string",
+          "description": "Global monotonic identifier assigned at creation, CAL-0001, CAL-0002, ...; never reused or renumbered."
+        },
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "Opaque case identifier echoed from the brief; a mis-keyed value is corrected by voiding and saving again, and the wrong key stays visible."
+        },
+        {
+          "name": "calculation_kind",
+          "type": "string",
+          "description": "EXPRESSION, CONVERSION or STATISTICS; fixes which input fields are populated."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Short human title, e.g. DUL dwell hours by reason."
+        },
+        {
+          "name": "group_label",
+          "type": "string",
+          "description": "Grouping label carried verbatim from the query desk, e.g. DUL, SUP, CLQ, WX, or a whitespace-only value for the client's blank reason-code rows."
+        },
+        {
+          "name": "group_label_blank",
+          "type": "boolean",
+          "description": "True when group_label was empty or whitespace-only at save time, so the blank group is reported rather than dropped."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE (citable), SUPERSEDED (replaced, readable) or VOIDED (retired with void_reason, readable, never citable)."
+        },
+        {
+          "name": "supersedes_calculation_reference",
+          "type": "string",
+          "description": "The earlier calculation this record replaces; null when it replaces nothing."
+        },
+        {
+          "name": "superseded_by_calculation_reference",
+          "type": "string",
+          "description": "Set on a SUPERSEDED record to its replacement's reference; null otherwise."
+        },
+        {
+          "name": "supersession_reason",
+          "type": "string",
+          "description": "Stated reason for the replacement, stored on both records."
+        },
+        {
+          "name": "void_reason",
+          "type": "string",
+          "description": "Stated reason for retirement without replacement; null unless VOIDED."
+        },
+        {
+          "name": "source_reference",
+          "type": "string",
+          "description": "Opaque peer citation stored and echoed verbatim (e.g. dataset and query version references); never validated for currency."
+        },
+        {
+          "name": "policy_revision",
+          "type": "integer",
+          "description": "Case unit policy revision the unit pair was checked against, so a later policy correction does not retroactively change this record."
+        },
+        {
+          "name": "display_precision",
+          "type": "integer",
+          "description": "Decimal places used for display_value, 0-12, default 6; presentation only."
+        },
+        {
+          "name": "expression",
+          "type": "string",
+          "description": "Expression as supplied for EXPRESSION records; null otherwise."
+        },
+        {
+          "name": "values",
+          "type": "array",
+          "description": "Exact decimal literals as supplied for CONVERSION and STATISTICS records (array of strings, never re-rounded); null for EXPRESSION."
+        },
+        {
+          "name": "weights",
+          "type": "array",
+          "description": "Weights as supplied for weighted_mean (array of strings); null when none."
+        },
+        {
+          "name": "source_unit_code",
+          "type": "string",
+          "description": "Catalog unit of the supplied values, e.g. MINUTE; null for EXPRESSION."
+        },
+        {
+          "name": "target_unit_code",
+          "type": "string",
+          "description": "Catalog unit the figures are reported in, e.g. HOUR; null for EXPRESSION."
+        },
+        {
+          "name": "value_count",
+          "type": "integer",
+          "description": "Number of values supplied; equals used_count because blanks are refused, not skipped."
+        },
+        {
+          "name": "used_count",
+          "type": "integer",
+          "description": "Number of values that entered the computation."
+        },
+        {
+          "name": "method_code",
+          "type": "string",
+          "description": "Percentile method applied (NEAREST_RANK or LINEAR_TYPE7); null when no percentile was computed."
+        },
+        {
+          "name": "percentiles_requested",
+          "type": "array",
+          "description": "Percentiles in (0,100] requested, e.g. [90]; empty when none."
+        },
+        {
+          "name": "results",
+          "type": "array",
+          "description": "CalculationResult rows frozen with this record."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "UTC ISO-8601 creation timestamp from the environment clock; a superseding record's timestamp is later than the record it replaces."
+        },
+        {
+          "name": "local_time",
+          "type": "string",
+          "description": "Same instant in America/Chicago (CDT, UTC-5), e.g. 2026-07-20T09:12:03-05:00."
+        }
+      ]
+    },
+    {
+      "name": "CalculationResult",
+      "role": "One returned figure of a saved calculation, always labeled with its unit so the workbook prints hours without a second conversion done from memory.",
+      "visibility": "indirect",
+      "lifecycle": "Produced only inside save_calculation and supersede_calculation, read back through get_calculation and list_calculations, never edited; a wrong figure is corrected by a superseding calculation producing new rows.",
+      "fields": [
+        {
+          "name": "result_label",
+          "type": "string",
+          "description": "count, sum, mean, weighted_mean, median, min, max, p90 (or p<percentile>), converted_value, or value for an expression."
+        },
+        {
+          "name": "value",
+          "type": "string",
+          "description": "Figure at full decimal precision as an exact decimal literal string, in unit_code."
+        },
+        {
+          "name": "unit_code",
+          "type": "string",
+          "description": "Unit of the figure, e.g. HOUR, POUND, MILE, or COUNT for the dimensionless count."
+        },
+        {
+          "name": "unit_symbol",
+          "type": "string",
+          "description": "Display symbol of unit_code, e.g. h, lb, mi, count."
+        },
+        {
+          "name": "display_value",
+          "type": "string",
+          "description": "value rounded for presentation to display_precision decimal places; never an input to a later computation."
+        },
+        {
+          "name": "percentile",
+          "type": "number",
+          "description": "The percentile this row represents, e.g. 90; null for non-percentile rows."
+        },
+        {
+          "name": "method_code",
+          "type": "string",
+          "description": "Percentile method used for this row; null otherwise."
+        },
+        {
+          "name": "consequence_note",
+          "type": "string",
+          "description": "Stated consequence where the method changes the figure, e.g. NEAREST_RANK returned the maximum for n < 10; null when none applies."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "compute_statistics",
+      "goal": "Compute descriptive statistics over supplied values in decimal arithmetic, returning every figure labeled with its unit and the inputs and percentile method it used, so the analyst can read count, weighted mean, median and P90 per terminal before saving a citable calculation.",
+      "behavior": "Pure computation; nothing is written (use save_calculation to freeze the figures). Requires a non-empty values array and a source_unit_code from the catalog. All figures are computed on the unrounded supplied decimals; when target_unit_code is given, each unit-bearing figure is scaled by the exact catalog factor ratio (count stays COUNT), so a P90 computed in MINUTE then scaled equals the P90 of the scaled values. statistics defaults to count, sum, mean, median, min, max, plus weighted_mean when weights were supplied and one p<percentile> row per requested percentile. percentile rows use method_code (default NEAREST_RANK) and carry a consequence_note where the method changes the figure (e.g. P90 equals the maximum because ceil(0.9*n) = n for n < 10; P50 differs from median for even n). weighted_mean requires weights of the same length as values, non-negative, at least one positive, and returns sum(w*x)/sum(w). Returns value_count, used_count, weights_used, the source and target units, the requested percentiles, the method and every result row. Refuses: an empty values array; a null, blank or non-numeric value (message names the offending index) rather than skipping it; a length mismatch between values and weights; all-zero weights; a statistic code not in the catalog; weighted_mean without weights; percentile without percentiles; a percentile outside (0,100]; an unknown unit code or incompatible dimensions; and, when case_reference is supplied, a source_unit_code contradicting that case's declared unit for the quantity, or a case_reference with no recorded policy.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "array",
+          "description": "Values to summarize, one or more; each a JSON number or exact decimal literal string.",
+          "items": {
+            "type": [
+              "integer",
+              "number",
+              "string"
+            ]
+          },
+          "name": "values",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Catalog code the values are expressed in, e.g. MINUTE.",
+          "name": "source_unit_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional catalog code to report in, e.g. HOUR; omit to report in source.",
+          "nullable": true,
+          "name": "target_unit_code",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional dimensionless weights with the same length as values; non-negative.",
+          "items": {
+            "type": [
+              "integer",
+              "number",
+              "string"
+            ]
+          },
+          "nullable": true,
+          "name": "weights",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional subset of count, sum, mean, weighted_mean, median, min, max, percentile.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "statistics",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Percentiles in (0,100], e.g. [90, 50]; required when percentile is requested.",
+          "items": {
+            "type": [
+              "integer",
+              "number",
+              "string"
+            ]
+          },
+          "nullable": true,
+          "name": "percentiles",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "NEAREST_RANK (default) or LINEAR_TYPE7; travels on every percentile row.",
+          "nullable": true,
+          "name": "method_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional case identifier whose recorded unit policy must agree.",
+          "nullable": true,
+          "name": "case_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Decimal places for display_value, 0-12; default 6.",
+          "nullable": true,
+          "name": "display_precision",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "value_count": 4,
+            "used_count": 4,
+            "weights_used": false,
+            "source_unit_code": "MINUTE",
+            "target_unit_code": "HOUR",
+            "percentiles_requested": [
+              50,
+              90
+            ],
+            "method_code": "NEAREST_RANK",
+            "display_precision": 6,
+            "results": [
+              {
+                "result_label": "count",
+                "value": "4",
+                "unit_code": "COUNT",
+                "unit_symbol": "count",
+                "display_value": "4",
+                "percentile": null,
+                "method_code": null,
+                "consequence_note": null
+              },
+              {
+                "result_label": "median",
+                "value": "0.04166666666666666666666666667",
+                "unit_code": "HOUR",
+                "unit_symbol": "h",
+                "display_value": "0.041667",
+                "percentile": null,
+                "method_code": null,
+                "consequence_note": null
+              },
+              {
+                "result_label": "p50",
+                "value": "0.03333333333333333333333333333",
+                "unit_code": "HOUR",
+                "unit_symbol": "h",
+                "display_value": "0.033333",
+                "percentile": 50,
+                "method_code": "NEAREST_RANK",
+                "consequence_note": "NEAREST_RANK p50 differs from median for even n: rank ceil(0.5*4)=2."
+              },
+              {
+                "result_label": "p90",
+                "value": "0.06666666666666666666666666667",
+                "unit_code": "HOUR",
+                "unit_symbol": "h",
+                "display_value": "0.066667",
+                "percentile": 90,
+                "method_code": "NEAREST_RANK",
+                "consequence_note": "NEAREST_RANK returned the maximum because ceil(0.9*n) = n for n < 10."
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "NULL_VALUE",
+              "message": "values[2] is null or blank; blank inputs are refused rather than skipped because dropping a row changes the count.",
+              "field": "values"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "convert_values",
+      "goal": "Convert one value or a list of values between documented units using the exact catalog factors, so dwell minutes become the hours the client reads and weight or distance can be restated, each figure returned with its target unit.",
+      "behavior": "Pure computation; nothing is written (use save_calculation to freeze a citable conversion). Looks both unit codes up in the closed catalog and converts each value as value * to_base_factor(source) / to_base_factor(target) in decimal arithmetic at 28 significant digits, so 3000 MINUTE gives exactly 50 HOUR and 1 POUND gives 0.45359237 KILOGRAM. Returns the exact factor as numerator/denominator decimal strings taken from the catalog plus a factor_display, one result row per supplied value carrying index, source_value, converted_value (full precision), display_value and the target unit, and the count. Refuses: an unknown unit code; source and target in different quantities (MINUTE to KILOGRAM); an empty values list; a null, blank or non-numeric value (message names the offending index); and, when case_reference is supplied, a source_unit_code that contradicts the case policy's declared unit for that quantity (a brief already says dwell is captured in MINUTE, so asserting HOUR is refused rather than silently fixed) or a case_reference with no recorded policy.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "array",
+          "description": "Values to convert, one or more; each a JSON number or exact decimal literal string.",
+          "items": {
+            "type": [
+              "integer",
+              "number",
+              "string"
+            ]
+          },
+          "name": "values",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Catalog code the values are expressed in, e.g. MINUTE.",
+          "name": "source_unit_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Catalog code to report in; must share the source's dimension, e.g. HOUR.",
+          "name": "target_unit_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional case identifier whose recorded unit policy must agree.",
+          "nullable": true,
+          "name": "case_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Decimal places for display_value, 0-12; default 6.",
+          "nullable": true,
+          "name": "display_precision",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "source_unit_code": "MINUTE",
+            "source_unit_symbol": "min",
+            "target_unit_code": "HOUR",
+            "target_unit_symbol": "h",
+            "factor": {
+              "numerator": "1",
+              "denominator": "60"
+            },
+            "factor_display": "0.016667",
+            "count": 2,
+            "display_precision": 6,
+            "results": [
+              {
+                "index": 0,
+                "source_value": "3000",
+                "converted_value": "50",
+                "display_value": "50.000000",
+                "unit_code": "HOUR",
+                "unit_symbol": "h"
+              },
+              {
+                "index": 1,
+                "source_value": "90",
+                "converted_value": "1.5",
+                "display_value": "1.500000",
+                "unit_code": "HOUR",
+                "unit_symbol": "h"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "INCOMPATIBLE_QUANTITIES",
+              "message": "MINUTE is a time unit and KILOGRAM is a mass unit; they cannot be converted.",
+              "field": "target_unit_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "evaluate_expression",
+      "goal": "Evaluate an ordinary arithmetic expression over decimal literals and return the resulting value labeled with its dimensionless unit, so the analyst can check a total before it goes into the workbook.",
+      "behavior": "Pure computation; nothing is written. Supports decimal literals (integer or fractional, optional leading sign), + - * /, parentheses, unary plus and minus, and exponentiation written **. Evaluates in decimal arithmetic at 28 significant digits; the result is returned as a decimal literal string plus display_value rounded to display_precision. Returns the normalized parsed_expression and the number of operands. Refuses: an empty expression, a malformed expression (message names the 1-based character position), an unsupported character or operator, division by zero, and any non-finite or overflowed result — Infinity or NaN is never returned as a business figure. No unit conversion happens inside an expression: the result unit is DIMENSIONLESS (symbol 1) and must be converted with convert_values.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Arithmetic over decimal literals, e.g. \"3000 / 60 + 10\" or \"-(2 + 3) ** 2\".",
+          "name": "expression",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Decimal places for display_value, 0-12; default 6.",
+          "nullable": true,
+          "name": "display_precision",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "expression": "3000 / 60 + 10",
+            "parsed_expression": "3000 / 60 + 10",
+            "value": "60",
+            "display_value": "60.000000",
+            "unit_code": "DIMENSIONLESS",
+            "unit_symbol": "1",
+            "operand_count": 3,
+            "display_precision": 6
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "INVALID_EXPRESSION",
+              "message": "Unexpected ')' at position 8.",
+              "field": "expression"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_calculation",
+      "goal": "Read one calculation in full — inputs, unit pair, method, labeled figures, supersession or void links and timestamps — so the delivery lead can confirm the calculation matches the figures in the deliverable and the analyst can trace what a replacement changed.",
+      "behavior": "Pure read; nothing is written. Returns the complete frozen record including every result row with unit_code, unit_symbol, value and display_value, the blank-label flag, policy_revision, the supersession or void reason and the peer source_reference echoed verbatim. SUPERSEDED and VOIDED records are returned in full with their status; no status change is recorded by reading. Refuses an unknown calculation_reference with CALCULATION_NOT_FOUND.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Calculation to read, e.g. CAL-0001.",
+          "name": "calculation_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "calculation": {
+              "calculation_reference": "CAL-0001",
+              "case_reference": "HF-Q2-2026-XD",
+              "calculation_kind": "CONVERSION",
+              "title": "DUL dwell total in hours",
+              "group_label": "DUL",
+              "group_label_blank": false,
+              "status": "SUPERSEDED",
+              "supersedes_calculation_reference": null,
+              "superseded_by_calculation_reference": "CAL-0002",
+              "supersession_reason": "dataset version 2 published with Superior rows recoded from DUL",
+              "void_reason": null,
+              "source_reference": "DS-HF-v1 / QB-0001",
+              "policy_revision": 1,
+              "display_precision": 6,
+              "expression": null,
+              "values": [
+                "3000"
+              ],
+              "weights": null,
+              "source_unit_code": "MINUTE",
+              "target_unit_code": "HOUR",
+              "value_count": 1,
+              "used_count": 1,
+              "method_code": null,
+              "percentiles_requested": [],
+              "results": [
+                {
+                  "result_label": "converted_value",
+                  "value": "50",
+                  "unit_code": "HOUR",
+                  "unit_symbol": "h",
+                  "display_value": "50.000000",
+                  "percentile": null,
+                  "method_code": null,
+                  "consequence_note": null
+                }
+              ],
+              "created_at": "2026-07-20T14:12:03Z",
+              "local_time": "2026-07-20T09:12:03-05:00"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_case_unit_policy",
+      "goal": "Read back the current unit commitments, revision and timestamps for one case so the analyst can confirm which units a saved calculation was checked against.",
+      "behavior": "Pure read; nothing is written. Returns the current policy record with its full history of prior commitments. Refuses an unknown or empty case_reference with MISSING_CASE_POLICY, naming the case_reference field, so a caller can tell an unrecorded case from an empty result.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case identifier as issued by the brief and echoed at recording.",
+          "name": "case_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "policy": {
+              "case_reference": "HF-Q2-2026-XD",
+              "client_name": "Halverson Freight",
+              "dwell_capture_unit": "MINUTE",
+              "dwell_reporting_unit": "HOUR",
+              "weight_unit": "POUND",
+              "distance_unit": "MILE",
+              "revision": 2,
+              "correction_reason": "brief amendment: dwell now read in HOUR only",
+              "recorded_at": "2026-07-20T14:05:12Z",
+              "updated_at": "2026-07-21T15:10:44Z",
+              "history": [
+                {
+                  "revision": 1,
+                  "dwell_capture_unit": "MINUTE",
+                  "dwell_reporting_unit": "HOUR",
+                  "weight_unit": "POUND",
+                  "distance_unit": "MILE",
+                  "correction_reason": null,
+                  "recorded_at": "2026-07-20T14:05:12Z",
+                  "updated_at": "2026-07-20T14:05:12Z"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_calculations",
+      "goal": "Discover the calculation references saved for a case, filtered by kind, status and group label, so the analyst and the delivery lead can find the ACTIVE calculation for each terminal and the replaced ones behind it.",
+      "behavior": "Pure read; nothing is written. Returns summary rows (reference, kind, title, group_label, group_label_blank, status, unit pair, value_count, method_code, supersession links, created_at, local_time) without the full result rows, newest first, with total, limit and offset. All filters are exact matches and optional; an empty list is a normal result. Use get_calculation for a record's frozen figures.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case whose calculations to list, e.g. HF-Q2-2026-XD.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter, one of EXPRESSION, CONVERSION, STATISTICS.",
+          "nullable": true,
+          "name": "calculation_kind",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter, one of ACTIVE, SUPERSEDED, VOIDED.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact group label filter; an empty string selects the blank group.",
+          "nullable": true,
+          "name": "group_label",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Maximum rows to return, 1-100; default 20.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows to skip for pagination; default 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "calculations": [
+              {
+                "calculation_reference": "CAL-0002",
+                "calculation_kind": "STATISTICS",
+                "title": "DUL dwell hours by reason",
+                "group_label": "DUL",
+                "group_label_blank": false,
+                "status": "ACTIVE",
+                "source_unit_code": "MINUTE",
+                "target_unit_code": "HOUR",
+                "value_count": 4,
+                "method_code": "NEAREST_RANK",
+                "supersedes_calculation_reference": "CAL-0001",
+                "superseded_by_calculation_reference": null,
+                "created_at": "2026-07-21T16:02:41Z",
+                "local_time": "2026-07-21T11:02:41-05:00"
+              }
+            ],
+            "total": 2,
+            "limit": 20,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_case_unit_policies",
+      "goal": "Discover which case references already have a recorded unit policy, so the analyst can find the case she is computing for without inventing a case reference and can see at a glance which revisions are current.",
+      "behavior": "Pure read over recorded policies; nothing is written. Returns one row per case reference with its current commitments, revision and updated_at, newest update first. Optional exact client_name filter. Paginated with limit (1-100, default 20) and offset (default 0) and a total count; an empty list is a normal result.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact client display name filter, e.g. Halverson Freight.",
+          "nullable": true,
+          "name": "client_name",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Maximum rows to return, 1-100; default 20.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows to skip for pagination; default 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "policies": [
+              {
+                "case_reference": "HF-Q2-2026-XD",
+                "client_name": "Halverson Freight",
+                "dwell_capture_unit": "MINUTE",
+                "dwell_reporting_unit": "HOUR",
+                "weight_unit": "POUND",
+                "distance_unit": "MILE",
+                "revision": 1,
+                "updated_at": "2026-07-20T14:05:12Z"
+              }
+            ],
+            "total": 1,
+            "limit": 20,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_statistic_catalog",
+      "goal": "Discover the statistic codes, their required inputs and unit behavior, the two percentile method codes, the default display precision and the two non-catalog unit labels used for dimensionless figures, before computing or saving anything.",
+      "behavior": "Pure read of static reference data; nothing is written and there are no parameters. Returns the statistic catalog, the percentile methods with their definitions and consequence notes, default_display_precision (6), and the labels for a count (unit_code COUNT, symbol count) and for an expression value (unit_code DIMENSIONLESS, symbol 1, not convertible).",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "statistics": [
+              {
+                "statistic_code": "weighted_mean",
+                "unit_behavior": "SOURCE_UNIT",
+                "requires_weights": true,
+                "requires_percentiles": false,
+                "definition": "sum(w*x)/sum(w) over unrounded decimal values; weights non-negative, at least one positive"
+              }
+            ],
+            "percentile_methods": [
+              {
+                "method_code": "NEAREST_RANK",
+                "definition": "rank = ceil((p/100)*n) in the ascending 1-based list, p in (0,100]",
+                "reference": "NIST/SEMATECH e-Handbook 1.3.5.6",
+                "consequence_note": "returns the maximum when ceil((p/100)*n) = n, so P90 is the maximum for n < 10; P50 differs from median for even n"
+              }
+            ],
+            "default_display_precision": 6,
+            "count_unit": {
+              "unit_code": "COUNT",
+              "symbol": "count"
+            },
+            "expression_unit": {
+              "unit_code": "DIMENSIONLESS",
+              "symbol": "1"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_units",
+      "goal": "Discover the closed unit catalog (codes, symbols, dimensions and exact factors) before any conversion or unit-bearing statistic, so no caller invents a unit code and every figure can be labeled with a catalog unit.",
+      "behavior": "Pure read over the static six-unit catalog; nothing is written. Optionally filters by quantity. Returns each unit's exact to_base_factor as a decimal string and its base unit. Refuses an unknown quantity value with the shared refusal envelope; an empty result is impossible because the catalog always ships whole.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional dimension filter, one of time, mass, length; omit to list all six units.",
+          "nullable": true,
+          "name": "quantity",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "units": [
+              {
+                "unit_code": "MINUTE",
+                "symbol": "min",
+                "quantity": "time",
+                "to_base_factor": "1",
+                "base_unit_code": "MINUTE",
+                "label": "minute (time)"
+              }
+            ],
+            "count": 6
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "INVALID_QUANTITY",
+              "message": "quantity must be one of time, mass, length.",
+              "field": "quantity"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_case_unit_policy",
+      "goal": "Mirror the engagement brief's unit commitments for a case reference issued upstream, so every later conversion and saved calculation can be checked against the same case and no unsourced hours figure is ever citable.",
+      "behavior": "First recording for a case_reference creates revision 1 with recorded_at and updated_at set from the clock. Recording again for the same case is a correction: it requires correction_reason, increments revision by one, replaces the current unit commitments and pushes the prior commitment into history (newest first) so the earlier commitment stays readable. Validates every unit code against the catalog; dwell_capture_unit and dwell_reporting_unit must both be time units, weight_unit a mass unit, distance_unit a length unit. Refuses an empty or whitespace-only case_reference, an unknown unit code, a wrong quantity for a field, and a repeat recording without a correction_reason. The case_reference is echoed verbatim and never minted here.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case identifier issued by the brief, e.g. HF-Q2-2026-XD; echoed verbatim.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Client display name from the brief, e.g. Halverson Freight.",
+          "name": "client_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Time unit code the source records dwell in, e.g. MINUTE.",
+          "name": "dwell_capture_unit",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Time unit code the client reads dwell in, e.g. HOUR.",
+          "name": "dwell_reporting_unit",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Mass unit code the case declares for weight, e.g. POUND.",
+          "name": "weight_unit",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Length unit code the case declares for distance, e.g. MILE.",
+          "name": "distance_unit",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why an existing policy is replaced; required on a repeat recording.",
+          "nullable": true,
+          "name": "correction_reason",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "policy": {
+              "case_reference": "HF-Q2-2026-XD",
+              "client_name": "Halverson Freight",
+              "dwell_capture_unit": "MINUTE",
+              "dwell_reporting_unit": "HOUR",
+              "weight_unit": "POUND",
+              "distance_unit": "MILE",
+              "revision": 1,
+              "correction_reason": null,
+              "recorded_at": "2026-07-20T14:05:12Z",
+              "updated_at": "2026-07-20T14:05:12Z",
+              "history": []
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "save_calculation",
+      "goal": "Freeze one computation's exact inputs, unit pair, method and labeled figures into the next numbered calculation reference for a case, so the delivery lead can cite the calculation that matches the figures printed in the workbook.",
+      "behavior": "Recomputes the figures from the supplied inputs in decimal arithmetic and stores them frozen; assigns the next global calculation_reference (CAL-0001, CAL-0002, ...). calculation_kind decides which inputs are required: EXPRESSION needs expression; CONVERSION needs values with source_unit_code and target_unit_code; STATISTICS needs values plus optional weights, percentiles, method_code and target_unit_code. Every kind requires a case_reference that already has a recorded unit policy (read at its current revision and stored as policy_revision), and the target unit must be that case's declared reporting unit for the quantity (dwell: source_unit_code must equal dwell_capture_unit, target_unit_code must equal dwell_reporting_unit) — a simulator policy so the workbook prints hours, not seconds; an ad-hoc conversion in another unit stays unsaved. Stores the exact decimal literals supplied, value_count and used_count, the blank-label flag, the chosen method and every result row with unit_code, unit_symbol, value and display_value. Refuses: a missing or whitespace-only case_reference; a case_reference with no recorded policy (MISSING_CASE_POLICY); a target unit that is not the declared reporting unit (NON_REPORTING_UNIT); a source unit contradicting the capture unit (SOURCE_UNIT_MISMATCH); inputs missing for the stated kind; and every compute-time refusal (invalid expression, incompatible units, null value with index, weights length mismatch, all-zero weights, percentile out of range). A blank or whitespace-only group_label is accepted and stored verbatim with group_label_blank true.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case identifier issued by the brief; must already have a unit policy.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of EXPRESSION, CONVERSION, STATISTICS.",
+          "name": "calculation_kind",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Short human title, e.g. DUL dwell hours by reason.",
+          "name": "title",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Grouping label carried verbatim from the query desk; blank is flagged.",
+          "nullable": true,
+          "name": "group_label",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opaque peer citation stored and echoed verbatim, never validated.",
+          "nullable": true,
+          "name": "source_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Arithmetic expression for kind EXPRESSION; ignored for other kinds.",
+          "nullable": true,
+          "name": "expression",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Values for kind CONVERSION or STATISTICS, each a number or decimal literal string.",
+          "items": {
+            "type": [
+              "integer",
+              "number",
+              "string"
+            ]
+          },
+          "nullable": true,
+          "name": "values",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Weights for weighted_mean in kind STATISTICS; same length as values.",
+          "items": {
+            "type": [
+              "integer",
+              "number",
+              "string"
+            ]
+          },
+          "nullable": true,
+          "name": "weights",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Catalog unit of values for CONVERSION and STATISTICS, e.g. MINUTE.",
+          "nullable": true,
+          "name": "source_unit_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Catalog unit to report in, e.g. HOUR.",
+          "nullable": true,
+          "name": "target_unit_code",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Percentiles in (0,100] to compute for STATISTICS, e.g. [90].",
+          "items": {
+            "type": [
+              "integer",
+              "number",
+              "string"
+            ]
+          },
+          "nullable": true,
+          "name": "percentiles",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "NEAREST_RANK (default) or LINEAR_TYPE7 for STATISTICS.",
+          "nullable": true,
+          "name": "method_code",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Decimal places for display_value, 0-12; default 6.",
+          "nullable": true,
+          "name": "display_precision",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "calculation": {
+              "calculation_reference": "CAL-0001",
+              "case_reference": "HF-Q2-2026-XD",
+              "calculation_kind": "STATISTICS",
+              "title": "DUL dwell hours by reason",
+              "group_label": "DUL",
+              "group_label_blank": false,
+              "status": "ACTIVE",
+              "supersedes_calculation_reference": null,
+              "superseded_by_calculation_reference": null,
+              "supersession_reason": null,
+              "void_reason": null,
+              "source_reference": "DS-HF-v1 / QB-0001",
+              "policy_revision": 1,
+              "display_precision": 6,
+              "expression": null,
+              "values": [
+                "120",
+                "90",
+                "75",
+                "3000"
+              ],
+              "weights": null,
+              "source_unit_code": "MINUTE",
+              "target_unit_code": "HOUR",
+              "value_count": 4,
+              "used_count": 4,
+              "method_code": "NEAREST_RANK",
+              "percentiles_requested": [
+                90
+              ],
+              "results": [
+                {
+                  "result_label": "count",
+                  "value": "4",
+                  "unit_code": "COUNT",
+                  "unit_symbol": "count",
+                  "display_value": "4",
+                  "percentile": null,
+                  "method_code": null,
+                  "consequence_note": null
+                },
+                {
+                  "result_label": "p90",
+                  "value": "50",
+                  "unit_code": "HOUR",
+                  "unit_symbol": "h",
+                  "display_value": "50.000000",
+                  "percentile": 90,
+                  "method_code": "NEAREST_RANK",
+                  "consequence_note": "NEAREST_RANK returned the maximum because ceil(0.9*n) = n for n < 10."
+                }
+              ],
+              "created_at": "2026-07-20T14:12:03Z",
+              "local_time": "2026-07-20T09:12:03-05:00"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "NON_REPORTING_UNIT",
+              "message": "The case reports dwell in HOUR; MINUTE cannot be saved as the citable figure.",
+              "field": "target_unit_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "supersede_calculation",
+      "goal": "Record a re-run against corrected values, weights, label, percentile or method as the next numbered calculation while marking the earlier one superseded with a stated reason, so the delivery lead can cite the calculation matching the corrected workbook and the old figures stay readable.",
+      "behavior": "Preconditions: supersedes_calculation_reference must name an existing calculation whose status is ACTIVE (a SUPERSEDED record cannot be superseded again — cite its replacement instead; a VOIDED record cannot be superseded). Requires a non-empty supersession_reason. Accepts the same input fields as save_calculation and recomputes the figures from them; every input may be changed, and any input omitted from a STATISTICS or CONVERSION re-run is taken from the record being superseded (the unit pair is always re-checked against the case's current policy revision). Effects: creates the next calculation_reference with status ACTIVE and supersedes_calculation_reference set; sets the earlier record's status to SUPERSEDED, superseded_by_calculation_reference to the new reference and supersession_reason to the stated reason, leaving all of its inputs and figures untouched and readable. Refuses: an unknown supersedes reference; a target whose status is not ACTIVE; a missing reason; and every compute-time or policy refusal save_calculation can raise (missing policy, non-reporting target unit, source unit contradicting the capture unit, invalid expression, incompatible units, null value with index, weights mismatch, all-zero weights, percentile out of range). A mis-keyed case_reference is not repaired here — void the record and save again.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The ACTIVE calculation this re-run replaces, e.g. CAL-0001.",
+          "name": "supersedes_calculation_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the figures changed; stored on both records.",
+          "name": "supersession_reason",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Case identifier; must equal the superseded record's case.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Title for the replacement; omit to reuse the superseded title.",
+          "nullable": true,
+          "name": "title",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Grouping label; omit to reuse the superseded label, blank is flagged.",
+          "nullable": true,
+          "name": "group_label",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opaque peer citation for the corrected evidence, echoed verbatim.",
+          "nullable": true,
+          "name": "source_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement expression for an EXPRESSION record.",
+          "nullable": true,
+          "name": "expression",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Corrected values; omit to reuse the superseded values.",
+          "items": {
+            "type": [
+              "integer",
+              "number",
+              "string"
+            ]
+          },
+          "nullable": true,
+          "name": "values",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Corrected weights; omit to reuse the superseded weights.",
+          "items": {
+            "type": [
+              "integer",
+              "number",
+              "string"
+            ]
+          },
+          "nullable": true,
+          "name": "weights",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected source unit code; omit to reuse the superseded one.",
+          "nullable": true,
+          "name": "source_unit_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected target unit code; omit to reuse the superseded one.",
+          "nullable": true,
+          "name": "target_unit_code",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Corrected percentiles in (0,100]; omit to reuse the superseded ones.",
+          "items": {
+            "type": [
+              "integer",
+              "number",
+              "string"
+            ]
+          },
+          "nullable": true,
+          "name": "percentiles",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected percentile method; omit to reuse the superseded one.",
+          "nullable": true,
+          "name": "method_code",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Corrected display precision 0-12; omit to reuse the superseded one.",
+          "nullable": true,
+          "name": "display_precision",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "calculation": {
+              "calculation_reference": "CAL-0002",
+              "case_reference": "HF-Q2-2026-XD",
+              "calculation_kind": "STATISTICS",
+              "title": "DUL dwell hours by reason",
+              "group_label": "DUL",
+              "group_label_blank": false,
+              "status": "ACTIVE",
+              "supersedes_calculation_reference": "CAL-0001",
+              "superseded_by_calculation_reference": null,
+              "supersession_reason": "dataset version 2 published with Superior rows recoded from DUL",
+              "void_reason": null,
+              "source_reference": "DS-HF-v2 / QB-0002",
+              "policy_revision": 1,
+              "display_precision": 6,
+              "expression": null,
+              "values": [
+                "120",
+                "90",
+                "75",
+                "1200"
+              ],
+              "weights": null,
+              "source_unit_code": "MINUTE",
+              "target_unit_code": "HOUR",
+              "value_count": 4,
+              "used_count": 4,
+              "method_code": "NEAREST_RANK",
+              "percentiles_requested": [
+                90
+              ],
+              "results": [
+                {
+                  "result_label": "count",
+                  "value": "4",
+                  "unit_code": "COUNT",
+                  "unit_symbol": "count",
+                  "display_value": "4",
+                  "percentile": null,
+                  "method_code": null,
+                  "consequence_note": null
+                },
+                {
+                  "result_label": "p90",
+                  "value": "20",
+                  "unit_code": "HOUR",
+                  "unit_symbol": "h",
+                  "display_value": "20.000000",
+                  "percentile": 90,
+                  "method_code": "NEAREST_RANK",
+                  "consequence_note": "NEAREST_RANK returned the maximum because ceil(0.9*n) = n for n < 10."
+                }
+              ],
+              "created_at": "2026-07-21T16:02:41Z",
+              "local_time": "2026-07-21T11:02:41-05:00"
+            },
+            "superseded": {
+              "calculation_reference": "CAL-0001",
+              "status": "SUPERSEDED",
+              "superseded_by_calculation_reference": "CAL-0002",
+              "supersession_reason": "dataset version 2 published with Superior rows recoded from DUL"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "NOT_ACTIVE",
+              "message": "CAL-0001 is SUPERSEDED and cannot be superseded again; supersede CAL-0002 instead.",
+              "field": "supersedes_calculation_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_calculation",
+      "goal": "Retire one ACTIVE calculation built for the wrong case, wrong quantity or an abandoned premise with a stated reason and no replacement, so it stays readable for audit but stops being citable.",
+      "behavior": "Preconditions: the calculation must exist and be ACTIVE. Requires a non-empty void_reason. Effects: sets status to VOIDED and stores void_reason, leaving all inputs, figures and timestamps untouched; the record stays fully readable through get_calculation and list_calculations. Nothing is deleted and no calculation_reference is reused, so a correct calculation saved afterwards takes the next number. Refuses: an unknown calculation_reference; a record already SUPERSEDED or VOIDED, naming its current status; a missing or blank reason.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The ACTIVE calculation to retire, e.g. CAL-0003.",
+          "name": "calculation_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the record is unusable, e.g. saved under the wrong case reference.",
+          "name": "void_reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "calculation": {
+              "calculation_reference": "CAL-0003",
+              "case_reference": "HF-Q2-2026-XD-WRONG",
+              "calculation_kind": "STATISTICS",
+              "title": "DUL dwell hours by reason",
+              "group_label": "DUL",
+              "group_label_blank": false,
+              "status": "VOIDED",
+              "supersedes_calculation_reference": null,
+              "superseded_by_calculation_reference": null,
+              "supersession_reason": null,
+              "void_reason": "mis-keyed case reference; saved again under HF-Q2-2026-XD",
+              "source_reference": null,
+              "policy_revision": 1,
+              "display_precision": 6,
+              "expression": null,
+              "values": [
+                "120",
+                "90"
+              ],
+              "weights": null,
+              "source_unit_code": "MINUTE",
+              "target_unit_code": "HOUR",
+              "value_count": 2,
+              "used_count": 2,
+              "method_code": "NEAREST_RANK",
+              "percentiles_requested": [
+                90
+              ],
+              "results": [
+                {
+                  "result_label": "p90",
+                  "value": "2",
+                  "unit_code": "HOUR",
+                  "unit_symbol": "h",
+                  "display_value": "2.000000",
+                  "percentile": 90,
+                  "method_code": "NEAREST_RANK",
+                  "consequence_note": "NEAREST_RANK returned the maximum because ceil(0.9*n) = n for n < 10."
+                }
+              ],
+              "created_at": "2026-07-20T15:40:11Z",
+              "local_time": "2026-07-20T10:40:11-05:00"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

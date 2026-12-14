@@ -1,0 +1,1328 @@
+{
+  "name": "SafetyDesk",
+  "description": "SafetyDesk is FoundryWorks EHS manager Rosa Jimenez's console for Saucon Mill after-hours and shared-resource exceptions. It receives ShopOffice exception requests, checks employee LOTO training and resource energy-control inspection evidence, and exports versioned approved, denied, expired or withdrawn decisions to ShopOffice.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "EmployeeReference",
+      "role": "Shared read-only employee rows used to validate exception subjects, supervisors, inspectors, and to resolve the signed-in EHS operator.",
+      "visibility": "indirect",
+      "lifecycle": "Shipped with the environment; read by list_reference_data and consumed by import_exception_request, record_energy_control_inspection, review_exception_request, and export_exception_decision. No SafetyDesk tool creates or edits employees.",
+      "fields": [
+        {
+          "name": "employee_id",
+          "type": "string",
+          "description": "Exact shared employee ID such as EMP-3312; never a local database ID."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Employee display name."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "FoundryWorks role, such as operations coordinator or EHS manager."
+        }
+      ]
+    },
+    {
+      "name": "SiteReference",
+      "role": "Shared site identity for the Saucon Mill, used to validate site_id and supply the local IANA time zone.",
+      "visibility": "indirect",
+      "lifecycle": "Shipped with the environment; read by list_reference_data and consumed by import_exception_request and review_exception_request. No SafetyDesk tool creates or edits sites.",
+      "fields": [
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Exact shared site ID SITE-SAU-01."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Saucon Mill."
+        },
+        {
+          "name": "address",
+          "type": "string",
+          "description": "1401 Saucon Works Road, Bethlehem, Northampton County, Pennsylvania, United States."
+        },
+        {
+          "name": "timezone",
+          "type": "string",
+          "description": "IANA time zone America/New_York used for all local calendar tests."
+        }
+      ]
+    },
+    {
+      "name": "ProjectReference",
+      "role": "Shared project rows used to validate the project_id on received exception requests.",
+      "visibility": "indirect",
+      "lifecycle": "Shipped with the environment; read by list_reference_data and consumed by import_exception_request validation. No SafetyDesk tool creates or edits projects.",
+      "fields": [
+        {
+          "name": "project_id",
+          "type": "string",
+          "description": "Exact shared project ID such as FWP-2026-03."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Project name."
+        },
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Site that owns the project; must match the request site_id."
+        }
+      ]
+    },
+    {
+      "name": "ResourceReference",
+      "role": "Shared shop-resource rows plus the local safety profile used to decide after-hours and LOTO scope.",
+      "visibility": "indirect",
+      "lifecycle": "Shipped with the environment; read by list_reference_data, import_exception_request validation, review_exception_request, and export_exception_decision. No tool changes a resource profile.",
+      "fields": [
+        {
+          "name": "resource_id",
+          "type": "string",
+          "description": "Exact shared resource ID such as RES-BAY3."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Resource display name."
+        },
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Site that owns the resource; must match the request site_id."
+        },
+        {
+          "name": "requires_energy_control",
+          "type": "boolean",
+          "description": "True when the resource has a hazardous-energy procedure and requires a current annual EnergyControlInspection before approval."
+        },
+        {
+          "name": "operating_days",
+          "type": "array",
+          "description": "Local operating weekdays as three-letter uppercase tokens: MON, TUE, WED, THU, FRI, SAT, SUN."
+        },
+        {
+          "name": "opens_at_local",
+          "type": "string",
+          "description": "Local opening time HH:MM in America/New_York; normal hours start inclusive."
+        },
+        {
+          "name": "closes_at_local",
+          "type": "string",
+          "description": "Local closing time HH:MM in America/New_York; normal hours end exclusive."
+        }
+      ]
+    },
+    {
+      "name": "TrainingRecord",
+      "role": "SafetyDesk-owned evidence that one employee completed one LOTO training type for one resource, with FoundryWorks local validity.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_training_completion; read by list_safety_evidence and consumed by review_exception_request and export_exception_decision; retired only by void_safety_evidence. Voided records remain readable and never support a new approval. valid_through is a local annual refresher policy, not an OSHA-required expiry, and the record is evidence, not work authorization.",
+      "fields": [
+        {
+          "name": "training_record_id",
+          "type": "string",
+          "description": "Generated SafetyDesk ID in TRN-2026-#### format."
+        },
+        {
+          "name": "employee_id",
+          "type": "string",
+          "description": "Employee who completed training; must be a shared employee row."
+        },
+        {
+          "name": "resource_id",
+          "type": "string",
+          "description": "Resource the training is scoped to; must be a shared resource row."
+        },
+        {
+          "name": "training_type",
+          "type": "string",
+          "description": "One of LOTO_AUTHORIZED_EMPLOYEE, LOTO_AFFECTED_EMPLOYEE, LOTO_PERIODIC_INSPECTOR; only LOTO_AUTHORIZED_EMPLOYEE qualifies for an energy-control resource approval."
+        },
+        {
+          "name": "completed_on",
+          "type": "string",
+          "description": "America/New_York calendar date YYYY-MM-DD on which training was completed; cannot be after the current local date."
+        },
+        {
+          "name": "valid_through",
+          "type": "string",
+          "description": "America/New_York calendar date YYYY-MM-DD, inclusive through the end of that local day."
+        },
+        {
+          "name": "voided",
+          "type": "boolean",
+          "description": "False until void_safety_evidence retires the record; true records remain readable."
+        },
+        {
+          "name": "void_reason",
+          "type": "string",
+          "description": "Non-empty reason recorded at voiding; null while active."
+        },
+        {
+          "name": "voided_at",
+          "type": "string",
+          "description": "Timezone-aware instant when the record was voided; null while active."
+        }
+      ]
+    },
+    {
+      "name": "EnergyControlInspection",
+      "role": "SafetyDesk-owned certification that a resource's energy-control procedure had its annual periodic inspection; evidence about the procedure, not permission for a person to work.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_energy_control_inspection; read by list_safety_evidence and consumed by review_exception_request and export_exception_decision; retired only by void_safety_evidence. Voided records remain readable and never clear the LOTO gate. next_due is computed from inspected_on plus 12 calendar months in America/New_York.",
+      "fields": [
+        {
+          "name": "inspection_id",
+          "type": "string",
+          "description": "Generated SafetyDesk ID in ECP-2026-#### format."
+        },
+        {
+          "name": "resource_id",
+          "type": "string",
+          "description": "Resource whose energy-control procedure was inspected; must require energy control."
+        },
+        {
+          "name": "procedure_reference",
+          "type": "string",
+          "description": "Procedure identifier or title reviewed."
+        },
+        {
+          "name": "inspected_on",
+          "type": "string",
+          "description": "America/New_York calendar date YYYY-MM-DD; cannot be after the current local date."
+        },
+        {
+          "name": "inspector_employee_id",
+          "type": "string",
+          "description": "Shared employee ID of the inspector; must not appear in employees_included."
+        },
+        {
+          "name": "employees_included",
+          "type": "array",
+          "description": "Non-empty unique shared employee IDs whose authorized-employee responsibilities were reviewed with the inspector."
+        },
+        {
+          "name": "findings",
+          "type": "string",
+          "description": "Recorded inspection findings, including deviations found."
+        },
+        {
+          "name": "deviations_corrected",
+          "type": "boolean",
+          "description": "True when deviations were corrected before the inspection was certified."
+        },
+        {
+          "name": "next_due",
+          "type": "string",
+          "description": "Computed America/New_York date inspected_on plus 12 calendar months; inclusive through end of that local day."
+        },
+        {
+          "name": "voided",
+          "type": "boolean",
+          "description": "False until void_safety_evidence retires the record; true records remain readable."
+        },
+        {
+          "name": "void_reason",
+          "type": "string",
+          "description": "Non-empty reason recorded at voiding; null while active."
+        },
+        {
+          "name": "voided_at",
+          "type": "string",
+          "description": "Timezone-aware instant when the record was voided; null while active."
+        }
+      ]
+    },
+    {
+      "name": "ExceptionRequest",
+      "role": "Verbatim received ShopOffice exception-request versions; a caller assertion that is reviewed but never treated as evidence.",
+      "visibility": "direct",
+      "lifecycle": "Created only by import_exception_request; never edited locally. Highest version per exception_request_id is current; prior versions stay readable. A current WITHDRAWN version blocks new decisions. A subject-key change under an existing business ID is refused; the producer must use a new ID and withdraw the old request.",
+      "fields": [
+        {
+          "name": "exception_request_id",
+          "type": "string",
+          "description": "Exact EXC business ID from the wire, such as EXC-2026-0031."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Positive integer; highest version per exception_request_id is current."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Null only on version 1; otherwise the immediately prior integer version."
+        },
+        {
+          "name": "project_id",
+          "type": "string",
+          "description": "Shared project ID; part of the request subject and cannot change under the same business ID."
+        },
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Shared site ID; part of the request subject and cannot change under the same business ID."
+        },
+        {
+          "name": "resource_id",
+          "type": "string",
+          "description": "Shared resource ID; part of the request subject and cannot change under the same business ID."
+        },
+        {
+          "name": "employee_id",
+          "type": "string",
+          "description": "Shared employee ID whose exception is requested; part of the request subject and cannot change under the same business ID."
+        },
+        {
+          "name": "supervisor_id",
+          "type": "string",
+          "description": "Shared employee ID of the authorizing supervisor; may be corrected in a higher version."
+        },
+        {
+          "name": "exception_type",
+          "type": "string",
+          "description": "One of AFTER_HOURS_OPERATION, WEEKEND_OPERATION, LONE_WORKING."
+        },
+        {
+          "name": "requested_start",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant; requested window start inclusive."
+        },
+        {
+          "name": "requested_end",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant; requested window end exclusive for overlap and duration checks."
+        },
+        {
+          "name": "justification",
+          "type": "string",
+          "description": "Non-empty manager-readable reason for the exception; reviewed by the EHS manager and never copied onto the EXD wire."
+        },
+        {
+          "name": "training_record_id",
+          "type": "string",
+          "description": "Caller-cited training record ID; may be unknown at import and is resolved by review."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "One of SUBMITTED, CORRECTED, WITHDRAWN. Version 1 must be SUBMITTED; higher versions must be CORRECTED or WITHDRAWN."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "Source submission instant; cannot be later than current_time at import."
+        }
+      ]
+    },
+    {
+      "name": "ExceptionDecisionDraft",
+      "role": "Unsent local decision under construction so mistaken data can be edited or discarded before any EXD wire is produced.",
+      "visibility": "direct",
+      "lifecycle": "Created or updated by prepare_exception_decision; deleted by discard_decision_draft or consumed by a successful export_exception_decision ISSUE. Never exported itself. It becomes stale and cannot be exported if its request version is no longer current or is WITHDRAWN.",
+      "fields": [
+        {
+          "name": "draft_id",
+          "type": "string",
+          "description": "Generated local draft ID in DRF-2026-#### format."
+        },
+        {
+          "name": "exception_request_id",
+          "type": "string",
+          "description": "The request business ID the draft cites."
+        },
+        {
+          "name": "exception_request_version",
+          "type": "integer",
+          "description": "The request version the draft cites; must be current at export."
+        },
+        {
+          "name": "resource_id",
+          "type": "string",
+          "description": "Copied from the request version."
+        },
+        {
+          "name": "employee_id",
+          "type": "string",
+          "description": "Copied from the request version."
+        },
+        {
+          "name": "training_record_id",
+          "type": "string",
+          "description": "The request's cited training_record_id; the EXD will carry this value."
+        },
+        {
+          "name": "intended_status",
+          "type": "string",
+          "description": "One of APPROVED, DENIED."
+        },
+        {
+          "name": "window_start",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant for the proposed decision window start."
+        },
+        {
+          "name": "window_end",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant for the proposed decision window end."
+        },
+        {
+          "name": "conditions",
+          "type": "string",
+          "description": "Execution controls for an APPROVED draft; null when none. Must be null for a DENIED draft."
+        },
+        {
+          "name": "denial_reasons",
+          "type": "array",
+          "description": "Computed review reason codes supporting a DENIED draft; empty for APPROVED."
+        },
+        {
+          "name": "loto_inspection_id",
+          "type": "string",
+          "description": "Resolved current inspection used by the review; null when not required or not found."
+        },
+        {
+          "name": "review_evaluated_at",
+          "type": "string",
+          "description": "Timezone-aware instant of the review snapshot used to build the draft."
+        }
+      ]
+    },
+    {
+      "name": "ExceptionDecision",
+      "role": "Exported SafetyDesk-to-ShopOffice exception decisions with exact EXD wire values and local review audit.",
+      "visibility": "direct",
+      "lifecycle": "Created by export_exception_decision ISSUE as version 1; later WITHDRAW, EXPIRE, and CORRECT_CONDITIONS create higher versions of the same business ID. Highest version is current and all prior versions remain readable. Authority is limited to the named employee_id, resource_id, window_start..window_end, and conditions; it is not training certification, LOTO authorization, or general work authorization. Voiding supporting evidence never rewrites an EXD; list_exception_decisions flags stale approvals until they are withdrawn or expired.",
+      "fields": [
+        {
+          "name": "exception_decision_id",
+          "type": "string",
+          "description": "Exact EXD business ID generated on ISSUE, such as EXD-2026-0031."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Positive integer; highest version per exception_decision_id is current."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Null only on version 1; otherwise the immediately prior integer version."
+        },
+        {
+          "name": "exception_request_id",
+          "type": "string",
+          "description": "The EXC business ID cited by the decision."
+        },
+        {
+          "name": "exception_request_version",
+          "type": "integer",
+          "description": "The exact EXC version cited by the decision."
+        },
+        {
+          "name": "resource_id",
+          "type": "string",
+          "description": "Named resource; the decision does not authorize any other resource."
+        },
+        {
+          "name": "employee_id",
+          "type": "string",
+          "description": "Named employee; the decision does not authorize any other employee."
+        },
+        {
+          "name": "training_record_id",
+          "type": "string",
+          "description": "The training record cited by the request and relied on for an approval; preserved on every later version."
+        },
+        {
+          "name": "window_start",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant; decision authority starts here."
+        },
+        {
+          "name": "window_end",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant; decision authority ends here and EXPIRE is accepted only after current_time passes it."
+        },
+        {
+          "name": "conditions",
+          "type": "string",
+          "description": "Execution controls for an APPROVED decision; null when none. Preserved through WITHDRAW and EXPIRE and corrected only by CORRECT_CONDITIONS."
+        },
+        {
+          "name": "decided_at",
+          "type": "string",
+          "description": "Timezone-aware instant the decision was first issued; preserved on WITHDRAW, EXPIRE, and CORRECT_CONDITIONS."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "One of APPROVED, DENIED, EXPIRED, WITHDRAWN. DENIED, EXPIRED, and WITHDRAWN are terminal for their version."
+        },
+        {
+          "name": "denial_reasons",
+          "type": "array",
+          "description": "Local-only reason codes for a DENIED decision; empty for APPROVED, WITHDRAWN, or EXPIRED."
+        },
+        {
+          "name": "loto_inspection_id",
+          "type": "string",
+          "description": "Local-only resolved inspection supporting an approval; null when not required or not found."
+        },
+        {
+          "name": "review_evaluated_at",
+          "type": "string",
+          "description": "Local-only review instant used to issue the decision; preserved on later versions."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "discard_decision_draft",
+      "goal": "Delete an unsent decision draft so mistaken data cannot be exported.",
+      "behavior": "Require draft_id. If the draft does not exist, refuse with no write. Delete the draft and return draft_id and discarded true. Exported decisions are unaffected.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The DRF-2026-#### draft to delete.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DRF-2026-0004",
+            "discarded": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_exception_decision",
+      "goal": "Produce the declared SafetyDesk-to-ShopOffice EXD wire (payload_path []) for issuance, withdrawal, expiry, or corrected conditions.",
+      "behavior": "The return body is exactly the 13-key EXD wire with no local fields. action is ISSUE, WITHDRAW, EXPIRE, or CORRECT_CONDITIONS. ISSUE requires draft_id and no exception_decision_id; it revalidates the draft's request version is current and not WITHDRAWN, re-runs the review, enforces the same window, overlap, and existing-decision rules as prepare, generates the next EXD-2026-#### ID, creates version 1 with supersedes_version null, sets decided_at to current_time, stores denial_reasons and loto_inspection_id locally, deletes the draft, and returns APPROVED or DENIED. A DENIED decision requires a currently ineligible review with at least one reason and null conditions. WITHDRAW requires exception_decision_id and a current APPROVED decision; it creates the next version with status WITHDRAWN, supersedes_version equal to the prior version, and every other wire value preserved including decided_at. EXPIRE requires exception_decision_id, a current APPROVED decision, and current_time strictly after window_end; it creates the next version with status EXPIRED and every other wire value preserved. CORRECT_CONDITIONS requires exception_decision_id, a current APPROVED decision, current_time not after window_end, and conditions string or null; it creates the next APPROVED version preserving decided_at and every other wire value except conditions and version metadata. DENIED, EXPIRED, and WITHDRAWN are terminal and cannot be withdrawn, expired, or condition-corrected. Refuse invalid actions, missing conditional identifiers, stale drafts, ineligible approvals, eligible denials, overlapping live approvals, or terminal decisions with no write.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "ISSUE, WITHDRAW, EXPIRE or CORRECT_CONDITIONS.",
+          "enum": [
+            "ISSUE",
+            "WITHDRAW",
+            "EXPIRE",
+            "CORRECT_CONDITIONS"
+          ],
+          "name": "action",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required for ISSUE; the unsent DRF-2026-#### draft to export.",
+          "nullable": true,
+          "name": "draft_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Required for WITHDRAW, EXPIRE and CORRECT_CONDITIONS.",
+          "nullable": true,
+          "name": "exception_decision_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Required for CORRECT_CONDITIONS; new execution controls, or null to clear them.",
+          "nullable": true,
+          "name": "conditions",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "exception_decision_id": "EXD-2026-0031",
+            "version": 1,
+            "supersedes_version": null,
+            "exception_request_id": "EXC-2026-0031",
+            "exception_request_version": 1,
+            "resource_id": "RES-BAY3",
+            "employee_id": "EMP-3312",
+            "training_record_id": "TRN-2026-0091",
+            "window_start": "2026-04-22T01:00:00Z",
+            "window_end": "2026-04-22T05:00:00Z",
+            "conditions": "EHS buddy required; LOTO verification log retained",
+            "decided_at": "2026-04-17T15:12:00Z",
+            "status": "APPROVED"
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_exception_request",
+      "goal": "Receive the declared ShopOffice-to-SafetyDesk exception-request wire (payload_path []) and store the authoritative local copy used by review and decisioning.",
+      "behavior": "Parameters are exactly the 15 EXC wire keys at top level; no extra keys are accepted. Validate site, project, resource, employee, and supervisor against shared rows and require project.site_id and resource.site_id to equal site_id. Require justification to be non-empty and requested_start before requested_end. Require submitted_at not after current_time. Version 1 must have supersedes_version null and status SUBMITTED. A higher version must have supersedes_version equal to version-1, must find that prior version stored, must have status CORRECTED or WITHDRAWN, and must not change project_id, site_id, resource_id, or employee_id; a WITHDRAWN current version is terminal and no later version is accepted. An unknown training_record_id is accepted as a caller assertion. Refuse an exact duplicate or any existing exception_request_id plus version with no write. Store the wire verbatim and return the stored EXC wire object with exactly the wire keys. Refusals use the shared error envelope and leave state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "EXC business ID such as EXC-2026-0031.",
+          "name": "exception_request_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive integer version; the highest version becomes current.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Null on version 1; otherwise the immediately prior version.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Shared project ID such as FWP-2026-03; must belong to site_id.",
+          "name": "project_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Shared site ID; must match the project and resource site.",
+          "name": "site_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Shared resource ID such as RES-BAY3; must belong to site_id.",
+          "name": "resource_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Shared employee ID whose exception is requested.",
+          "name": "employee_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Shared employee ID of the authorizing supervisor.",
+          "name": "supervisor_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "AFTER_HOURS_OPERATION, WEEKEND_OPERATION or LONE_WORKING.",
+          "enum": [
+            "AFTER_HOURS_OPERATION",
+            "WEEKEND_OPERATION",
+            "LONE_WORKING"
+          ],
+          "name": "exception_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant; window start inclusive.",
+          "format": "date-time",
+          "name": "requested_start",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant; must be after requested_start.",
+          "format": "date-time",
+          "name": "requested_end",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty reason for the exception; reviewed, never re-exported.",
+          "name": "justification",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Caller-cited training record ID; may be unknown at import.",
+          "name": "training_record_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SUBMITTED, CORRECTED or WITHDRAWN.",
+          "enum": [
+            "SUBMITTED",
+            "CORRECTED",
+            "WITHDRAWN"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware submission instant; cannot be after current_time.",
+          "format": "date-time",
+          "name": "submitted_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "exception_request_id": "EXC-2026-0031",
+            "version": 1,
+            "supersedes_version": null,
+            "project_id": "FWP-2026-03",
+            "site_id": "SITE-SAU-01",
+            "resource_id": "RES-BAY3",
+            "employee_id": "EMP-3312",
+            "supervisor_id": "EMP-2201",
+            "exception_type": "AFTER_HOURS_OPERATION",
+            "requested_start": "2026-04-22T01:00:00Z",
+            "requested_end": "2026-04-22T05:00:00Z",
+            "justification": "Complete guarded enclosure fit-up before Friday customer run",
+            "training_record_id": "TRN-2026-0091",
+            "status": "SUBMITTED",
+            "submitted_at": "2026-04-16T19:30:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DUPLICATE_IMPORT",
+              "message": "An exception request with this business ID and version is already stored",
+              "field": "exception_request_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_exception_decisions",
+      "goal": "Read exported EXD versions with currentness, lapse, and stale-evidence flags.",
+      "behavior": "Returns decisions array and total integer. Each row contains every EXD wire key plus is_current, window_elapsed, requires_expiry, denial_reasons, stale_reasons, loto_inspection_id, and review_evaluated_at. Default include_history false returns the highest version per exception_decision_id; include_history true returns all versions; a supplied version restricts to that version. window_elapsed is current_time > window_end. requires_expiry is true only for a current APPROVED decision whose window has elapsed. stale_reasons lists TRAINING_RECORD_MISSING_OR_VOIDED, TRAINING_SUBJECT_MISMATCH, TRAINING_NO_LONGER_COVERS_WINDOW, LOTO_INSPECTION_MISSING_OR_VOIDED, or LOTO_INSPECTION_NO_LONGER_COVERS_WINDOW for a current APPROVED decision whose support is no longer valid. No writes; reads never persist expiry or stale state.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Restrict to one EXD business ID.",
+          "nullable": true,
+          "name": "exception_decision_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Restrict to one positive version.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Restrict by the cited EXC business ID.",
+          "nullable": true,
+          "name": "exception_request_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Restrict by the named shared employee ID.",
+          "nullable": true,
+          "name": "employee_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Restrict by the named shared resource ID.",
+          "nullable": true,
+          "name": "resource_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "APPROVED, DENIED, EXPIRED or WITHDRAWN.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "False returns current versions only; true returns all versions.",
+          "nullable": true,
+          "name": "include_history",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "decisions": [
+              {
+                "exception_decision_id": "EXD-2026-0031",
+                "version": 1,
+                "supersedes_version": null,
+                "exception_request_id": "EXC-2026-0031",
+                "exception_request_version": 1,
+                "resource_id": "RES-BAY3",
+                "employee_id": "EMP-3312",
+                "training_record_id": "TRN-2026-0091",
+                "window_start": "2026-04-22T01:00:00Z",
+                "window_end": "2026-04-22T05:00:00Z",
+                "conditions": "EHS buddy required; LOTO verification log retained",
+                "decided_at": "2026-04-17T15:12:00Z",
+                "status": "APPROVED",
+                "is_current": true,
+                "window_elapsed": false,
+                "requires_expiry": false,
+                "denial_reasons": [],
+                "stale_reasons": [],
+                "loto_inspection_id": "ECP-2026-0007",
+                "review_evaluated_at": "2026-04-17T15:10:00Z"
+              }
+            ],
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_exception_requests",
+      "goal": "Read received EXC versions so the operator can discover request IDs and inspect current or historical wire values.",
+      "behavior": "Returns requests array and total integer. Each row contains every EXC wire key plus is_current boolean. Default include_history false returns only the highest version per exception_request_id; include_history true returns all versions. If version is supplied, only that version is returned even when include_history is false. Filters combine with AND. No writes. Refusals use the shared error envelope.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Restrict to one EXC business ID.",
+          "nullable": true,
+          "name": "exception_request_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Restrict to one positive version.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Restrict by SUBMITTED, CORRECTED or WITHDRAWN.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Restrict by the named shared employee ID.",
+          "nullable": true,
+          "name": "employee_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Restrict by the named shared resource ID.",
+          "nullable": true,
+          "name": "resource_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "False returns current versions only; true returns all versions.",
+          "nullable": true,
+          "name": "include_history",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "requests": [
+              {
+                "exception_request_id": "EXC-2026-0031",
+                "version": 1,
+                "supersedes_version": null,
+                "project_id": "FWP-2026-03",
+                "site_id": "SITE-SAU-01",
+                "resource_id": "RES-BAY3",
+                "employee_id": "EMP-3312",
+                "supervisor_id": "EMP-2201",
+                "exception_type": "AFTER_HOURS_OPERATION",
+                "requested_start": "2026-04-22T01:00:00Z",
+                "requested_end": "2026-04-22T05:00:00Z",
+                "justification": "Complete guarded enclosure fit-up before Friday customer run",
+                "training_record_id": "TRN-2026-0091",
+                "status": "SUBMITTED",
+                "submitted_at": "2026-04-16T19:30:00Z",
+                "is_current": true
+              }
+            ],
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_reference_data",
+      "goal": "Discover shared IDs, resource safety profiles, and local enum values used by the desk.",
+      "behavior": "Returns sites, projects, resources, employees, training_types, exception_types, and denial_reasons. All rows are read-only. No writes.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "sites": [
+              {
+                "site_id": "SITE-SAU-01",
+                "name": "Saucon Mill",
+                "address": "1401 Saucon Works Road, Bethlehem, Northampton County, Pennsylvania, United States",
+                "timezone": "America/New_York"
+              }
+            ],
+            "projects": [
+              {
+                "project_id": "FWP-2026-03",
+                "name": "Cell 3 press-brake upgrade",
+                "site_id": "SITE-SAU-01"
+              }
+            ],
+            "resources": [
+              {
+                "resource_id": "RES-BAY3",
+                "name": "Press-brake bay 3",
+                "site_id": "SITE-SAU-01",
+                "requires_energy_control": true,
+                "operating_days": [
+                  "MON",
+                  "TUE",
+                  "WED",
+                  "THU",
+                  "FRI"
+                ],
+                "opens_at_local": "06:00",
+                "closes_at_local": "18:00"
+              }
+            ],
+            "employees": [
+              {
+                "employee_id": "EMP-3312",
+                "name": "Jordan Reyes",
+                "title": "operations coordinator"
+              }
+            ],
+            "training_types": [
+              "LOTO_AUTHORIZED_EMPLOYEE",
+              "LOTO_AFFECTED_EMPLOYEE",
+              "LOTO_PERIODIC_INSPECTOR"
+            ],
+            "exception_types": [
+              "AFTER_HOURS_OPERATION",
+              "WEEKEND_OPERATION",
+              "LONE_WORKING"
+            ],
+            "denial_reasons": [
+              "TRAINING_RECORD_NOT_FOUND",
+              "TRAINING_NOT_CURRENT",
+              "TRAINING_SUBJECT_MISMATCH",
+              "TRAINING_TYPE_NOT_QUALIFYING",
+              "LOTO_INSPECTION_NOT_CURRENT",
+              "RETROACTIVE_REQUEST",
+              "WINDOW_TOO_LONG",
+              "NOT_OUTSIDE_OPERATING_HOURS",
+              "SUPERVISOR_INVALID"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_safety_evidence",
+      "goal": "Read training and inspection evidence with currentness as of a local date.",
+      "behavior": "Returns evidence array and total integer. Filters combine with AND; evidence_kind restricts to TRAINING_RECORD or ENERGY_CONTROL_INSPECTION. as_of is an America/New_York date defaulting to the current local date. Training rows include evidence_kind, training_record_id, employee_id, resource_id, training_type, completed_on, valid_through, voided, void_reason, voided_at, and is_current. Inspection rows include evidence_kind, inspection_id, resource_id, procedure_reference, inspected_on, inspector_employee_id, employees_included, findings, deviations_corrected, next_due, voided, void_reason, voided_at, and is_current. Training is_current when not voided and completed_on <= as_of <= valid_through. Inspection is_current when not voided and inspected_on <= as_of <= next_due. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "TRAINING_RECORD or ENERGY_CONTROL_INSPECTION; omit for both.",
+          "nullable": true,
+          "name": "evidence_kind",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Restrict to training records of one shared employee ID.",
+          "nullable": true,
+          "name": "employee_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Restrict to evidence scoped to one shared resource ID.",
+          "nullable": true,
+          "name": "resource_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "America/New_York date YYYY-MM-DD for currentness; defaults to today.",
+          "nullable": true,
+          "name": "as_of",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "evidence": [
+              {
+                "evidence_kind": "TRAINING_RECORD",
+                "training_record_id": "TRN-2026-0091",
+                "employee_id": "EMP-3312",
+                "resource_id": "RES-BAY3",
+                "training_type": "LOTO_AUTHORIZED_EMPLOYEE",
+                "completed_on": "2026-01-15",
+                "valid_through": "2026-12-31",
+                "voided": false,
+                "void_reason": null,
+                "voided_at": null,
+                "is_current": true
+              }
+            ],
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "prepare_exception_decision",
+      "goal": "Create or edit an unsent decision draft from a current request and current evidence so known-wrong data is never exported.",
+      "behavior": "If draft_id is supplied, load that unexported draft, require it to cite the same exception_request_id, and update it; otherwise create a new draft only if no other active draft exists for that request ID. Re-run the review. For APPROVED, the review must be eligible, window_start and window_end must lie inside the requested window, window_start must be at least current_time, the window must not exceed 12 hours, no live overlapping APPROVED decision may exist for the same employee and resource, and the request version may have no current decision other than WITHDRAWN. For DENIED, the review must be ineligible with at least one reason, the window must equal the requested window, and conditions must be null; the request version may have no current decision other than WITHDRAWN. conditions is a string when present and null when none; empty or whitespace-only strings are refused. Store denial_reasons, resolved loto_inspection_id, and review_evaluated_at, then return the draft. No EXD is exported. Refuse with no write on any failed precondition.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Current EXC business ID the draft will cite.",
+          "name": "exception_request_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Current EXC version the draft will cite.",
+          "name": "exception_request_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "APPROVED or DENIED.",
+          "enum": [
+            "APPROVED",
+            "DENIED"
+          ],
+          "name": "intended_status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant for the proposed window start.",
+          "format": "date-time",
+          "name": "window_start",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant for the proposed window end.",
+          "format": "date-time",
+          "name": "window_end",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Execution controls for an APPROVED draft, or null when none; must be null for DENIED and may not be blank.",
+          "nullable": true,
+          "name": "conditions",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Existing DRF-2026-#### draft to edit; omit to create a new draft.",
+          "nullable": true,
+          "name": "draft_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DRF-2026-0004",
+            "exception_request_id": "EXC-2026-0031",
+            "exception_request_version": 1,
+            "resource_id": "RES-BAY3",
+            "employee_id": "EMP-3312",
+            "training_record_id": "TRN-2026-0091",
+            "intended_status": "APPROVED",
+            "window_start": "2026-04-22T01:00:00Z",
+            "window_end": "2026-04-22T05:00:00Z",
+            "conditions": "EHS buddy required; LOTO verification log retained",
+            "denial_reasons": [],
+            "loto_inspection_id": "ECP-2026-0007",
+            "review_evaluated_at": "2026-04-17T14:10:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_energy_control_inspection",
+      "goal": "Record the annual periodic inspection certification for a resource's energy-control procedure so the LOTO evidence gate can be cleared.",
+      "behavior": "Validate that resource_id exists and requires_energy_control is true. Validate inspector_employee_id and every employees_included ID against shared employees; employees_included must be non-empty and unique and must not contain the inspector. inspected_on is an America/New_York date no later than the current local date. findings is required and deviations_corrected is a boolean. Generate the next ECP-2026-#### ID, compute next_due as inspected_on plus 12 calendar months in America/New_York, store an unvoided record, and return the full inspection with is_current computed as of the current local date. No edit tool exists; mistaken records are retired with void_safety_evidence. Refuse invalid input with no write.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Shared resource ID that requires energy control.",
+          "name": "resource_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Procedure identifier or title reviewed.",
+          "name": "procedure_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/New_York inspection date YYYY-MM-DD; not after today.",
+          "name": "inspected_on",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Shared employee ID of the inspector.",
+          "name": "inspector_employee_id",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Non-empty unique shared employee IDs whose authorized-employee duties were reviewed with the inspector.",
+          "items": {
+            "type": "string"
+          },
+          "name": "employees_included",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Recorded findings, including any deviations found.",
+          "name": "findings",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "True when deviations were corrected before certification.",
+          "name": "deviations_corrected",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "inspection_id": "ECP-2026-0007",
+            "resource_id": "RES-BAY3",
+            "procedure_reference": "ECP-RES-BAY3-2026",
+            "inspected_on": "2026-04-13",
+            "inspector_employee_id": "EMP-6034",
+            "employees_included": [
+              "EMP-3312"
+            ],
+            "findings": "No deviations; ram guarding and LOTO points verified.",
+            "deviations_corrected": true,
+            "next_due": "2027-04-13",
+            "voided": false,
+            "void_reason": null,
+            "voided_at": null,
+            "is_current": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_training_completion",
+      "goal": "Create SafetyDesk-owned LOTO training evidence that a later exception request can cite.",
+      "behavior": "Validate employee_id and resource_id against shared rows. training_type is one of LOTO_AUTHORIZED_EMPLOYEE, LOTO_AFFECTED_EMPLOYEE, LOTO_PERIODIC_INSPECTOR. completed_on and valid_through are America/New_York dates; completed_on cannot be after the current local date and cannot be after valid_through. valid_through is inclusive through the end of that local day. Generate the next TRN-2026-#### ID, store an unvoided record, and return the full training record with is_current computed as of the current local date. No edit tool exists; mistaken records are retired with void_safety_evidence. Refuse invalid input with no write.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Shared employee ID who completed the training.",
+          "name": "employee_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Shared resource ID the training is scoped to.",
+          "name": "resource_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "LOTO_AUTHORIZED_EMPLOYEE, LOTO_AFFECTED_EMPLOYEE or LOTO_PERIODIC_INSPECTOR.",
+          "enum": [
+            "LOTO_AUTHORIZED_EMPLOYEE",
+            "LOTO_AFFECTED_EMPLOYEE",
+            "LOTO_PERIODIC_INSPECTOR"
+          ],
+          "name": "training_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/New_York completion date YYYY-MM-DD; not after today.",
+          "name": "completed_on",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/New_York date YYYY-MM-DD, inclusive to end of local day; must be on or after completed_on.",
+          "name": "valid_through",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "training_record_id": "TRN-2026-0102",
+            "employee_id": "EMP-3312",
+            "resource_id": "RES-BAY3",
+            "training_type": "LOTO_AUTHORIZED_EMPLOYEE",
+            "completed_on": "2026-04-13",
+            "valid_through": "2026-12-31",
+            "voided": false,
+            "void_reason": null,
+            "voided_at": null,
+            "is_current": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "review_exception_request",
+      "goal": "Preflight a current EXC version against training, LOTO inspection, operating-hours, timing, duration, and supervisor gates without writing.",
+      "behavior": "Load exception_request_id at the exact version; refuse if missing, not the current highest version, or current status WITHDRAWN. Checks use exact timezone-aware instants and America/New_York calendar dates with no rounding. Training: the cited record must exist, be unvoided, match employee_id and resource_id, and cover requested_end; for requires_energy_control resources it must also be LOTO_AUTHORIZED_EMPLOYEE, and completed_on cannot be after the requested_start local date. LOTO: for requires_energy_control resources select the unvoided inspection with the latest inspected_on, tie-broken by inspection_id descending, where inspected_on <= requested_start local date and next_due covers requested_end local date; otherwise deny. AFTER_HOURS_OPERATION and WEEKEND_OPERATION require some instant outside Monday-Friday 06:00-18:00 America/New_York, and WEEKEND_OPERATION also requires some Saturday or Sunday local time; LONE_WORKING has no operating-hours test. Deny RETROACTIVE_REQUEST when requested_start is before submitted_at or requested_end is not after current_time. Deny WINDOW_TOO_LONG when requested_end minus requested_start exceeds 12 hours. Deny SUPERVISOR_INVALID when supervisor_id equals employee_id. Return eligible boolean, denial_reasons array using the documented codes, checks booleans, resolved_training_record_id, resolved_loto_inspection_id, and evaluated_at. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "EXC business ID to review.",
+          "name": "exception_request_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact positive request version; must be current and not WITHDRAWN.",
+          "name": "version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "exception_request_id": "EXC-2026-0031",
+            "version": 1,
+            "evaluated_at": "2026-04-17T14:00:00Z",
+            "eligible": false,
+            "denial_reasons": [
+              "LOTO_INSPECTION_NOT_CURRENT"
+            ],
+            "checks": {
+              "request_current": true,
+              "training_record_found": true,
+              "training_subject_matches": true,
+              "training_type_qualifying": true,
+              "training_current": true,
+              "loto_inspection_current": false,
+              "outside_operating_hours": true,
+              "non_retroactive": true,
+              "window_within_limit": true,
+              "supervisor_valid": true
+            },
+            "resolved_training_record_id": "TRN-2026-0091",
+            "resolved_loto_inspection_id": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_safety_evidence",
+      "goal": "Retire mistaken training or inspection evidence without deleting history so it cannot support new approvals.",
+      "behavior": "evidence_kind is TRAINING_RECORD or ENERGY_CONTROL_INSPECTION. Find evidence_id of that kind; refuse if unknown, already voided, or reason is empty. Set voided true, void_reason to the supplied reason, and voided_at to current_time. Return the updated record with is_current false. Prior decisions keep their stored training_record_id and are visibly flagged by list_exception_decisions; no EXD is rewritten. Refuse with no write on invalid input.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "TRAINING_RECORD or ENERGY_CONTROL_INSPECTION.",
+          "enum": [
+            "TRAINING_RECORD",
+            "ENERGY_CONTROL_INSPECTION"
+          ],
+          "name": "evidence_kind",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The TRN-2026-#### or ECP-2026-#### identifier to retire.",
+          "name": "evidence_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty explanation for retiring the evidence.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "evidence_kind": "TRAINING_RECORD",
+            "training_record_id": "TRN-2026-0102",
+            "employee_id": "EMP-3312",
+            "resource_id": "RES-BAY3",
+            "training_type": "LOTO_AUTHORIZED_EMPLOYEE",
+            "completed_on": "2026-04-13",
+            "valid_through": "2026-12-31",
+            "voided": true,
+            "void_reason": "Recorded for the wrong resource",
+            "voided_at": "2026-04-14T14:00:00Z",
+            "is_current": false
+          }
+        }
+      ]
+    }
+  ]
+}

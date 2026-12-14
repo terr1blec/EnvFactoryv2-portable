@@ -1,0 +1,1857 @@
+{
+  "name": "FormCheck",
+  "description": "The studio acceptance tester's console for a client's ordinary public web form: it records the control inventory of a form on a RenderCheck page capture, sends one clearly marked studio-test submission, and records the returned submission reference and acknowledgement — or the observed absence — as citable form-return evidence. It never changes the form or the client's systems.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "RenderCaptureReference",
+      "role": "FormCheck's local mirror of one RenderCheck page capture for the case; it is the sole authorization for inspecting a form, and it carries the domain-check instant the tester must stay after.",
+      "visibility": "indirect",
+      "lifecycle": "Created only by mirror_render_capture from an already-obtained RenderCheck capture payload (FormCheck never captures a page itself); standing moves live -> retaken | voided only through record_capture_standing; read by list_render_captures and get_render_capture; must be live for inspect_form_controls; cited by every TestSubmission and FormEvidence.",
+      "fields": [
+        {
+          "name": "capture_reference",
+          "type": "string",
+          "description": "RenderCheck's capture identifier, unique within FormCheck, supplied by the operator from the RenderCheck observation."
+        },
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "Migration case the capture belongs to (the CutoverDesk case reference handed to the studio's other members)."
+        },
+        {
+          "name": "hostname",
+          "type": "string",
+          "description": "Lowercase FQDN of the migrated site; stored lowercased and compared case-insensitively."
+        },
+        {
+          "name": "page_path",
+          "type": "string",
+          "description": "Path of the captured page, e.g. /contact."
+        },
+        {
+          "name": "page_url",
+          "type": "string",
+          "description": "Absolute URL the editor requested for the capture."
+        },
+        {
+          "name": "final_url",
+          "type": "string",
+          "description": "URL the capture finally resolved to, or null when RenderCheck recorded none; differs from page_url when the page still resolves to the old host."
+        },
+        {
+          "name": "http_status",
+          "type": "integer",
+          "description": "HTTP status the editor observed for the captured page."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Rendered document title, or null when the page had none."
+        },
+        {
+          "name": "main_headings",
+          "type": "array",
+          "description": "Rendered main headings in page order, or null when the editor recorded none."
+        },
+        {
+          "name": "asset_count",
+          "type": "integer",
+          "description": "Number of assets the capture loaded."
+        },
+        {
+          "name": "snapshot_checksum",
+          "type": "string",
+          "description": "SHA-256 hex over the rendered capture: exactly 64 lowercase hex characters; comparable only with another capture of the same page."
+        },
+        {
+          "name": "captured_at",
+          "type": "string",
+          "description": "UTC instant of the capture; may not be later than the desk clock at mirroring time."
+        },
+        {
+          "name": "domain_check_reference",
+          "type": "string",
+          "description": "DomainDesk reference whose post-change delegation read the capture followed."
+        },
+        {
+          "name": "domain_check_checked_as_of",
+          "type": "string",
+          "description": "UTC instant of the DomainDesk post-change delegation read; must be at or before captured_at."
+        },
+        {
+          "name": "forms_present",
+          "type": "array",
+          "description": "Array of {form_id: string|null, form_name: string|null} for the distinct forms RenderCheck saw on the page, in rendered order; empty when the page carried no form. Drives the no-form-present and ambiguous-form refusals."
+        },
+        {
+          "name": "standing",
+          "type": "string",
+          "description": "live | retaken | voided; only a live capture can be inspected or submitted against."
+        },
+        {
+          "name": "superseded_by_capture_reference",
+          "type": "string",
+          "description": "RenderCheck capture that replaced this one when standing is retaken, else null."
+        },
+        {
+          "name": "standing_reason_code",
+          "type": "string",
+          "description": "capture-retaken or capture-voided when the capture was retired, else null."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "UTC instant the mirror row was written (desk clock)."
+        }
+      ]
+    },
+    {
+      "name": "FormControlSnapshot",
+      "role": "The recorded control inventory of the live form on one capture: what fields exist, their types, required and disabled flags, options and the consent control, plus the form's action, method and encoding.",
+      "visibility": "direct",
+      "lifecycle": "Minted by inspect_form_controls against a live capture; a later inspection on the same capture supersedes the previous current snapshot; becomes superseded when its capture is retaken and voided when its capture is voided; read by get_control_snapshot and listed on get_render_capture; consumed by submit_test_submission, which requires standing current.",
+      "fields": [
+        {
+          "name": "control_snapshot_reference",
+          "type": "string",
+          "description": "Desk-minted identifier FC-SNAP-nnnn."
+        },
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "Migration case, copied from the capture."
+        },
+        {
+          "name": "capture_reference",
+          "type": "string",
+          "description": "Capture the form was inspected on."
+        },
+        {
+          "name": "hostname",
+          "type": "string",
+          "description": "Lowercase FQDN, copied from the capture."
+        },
+        {
+          "name": "form_id",
+          "type": "string",
+          "description": "The inspected form's id attribute as observed, or null when it had none."
+        },
+        {
+          "name": "form_name",
+          "type": "string",
+          "description": "The inspected form's name attribute as observed, or null when it had none."
+        },
+        {
+          "name": "form_action_url",
+          "type": "string",
+          "description": "Resolved action URL the form submits to."
+        },
+        {
+          "name": "form_method",
+          "type": "string",
+          "description": "get | post."
+        },
+        {
+          "name": "form_enctype",
+          "type": "string",
+          "description": "application/x-www-form-urlencoded | multipart/form-data | text/plain."
+        },
+        {
+          "name": "submit_control_label",
+          "type": "string",
+          "description": "Label of the form's submit control, or null when none was observed."
+        },
+        {
+          "name": "control_count",
+          "type": "integer",
+          "description": "Number of controls in the ordered control list."
+        },
+        {
+          "name": "controls",
+          "type": "array",
+          "description": "Ordered array of {field_name (string|null), control_type, required (boolean), disabled (boolean), label_text, placeholder (string|null), max_length (integer|null), options (array of {value,label}), checked_default (boolean|null), consent_control (boolean)}."
+        },
+        {
+          "name": "consent_control_present",
+          "type": "boolean",
+          "description": "Derived: true when any control is flagged consent_control."
+        },
+        {
+          "name": "consent_control_name",
+          "type": "string",
+          "description": "Derived field_name of the consent control, or null when there is none."
+        },
+        {
+          "name": "consent_control_required",
+          "type": "boolean",
+          "description": "Derived required flag of the consent control; false when there is no consent control."
+        },
+        {
+          "name": "inspected_at",
+          "type": "string",
+          "description": "UTC instant the inspection was recorded (desk clock)."
+        },
+        {
+          "name": "standing",
+          "type": "string",
+          "description": "current | superseded | voided; only current snapshots accept submissions."
+        },
+        {
+          "name": "superseded_by",
+          "type": "string",
+          "description": "control_snapshot_reference of the snapshot that replaced this one, else null."
+        }
+      ]
+    },
+    {
+      "name": "TestSubmission",
+      "role": "One numbered studio-test submission sent against one control snapshot, with the exact entries sent, the marked message, and the desk-stamped instant; it is the attempt an evidence record cites.",
+      "visibility": "direct",
+      "lifecycle": "Created by submit_test_submission in state awaiting-return; moves to returned via record_returned_record, to no-return via record_missing_return, or to voided via void_test_submission or when its capture is retired; read by get_test_submission and listed on get_render_capture.",
+      "fields": [
+        {
+          "name": "submission_attempt_reference",
+          "type": "string",
+          "description": "Desk-minted identifier FC-SUB-nnnn."
+        },
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "Migration case, copied from the snapshot."
+        },
+        {
+          "name": "capture_reference",
+          "type": "string",
+          "description": "Capture the attempt was made against."
+        },
+        {
+          "name": "control_snapshot_reference",
+          "type": "string",
+          "description": "Snapshot the entries were drawn from."
+        },
+        {
+          "name": "attempt_number",
+          "type": "integer",
+          "description": "1-based sequence of attempts on this capture."
+        },
+        {
+          "name": "submitted_values",
+          "type": "array",
+          "description": "Ordered entry list actually sent: {field_name, control_type, value (string|null), consent_checked (boolean, derived true when the consent control's value is non-null)}."
+        },
+        {
+          "name": "message_field_name",
+          "type": "string",
+          "description": "Field name of the control carrying the studio-test message."
+        },
+        {
+          "name": "message_text",
+          "type": "string",
+          "description": "Message sent; must contain studio_test_marker and equals the entry for message_field_name."
+        },
+        {
+          "name": "studio_test_marker",
+          "type": "string",
+          "description": "The fixed marker string the message had to contain, copied at submission time."
+        },
+        {
+          "name": "request_method",
+          "type": "string",
+          "description": "get | post, copied from the snapshot's form_method."
+        },
+        {
+          "name": "request_url",
+          "type": "string",
+          "description": "URL submitted to, copied from the snapshot's form_action_url."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "UTC instant the desk sent the submission (desk clock, never caller-supplied)."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "awaiting-return | returned | no-return | voided."
+        },
+        {
+          "name": "void_reason_code",
+          "type": "string",
+          "description": "Reason the attempt was voided, else null."
+        }
+      ]
+    },
+    {
+      "name": "FormEvidence",
+      "role": "The citable form-return evidence AcceptanceDesk consumes: one reference per attempt with a version chain, carrying either the returned submission record or the observed absence, its single citable instant, and its standing.",
+      "visibility": "direct",
+      "lifecycle": "Minted at version 1 by record_returned_record (satisfied) or record_missing_return (unsatisfied); a new version of the same reference is minted by correct_form_evidence; becomes stale when its capture is retaken or voided; becomes voided through void_form_evidence or when its attempt is voided; read by get_form_evidence and list_form_evidence; only a satisfied current version is citable as form-return.",
+      "fields": [
+        {
+          "name": "form_evidence_reference",
+          "type": "string",
+          "description": "Desk-minted identifier FC-EV-nnnn, shared by all versions of the same evidence."
+        },
+        {
+          "name": "evidence_kind",
+          "type": "string",
+          "description": "Always form-return."
+        },
+        {
+          "name": "evidence_version",
+          "type": "integer",
+          "description": "1-based version of this evidence reference; corrections mint the next version."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "True for exactly one version per reference; reads and citations use the current version."
+        },
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "Migration case the evidence belongs to."
+        },
+        {
+          "name": "hostname",
+          "type": "string",
+          "description": "Lowercase FQDN, copied from the capture."
+        },
+        {
+          "name": "capture_reference",
+          "type": "string",
+          "description": "Capture cited by the evidence."
+        },
+        {
+          "name": "submission_attempt_reference",
+          "type": "string",
+          "description": "Attempt cited by the evidence; immutable across versions."
+        },
+        {
+          "name": "control_snapshot_reference",
+          "type": "string",
+          "description": "Snapshot cited by the evidence; immutable across versions."
+        },
+        {
+          "name": "outcome",
+          "type": "string",
+          "description": "returned-record | no-returned-record."
+        },
+        {
+          "name": "site_submission_reference",
+          "type": "string",
+          "description": "Reference the client's form handler returned, non-empty only for returned-record, else null."
+        },
+        {
+          "name": "acknowledgement_text",
+          "type": "string",
+          "description": "Acknowledgement text the site showed, non-empty only for returned-record, else null."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "UTC instant the site's returned record was received; at or after submitted_at, at or before the desk clock."
+        },
+        {
+          "name": "response_http_status",
+          "type": "integer",
+          "description": "HTTP status of the site's response, or null when not observed."
+        },
+        {
+          "name": "response_final_url",
+          "type": "string",
+          "description": "URL the response finally resolved to, or null."
+        },
+        {
+          "name": "observed_error_text",
+          "type": "string",
+          "description": "Error text the site showed when no usable record came back, else null."
+        },
+        {
+          "name": "field_errors",
+          "type": "array",
+          "description": "Array of {field_name, message} the site reported for individual controls; empty when none."
+        },
+        {
+          "name": "challenge_present",
+          "type": "boolean",
+          "description": "True when a human-verification or bot challenge was interposed and no usable record came back."
+        },
+        {
+          "name": "evidence_instant",
+          "type": "string",
+          "description": "The single instant AcceptanceDesk cites: received_at for a returned record, observed_at for an absence."
+        },
+        {
+          "name": "observed_at",
+          "type": "string",
+          "description": "UTC instant the desk recorded the outcome (desk clock)."
+        },
+        {
+          "name": "standing",
+          "type": "string",
+          "description": "satisfied | unsatisfied | stale | voided."
+        },
+        {
+          "name": "stale_reason_code",
+          "type": "string",
+          "description": "capture-retaken or capture-voided when the cited capture was retired, else null."
+        },
+        {
+          "name": "void_reason_code",
+          "type": "string",
+          "description": "Coded reason the evidence was voided, else null."
+        },
+        {
+          "name": "void_note",
+          "type": "string",
+          "description": "Optional free-text note recorded with a void, else null."
+        },
+        {
+          "name": "correction_reason",
+          "type": "string",
+          "description": "Reason given when this version replaced an earlier transcription, else null."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "UTC instant this version was written."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "correct_form_evidence",
+      "goal": "Fix a mis-transcribed site reference, acknowledgement text or response detail by minting a superseding version of the same form-return evidence, so the citable record matches what the site actually returned without forging a new observation.",
+      "behavior": "Preconditions and refusals: reference unknown (not-found); its current version is voided or stale (evidence-not-citable — re-observe instead); correction_reason empty (missing-field); a supplied value equal to the current version leaves nothing to correct (no-change). Effects: the current version's is_current becomes false, a new version with evidence_version + 1 becomes current and inherits the immutable bindings (case_reference, hostname, capture_reference, submission_attempt_reference, control_snapshot_reference), outcome, received_at and evidence_instant; supplied fields replace the previous values; standing and stale_reason_code carry over; correction_reason and recorded_at are stamped. The attempt binding and all instants stay unchanged, so a correction can never move the cited instant or revive a stale capture. Returns the new current version. Contrast: the reference was typed as CKC-4821 when the page showed CKC-48213 — a version 2 with correction_reason replaces it; but if the wrong response was recorded altogether, void_form_evidence retires it and a fresh attempt is required.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Evidence reference whose current version is corrected.",
+          "name": "form_evidence_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the transcription is being corrected.",
+          "name": "correction_reason",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected site reference; omit to keep the current value.",
+          "nullable": true,
+          "name": "site_submission_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected acknowledgement text; omit to keep the current one.",
+          "nullable": true,
+          "name": "acknowledgement_text",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected error text on an absence record; omit to keep it.",
+          "nullable": true,
+          "name": "observed_error_text",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Corrected response status; omit to keep the current value.",
+          "nullable": true,
+          "name": "response_http_status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected final URL; omit to keep the current value.",
+          "nullable": true,
+          "name": "response_final_url",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "form_evidence_reference": "FC-EV-0001",
+            "evidence_version": 2,
+            "is_current": true,
+            "outcome": "returned-record",
+            "site_submission_reference": "CKC-48213",
+            "acknowledgement_text": "Thanks — your message has been received.",
+            "received_at": "2026-07-20T21:18:30Z",
+            "evidence_instant": "2026-07-20T21:18:30Z",
+            "standing": "satisfied",
+            "stale_reason_code": null,
+            "correction_reason": "site reference mis-keyed from the thank-you page",
+            "recorded_at": "2026-07-20T21:24:00Z",
+            "citable_as_form_return": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "evidence-not-citable",
+              "message": "current version of FC-EV-0001 is stale; re-inspect the replacement capture and resubmit",
+              "field": "form_evidence_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_control_snapshot",
+      "goal": "Read one recorded control inventory in full, including every control's type, required and disabled flags, options and consent flag, so the tester can compose exact submission values and later explain what was sent.",
+      "behavior": "Read-only. Returns the full FormControlSnapshot including the ordered controls array, derived control_count and consent summary, inspected_at, standing and superseded_by. Refuses not-found when the reference is unknown. A superseded or voided snapshot remains readable but cannot be submitted against.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Snapshot to read, e.g. FC-SNAP-0001.",
+          "name": "control_snapshot_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "control_snapshot_reference": "FC-SNAP-0001",
+            "case_reference": "CK-2026-07",
+            "capture_reference": "RC-1042",
+            "hostname": "copperkettlecoffee.com",
+            "form_id": "contact",
+            "form_name": null,
+            "form_action_url": "https://copperkettlecoffee.com/contact",
+            "form_method": "post",
+            "form_enctype": "application/x-www-form-urlencoded",
+            "submit_control_label": "Send message",
+            "control_count": 5,
+            "controls": [
+              {
+                "field_name": "consent",
+                "control_type": "checkbox",
+                "required": false,
+                "disabled": false,
+                "label_text": "I agree to be contacted about my enquiry",
+                "placeholder": null,
+                "max_length": null,
+                "options": [],
+                "checked_default": false,
+                "consent_control": true
+              }
+            ],
+            "consent_control_present": true,
+            "consent_control_name": "consent",
+            "consent_control_required": false,
+            "inspected_at": "2026-07-20T21:15:00Z",
+            "standing": "current",
+            "superseded_by": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "not-found",
+              "message": "no control snapshot with reference FC-SNAP-0099",
+              "field": "control_snapshot_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_form_evidence",
+      "goal": "Read one form-return evidence reference with every version of it, so AcceptanceDesk can cite the current version's reference, instant and standing and the tester can see what a correction replaced.",
+      "behavior": "Read-only. Returns form_evidence_reference with versions[] newest first (each carrying evidence_version, is_current, outcome, site_submission_reference, acknowledgement_text, received_at, response_http_status, response_final_url, observed_error_text, field_errors, challenge_present, evidence_instant, observed_at, standing, stale_reason_code, void_reason_code, void_note, correction_reason, recorded_at) plus the immutable bindings case_reference, hostname, capture_reference, submission_attempt_reference, control_snapshot_reference, and citable_as_form_return — true only when the current version is satisfied and its cited capture is still live. Refuses not-found when the reference is unknown.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Evidence reference to read, e.g. FC-EV-0001.",
+          "name": "form_evidence_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "form_evidence_reference": "FC-EV-0001",
+            "evidence_kind": "form-return",
+            "case_reference": "CK-2026-07",
+            "hostname": "copperkettlecoffee.com",
+            "capture_reference": "RC-1042",
+            "submission_attempt_reference": "FC-SUB-0001",
+            "control_snapshot_reference": "FC-SNAP-0001",
+            "citable_as_form_return": true,
+            "versions": [
+              {
+                "evidence_version": 1,
+                "is_current": true,
+                "outcome": "returned-record",
+                "site_submission_reference": "CKC-48213",
+                "acknowledgement_text": "Thanks — your message has been received.",
+                "received_at": "2026-07-20T21:18:30Z",
+                "evidence_instant": "2026-07-20T21:18:30Z",
+                "standing": "satisfied",
+                "stale_reason_code": null,
+                "void_reason_code": null,
+                "correction_reason": null,
+                "recorded_at": "2026-07-20T21:19:00Z"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "not-found",
+              "message": "no form evidence with reference FC-EV-0099",
+              "field": "form_evidence_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Read the closed catalogs the inspection, submission and evidence steps use — control types, form methods and encodings, response statuses, evidence kinds and standings, and void or stale reason codes — so the operator knows which values a tool accepts.",
+      "behavior": "Read-only. With catalog omitted, returns all catalogs. With catalog set to one of control_type, form_method, form_enctype, response_http_status, evidence_kind, evidence_standing, capture_standing, attempt_state, void_reason_code, stale_reason_code, or entry_list_rule, returns just that catalog as a name/codes/notes object. Refuses unknown-catalog when catalog is not one of those names. Values are fixed: control_type includes submittable text, email, tel, textarea, select-one, checkbox, radio, hidden and submit, plus recordable file, reset, button, number and date, of which file is refused for submission; evidence_kind is the shared set domain-delegation, hosting-documentation, rendered-page, public-record, form-return, of which FormCheck mints only form-return.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional catalog name: control_type, form_method, form_enctype, response_http_status, evidence_kind, evidence_standing, capture_standing, attempt_state, void_reason_code, stale_reason_code or entry_list_rule; omit for every catalog.",
+          "nullable": true,
+          "name": "catalog",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "catalogs": [
+              {
+                "name": "form_method",
+                "codes": [
+                  "get",
+                  "post"
+                ],
+                "notes": "as observed on the rendered form"
+              },
+              {
+                "name": "attempt_state",
+                "codes": [
+                  "awaiting-return",
+                  "returned",
+                  "no-return",
+                  "voided"
+                ],
+                "notes": "one attempt per capture while awaiting-return or returned"
+              },
+              {
+                "name": "entry_list_rule",
+                "codes": [
+                  "nameless-controls-excluded",
+                  "disabled-controls-excluded",
+                  "unchecked-choice-contributes-nothing",
+                  "checked-choice-contributes-value-default-on",
+                  "names-compared-exactly"
+                ],
+                "notes": "ordered name/value pairs sent as the form data set"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unknown-catalog",
+              "message": "catalog control_lengths is not defined",
+              "field": "catalog"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_render_capture",
+      "goal": "Read one mirrored capture together with everything resting on it — its control snapshots, its test attempts and the form evidence records it backs — so the tester can see the full state of a capture before deciding to inspect, submit or void.",
+      "behavior": "Read-only. Returns the full capture record plus control_snapshots (each with control_snapshot_reference, form_id, form_name, form_action_url, form_method, form_enctype, control_count, consent_control_present, inspected_at, standing, superseded_by), test_submissions (submission_attempt_reference, attempt_number, state, submitted_at, message_field_name, void_reason_code) and form_evidence (form_evidence_reference, evidence_version, is_current, outcome, standing, evidence_instant). Refuses not-found when capture_reference is unknown.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Capture to read, from mirror_render_capture or list_render_captures.",
+          "name": "capture_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "capture": {
+              "capture_reference": "RC-1042",
+              "case_reference": "CK-2026-07",
+              "hostname": "copperkettlecoffee.com",
+              "page_path": "/contact",
+              "final_url": "https://copperkettlecoffee.com/contact",
+              "http_status": 200,
+              "snapshot_checksum": "9f2c4b7e1a05d38c6b9f0a4d2e7c5183ba64f90d2c1e8b73a5d604f9c2e17b83",
+              "captured_at": "2026-07-20T21:12:00Z",
+              "domain_check_reference": "DC-2087",
+              "domain_check_checked_as_of": "2026-07-20T21:05:00Z",
+              "forms_present": [
+                {
+                  "form_id": "contact",
+                  "form_name": null
+                }
+              ],
+              "standing": "live",
+              "superseded_by_capture_reference": null,
+              "standing_reason_code": null,
+              "recorded_at": "2026-07-20T21:13:00Z"
+            },
+            "control_snapshots": [
+              {
+                "control_snapshot_reference": "FC-SNAP-0001",
+                "form_id": "contact",
+                "form_action_url": "https://copperkettlecoffee.com/contact",
+                "form_method": "post",
+                "form_enctype": "application/x-www-form-urlencoded",
+                "control_count": 5,
+                "consent_control_present": true,
+                "inspected_at": "2026-07-20T21:15:00Z",
+                "standing": "current",
+                "superseded_by": null
+              }
+            ],
+            "test_submissions": [
+              {
+                "submission_attempt_reference": "FC-SUB-0001",
+                "attempt_number": 1,
+                "state": "returned",
+                "submitted_at": "2026-07-20T21:18:00Z",
+                "message_field_name": "message",
+                "void_reason_code": null
+              }
+            ],
+            "form_evidence": [
+              {
+                "form_evidence_reference": "FC-EV-0001",
+                "evidence_version": 1,
+                "is_current": true,
+                "outcome": "returned-record",
+                "standing": "satisfied",
+                "evidence_instant": "2026-07-20T21:18:30Z"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "not-found",
+              "message": "no mirrored capture with reference RC-9999",
+              "field": "capture_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_test_submission",
+      "goal": "Read one recorded studio-test attempt in full — the ordered entries actually sent, the marked message, the desk-stamped instant and its state — so the tester can confirm what went out before recording a return, an absence, or a void.",
+      "behavior": "Read-only. Returns the TestSubmission with submission_attempt_reference, case_reference, capture_reference, control_snapshot_reference, attempt_number, submitted_values[], message_field_name, message_text, studio_test_marker, request_method, request_url, submitted_at, state, void_reason_code, plus any form evidence reference currently citing it. Refuses not-found when the reference is unknown.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Attempt to read, e.g. FC-SUB-0001.",
+          "name": "submission_attempt_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "submission_attempt_reference": "FC-SUB-0001",
+            "case_reference": "CK-2026-07",
+            "capture_reference": "RC-1042",
+            "control_snapshot_reference": "FC-SNAP-0001",
+            "attempt_number": 1,
+            "submitted_values": [
+              {
+                "field_name": "message",
+                "control_type": "textarea",
+                "value": "STUDIO TEST — website migration acceptance check, please disregard",
+                "consent_checked": false
+              }
+            ],
+            "message_field_name": "message",
+            "message_text": "STUDIO TEST — website migration acceptance check, please disregard",
+            "studio_test_marker": "STUDIO TEST",
+            "request_method": "post",
+            "request_url": "https://copperkettlecoffee.com/contact",
+            "submitted_at": "2026-07-20T21:18:00Z",
+            "state": "returned",
+            "void_reason_code": null,
+            "form_evidence_reference": "FC-EV-0001"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "not-found",
+              "message": "no test submission with reference FC-SUB-0099",
+              "field": "submission_attempt_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "inspect_form_controls",
+      "goal": "Record the live control inventory of one form on a mirrored capture — names, types, required and disabled flags, labels, options and the consent control — so the tester knows exactly which entries a studio-test submission may send.",
+      "behavior": "Read-only toward the client's site: it records what the operator observed and never alters the form. Preconditions: the capture exists (not-found) and is live (refuses capture-not-live); the capture's forms_present is non-empty (refuses no-form-present — the alternate path where the page still resolves to the old host); when forms_present holds more than one distinct form, form_id or form_name must select one (refuses ambiguous-form), and the selector must match a listed form (refuses form-not-in-capture). Effects: mints control_snapshot_reference FC-SNAP-nnnn with standing current and inspected_at from the desk clock; any earlier current snapshot on the same capture becomes superseded with superseded_by set. Returns the stored snapshot; control_count and the consent summary are derived from controls, so caller-supplied counts are ignored. Controls without a name are recorded with field_name null and are excluded from the submission entry list.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Live capture to inspect.",
+          "name": "capture_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Resolved action URL the form submits to.",
+          "name": "form_action_url",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "get or post, as observed.",
+          "enum": [
+            "get",
+            "post"
+          ],
+          "name": "form_method",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "application/x-www-form-urlencoded, multipart/form-data or text/plain.",
+          "enum": [
+            "application/x-www-form-urlencoded",
+            "multipart/form-data",
+            "text/plain"
+          ],
+          "name": "form_enctype",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Ordered controls as rendered; each {field_name (string|null), control_type, required, disabled, label_text, placeholder (string|null), max_length (int|null), options (array of {value,label}), checked_default (bool|null), consent_control (bool)}.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "string"
+                    }
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "nullable": true
+            }
+          },
+          "name": "controls",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "id attribute of the form to inspect, when the page lists more than one.",
+          "nullable": true,
+          "name": "form_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "name attribute of the form to inspect, used when form_id is absent.",
+          "nullable": true,
+          "name": "form_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Label of the form's submit control, or null.",
+          "nullable": true,
+          "name": "submit_control_label",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "control_snapshot_reference": "FC-SNAP-0001",
+            "case_reference": "CK-2026-07",
+            "capture_reference": "RC-1042",
+            "hostname": "copperkettlecoffee.com",
+            "form_id": "contact",
+            "form_name": null,
+            "form_action_url": "https://copperkettlecoffee.com/contact",
+            "form_method": "post",
+            "form_enctype": "application/x-www-form-urlencoded",
+            "submit_control_label": "Send message",
+            "control_count": 5,
+            "controls": [
+              {
+                "field_name": "name",
+                "control_type": "text",
+                "required": true,
+                "disabled": false,
+                "label_text": "Your name",
+                "placeholder": "Marisol Reyes",
+                "max_length": 80,
+                "options": [],
+                "checked_default": null,
+                "consent_control": false
+              },
+              {
+                "field_name": "email",
+                "control_type": "email",
+                "required": true,
+                "disabled": false,
+                "label_text": "Email",
+                "placeholder": null,
+                "max_length": null,
+                "options": [],
+                "checked_default": null,
+                "consent_control": false
+              },
+              {
+                "field_name": "message",
+                "control_type": "textarea",
+                "required": true,
+                "disabled": false,
+                "label_text": "Message",
+                "placeholder": null,
+                "max_length": 2000,
+                "options": [],
+                "checked_default": null,
+                "consent_control": false
+              },
+              {
+                "field_name": "consent",
+                "control_type": "checkbox",
+                "required": false,
+                "disabled": false,
+                "label_text": "I agree to be contacted about my enquiry",
+                "placeholder": null,
+                "max_length": null,
+                "options": [],
+                "checked_default": false,
+                "consent_control": true
+              },
+              {
+                "field_name": null,
+                "control_type": "submit",
+                "required": false,
+                "disabled": false,
+                "label_text": "Send message",
+                "placeholder": null,
+                "max_length": null,
+                "options": [],
+                "checked_default": null,
+                "consent_control": false
+              }
+            ],
+            "consent_control_present": true,
+            "consent_control_name": "consent",
+            "consent_control_required": false,
+            "inspected_at": "2026-07-20T21:15:00Z",
+            "standing": "current",
+            "superseded_by": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ambiguous-form",
+              "message": "capture RC-1042 lists 2 forms; supply form_id or form_name",
+              "field": "form_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_form_evidence",
+      "goal": "Discover all form-return evidence recorded for a migration case with its standing and citable flag, so AcceptanceDesk can select the one satisfied reference and the tester can spot stale or voided observations.",
+      "behavior": "Read-only. Returns current versions only, newest evidence_instant first, each with form_evidence_reference, evidence_version, outcome, standing, evidence_instant, capture_reference, submission_attempt_reference, control_snapshot_reference, site_submission_reference, stale_reason_code, void_reason_code and citable_as_form_return. Optional standing filter accepts satisfied, unsatisfied, stale or voided. Refuses missing-field when case_reference is empty; an unknown case returns an empty array.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Migration case reference to list evidence for.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter, one of satisfied, unsatisfied, stale or voided.",
+          "enum": [
+            "satisfied",
+            "unsatisfied",
+            "stale",
+            "voided",
+            null
+          ],
+          "nullable": true,
+          "name": "standing",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "evidence": [
+              {
+                "form_evidence_reference": "FC-EV-0001",
+                "evidence_version": 1,
+                "evidence_kind": "form-return",
+                "outcome": "returned-record",
+                "standing": "satisfied",
+                "evidence_instant": "2026-07-20T21:18:30Z",
+                "capture_reference": "RC-1042",
+                "submission_attempt_reference": "FC-SUB-0001",
+                "control_snapshot_reference": "FC-SNAP-0001",
+                "site_submission_reference": "CKC-48213",
+                "stale_reason_code": null,
+                "void_reason_code": null,
+                "citable_as_form_return": true
+              }
+            ],
+            "count": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "missing-field",
+              "message": "case_reference is required",
+              "field": "case_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_render_captures",
+      "goal": "Discover which captures are mirrored for a migration case and in what standing, so the tester can pick the live capture to inspect and can see which earlier captures were retaken or voided.",
+      "behavior": "Read-only. Returns every mirrored capture for case_reference, newest captured_at first, each with capture_reference, hostname, page_path, http_status, title, snapshot_checksum, captured_at, domain_check_reference, domain_check_checked_as_of, standing, superseded_by_capture_reference, standing_reason_code, and counts of attached control snapshots, test submissions and form evidence records. Optional standing filter accepts live, retaken or voided. Refuses missing-field when case_reference is empty; an unknown case returns an empty captures array rather than an error.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Migration case reference to list captures for.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter, one of live, retaken or voided; omitted returns all.",
+          "enum": [
+            "live",
+            "retaken",
+            "voided",
+            null
+          ],
+          "nullable": true,
+          "name": "standing",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "captures": [
+              {
+                "capture_reference": "RC-1042",
+                "hostname": "copperkettlecoffee.com",
+                "page_path": "/contact",
+                "http_status": 200,
+                "title": "Contact Us | Copper Kettle Coffee",
+                "snapshot_checksum": "9f2c4b7e1a05d38c6b9f0a4d2e7c5183ba64f90d2c1e8b73a5d604f9c2e17b83",
+                "captured_at": "2026-07-20T21:12:00Z",
+                "domain_check_reference": "DC-2087",
+                "domain_check_checked_as_of": "2026-07-20T21:05:00Z",
+                "standing": "live",
+                "superseded_by_capture_reference": null,
+                "standing_reason_code": null,
+                "control_snapshot_count": 1,
+                "test_submission_count": 1,
+                "form_evidence_count": 1
+              }
+            ],
+            "count": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "missing-field",
+              "message": "case_reference is required",
+              "field": "case_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "mirror_render_capture",
+      "goal": "Bring one RenderCheck page capture into FormCheck so the studio tester has an authorized page to exercise; the operator supplies the already-obtained RenderCheck observation, and its capture_reference becomes the identifier every later inspection, attempt and evidence record cites.",
+      "behavior": "Stores a RenderCaptureReference from a complete RenderCheck payload and returns it with standing live. Refuses with the shared envelope when capture_reference is already mirrored and that mirror is live or retaken (duplicate-capture); when the existing mirror has standing voided, the corrected payload replaces it in place under the same reference and the capture becomes live again, while records already voided by the cascade stay readable and voided. Also refuses when captured_at is later than the desk clock (future-capture), when domain_check_checked_as_of is later than captured_at (out-of-order-evidence), when snapshot_checksum is not exactly 64 lowercase hex characters (invalid-checksum), or when case_reference, hostname, page_url, page_path or domain_check_reference is empty (missing-field). hostname is stored lowercased; final_url, title and main_headings are stored as null when omitted. forms_present is the list of distinct forms RenderCheck saw, in rendered order; an empty array is accepted and makes inspect_form_controls refuse no-form-present. Nothing on the client's site is contacted or changed. (Example instants describe a post-cutover session; at open nothing is recorded.)",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "RenderCheck capture identifier, unique among live and retaken mirrors.",
+          "name": "capture_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Migration case reference the capture belongs to.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Public hostname of the migrated site; stored lowercased.",
+          "name": "hostname",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Path of the captured page, e.g. /contact.",
+          "name": "page_path",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Absolute URL the editor requested.",
+          "name": "page_url",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "HTTP status the editor observed for the page.",
+          "name": "http_status",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Number of assets the capture loaded.",
+          "name": "asset_count",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SHA-256 hex over the capture: exactly 64 lowercase hex characters.",
+          "name": "snapshot_checksum",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "UTC ISO-8601 instant of the capture, not later than the desk clock.",
+          "format": "date-time",
+          "name": "captured_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "DomainDesk reference the capture followed.",
+          "name": "domain_check_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "UTC instant of that post-change read, at or before captured_at.",
+          "format": "date-time",
+          "name": "domain_check_checked_as_of",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Distinct forms RenderCheck saw, each {form_id, form_name}; [] when none.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "nullable": true
+            }
+          },
+          "name": "forms_present",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "URL the capture finally resolved to, or null when none was recorded.",
+          "nullable": true,
+          "name": "final_url",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Rendered document title, or null.",
+          "nullable": true,
+          "name": "title",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Rendered main headings in page order, or null.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "main_headings",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "capture_reference": "RC-1042",
+            "case_reference": "CK-2026-07",
+            "hostname": "copperkettlecoffee.com",
+            "page_path": "/contact",
+            "page_url": "https://copperkettlecoffee.com/contact",
+            "final_url": "https://copperkettlecoffee.com/contact",
+            "http_status": 200,
+            "title": "Contact Us | Copper Kettle Coffee",
+            "main_headings": [
+              "Visit us",
+              "Send a note"
+            ],
+            "asset_count": 14,
+            "snapshot_checksum": "9f2c4b7e1a05d38c6b9f0a4d2e7c5183ba64f90d2c1e8b73a5d604f9c2e17b83",
+            "captured_at": "2026-07-20T21:12:00Z",
+            "domain_check_reference": "DC-2087",
+            "domain_check_checked_as_of": "2026-07-20T21:05:00Z",
+            "forms_present": [
+              {
+                "form_id": "contact",
+                "form_name": null
+              }
+            ],
+            "standing": "live",
+            "superseded_by_capture_reference": null,
+            "standing_reason_code": null,
+            "recorded_at": "2026-07-20T21:13:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "out-of-order-evidence",
+              "message": "domain_check_checked_as_of 2026-07-20T21:20:00Z is later than captured_at 2026-07-20T21:12:00Z",
+              "field": "domain_check_checked_as_of"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_capture_standing",
+      "goal": "Apply RenderCheck's own notice that a capture was retaken or voided, retiring everything the tester built on it so no stale form-return evidence stays citable for AcceptanceDesk.",
+      "behavior": "Requires the capture to be live (refuses already-retired when it is not) and reason_code to be one of capture-retaken, capture-voided. For retaken, superseded_by_capture_reference is required, may not equal the capture itself, and if that replacement capture is already mirrored its captured_at must be later than this capture's captured_at (refuses out-of-order-replacement). Effects: capture standing becomes the requested one with superseded_by_capture_reference and standing_reason_code; every control snapshot on it becomes superseded (retaken) or voided (voided); every attempt becomes voided with that reason code; every current form evidence version citing it becomes stale with stale_reason_code set, which makes it uncitable. All retired records stay readable. Returns the capture plus cascade counts.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Capture RenderCheck retired.",
+          "name": "capture_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "New standing, retaken or voided.",
+          "enum": [
+            "retaken",
+            "voided"
+          ],
+          "name": "standing",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "capture-retaken when standing is retaken, capture-voided when voided.",
+          "enum": [
+            "capture-retaken",
+            "capture-voided"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement RenderCheck capture; required for retaken and ignored for voided.",
+          "nullable": true,
+          "name": "superseded_by_capture_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "capture_reference": "RC-1042",
+            "standing": "retaken",
+            "superseded_by_capture_reference": "RC-1051",
+            "standing_reason_code": "capture-retaken",
+            "control_snapshots_superseded": 1,
+            "attempts_voided": 1,
+            "form_evidence_marked_stale": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "already-retired",
+              "message": "capture RC-1042 already has standing voided",
+              "field": "capture_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_missing_return",
+      "goal": "Record that the studio-test submission produced no usable returned record, with the error actually observed, so the absence is auditable and the case's form-return kind is visibly unsatisfied.",
+      "behavior": "Preconditions and refusals: attempt unknown (not-found) or not awaiting-return (attempt-closed); capture no longer live (capture-not-live); none of observed_error_text, a non-empty field_errors entry, response_http_status of 400 or above, or challenge_present true supplied (no-observation — an absence must cite something observed). Effects: attempt state becomes no-return; mints form_evidence_reference FC-EV-nnnn at version 1, is_current true, outcome no-returned-record, standing unsatisfied, received_at and site_submission_reference null, observed_at and evidence_instant from the desk clock. The record stays readable and auditable but never satisfies form-return, and because the attempt is no-return a further attempt on the same capture is permitted. Returns the evidence record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Attempt in state awaiting-return, e.g. FC-SUB-0001.",
+          "name": "submission_attempt_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Error text the site showed, or null when it showed none.",
+          "nullable": true,
+          "name": "observed_error_text",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Per-control errors the site reported, each {field_name, message}.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "nullable": true
+            }
+          },
+          "nullable": true,
+          "name": "field_errors",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "HTTP status of the response, or null when not observed.",
+          "nullable": true,
+          "name": "response_http_status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "URL the response finally resolved to, or null.",
+          "nullable": true,
+          "name": "response_final_url",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "True when a human-verification or bot challenge was interposed.",
+          "nullable": true,
+          "name": "challenge_present",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "form_evidence_reference": "FC-EV-0002",
+            "evidence_kind": "form-return",
+            "evidence_version": 1,
+            "is_current": true,
+            "case_reference": "CK-2026-07",
+            "hostname": "copperkettlecoffee.com",
+            "capture_reference": "RC-1042",
+            "submission_attempt_reference": "FC-SUB-0002",
+            "control_snapshot_reference": "FC-SNAP-0001",
+            "outcome": "no-returned-record",
+            "site_submission_reference": null,
+            "acknowledgement_text": null,
+            "received_at": null,
+            "response_http_status": 422,
+            "response_final_url": "https://copperkettlecoffee.com/contact",
+            "observed_error_text": "We could not accept this message. Please try again later.",
+            "field_errors": [
+              {
+                "field_name": "message",
+                "message": "Message could not be delivered"
+              }
+            ],
+            "challenge_present": false,
+            "evidence_instant": "2026-07-20T21:26:00Z",
+            "observed_at": "2026-07-20T21:26:00Z",
+            "standing": "unsatisfied",
+            "stale_reason_code": null,
+            "void_reason_code": null,
+            "void_note": null,
+            "correction_reason": null,
+            "citable_as_form_return": false,
+            "recorded_at": "2026-07-20T21:26:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "no-observation",
+              "message": "supply error text, field errors, a status of 400 or above, or challenge_present true",
+              "field": "observed_error_text"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_returned_record",
+      "goal": "Record the submission reference and acknowledgement the client's form handler actually returned, closing the studio-test attempt and minting the citable form-return evidence AcceptanceDesk needs.",
+      "behavior": "Preconditions and refusals: attempt unknown (not-found); attempt not awaiting-return, i.e. already returned, no-return or voided (attempt-closed); its capture no longer live (capture-not-live); site_submission_reference or acknowledgement_text empty (missing-field); received_at earlier than the attempt's submitted_at (out-of-order-evidence) or later than the desk clock (future-instant). Effects: attempt state becomes returned; mints form_evidence_reference FC-EV-nnnn at evidence_version 1 with is_current true, evidence_kind form-return, outcome returned-record, standing satisfied, evidence_instant and received_at set to the supplied received_at, observed_at from the desk clock, and the capture, snapshot and attempt bindings copied from the attempt. The values are recorded as observed; the desk invents nothing about the site's reference format or wording. Returns the evidence record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Attempt in state awaiting-return, e.g. FC-SUB-0001.",
+          "name": "submission_attempt_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Reference the client's form handler returned, as observed.",
+          "name": "site_submission_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Acknowledgement text the site showed, as observed.",
+          "name": "acknowledgement_text",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "UTC instant the returned record was received; at or after the attempt's submitted_at and not later than the desk clock.",
+          "format": "date-time",
+          "name": "received_at",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "HTTP status of the site's response, or null when not observed.",
+          "nullable": true,
+          "name": "response_http_status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "URL the response finally resolved to, or null.",
+          "nullable": true,
+          "name": "response_final_url",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "form_evidence_reference": "FC-EV-0001",
+            "evidence_kind": "form-return",
+            "evidence_version": 1,
+            "is_current": true,
+            "case_reference": "CK-2026-07",
+            "hostname": "copperkettlecoffee.com",
+            "capture_reference": "RC-1042",
+            "submission_attempt_reference": "FC-SUB-0001",
+            "control_snapshot_reference": "FC-SNAP-0001",
+            "outcome": "returned-record",
+            "site_submission_reference": "CKC-48213",
+            "acknowledgement_text": "Thanks — your message has been received.",
+            "received_at": "2026-07-20T21:18:30Z",
+            "response_http_status": 200,
+            "response_final_url": "https://copperkettlecoffee.com/contact/thank-you",
+            "observed_error_text": null,
+            "field_errors": [],
+            "challenge_present": false,
+            "evidence_instant": "2026-07-20T21:18:30Z",
+            "observed_at": "2026-07-20T21:19:00Z",
+            "standing": "satisfied",
+            "stale_reason_code": null,
+            "void_reason_code": null,
+            "void_note": null,
+            "correction_reason": null,
+            "citable_as_form_return": true,
+            "recorded_at": "2026-07-20T21:19:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "out-of-order-evidence",
+              "message": "received_at 2026-07-20T21:17:00Z is earlier than submitted_at 2026-07-20T21:18:00Z",
+              "field": "received_at"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "submit_test_submission",
+      "goal": "Send one clearly marked studio-test submission against the current control inventory and record exactly which entries went out and when, so the tester has a numbered attempt whose returned record can become form-return evidence.",
+      "behavior": "Preconditions and refusals: snapshot unknown (not-found) or not current (snapshot-not-current); its capture no longer live (capture-not-live); an attempt on this capture already reached returned (already-returned — the client's inbox is protected from duplicate test mail); an earlier attempt on this capture is still awaiting-return (attempt-pending); message_field_name is not a named, enabled, submittable control in the snapshot (unknown-control); message_text does not contain the studio-test marker (marker-missing); a value names a field absent from the snapshot or names a nameless control (unknown-control), a disabled control (disabled-control), a file control (unsupported-control), or appears twice (duplicate-field); a required control other than the consent control has no non-empty value (required-value-missing). Effects: stamps submitted_at from the desk clock (never caller-supplied), so submitted_at is at or after both captured_at and domain_check_checked_as_of; builds the ordered entry list in snapshot control order, containing only named, enabled controls with supplied values, adding the marked message entry, and recording a consent control as checked only when the caller supplies its observed value — the desk never asserts a third party's consent; sets attempt_number to one more than the attempts already on this capture and state awaiting-return. Returns the stored attempt; no form-return evidence exists yet.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Current snapshot to submit against, e.g. FC-SNAP-0001.",
+          "name": "control_snapshot_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Field name of the control carrying the marked message.",
+          "name": "message_field_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Message body; must contain the studio-test marker STUDIO TEST.",
+          "name": "message_text",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Entries besides the message, each {field_name, value (string|null)}; a consent control's non-null value records that the tester observed it ticked and null records it unticked. Field names must match the snapshot exactly.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "nullable": true
+            }
+          },
+          "name": "values",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "submission_attempt_reference": "FC-SUB-0001",
+            "case_reference": "CK-2026-07",
+            "capture_reference": "RC-1042",
+            "control_snapshot_reference": "FC-SNAP-0001",
+            "attempt_number": 1,
+            "submitted_values": [
+              {
+                "field_name": "name",
+                "control_type": "text",
+                "value": "Blue Heron Studio Test",
+                "consent_checked": false
+              },
+              {
+                "field_name": "email",
+                "control_type": "email",
+                "value": "acceptance-test@blueheronweb.example",
+                "consent_checked": false
+              },
+              {
+                "field_name": "message",
+                "control_type": "textarea",
+                "value": "STUDIO TEST — website migration acceptance check, please disregard",
+                "consent_checked": false
+              },
+              {
+                "field_name": "consent",
+                "control_type": "checkbox",
+                "value": null,
+                "consent_checked": false
+              }
+            ],
+            "message_field_name": "message",
+            "message_text": "STUDIO TEST — website migration acceptance check, please disregard",
+            "studio_test_marker": "STUDIO TEST",
+            "request_method": "post",
+            "request_url": "https://copperkettlecoffee.com/contact",
+            "submitted_at": "2026-07-20T21:18:00Z",
+            "state": "awaiting-return",
+            "void_reason_code": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "marker-missing",
+              "message": "message_text must contain the studio-test marker STUDIO TEST",
+              "field": "message_text"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_form_evidence",
+      "goal": "Retire a form-return evidence record recorded against the wrong capture or form, or from a mis-observed response, keeping it readable for audit while freeing the capture for a fresh attempt.",
+      "behavior": "Preconditions and refusals: reference unknown (not-found); its current version is already voided (already-voided); reason_code not one of wrong-capture, wrong-form, duplicate-attempt, mis-observed-response, site-defect-obscured, challenge-blocked (invalid-reason-code). Effects: the current version's standing becomes voided with void_reason_code and optional void_note, so it stops being citable; if the cited attempt is in state returned, that attempt also becomes voided with the same reason code, which releases the capture for a further attempt under submit_test_submission. Earlier versions and the voided record itself stay readable. Returns the voided current version.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Evidence reference to retire, e.g. FC-EV-0001.",
+          "name": "form_evidence_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of wrong-capture, wrong-form, duplicate-attempt, mis-observed-response, site-defect-obscured or challenge-blocked.",
+          "enum": [
+            "wrong-capture",
+            "wrong-form",
+            "duplicate-attempt",
+            "mis-observed-response",
+            "site-defect-obscured",
+            "challenge-blocked"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional short note explaining the void.",
+          "nullable": true,
+          "name": "void_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "form_evidence_reference": "FC-EV-0001",
+            "evidence_version": 1,
+            "is_current": true,
+            "outcome": "returned-record",
+            "standing": "voided",
+            "void_reason_code": "mis-observed-response",
+            "void_note": "acknowledgement was from the old host's page",
+            "citable_as_form_return": false,
+            "submission_attempt_reference": "FC-SUB-0001",
+            "submission_attempt_state": "voided",
+            "capture_released_for_new_attempt": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "already-voided",
+              "message": "current version of FC-EV-0001 is already voided",
+              "field": "form_evidence_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_test_submission",
+      "goal": "Retire a studio-test attempt that is still awaiting a return — sent against the wrong form, a duplicate, or blocked by an observed site defect — so the capture is released for a fresh, correctly numbered attempt.",
+      "behavior": "Requires the attempt to exist (not-found) and to be in state awaiting-return (refuses attempt-closed; a returned attempt is retired through void_form_evidence, which also releases the capture). reason_code must be one of wrong-capture, wrong-form, duplicate-attempt, mis-observed-response, site-defect-obscured, challenge-blocked (refuses invalid-reason-code). Effects: state becomes voided with void_reason_code set; the record stays readable and never yields evidence; because no attempt on the capture remains returned or awaiting-return, submit_test_submission accepts a further attempt numbered attempt_number + 1. Returns the voided attempt.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Attempt in state awaiting-return to retire.",
+          "name": "submission_attempt_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of wrong-capture, wrong-form, duplicate-attempt, mis-observed-response, site-defect-obscured or challenge-blocked.",
+          "enum": [
+            "wrong-capture",
+            "wrong-form",
+            "duplicate-attempt",
+            "mis-observed-response",
+            "site-defect-obscured",
+            "challenge-blocked"
+          ],
+          "name": "reason_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "submission_attempt_reference": "FC-SUB-0002",
+            "capture_reference": "RC-1042",
+            "attempt_number": 2,
+            "state": "voided",
+            "void_reason_code": "wrong-form",
+            "submitted_at": "2026-07-20T21:22:00Z",
+            "capture_released_for_new_attempt": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "attempt-closed",
+              "message": "attempt FC-SUB-0001 is in state returned; retire its evidence through void_form_evidence",
+              "field": "submission_attempt_reference"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

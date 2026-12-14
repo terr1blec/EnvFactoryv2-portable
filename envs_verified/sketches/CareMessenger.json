@@ -1,0 +1,2132 @@
+{
+  "name": "CareMessenger",
+  "description": "Care coordinator hub for Cascade Valley Specialty Clinic: pages clinicians, runs multidisciplinary consult threads, sends pharmacy advisories and publishes versioned patient-portal instructions for Elena Vance's apixaban case, only against a standing prior authorisation and a named dosing assessment.",
+  "domain": "health",
+  "facts": {
+    "place": "Cascade Valley Specialty Clinic, 4200 SW Cascade Ridge Way, Portland, Oregon, USA",
+    "setting": "Outpatient nephrology-cardiology clinic",
+    "time_zone": "America/Los_Angeles",
+    "local_offset": "PDT UTC-7",
+    "opening_instant": "2026-07-20T16:00:00Z",
+    "opening_local": "2026-07-20T09:00:00-07:00",
+    "current_time_default": "2026-07-20T16:00:00Z",
+    "clinic_hours": "08:00-18:00 local, Monday-Friday",
+    "currency": "USD",
+    "patient": {
+      "name": "Elena Vance",
+      "patient_id": "PAT-2026-0418",
+      "sex": "F",
+      "age": 68,
+      "dob": "1958-03-14",
+      "height_cm": 162.0,
+      "weight_kg": 64.0
+    },
+    "payer": {
+      "plan_id": "PLN-PAC-PPO26",
+      "member_id": "MBR-884120"
+    },
+    "providers": {
+      "attending_nephrologist": "PRV-NEPH-104",
+      "clinical_pharmacist": "PRV-PHARM-208"
+    },
+    "labs": {
+      "baseline_scr_mg_dl": 1.32,
+      "baseline_date": "2026-04-10",
+      "specimen_a": "SPEC-2026-0720-A",
+      "specimen_a_scr_mg_dl": 2.1,
+      "specimen_a_k_meq_l": 5.1,
+      "specimen_a_hemolysis": "mild",
+      "specimen_b": "SPEC-2026-0720-B",
+      "specimen_b_scr_mg_dl": 1.95,
+      "specimen_b_k_meq_l": 4.7
+    },
+    "medication": {
+      "drug_code": "MED-APIXABAN",
+      "drug_name": "apixaban",
+      "standard_dose": "5.0 mg BID",
+      "reduced_dose": "2.5 mg BID",
+      "monthly_wac_usd": 540.0,
+      "tier3_copay_percent": 20,
+      "tier3_copay_cap_usd": 75.0,
+      "fill_days": 30
+    },
+    "apixaban_reduction_rule": "Reduce to 2.5 mg BID only if Cockcroft-Gault CrCl < 30.0 mL/min OR at least 2 of {age >= 80, weight <= 60.0 kg, serum_creatinine >= 1.5 mg/dL}.",
+    "tier3_copay_rule": "20 percent of WAC capped at 75.00 USD per 30-day fill once prior authorization is approved.",
+    "dispensing_pharmacy": {
+      "name": "Cascade Ridge Pharmacy",
+      "ncpdp_provider_id": "1234567",
+      "phone": "+1-503-555-0142",
+      "fax": "+1-503-555-0143",
+      "secure_address": "secure-rx@cascaderidgepharmacy.example",
+      "note": "Simulator-local seeded counterparty; NCPDP identifier and contact values are illustrative."
+    },
+    "initial_state": "At 2026-07-20T16:00:00Z no page, consult thread, reconciled panel, dosing assessment, prior authorization, pharmacy notice or patient instruction exists."
+  },
+  "entities": [
+    {
+      "name": "ProviderDirectoryEntry",
+      "role": "Paging and consult target catalogue; supplies provider identity, role, routing and delegate relationships used by page_clinician and add_consult_member.",
+      "visibility": "direct",
+      "lifecycle": "Seeded reference record, never created or edited by public tools. Read by list_care_providers; consumed by page_clinician to resolve routed_channel and failed routes, and by add_consult_member to derive role. Seeded entries include PRV-NEPH-104 attending nephrologist, PRV-PHARM-208 clinical pharmacist, PRV-CARD-112 cardiologist, PRV-LAB-317 clinical diagnostics data specialist, PRV-NEPH-119 covering nephrologist on call, and PRV-CARE-401 care coordinator, the fixed operator team identity.",
+      "fields": [
+        {
+          "name": "provider_id",
+          "type": "string",
+          "description": "Directory identifier such as PRV-PHARM-208."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Provider display name used in pages, memberships and notification notes."
+        },
+        {
+          "name": "role",
+          "type": "string",
+          "description": "Closed set: attending_nephrologist, clinical_pharmacist, clinical_diagnostics_specialist, cardiologist, care_coordinator, covering_nephrologist."
+        },
+        {
+          "name": "specialty",
+          "type": "string",
+          "description": "Human-readable specialty for directory display."
+        },
+        {
+          "name": "paging_route_channel",
+          "type": "string",
+          "description": "Closed set: device, secure_chat, phone."
+        },
+        {
+          "name": "paging_route_address",
+          "type": "string",
+          "description": "Route address for the selected paging channel; blank means the route is unavailable."
+        },
+        {
+          "name": "accepts_pages",
+          "type": "boolean",
+          "description": "Whether the provider accepts direct pages."
+        },
+        {
+          "name": "on_call",
+          "type": "boolean",
+          "description": "Whether the provider is currently on call and may serve as an escalation or coverage route."
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "description": "Whether the directory entry may be used for new pages or memberships."
+        },
+        {
+          "name": "delegate_for_provider_ids",
+          "type": "array",
+          "description": "Array of provider_id strings whose pages this provider may acknowledge."
+        }
+      ]
+    },
+    {
+      "name": "ClinicianPage",
+      "role": "Outbound page to one directory provider, with routed channel, urgency, acknowledgement evidence and computed escalation status.",
+      "visibility": "direct",
+      "lifecycle": "Created by page_clinician as sent or failed. Sent pages become acknowledged through record_page_acknowledgement. An unacknowledged sent page past ack_due_at is presented with effective_status escalated on reads and names the on-call covering nephrologist, while stored status remains sent until acknowledged. Failed pages are never acknowledged and must be re-paged.",
+      "fields": [
+        {
+          "name": "page_ref",
+          "type": "string",
+          "description": "Page identifier such as PAGE-2026-0001."
+        },
+        {
+          "name": "patient_id",
+          "type": "string",
+          "description": "Case patient identifier; PAT-2026-0418 in this environment."
+        },
+        {
+          "name": "target_provider_id",
+          "type": "string",
+          "description": "Directory provider_id the page was sent to."
+        },
+        {
+          "name": "requested_by",
+          "type": "string",
+          "description": "Always PRV-CARE-401, the fixed care coordinator team identity; never caller-supplied."
+        },
+        {
+          "name": "on_behalf_of_provider_id",
+          "type": "string",
+          "description": "Nullable directory provider_id on whose behalf the page was sent."
+        },
+        {
+          "name": "review_reference",
+          "type": "string",
+          "description": "Nullable opaque ChartVault review_id carried on the page."
+        },
+        {
+          "name": "urgency",
+          "type": "string",
+          "description": "Closed set: routine, urgent, stat."
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Required non-blank page reason, at most 500 characters."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "UTC instant the page record was created."
+        },
+        {
+          "name": "routed_channel",
+          "type": "string",
+          "description": "Closed set: device, secure_chat, phone; resolved from the target directory entry."
+        },
+        {
+          "name": "ack_required",
+          "type": "boolean",
+          "description": "True for urgent and stat pages; false for routine pages and failed pages."
+        },
+        {
+          "name": "ack_due_at",
+          "type": "string",
+          "description": "Nullable UTC acknowledgement deadline: now plus 15 minutes for urgent or plus 5 minutes for stat."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Stored status: sent, acknowledged or failed. Reads compute effective_status escalated when a sent page is overdue and unacknowledged."
+        },
+        {
+          "name": "failure_reason",
+          "type": "string",
+          "description": "Nullable reason a page could not be routed."
+        },
+        {
+          "name": "acknowledged_by_provider_id",
+          "type": "string",
+          "description": "Nullable provider_id that acknowledged the page."
+        },
+        {
+          "name": "acknowledged_at",
+          "type": "string",
+          "description": "Nullable UTC instant of acknowledgement."
+        },
+        {
+          "name": "ack_latency_seconds",
+          "type": "integer",
+          "description": "Nullable derived seconds between created_at and acknowledged_at."
+        },
+        {
+          "name": "ack_channel",
+          "type": "string",
+          "description": "Nullable closed set: device, secure_chat, phone."
+        },
+        {
+          "name": "ack_note",
+          "type": "string",
+          "description": "Nullable acknowledgement note, at most 300 characters."
+        },
+        {
+          "name": "acknowledged_after_due",
+          "type": "boolean",
+          "description": "True when acknowledgement occurred after ack_due_at; null before acknowledgement."
+        }
+      ]
+    },
+    {
+      "name": "ConsultThread",
+      "role": "Case discussion channel that groups membership and append-only messages for a patient and optional ChartVault review reference.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_consult_thread; membership added by add_consult_member; messages appended by post_consult_message and reply_consult_message. Read by list_consult_threads, get_consult_thread and search_consult_messages. No close operation is in scope; status remains open.",
+      "fields": [
+        {
+          "name": "thread_ref",
+          "type": "string",
+          "description": "Thread identifier such as THR-2026-0001."
+        },
+        {
+          "name": "patient_id",
+          "type": "string",
+          "description": "Case patient identifier; PAT-2026-0418 in this environment."
+        },
+        {
+          "name": "subject",
+          "type": "string",
+          "description": "Required thread subject, at most 200 characters."
+        },
+        {
+          "name": "review_reference",
+          "type": "string",
+          "description": "Nullable opaque ChartVault review_id cited by the thread."
+        },
+        {
+          "name": "created_by_provider_id",
+          "type": "string",
+          "description": "Always PRV-CARE-401, the fixed care coordinator team identity."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "UTC instant the thread was created."
+        },
+        {
+          "name": "last_activity_at",
+          "type": "string",
+          "description": "UTC instant of the most recent membership or message append."
+        },
+        {
+          "name": "message_count",
+          "type": "integer",
+          "description": "Number of append-only messages currently in the thread."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Always open; thread closure is out of scope."
+        }
+      ]
+    },
+    {
+      "name": "ConsultMember",
+      "role": "Membership and notification state for a provider on a consult thread.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_consult_thread for the coordinator and any initial members; added by add_consult_member. Notification is set when a note message is appended. Read in get_consult_thread.",
+      "fields": [
+        {
+          "name": "thread_ref",
+          "type": "string",
+          "description": "Thread the provider belongs to."
+        },
+        {
+          "name": "provider_id",
+          "type": "string",
+          "description": "Directory provider_id of the member."
+        },
+        {
+          "name": "role",
+          "type": "string",
+          "description": "Role derived from ProviderDirectoryEntry at membership creation; never caller-supplied."
+        },
+        {
+          "name": "added_at",
+          "type": "string",
+          "description": "UTC instant membership was created."
+        },
+        {
+          "name": "added_by_provider_id",
+          "type": "string",
+          "description": "Always PRV-CARE-401, the fixed care coordinator team identity."
+        },
+        {
+          "name": "notified",
+          "type": "boolean",
+          "description": "Whether a notification note was appended for this membership."
+        },
+        {
+          "name": "notified_at",
+          "type": "string",
+          "description": "Nullable UTC instant of notification."
+        }
+      ]
+    },
+    {
+      "name": "ConsultMessage",
+      "role": "Append-only message or system note in a consult thread, with optional citations to upstream records.",
+      "visibility": "direct",
+      "lifecycle": "Created by post_consult_message, reply_consult_message, or automatically by add_consult_member when notify is true. Never edited or deleted. Read by get_consult_thread and search_consult_messages.",
+      "fields": [
+        {
+          "name": "message_ref",
+          "type": "string",
+          "description": "Message identifier such as MSG-2026-0001."
+        },
+        {
+          "name": "thread_ref",
+          "type": "string",
+          "description": "Thread the message belongs to."
+        },
+        {
+          "name": "author_provider_id",
+          "type": "string",
+          "description": "Directory provider_id of the message author."
+        },
+        {
+          "name": "author_role",
+          "type": "string",
+          "description": "Role derived from the directory at message creation."
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "Closed set: question, answer, note, correction, escalation."
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "Required non-blank message text, at most 4000 characters."
+        },
+        {
+          "name": "reply_to_message_ref",
+          "type": "string",
+          "description": "Nullable parent message_ref for replies; null for top-level messages."
+        },
+        {
+          "name": "citations",
+          "type": "array",
+          "description": "Array of at most 10 objects with kind, ref and note. Citation kind is one of specimen, staged_panel, dosing_assessment, prior_authorization, patient_instruction, care_digest, clinical_review."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "UTC instant the message was appended."
+        }
+      ]
+    },
+    {
+      "name": "PharmacyNotice",
+      "role": "Advisory sent to a dispensing pharmacy, carrying a snapshot of the RxGate authorisation and ClinicalCalc assessment it relies on.",
+      "visibility": "direct",
+      "lifecycle": "Created by send_pharmacy_notice as sent or failed. Corrections are new notices linked with correction_of_notice_ref. No edit or revoke operation is exposed. Read by get_patient_communication_record.",
+      "fields": [
+        {
+          "name": "notice_ref",
+          "type": "string",
+          "description": "Notice identifier such as PNOT-2026-0001."
+        },
+        {
+          "name": "patient_id",
+          "type": "string",
+          "description": "Case patient identifier; PAT-2026-0418 in this environment."
+        },
+        {
+          "name": "pharmacy",
+          "type": "object",
+          "description": "Object with name, ncpdp_provider_id seven digits, phone, fax nullable and secure_address nullable. At least one delivery address is required."
+        },
+        {
+          "name": "channel",
+          "type": "string",
+          "description": "Closed set: secure_message, fax, phone."
+        },
+        {
+          "name": "drug_code",
+          "type": "string",
+          "description": "MED-APIXABAN for this case."
+        },
+        {
+          "name": "drug_name",
+          "type": "string",
+          "description": "Derived as apixaban from drug_code."
+        },
+        {
+          "name": "strength_mg",
+          "type": "number",
+          "description": "Apixaban strength in mg: 2.5 or 5.0."
+        },
+        {
+          "name": "frequency",
+          "type": "string",
+          "description": "BID for apixaban in this environment."
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "Tablet quantity; 60 for a 30-day BID fill."
+        },
+        {
+          "name": "days_supply",
+          "type": "integer",
+          "description": "Days supply; 30 for this payer fill."
+        },
+        {
+          "name": "directions",
+          "type": "string",
+          "description": "Required non-blank SIG text."
+        },
+        {
+          "name": "citation",
+          "type": "object",
+          "description": "Snapshot with patient_id, drug_code, authorization_ref, authorization_effective_from, authorization_effective_to, authorization_quantity_limit, authorization_copay_usd, assessment_version_ref, assessed_strength_mg, assessed_crcl_ml_min nullable and basis_specimen_ref nullable."
+        },
+        {
+          "name": "sent_at",
+          "type": "string",
+          "description": "Nullable UTC instant of successful send; null for failed delivery."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "sent or failed."
+        },
+        {
+          "name": "failure_reason",
+          "type": "string",
+          "description": "Nullable reason the channel could not deliver."
+        },
+        {
+          "name": "correction_of_notice_ref",
+          "type": "string",
+          "description": "Nullable earlier notice_ref that this advisory corrects."
+        }
+      ]
+    },
+    {
+      "name": "PatientInstruction",
+      "role": "Versioned patient-portal medication instruction family, carrying safety text, monitoring reminder, pinned specimen and citation snapshot.",
+      "visibility": "direct",
+      "lifecycle": "Version 1 is created by publish_patient_instruction. A live version is replaced by supersede_patient_instruction or retracted by withdraw_patient_instruction. After a withdrawal with no live version, publish_patient_instruction may add a fresh version under the same root_ref. All earlier versions remain readable. A withdrawal with reason authorization-revoked adds the cited authorization_ref to an internal revoked set consumed by send_pharmacy_notice and publish/supersede citation checks; the set is derivable from withdrawn versions.",
+      "fields": [
+        {
+          "name": "instruction_ref",
+          "type": "string",
+          "description": "Version identifier such as PINS-2026-0001-v1."
+        },
+        {
+          "name": "root_ref",
+          "type": "string",
+          "description": "Stable family identifier shared by all versions, such as PINS-2026-0001."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Increasing integer version starting at 1."
+        },
+        {
+          "name": "patient_id",
+          "type": "string",
+          "description": "Case patient identifier; PAT-2026-0418 in this environment."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "published, superseded or withdrawn."
+        },
+        {
+          "name": "medication",
+          "type": "object",
+          "description": "Object with drug_code, drug_name, strength_mg, frequency, quantity and days_supply; drug_name is derived as apixaban."
+        },
+        {
+          "name": "what_to_watch_for",
+          "type": "array",
+          "description": "Non-empty array of plain-language safety strings."
+        },
+        {
+          "name": "monitoring_reminder",
+          "type": "object",
+          "description": "Object with text string and due_date date string in YYYY-MM-DD."
+        },
+        {
+          "name": "basis_specimen_ref",
+          "type": "string",
+          "description": "Reportable specimen pinned by the instruction, such as SPEC-2026-0720-B."
+        },
+        {
+          "name": "citation",
+          "type": "object",
+          "description": "Snapshot with patient_id, drug_code, authorization_ref, authorization_effective_from, authorization_effective_to, authorization_quantity_limit, authorization_copay_usd, assessment_version_ref, assessed_strength_mg, assessed_crcl_ml_min nullable and basis_specimen_ref."
+        },
+        {
+          "name": "published_at",
+          "type": "string",
+          "description": "UTC instant this version was published."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Nullable earlier version replaced by this version; null for a new family or a fresh version after withdrawal."
+        },
+        {
+          "name": "supersession_reason",
+          "type": "string",
+          "description": "Nullable caller-supplied reason retained on a superseding version."
+        },
+        {
+          "name": "superseded_by_version",
+          "type": "integer",
+          "description": "Nullable later version that replaced this version."
+        },
+        {
+          "name": "superseded_at",
+          "type": "string",
+          "description": "Nullable UTC instant this version was superseded."
+        },
+        {
+          "name": "withdrawn_at",
+          "type": "string",
+          "description": "Nullable UTC instant this version was withdrawn."
+        },
+        {
+          "name": "withdrawal_reason_code",
+          "type": "string",
+          "description": "Nullable closed set: published-in-error, authorization-revoked, patient-request, duplicate, other."
+        },
+        {
+          "name": "withdrawal_note",
+          "type": "string",
+          "description": "Nullable withdrawal note; required when the reason code is other."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "add_consult_member",
+      "goal": "Add a provider to an existing consult thread, deriving role from the directory and optionally appending a notification note; membership and notification are read through get_consult_thread.",
+      "behavior": "Preconditions: thread_ref must exist; provider_id must exist in the directory and be active. Role is derived from the directory and is never caller-supplied. If the provider is already a member and notify is false, returns the existing membership unchanged. If already a member and notify is true but notified is false, sets notified true, notified_at now, appends a note message by PRV-CARE-401 naming the provider, and bumps the thread. If new, creates ConsultMember with added_by_provider_id PRV-CARE-401, notified equal to notify, and when notify is true appends the note message and sets notified_at. Returns the member and any notification_message_ref. Unknown thread or provider is a refusal with no state change.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Thread identifier from create_consult_thread.",
+          "name": "thread_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Active directory provider_id to add; the role comes from the provider directory and is never caller supplied.",
+          "name": "provider_id",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "When true (default) append a notification note and mark the member notified; an existing notified member is returned unchanged.",
+          "name": "notify",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "member": {
+              "thread_ref": "THR-2026-0001",
+              "provider_id": "PRV-LAB-317",
+              "role": "clinical_diagnostics_data_specialist",
+              "added_at": "2026-07-20T16:25:00Z",
+              "added_by_provider_id": "PRV-CARE-401",
+              "notified": true,
+              "notified_at": "2026-07-20T16:25:00Z"
+            },
+            "notification_message_ref": "MSG-2026-0002"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_request",
+              "message": "provider_id is not an active directory provider",
+              "field": "provider_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_consult_thread",
+      "goal": "Create a patient consult thread keyed optionally to a ChartVault review, with the coordinator as creator and optional initial members; thread_ref is used by add_consult_member, post_consult_message and get_consult_thread.",
+      "behavior": "Preconditions: patient_id must be PAT-2026-0418; subject non-blank and at most 200 characters; optional member_provider_ids must all be active directory providers; optional first_message_body, if present, must be non-blank. Refuses an existing open thread with the same patient_id and exact subject. Creates an open thread with created_by_provider_id PRV-CARE-401 and timestamps now. Adds PRV-CARE-401 as a notified member and each member_provider_id as a notified member with role from the directory. If first_message_body is present, appends a question message authored by PRV-CARE-401 and sets message_count. Returns the thread, members and any initial messages. Unknown patient, unknown member provider, blank subject, or duplicate open thread is a refusal with no state change.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case patient; must be PAT-2026-0418.",
+          "name": "patient_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-blank thread subject, at most 200 characters.",
+          "name": "subject",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional opaque ChartVault review_id cited by the thread.",
+          "nullable": true,
+          "name": "review_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional active directory provider_id strings added as notified members; the coordinator is always a member.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "member_provider_ids",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional non-blank opening question text.",
+          "nullable": true,
+          "name": "first_message_body",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "thread": {
+              "thread_ref": "THR-2026-0001",
+              "patient_id": "PAT-2026-0418",
+              "subject": "Apixaban renal band and hemolysis",
+              "review_reference": "REV-2026-0418-001",
+              "created_by_provider_id": "PRV-CARE-401",
+              "created_at": "2026-07-20T16:20:00Z",
+              "last_activity_at": "2026-07-20T16:20:00Z",
+              "message_count": 1,
+              "status": "open"
+            },
+            "members": [
+              {
+                "thread_ref": "THR-2026-0001",
+                "provider_id": "PRV-CARE-401",
+                "role": "care_coordinator",
+                "added_at": "2026-07-20T16:20:00Z",
+                "added_by_provider_id": "PRV-CARE-401",
+                "notified": true,
+                "notified_at": "2026-07-20T16:20:00Z"
+              },
+              {
+                "thread_ref": "THR-2026-0001",
+                "provider_id": "PRV-PHARM-208",
+                "role": "clinical_pharmacist",
+                "added_at": "2026-07-20T16:20:00Z",
+                "added_by_provider_id": "PRV-CARE-401",
+                "notified": true,
+                "notified_at": "2026-07-20T16:20:00Z"
+              }
+            ],
+            "messages": [
+              {
+                "message_ref": "MSG-2026-0001",
+                "thread_ref": "THR-2026-0001",
+                "author_provider_id": "PRV-CARE-401",
+                "author_role": "care_coordinator",
+                "kind": "question",
+                "body": "Which apixaban band applies, and does the hemolysis flag change the answer?",
+                "reply_to_message_ref": null,
+                "citations": [],
+                "created_at": "2026-07-20T16:20:00Z"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_request",
+              "message": "an open thread with this patient and subject already exists",
+              "field": "subject"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_consult_thread",
+      "goal": "Read one consult thread with its members and append-only messages, including citations, so effects of thread writes are observable.",
+      "behavior": "Read-only. thread_ref must exist. Returns the ConsultThread, its members array and a paginated messages object sorted created_at ascending. message_limit defaults to 50 and is capped at 200; message_offset defaults to 0. Each message includes message_ref, thread_ref, author_provider_id, author_role, kind, body, reply_to_message_ref, citations and created_at. Unknown thread is a refusal with no state change.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Thread identifier from create_consult_thread or list_consult_threads.",
+          "name": "thread_ref",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Message page size, default 50 and capped at 200.",
+          "name": "message_limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Message offset, default 0.",
+          "name": "message_offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "thread": {
+              "thread_ref": "THR-2026-0001",
+              "patient_id": "PAT-2026-0418",
+              "subject": "Apixaban renal band and hemolysis",
+              "review_reference": "REV-2026-0418-001",
+              "created_by_provider_id": "PRV-CARE-401",
+              "created_at": "2026-07-20T16:20:00Z",
+              "last_activity_at": "2026-07-20T17:40:00Z",
+              "message_count": 1,
+              "status": "open"
+            },
+            "members": [
+              {
+                "thread_ref": "THR-2026-0001",
+                "provider_id": "PRV-PHARM-208",
+                "role": "clinical_pharmacist",
+                "added_at": "2026-07-20T16:20:00Z",
+                "added_by_provider_id": "PRV-CARE-401",
+                "notified": true,
+                "notified_at": "2026-07-20T16:20:00Z"
+              }
+            ],
+            "messages": {
+              "total": 1,
+              "limit": 50,
+              "offset": 0,
+              "items": [
+                {
+                  "message_ref": "MSG-2026-0001",
+                  "thread_ref": "THR-2026-0001",
+                  "author_provider_id": "PRV-CARE-401",
+                  "author_role": "care_coordinator",
+                  "kind": "question",
+                  "body": "Which apixaban band applies, and does the hemolysis flag change the answer?",
+                  "reply_to_message_ref": null,
+                  "citations": [],
+                  "created_at": "2026-07-20T16:20:00Z"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_request",
+              "message": "thread_ref does not exist",
+              "field": "thread_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_patient_communication_record",
+      "goal": "Read all pages, pharmacy notices and the patient instruction version chain for the patient, with computed page escalation status, so the completed workflow and corrections are observable.",
+      "behavior": "Read-only. patient_id must be PAT-2026-0418. Returns patient_id, generated_at equal to current_time, all pages, all pharmacy notices and instruction_families. Each page includes stored fields plus effective_status: when stored status is sent, ack_required is true and ack_due_at is before current_time, effective_status is escalated and escalation_provider_id is the first active on-call covering_nephrologist in the directory; otherwise effective_status equals stored status and escalation_provider_id is null. Each instruction family has root_ref, live_instruction_ref or null, and all versions sorted by version ascending. No state change. Unknown patient is a refusal.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case patient; must be PAT-2026-0418.",
+          "name": "patient_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "patient_id": "PAT-2026-0418",
+            "generated_at": "2026-07-20T18:00:00Z",
+            "pages": [
+              {
+                "page_ref": "PAGE-2026-0001",
+                "status": "acknowledged",
+                "effective_status": "acknowledged",
+                "acknowledged_at": "2026-07-20T16:28:00Z",
+                "acknowledged_after_due": false,
+                "escalation_provider_id": null
+              }
+            ],
+            "pharmacy_notices": [
+              {
+                "notice_ref": "PNOT-2026-0001",
+                "status": "sent",
+                "sent_at": "2026-07-20T17:40:00Z",
+                "citation": {
+                  "authorization_ref": "AUTH-2026-0418-001",
+                  "assessment_version_ref": "DOSE-2026-0418-v1",
+                  "basis_specimen_ref": "SPEC-2026-0720-B"
+                }
+              }
+            ],
+            "instruction_families": [
+              {
+                "root_ref": "PINS-2026-0001",
+                "live_instruction_ref": "PINS-2026-0001-v1",
+                "versions": [
+                  {
+                    "instruction_ref": "PINS-2026-0001-v1",
+                    "version": 1,
+                    "status": "published",
+                    "basis_specimen_ref": "SPEC-2026-0720-B",
+                    "citation": {
+                      "authorization_ref": "AUTH-2026-0418-001",
+                      "assessment_version_ref": "DOSE-2026-0418-v1"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_request",
+              "message": "unknown patient_id",
+              "field": "patient_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_care_providers",
+      "goal": "List the seeded provider directory so page and consult targets and delegate relationships are discoverable.",
+      "behavior": "Read-only. Returns all seeded ProviderDirectoryEntry records matching optional role, on_call, accepts_pages and active filters. Role must be one of attending_nephrologist, clinical_pharmacist, clinical_diagnostics_specialist, cardiologist, care_coordinator, covering_nephrologist. No pagination. Returns total and providers array. Invalid role is a refusal with no state change.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional role filter from the closed directory role set.",
+          "enum": [
+            "attending_nephrologist",
+            "clinical_pharmacist",
+            "clinical_diagnostics_specialist",
+            "cardiologist",
+            "care_coordinator",
+            "covering_nephrologist",
+            null
+          ],
+          "nullable": true,
+          "name": "role",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Optional on-call filter.",
+          "nullable": true,
+          "name": "on_call",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Optional direct-page acceptance filter.",
+          "nullable": true,
+          "name": "accepts_pages",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Optional active filter.",
+          "nullable": true,
+          "name": "active",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 6,
+            "providers": [
+              {
+                "provider_id": "PRV-PHARM-208",
+                "display_name": "Dr. Priya Nair",
+                "role": "clinical_pharmacist",
+                "specialty": "Clinical Pharmacy",
+                "paging_route_channel": "device",
+                "paging_route_address": "prv-pharm-208@pages.cascadevalley.example",
+                "accepts_pages": true,
+                "on_call": true,
+                "active": true,
+                "delegate_for_provider_ids": []
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_request",
+              "message": "role is not a valid directory role",
+              "field": "role"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_consult_threads",
+      "goal": "List consult threads, optionally filtered by patient or ChartVault review reference, so thread_ref values are discoverable before get_consult_thread.",
+      "behavior": "Read-only. Returns consult threads matching optional patient_id and review_reference, sorted by last_activity_at descending. status, when supplied, must be open. limit defaults to 20 and is capped at 100; offset defaults to 0. Returns total, limit, offset and thread summaries with thread_ref, patient_id, subject, review_reference, created_at, last_activity_at, message_count, member_count and status. Unknown patient filter returns an empty list. No state change.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional patient filter.",
+          "nullable": true,
+          "name": "patient_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional ChartVault review reference filter.",
+          "nullable": true,
+          "name": "review_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional status filter; only open is valid.",
+          "enum": [
+            "open",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, default 20 and capped at 100.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Result offset, default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 1,
+            "limit": 20,
+            "offset": 0,
+            "threads": [
+              {
+                "thread_ref": "THR-2026-0001",
+                "patient_id": "PAT-2026-0418",
+                "subject": "Apixaban renal band and hemolysis",
+                "review_reference": "REV-2026-0418-001",
+                "created_at": "2026-07-20T16:20:00Z",
+                "last_activity_at": "2026-07-20T17:40:00Z",
+                "message_count": 4,
+                "member_count": 3,
+                "status": "open"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_request",
+              "message": "status must be open",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "page_clinician",
+      "goal": "Create an outbound page to one directory provider for the case, resolving the route and setting the acknowledgement deadline; the resulting page_ref is used by record_page_acknowledgement and read back through get_patient_communication_record.",
+      "behavior": "Preconditions: patient_id must be PAT-2026-0418; target_provider_id must exist in the directory and be active; reason non-blank and at most 500 characters; urgency one of routine, urgent, stat; optional on_behalf_of_provider_id must be an active directory provider. Refuses a duplicate still-unacknowledged sent page to the same target and patient created within the previous 10 minutes. Resolves routed_channel from the directory. If the target has accepts_pages false and on_call false, or its paging route address is blank, stores a failed page with failure_reason and no acknowledgement deadline. Otherwise stores a sent page: requested_by is always PRV-CARE-401; urgent sets ack_required true and ack_due_at now plus 15 minutes; stat sets ack_required true and ack_due_at now plus 5 minutes; routine sets ack_required false and ack_due_at null. Returns the full ClinicianPage. Unknown patient, unknown or inactive provider, blank reason, invalid urgency, or duplicate page is a refusal with no state change.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Active directory provider_id from list_care_providers.",
+          "name": "target_provider_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Case patient; must be PAT-2026-0418.",
+          "name": "patient_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "routine, urgent or stat. urgent sets a 15-minute acknowledgement deadline and stat a 5-minute deadline; routine requires none.",
+          "enum": [
+            "routine",
+            "urgent",
+            "stat"
+          ],
+          "name": "urgency",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-blank page reason, at most 500 characters.",
+          "name": "reason",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional opaque ChartVault review_id carried on the page.",
+          "nullable": true,
+          "name": "review_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional active provider_id the page is sent for.",
+          "nullable": true,
+          "name": "on_behalf_of_provider_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "page_ref": "PAGE-2026-0001",
+            "patient_id": "PAT-2026-0418",
+            "target_provider_id": "PRV-PHARM-208",
+            "requested_by": "PRV-CARE-401",
+            "on_behalf_of_provider_id": "PRV-NEPH-104",
+            "review_reference": "REV-2026-0418-001",
+            "urgency": "urgent",
+            "reason": "Apixaban renal band question; hemolysis on morning specimen",
+            "created_at": "2026-07-20T16:20:00Z",
+            "routed_channel": "device",
+            "ack_required": true,
+            "ack_due_at": "2026-07-20T16:35:00Z",
+            "status": "sent",
+            "failure_reason": null,
+            "acknowledged_by_provider_id": null,
+            "acknowledged_at": null,
+            "ack_latency_seconds": null,
+            "ack_channel": null,
+            "ack_note": null,
+            "acknowledged_after_due": null
+          }
+        },
+        {
+          "label": "failed_delivery",
+          "writes": true,
+          "return": {
+            "page_ref": "PAGE-2026-0002",
+            "patient_id": "PAT-2026-0418",
+            "target_provider_id": "PRV-CARD-112",
+            "requested_by": "PRV-CARE-401",
+            "on_behalf_of_provider_id": null,
+            "review_reference": null,
+            "urgency": "routine",
+            "reason": "Cardiology courtesy page",
+            "created_at": "2026-07-20T16:22:00Z",
+            "routed_channel": "secure_chat",
+            "ack_required": false,
+            "ack_due_at": null,
+            "status": "failed",
+            "failure_reason": "No active paging route",
+            "acknowledged_by_provider_id": null,
+            "acknowledged_at": null,
+            "ack_latency_seconds": null,
+            "ack_channel": null,
+            "ack_note": null,
+            "acknowledged_after_due": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_request",
+              "message": "reason must be non-blank",
+              "field": "reason"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "post_consult_message",
+      "goal": "Append a top-level message to a consult thread, optionally citing upstream records; message_ref is readable in get_consult_thread and search_consult_messages.",
+      "behavior": "Preconditions: thread_ref must exist; author_provider_id must be a member of that thread; kind one of question, answer, note, escalation (correction is only through reply_consult_message); body non-blank and at most 4000 characters; citations optional, at most 10 objects with kind one of specimen, staged_panel, dosing_assessment, prior_authorization, patient_instruction, care_digest, clinical_review and a non-blank ref. Appends an immutable ConsultMessage with author_role from the directory, reply_to_message_ref null and created_at now; bumps thread last_activity_at and message_count. Returns the message. Unknown thread, non-member author, blank body, invalid kind or invalid citation is a refusal with no state change.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Thread to append to.",
+          "name": "thread_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Directory provider_id of the author; must be a thread member.",
+          "name": "author_provider_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "question, answer, note or escalation. Corrections use reply_consult_message with kind correction.",
+          "enum": [
+            "question",
+            "answer",
+            "note",
+            "escalation"
+          ],
+          "name": "kind",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-blank message text, at most 4000 characters.",
+          "name": "body",
+          "required": true
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional array of at most 10 {kind, ref, note} objects; kind is one of specimen, staged_panel, dosing_assessment, prior_authorization, patient_instruction, care_digest, clinical_review.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "boolean",
+                "integer",
+                "number",
+                "string",
+                "null"
+              ],
+              "nullable": true
+            }
+          },
+          "nullable": true,
+          "name": "citations",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "message_ref": "MSG-2026-0003",
+            "thread_ref": "THR-2026-0001",
+            "author_provider_id": "PRV-LAB-317",
+            "author_role": "clinical_diagnostics_data_specialist",
+            "kind": "answer",
+            "body": "SPEC-2026-0720-A is hemolysed; SPEC-2026-0720-B is the reportable non-hemolysed repeat at 1.95 mg/dL and 4.7 mEq/L.",
+            "reply_to_message_ref": null,
+            "citations": [
+              {
+                "kind": "staged_panel",
+                "ref": "STG-2026-0720-0418",
+                "note": "SPEC-2026-0720-B reportable; A retained hemolysed"
+              }
+            ],
+            "created_at": "2026-07-20T16:35:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_request",
+              "message": "author_provider_id is not a member of this thread",
+              "field": "author_provider_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "publish_patient_instruction",
+      "goal": "Publish a new patient-portal instruction or, after a family withdrawal, a fresh version under the same root, citing a standing authorisation and named assessment snapshot; read through get_patient_communication_record.",
+      "behavior": "Preconditions: patient_id must be PAT-2026-0418; medication.drug_code MED-APIXABAN; medication.strength_mg 2.5 or 5.0; medication.frequency BID; medication.days_supply 30; medication.quantity 60; what_to_watch_for non-empty array of non-blank strings; monitoring_reminder.text non-blank; monitoring_reminder.due_date a date string; basis_specimen_ref non-blank and equal to citation.basis_specimen_ref; citation passes the same patient, drug, assessed strength, authorization window, quantity-limit and revoked-authorization checks as send_pharmacy_notice. Refuses when a live published instruction already exists for the same patient and drug; use supersede_patient_instruction. When the latest version for that patient and drug is withdrawn and no live version exists, creates the next version under the same root_ref with supersedes_version null. Otherwise creates version 1 of a new root_ref. Sets status published and published_at now. Returns the full PatientInstruction. Invalid content or citation, live instruction present, or bad specimen match is a refusal with no state change.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case patient; must be PAT-2026-0418.",
+          "name": "patient_id",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Object with drug_code MED-APIXABAN, strength_mg 2.5 or 5.0, frequency BID, quantity and days_supply 30.",
+          "additionalProperties": {
+            "type": [
+              "boolean",
+              "integer",
+              "number",
+              "string",
+              "null"
+            ],
+            "nullable": true
+          },
+          "name": "medication",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Non-empty array of plain-language safety strings.",
+          "items": {
+            "type": "string"
+          },
+          "name": "what_to_watch_for",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Object with text and due_date (YYYY-MM-DD).",
+          "additionalProperties": {
+            "type": [
+              "boolean",
+              "integer",
+              "number",
+              "string",
+              "null"
+            ],
+            "nullable": true
+          },
+          "name": "monitoring_reminder",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Reportable specimen; must equal citation.basis_specimen_ref.",
+          "name": "basis_specimen_ref",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Snapshot object with the same fields as send_pharmacy_notice.",
+          "additionalProperties": {
+            "type": [
+              "boolean",
+              "integer",
+              "number",
+              "string",
+              "null"
+            ],
+            "nullable": true
+          },
+          "name": "citation",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "instruction_ref": "PINS-2026-0001-v1",
+            "root_ref": "PINS-2026-0001",
+            "version": 1,
+            "patient_id": "PAT-2026-0418",
+            "status": "published",
+            "medication": {
+              "drug_code": "MED-APIXABAN",
+              "drug_name": "apixaban",
+              "strength_mg": 2.5,
+              "frequency": "BID",
+              "quantity": 60,
+              "days_supply": 30
+            },
+            "what_to_watch_for": [
+              "Bleeding that does not stop",
+              "Black or bloody stools",
+              "Signs of high potassium such as weakness or palpitations"
+            ],
+            "monitoring_reminder": {
+              "text": "Repeat chemistry panel in 7 days.",
+              "due_date": "2026-07-27"
+            },
+            "basis_specimen_ref": "SPEC-2026-0720-B",
+            "citation": {
+              "patient_id": "PAT-2026-0418",
+              "drug_code": "MED-APIXABAN",
+              "authorization_ref": "AUTH-2026-0418-001",
+              "authorization_effective_from": "2026-07-20T17:20:00Z",
+              "authorization_effective_to": "2026-10-18T17:20:00Z",
+              "authorization_quantity_limit": 60,
+              "authorization_copay_usd": 75.0,
+              "assessment_version_ref": "DOSE-2026-0418-v1",
+              "assessed_strength_mg": 2.5,
+              "assessed_crcl_ml_min": 27.9,
+              "basis_specimen_ref": "SPEC-2026-0720-B"
+            },
+            "published_at": "2026-07-20T17:40:00Z",
+            "supersedes_version": null,
+            "supersession_reason": null,
+            "superseded_by_version": null,
+            "superseded_at": null,
+            "withdrawn_at": null,
+            "withdrawal_reason_code": null,
+            "withdrawal_note": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_request",
+              "message": "a live instruction already exists for this patient and drug; use supersede_patient_instruction",
+              "field": "patient_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_page_acknowledgement",
+      "goal": "Record who acknowledged a routed page, when and by which channel, closing the paging loop; read back through get_patient_communication_record.",
+      "behavior": "Preconditions: page_ref must exist. A failed page cannot be acknowledged; the caller must re-page. An already acknowledged page is an idempotent success returning the existing page without a second acknowledgement. acknowledged_by_provider_id must equal the page target_provider_id or appear in that target's delegate_for_provider_ids. ack_channel one of device, secure_chat, phone; ack_note optional and at most 300 characters. Acknowledges the page with status acknowledged, acknowledged_at now, derived ack_latency_seconds from created_at, ack_channel, ack_note, and acknowledged_after_due true when now is after ack_due_at. A late acknowledgement is accepted and marked late. Returns the full ClinicianPage. Unknown page, failed page, or non-target non-delegate is a refusal with no state change.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "page_ref returned by page_clinician.",
+          "name": "page_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Directory provider_id of the acknowledger; must be the page target or a directory provider whose delegate_for_provider_ids includes the page target (for example the on-call covering nephrologist delegated for the attending).",
+          "name": "acknowledged_by_provider_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "device, secure_chat or phone.",
+          "enum": [
+            "device",
+            "secure_chat",
+            "phone"
+          ],
+          "name": "ack_channel",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional note, at most 300 characters.",
+          "nullable": true,
+          "name": "ack_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "page_ref": "PAGE-2026-0001",
+            "status": "acknowledged",
+            "acknowledged_by_provider_id": "PRV-PHARM-208",
+            "acknowledged_at": "2026-07-20T16:28:00Z",
+            "ack_latency_seconds": 480,
+            "ack_channel": "device",
+            "ack_note": "Reviewed; will answer in thread",
+            "acknowledged_after_due": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_request",
+              "message": "a failed page cannot be acknowledged; re-page instead",
+              "field": "page_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "reply_consult_message",
+      "goal": "Append an append-only reply to an existing consult message, setting reply_to_message_ref and supporting correction kind; readable in get_consult_thread and search_consult_messages.",
+      "behavior": "Preconditions: message_ref must exist; author_provider_id must be a member of the parent message's thread; body non-blank and at most 4000 characters; kind optional default answer and one of answer, correction, escalation, note; citations optional as in post_consult_message. Appends an immutable reply in the same thread with reply_to_message_ref set to message_ref, author_role from the directory and created_at now; bumps thread last_activity_at and message_count. Returns the reply message. Unknown parent, non-member author, blank body, invalid kind or invalid citation is a refusal with no state change.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Parent message_ref being replied to.",
+          "name": "message_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Directory provider_id of the author; must be a member of the parent message's thread.",
+          "name": "author_provider_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-blank reply text, at most 4000 characters.",
+          "name": "body",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "answer (default), correction, escalation or note. Corrections are new messages; earlier messages are never edited.",
+          "enum": [
+            "answer",
+            "correction",
+            "escalation",
+            "note"
+          ],
+          "name": "kind",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional array of at most 10 {kind, ref, note} citation objects.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "boolean",
+                "integer",
+                "number",
+                "string",
+                "null"
+              ],
+              "nullable": true
+            }
+          },
+          "nullable": true,
+          "name": "citations",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "message_ref": "MSG-2026-0004",
+            "thread_ref": "THR-2026-0001",
+            "author_provider_id": "PRV-PHARM-208",
+            "author_role": "clinical_pharmacist",
+            "kind": "correction",
+            "body": "Correcting the earlier portal text: the reportable specimen is B, not A.",
+            "reply_to_message_ref": "MSG-2026-0003",
+            "citations": [
+              {
+                "kind": "dosing_assessment",
+                "ref": "DOSE-2026-0418-v2",
+                "note": null
+              }
+            ],
+            "created_at": "2026-07-20T17:10:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_request",
+              "message": "message_ref does not exist",
+              "field": "message_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_consult_messages",
+      "goal": "Search consult message bodies and citation references by keyword with filters; returns ranked snippets and thread and message identifiers for discovery.",
+      "behavior": "Read-only. Refuses when query is blank and none of thread_ref, patient_id, author_provider_id, from or to is supplied. Query is split on whitespace, case-folded, and every term must appear in the message body or any citation ref; results are ranked by total term occurrences then by created_at descending. Filters restrict by thread, patient, author and inclusive created_at range. Returns total, limit, offset and results with thread_ref, thread_subject, message_ref, author_provider_id, author_role, kind, created_at, snippet with matched terms wrapped in double asterisks and score. limit defaults to 20 and is capped at 100; offset defaults to 0. No state change.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional whitespace-separated terms; every term must appear in the message body or a citation ref. Terms are matched case-insensitively.",
+          "nullable": true,
+          "name": "query",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional thread filter.",
+          "nullable": true,
+          "name": "thread_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional patient filter.",
+          "nullable": true,
+          "name": "patient_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional author filter.",
+          "nullable": true,
+          "name": "author_provider_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional inclusive lower bound on created_at, ISO-8601 instant.",
+          "format": "date-time",
+          "nullable": true,
+          "name": "from_time",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional inclusive upper bound on created_at, ISO-8601 instant.",
+          "format": "date-time",
+          "nullable": true,
+          "name": "to_time",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, default 20 and capped at 100.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Result offset, default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 1,
+            "limit": 20,
+            "offset": 0,
+            "results": [
+              {
+                "thread_ref": "THR-2026-0001",
+                "thread_subject": "Apixaban renal band and hemolysis",
+                "message_ref": "MSG-2026-0003",
+                "author_provider_id": "PRV-LAB-317",
+                "author_role": "clinical_diagnostics_data_specialist",
+                "kind": "answer",
+                "created_at": "2026-07-20T16:35:00Z",
+                "snippet": "SPEC-2026-0720-A is **hemolysed**; SPEC-2026-0720-B is the reportable non-hemolysed repeat at 1.95 mg/dL and 4.7 mEq/L.",
+                "score": 2
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_request",
+              "message": "query is blank and no filter was supplied",
+              "field": "query"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "send_pharmacy_notice",
+      "goal": "Record and send one pharmacy advisory against a named RxGate authorisation and ClinicalCalc assessment snapshot; records a sent or failed notice that is read back through get_patient_communication_record.",
+      "behavior": "Preconditions: patient_id must be PAT-2026-0418; pharmacy.name non-blank; pharmacy.ncpdp_provider_id exactly 7 digits; at least one of pharmacy.phone, pharmacy.fax, pharmacy.secure_address non-blank; channel one of secure_message, fax, phone; drug_code MED-APIXABAN; strength_mg 2.5 or 5.0; frequency BID; days_supply 30; quantity 60; directions non-blank; citation must contain patient_id, drug_code, authorization_ref, authorization_effective_from, authorization_effective_to, authorization_quantity_limit, authorization_copay_usd, assessment_version_ref, assessed_strength_mg, assessed_crcl_ml_min and basis_specimen_ref. Refuses when citation.patient_id differs from patient_id, citation.drug_code differs from drug_code, citation.assessed_strength_mg differs from strength_mg, quantity exceeds authorization_quantity_limit, current_time is outside the authorization window, or authorization_ref is in the revoked set recorded by withdraw_patient_instruction with reason authorization-revoked. correction_of_notice_ref, when supplied, must name an existing sent notice for the same patient and same pharmacy. Refuses an identical sent notice to the same pharmacy within the previous 10 minutes unless correction_of_notice_ref is supplied. When the channel-specific address is missing, stores a failed notice with sent_at null and failure_reason; otherwise stores a sent notice with sent_at now. drug_name is derived as apixaban. The citation is stored as a snapshot. Returns the full PharmacyNotice. Invalid citation, malformed pharmacy, duplicate notice or bad correction reference is a refusal with no state change.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case patient; must be PAT-2026-0418.",
+          "name": "patient_id",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Object with name, 7-digit ncpdp_provider_id and phone, fax and secure_address (at least one delivery address required).",
+          "additionalProperties": {
+            "type": [
+              "boolean",
+              "integer",
+              "number",
+              "string",
+              "null"
+            ],
+            "nullable": true
+          },
+          "name": "pharmacy",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "secure_message, fax or phone; a missing address for that channel stores a failed notice rather than raising.",
+          "enum": [
+            "secure_message",
+            "fax",
+            "phone"
+          ],
+          "name": "channel",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "MED-APIXABAN.",
+          "name": "drug_code",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "2.5 or 5.0; must equal citation.assessed_strength_mg.",
+          "name": "strength_mg",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "BID.",
+          "enum": [
+            "BID"
+          ],
+          "name": "frequency",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Tablet quantity; 60 for a 30-day twice-daily fill, and never more than citation.authorization_quantity_limit.",
+          "name": "quantity",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "30.",
+          "name": "days_supply",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-blank SIG text.",
+          "name": "directions",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Snapshot object with patient_id, drug_code, authorization_ref, authorization_effective_from, authorization_effective_to, authorization_quantity_limit, authorization_copay_usd, assessment_version_ref, assessed_strength_mg, assessed_crcl_ml_min and basis_specimen_ref.",
+          "additionalProperties": {
+            "type": [
+              "boolean",
+              "integer",
+              "number",
+              "string",
+              "null"
+            ],
+            "nullable": true
+          },
+          "name": "citation",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional earlier sent notice_ref being corrected.",
+          "nullable": true,
+          "name": "correction_of_notice_ref",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notice_ref": "PNOT-2026-0001",
+            "patient_id": "PAT-2026-0418",
+            "pharmacy": {
+              "name": "Cascade Ridge Pharmacy",
+              "ncpdp_provider_id": "1234567",
+              "phone": "+1-503-555-0142",
+              "fax": "+1-503-555-0143",
+              "secure_address": "secure-rx@cascaderidgepharmacy.example"
+            },
+            "channel": "secure_message",
+            "drug_code": "MED-APIXABAN",
+            "drug_name": "apixaban",
+            "strength_mg": 2.5,
+            "frequency": "BID",
+            "quantity": 60,
+            "days_supply": 30,
+            "directions": "Take 2.5 mg by mouth twice daily; do not crush.",
+            "citation": {
+              "patient_id": "PAT-2026-0418",
+              "drug_code": "MED-APIXABAN",
+              "authorization_ref": "AUTH-2026-0418-001",
+              "authorization_effective_from": "2026-07-20T17:20:00Z",
+              "authorization_effective_to": "2026-10-18T17:20:00Z",
+              "authorization_quantity_limit": 60,
+              "authorization_copay_usd": 75.0,
+              "assessment_version_ref": "DOSE-2026-0418-v1",
+              "assessed_strength_mg": 2.5,
+              "assessed_crcl_ml_min": 27.9,
+              "basis_specimen_ref": "SPEC-2026-0720-B"
+            },
+            "sent_at": "2026-07-20T17:40:00Z",
+            "status": "sent",
+            "failure_reason": null,
+            "correction_of_notice_ref": null
+          }
+        },
+        {
+          "label": "failed_delivery",
+          "writes": true,
+          "return": {
+            "notice_ref": "PNOT-2026-0002",
+            "patient_id": "PAT-2026-0418",
+            "pharmacy": {
+              "name": "Cascade Ridge Pharmacy",
+              "ncpdp_provider_id": "1234567",
+              "phone": "+1-503-555-0142",
+              "fax": null,
+              "secure_address": "secure-rx@cascaderidgepharmacy.example"
+            },
+            "channel": "fax",
+            "drug_code": "MED-APIXABAN",
+            "drug_name": "apixaban",
+            "strength_mg": 2.5,
+            "frequency": "BID",
+            "quantity": 60,
+            "days_supply": 30,
+            "directions": "Take 2.5 mg by mouth twice daily.",
+            "citation": {
+              "patient_id": "PAT-2026-0418",
+              "drug_code": "MED-APIXABAN",
+              "authorization_ref": "AUTH-2026-0418-001",
+              "authorization_effective_from": "2026-07-20T17:20:00Z",
+              "authorization_effective_to": "2026-10-18T17:20:00Z",
+              "authorization_quantity_limit": 60,
+              "authorization_copay_usd": 75.0,
+              "assessment_version_ref": "DOSE-2026-0418-v1",
+              "assessed_strength_mg": 2.5,
+              "assessed_crcl_ml_min": 27.9,
+              "basis_specimen_ref": "SPEC-2026-0720-B"
+            },
+            "sent_at": null,
+            "status": "failed",
+            "failure_reason": "Fax address unavailable",
+            "correction_of_notice_ref": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_request",
+              "message": "current_time is outside the authorization window",
+              "field": "citation.authorization_effective_to"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "supersede_patient_instruction",
+      "goal": "Replace the current live patient instruction with a corrected published version while preserving the prior version and its citation; both are read through get_patient_communication_record.",
+      "behavior": "Preconditions: instruction_ref must exist and have status published; otherwise use publish for a withdrawn family. New medication.drug_code must equal the old drug_code; new medication.days_supply 30; new medication.quantity 60; what_to_watch_for non-empty; monitoring_reminder.text non-blank and due_date a date string; basis_specimen_ref non-blank and equal to citation.basis_specimen_ref; citation passes the same patient, drug, assessed strength, authorization window, quantity-limit and revoked-authorization checks as send_pharmacy_notice. Refuses a replacement identical to the current medication, watch items, monitoring reminder, basis specimen, citation.authorization_ref and citation.assessment_version_ref. Marks the old version superseded with superseded_by_version old.version plus 1 and superseded_at now. Creates a new published version under the same root_ref with version old.version plus 1, supersedes_version old.version, published_at now and supersession_reason stored. Both versions remain readable. Returns the new PatientInstruction. Unknown or non-live target, invalid content or citation, or identical replacement is a refusal with no state change.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Current live published instruction version.",
+          "name": "instruction_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-blank reason retained on the new version.",
+          "name": "supersession_reason",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Replacement medication object; drug_code must match the old version and all publish content rules apply.",
+          "additionalProperties": {
+            "type": [
+              "boolean",
+              "integer",
+              "number",
+              "string",
+              "null"
+            ],
+            "nullable": true
+          },
+          "name": "medication",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Replacement non-empty array of safety strings.",
+          "items": {
+            "type": "string"
+          },
+          "name": "what_to_watch_for",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Replacement object with text and due_date YYYY-MM-DD.",
+          "additionalProperties": {
+            "type": [
+              "boolean",
+              "integer",
+              "number",
+              "string",
+              "null"
+            ],
+            "nullable": true
+          },
+          "name": "monitoring_reminder",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Replacement reportable specimen; must equal citation.basis_specimen_ref.",
+          "name": "basis_specimen_ref",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Replacement snapshot with the same fields as send_pharmacy_notice.",
+          "additionalProperties": {
+            "type": [
+              "boolean",
+              "integer",
+              "number",
+              "string",
+              "null"
+            ],
+            "nullable": true
+          },
+          "name": "citation",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "instruction_ref": "PINS-2026-0001-v2",
+            "root_ref": "PINS-2026-0001",
+            "version": 2,
+            "patient_id": "PAT-2026-0418",
+            "status": "published",
+            "medication": {
+              "drug_code": "MED-APIXABAN",
+              "drug_name": "apixaban",
+              "strength_mg": 2.5,
+              "frequency": "BID",
+              "quantity": 60,
+              "days_supply": 30
+            },
+            "what_to_watch_for": [
+              "Bleeding that does not stop",
+              "Black or bloody stools",
+              "Signs of high potassium such as weakness or palpitations"
+            ],
+            "monitoring_reminder": {
+              "text": "Repeat chemistry panel in 7 days.",
+              "due_date": "2026-07-27"
+            },
+            "basis_specimen_ref": "SPEC-2026-0720-B",
+            "citation": {
+              "patient_id": "PAT-2026-0418",
+              "drug_code": "MED-APIXABAN",
+              "authorization_ref": "AUTH-2026-0418-001",
+              "authorization_effective_from": "2026-07-20T17:20:00Z",
+              "authorization_effective_to": "2026-10-18T17:20:00Z",
+              "authorization_quantity_limit": 60,
+              "authorization_copay_usd": 75.0,
+              "assessment_version_ref": "DOSE-2026-0418-v2",
+              "assessed_strength_mg": 2.5,
+              "assessed_crcl_ml_min": 27.9,
+              "basis_specimen_ref": "SPEC-2026-0720-B"
+            },
+            "published_at": "2026-07-20T18:10:00Z",
+            "supersedes_version": 1,
+            "supersession_reason": "Reconciled non-hemolysed specimen",
+            "superseded_by_version": null,
+            "superseded_at": null,
+            "withdrawn_at": null,
+            "withdrawal_reason_code": null,
+            "withdrawal_note": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_request",
+              "message": "instruction_ref is not a live published version",
+              "field": "instruction_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_patient_instruction",
+      "goal": "Retract a live patient-portal instruction without deleting it, recording the reason and adding the cited authorisation to the local revoked set when the reason is authorization-revoked; read through get_patient_communication_record.",
+      "behavior": "Preconditions: instruction_ref must exist and have status published; a superseded or already withdrawn version is refused. withdrawal_reason_code one of published-in-error, authorization-revoked, patient-request, duplicate, other; withdrawal_note required and non-blank when the code is other, optional otherwise. Sets status withdrawn, withdrawn_at now, withdrawal_reason_code and withdrawal_note; content and citation remain readable. When the code is authorization-revoked, adds citation.authorization_ref to the internal revoked set consumed by send_pharmacy_notice and publish and supersede citation checks. Returns the full PatientInstruction. Unknown or non-live target, invalid reason code, or missing note for other is a refusal with no state change.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Current live published instruction version.",
+          "name": "instruction_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "published-in-error, authorization-revoked, patient-request, duplicate or other.",
+          "enum": [
+            "published-in-error",
+            "authorization-revoked",
+            "patient-request",
+            "duplicate",
+            "other"
+          ],
+          "name": "withdrawal_reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional note; required and non-blank when the reason is other.",
+          "nullable": true,
+          "name": "withdrawal_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "instruction_ref": "PINS-2026-0001-v2",
+            "root_ref": "PINS-2026-0001",
+            "version": 2,
+            "patient_id": "PAT-2026-0418",
+            "status": "withdrawn",
+            "medication": {
+              "drug_code": "MED-APIXABAN",
+              "drug_name": "apixaban",
+              "strength_mg": 2.5,
+              "frequency": "BID",
+              "quantity": 60,
+              "days_supply": 30
+            },
+            "what_to_watch_for": [
+              "Bleeding that does not stop",
+              "Black or bloody stools"
+            ],
+            "monitoring_reminder": {
+              "text": "Repeat chemistry panel in 7 days.",
+              "due_date": "2026-07-27"
+            },
+            "basis_specimen_ref": "SPEC-2026-0720-B",
+            "citation": {
+              "patient_id": "PAT-2026-0418",
+              "drug_code": "MED-APIXABAN",
+              "authorization_ref": "AUTH-2026-0418-001",
+              "authorization_effective_from": "2026-07-20T17:20:00Z",
+              "authorization_effective_to": "2026-10-18T17:20:00Z",
+              "authorization_quantity_limit": 60,
+              "authorization_copay_usd": 75.0,
+              "assessment_version_ref": "DOSE-2026-0418-v2",
+              "assessed_strength_mg": 2.5,
+              "assessed_crcl_ml_min": 27.9,
+              "basis_specimen_ref": "SPEC-2026-0720-B"
+            },
+            "published_at": "2026-07-20T18:10:00Z",
+            "supersedes_version": 1,
+            "supersession_reason": "Reconciled non-hemolysed specimen",
+            "superseded_by_version": null,
+            "superseded_at": null,
+            "withdrawn_at": "2026-07-20T18:30:00Z",
+            "withdrawal_reason_code": "authorization-revoked",
+            "withdrawal_note": "RxGate revoked AUTH-2026-0418-001."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_request",
+              "message": "withdrawal_note is required when the reason code is other",
+              "field": "withdrawal_note"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

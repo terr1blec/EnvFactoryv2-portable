@@ -1,0 +1,1206 @@
+{
+  "name": "HouseAccounts",
+  "description": "Settlement desk for The Wickham Theater's box office: the finance clerk posts captured ticket payments against TicketWindow order references, records and posts refunds for moved or cancelled performances, and issues each refund its own confirmation reference with USD amount, status, and a correction and void history.",
+  "domain": "finance",
+  "entities": [
+    {
+      "name": "OrderPayment",
+      "role": "Local settlement record of money authorized, captured, corrected or voided against a TicketWindow order reference; captured payments establish the refund ceiling.",
+      "visibility": "direct",
+      "lifecycle": "Created authorized by record_order_payment; corrected or voided only while authorized; captured by capture_payment; read by get_payment, list_payments and get_order_settlement; consumed by every refund ceiling check. A captured payment is immutable and can only be offset by refunds or by a compensating payment that names the erroneous refund.",
+      "fields": [
+        {
+          "name": "payment_reference",
+          "type": "string",
+          "description": "HouseAccounts-issued identifier in PMT-YYYY-NNNNNN form; stable for the payment's life."
+        },
+        {
+          "name": "order_reference",
+          "type": "string",
+          "description": "Opaque TicketWindow order reference supplied by the caller and stored verbatim; never parsed or derived."
+        },
+        {
+          "name": "amount_cents",
+          "type": "integer",
+          "description": "USD minor units, greater than zero; editable only while the payment is authorized."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Fixed USD for this desk; no FX or other currencies."
+        },
+        {
+          "name": "tender",
+          "type": "string",
+          "description": "One of card, cash or check; comps are excluded because HouseAccounts records money only."
+        },
+        {
+          "name": "processor_reference",
+          "type": "string",
+          "description": "Optional acquirer or card reference supplied by the clerk and stored verbatim; nullable when not provided."
+        },
+        {
+          "name": "compensates_reference",
+          "type": "string",
+          "description": "Optional refund_reference this payment was posted to offset, such as a new payment correcting an over-refund; nullable and set only at creation."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "One of authorized, captured or voided. Authorized can be corrected or voided; captured is immutable; voided is terminal and never counts as money received."
+        },
+        {
+          "name": "authorized_at",
+          "type": "string",
+          "description": "ISO 8601 timestamp when the payment was recorded, from current_time."
+        },
+        {
+          "name": "captured_at",
+          "type": "string",
+          "description": "ISO 8601 timestamp when capture_payment settled the payment; nullable until captured."
+        },
+        {
+          "name": "voided_at",
+          "type": "string",
+          "description": "ISO 8601 timestamp when void_payment voided an authorized payment; nullable otherwise."
+        }
+      ]
+    },
+    {
+      "name": "Refund",
+      "role": "HouseAccounts-issued refund request and confirmation record against a TicketWindow order; carries the confirmation reference, USD amount, status and basis.",
+      "visibility": "direct",
+      "lifecycle": "Created pending by record_refund_request, reserving its amount against the order's refundable balance; corrected by correct_refund or canceled by void_refund while still pending; posted by post_refund to succeeded, which stamps confirmed_at and consumes the amount. Succeeded is terminal and immutable; canceled is terminal and releases the amount. Recovery from a wrong succeeded refund is a compensating payment or refund record naming it.",
+      "fields": [
+        {
+          "name": "refund_reference",
+          "type": "string",
+          "description": "HouseAccounts confirmation reference in RFC-YYYY-NNNNNN form; issued at request and returned on every read, independent of the order reference and of any processor id."
+        },
+        {
+          "name": "order_reference",
+          "type": "string",
+          "description": "Opaque TicketWindow order reference supplied on the request and stored verbatim."
+        },
+        {
+          "name": "payment_reference",
+          "type": "string",
+          "description": "The captured OrderPayment being reversed; defaulted when the order has exactly one captured payment and required when it has more."
+        },
+        {
+          "name": "amount_cents",
+          "type": "integer",
+          "description": "USD minor units; positive and no greater than both the referenced payment's and the order's remaining refundable amount at the time of the request."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Fixed USD for this desk."
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "One of duplicate, fraudulent or requested_by_customer."
+        },
+        {
+          "name": "basis",
+          "type": "string",
+          "description": "One of performance_moved, performance_cancelled or other; records the box-office disposition that produced the request for reporting only."
+        },
+        {
+          "name": "performance_reference",
+          "type": "string",
+          "description": "Optional StageCalendar performance reference supplied on the request and stored verbatim only on the refund; nullable when not supplied."
+        },
+        {
+          "name": "compensates_reference",
+          "type": "string",
+          "description": "Optional earlier refund_reference this refund was posted to offset, such as an under-refund top-up; nullable and set only at creation."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "One of pending, succeeded or canceled. requires_action and failed are deliberately not modeled because this desk settles refunds synchronously at posting; pending reserves the amount, succeeded consumes it, canceled releases it."
+        },
+        {
+          "name": "requested_at",
+          "type": "string",
+          "description": "ISO 8601 timestamp when record_refund_request created the pending refund, from current_time."
+        },
+        {
+          "name": "posted_at",
+          "type": "string",
+          "description": "ISO 8601 timestamp when post_refund submitted the refund to settlement; nullable before posting."
+        },
+        {
+          "name": "confirmed_at",
+          "type": "string",
+          "description": "ISO 8601 timestamp when the desk observed the refund succeed and money was returned; nullable while pending or canceled."
+        },
+        {
+          "name": "canceled_at",
+          "type": "string",
+          "description": "ISO 8601 timestamp when void_refund canceled the request; nullable otherwise."
+        }
+      ]
+    },
+    {
+      "name": "SettlementEvent",
+      "role": "Append-only audit trail of every payment and refund state change, supplying the correction and void history the desk must keep.",
+      "visibility": "direct",
+      "lifecycle": "Appended by record_order_payment, capture_payment, correct_payment, void_payment, record_refund_request, correct_refund, void_refund and post_refund; read by list_settlement_events and embedded in get_refund. Never updated or deleted, so superseded amounts and statuses stay readable.",
+      "fields": [
+        {
+          "name": "event_reference",
+          "type": "string",
+          "description": "HouseAccounts-issued sequential identifier in EVT-YYYY-NNNNNN form."
+        },
+        {
+          "name": "occurred_at",
+          "type": "string",
+          "description": "ISO 8601 timestamp of the action, taken from current_time."
+        },
+        {
+          "name": "entity",
+          "type": "string",
+          "description": "payment or refund."
+        },
+        {
+          "name": "entity_reference",
+          "type": "string",
+          "description": "payment_reference or refund_reference of the record that changed."
+        },
+        {
+          "name": "order_reference",
+          "type": "string",
+          "description": "Opaque TicketWindow order reference the changed record belongs to, stored verbatim for order-level audit reads."
+        },
+        {
+          "name": "event_type",
+          "type": "string",
+          "description": "One of recorded, captured, corrected, voided, posted."
+        },
+        {
+          "name": "from_status",
+          "type": "string",
+          "description": "Status before the change; null on the first recorded event."
+        },
+        {
+          "name": "to_status",
+          "type": "string",
+          "description": "Status after the change."
+        },
+        {
+          "name": "amount_cents_before",
+          "type": "integer",
+          "description": "Prior amount in USD minor units; null when the record had no prior amount."
+        },
+        {
+          "name": "amount_cents_after",
+          "type": "integer",
+          "description": "Resulting amount in USD minor units."
+        }
+      ]
+    },
+    {
+      "name": "OrderSettlement",
+      "role": "Derived per-order settlement view that defines the conserved refundable balance the desk enforces and that the box office reads back.",
+      "visibility": "internal",
+      "lifecycle": "Never stored independently; recomputed on every get_order_settlement and every refund ceiling check from the order's stored OrderPayment and Refund records. Captured payments increase gross_captured_cents; pending refunds reserve and succeeded refunds consume the refundable balance; canceled refunds release it; a compensating captured payment raises gross_captured_cents for the same order.",
+      "fields": [
+        {
+          "name": "order_reference",
+          "type": "string",
+          "description": "The TicketWindow order reference the totals are keyed by."
+        },
+        {
+          "name": "gross_captured_cents",
+          "type": "integer",
+          "description": "Sum of amount_cents of payments in captured status only; authorized and voided payments are excluded."
+        },
+        {
+          "name": "refunded_cents",
+          "type": "integer",
+          "description": "Sum of amount_cents of refunds in succeeded status."
+        },
+        {
+          "name": "pending_refund_cents",
+          "type": "integer",
+          "description": "Sum of amount_cents of refunds in pending status, whether or not posted; reserved against the balance."
+        },
+        {
+          "name": "net_settled_cents",
+          "type": "integer",
+          "description": "gross_captured_cents minus refunded_cents."
+        },
+        {
+          "name": "remaining_refundable_cents",
+          "type": "integer",
+          "description": "gross_captured_cents minus refunded_cents minus pending_refund_cents; never negative."
+        },
+        {
+          "name": "settlement_state",
+          "type": "string",
+          "description": "none when no captured payment exists; fully_refunded when gross_captured_cents is above zero and refunded_cents equals it; partially_refunded when refunded_cents or pending_refund_cents is above zero and refunded_cents is below gross_captured_cents; open otherwise."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "capture_payment",
+      "goal": "Settles an authorized payment so its money counts toward the order's refundable balance; only captured payments can be refunded.",
+      "behavior": "Requires an existing payment in status authorized. Sets status captured, stamps captured_at from current_time, and appends a captured SettlementEvent. Refuses when the payment is already captured or voided, or when the reference is unknown; a captured payment is never editable afterwards, so the remedy for a wrong captured amount is a refund. Returns the updated payment record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "PMT- reference returned by record_order_payment or listed by list_payments.",
+          "name": "payment_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "payment_reference": "PMT-2026-000001",
+            "order_reference": "TW-2026-004512",
+            "amount_cents": 9500,
+            "currency": "USD",
+            "tender": "card",
+            "status": "captured",
+            "authorized_at": "2026-07-20T10:04:11-04:00",
+            "captured_at": "2026-07-20T10:09:40-04:00"
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_payment",
+      "goal": "Fixes a mis-keyed order reference, amount, tender or processor reference on a payment that has not been captured yet, keeping the prior values in the audit trail.",
+      "behavior": "Allowed only while the payment is authorized; at least one of order_reference, amount_cents, tender or processor_reference must be supplied. Replaces the supplied values after re-validating amount and tender, and appends a corrected SettlementEvent carrying the previous and new amount. Refuses an unknown reference, a captured or voided payment (with the refund path as the stated remedy), or an empty change set. Returns the updated payment record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "PMT- reference of the authorized payment being corrected.",
+          "name": "payment_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement TicketWindow order reference, stored verbatim; omit to leave unchanged.",
+          "nullable": true,
+          "name": "order_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Replacement amount in USD cents, greater than zero; omit to leave unchanged.",
+          "nullable": true,
+          "name": "amount_cents",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement tender: card, cash or check; omit to leave unchanged.",
+          "enum": [
+            "card",
+            "cash",
+            "check",
+            null
+          ],
+          "nullable": true,
+          "name": "tender",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement processor reference; omit to leave unchanged.",
+          "nullable": true,
+          "name": "processor_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "payment_reference": "PMT-2026-000001",
+            "order_reference": "TW-2026-004519",
+            "amount_cents": 9500,
+            "currency": "USD",
+            "tender": "card",
+            "processor_reference": "auth-88213",
+            "status": "authorized",
+            "authorized_at": "2026-07-20T10:04:11-04:00",
+            "captured_at": null,
+            "voided_at": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_refund",
+      "goal": "Fixes a mis-keyed amount, order, payment, reason, basis or performance reference on a refund request that has not been posted yet, keeping the prior amount in the audit trail.",
+      "behavior": "Allowed only while the refund is pending and unposted; at least one editable field must be supplied. Re-validates the resulting record against the full picture: a new order_reference must have a captured payment, a new payment_reference must be a captured payment of that order, and the resulting amount must fit the ceiling computed with this refund's own current reservation released. Replaces the supplied values and appends a corrected SettlementEvent with amount_cents_before and amount_cents_after. Refuses an unknown refund reference, a succeeded or canceled refund, an empty change set, or a ceiling breach. Returns the updated refund record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "RFC- reference of the pending refund being corrected.",
+          "name": "refund_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Replacement amount in USD cents, greater than zero; omit to leave unchanged.",
+          "nullable": true,
+          "name": "amount_cents",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement TicketWindow order reference, stored verbatim; omit to leave unchanged.",
+          "nullable": true,
+          "name": "order_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement captured PMT- reference being reversed; omit to leave unchanged.",
+          "nullable": true,
+          "name": "payment_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement reason: duplicate, fraudulent or requested_by_customer; omit to leave unchanged.",
+          "enum": [
+            "duplicate",
+            "fraudulent",
+            "requested_by_customer",
+            null
+          ],
+          "nullable": true,
+          "name": "reason",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement basis: performance_moved, performance_cancelled or other; omit to leave unchanged.",
+          "enum": [
+            "performance_moved",
+            "performance_cancelled",
+            "other",
+            null
+          ],
+          "nullable": true,
+          "name": "basis",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement StageCalendar performance reference; omit to leave unchanged.",
+          "nullable": true,
+          "name": "performance_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "refund_reference": "RFC-2026-000007",
+            "order_reference": "TW-2026-004512",
+            "payment_reference": "PMT-2026-000001",
+            "amount_cents": 5000,
+            "currency": "USD",
+            "reason": "requested_by_customer",
+            "basis": "performance_cancelled",
+            "performance_reference": "PERF-2026-0814",
+            "status": "pending",
+            "requested_at": "2026-08-12T10:41:07-04:00",
+            "posted_at": null,
+            "confirmed_at": null,
+            "canceled_at": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_order_settlement",
+      "goal": "The per-order readback the box office and campaign reconciliation rely on: what was captured, what was refunded, and how much is still refundable.",
+      "behavior": "Pure read keyed by order_reference; never derives anything from the reference itself. Recomputes the OrderSettlement view: gross_captured_cents from captured payments only, refunded_cents from succeeded refunds, pending_refund_cents from pending refunds (reserved), net_settled_cents and remaining_refundable_cents, plus settlement_state. Also lists the order's payments and refunds with their statuses and confirmation references, and reports an advisory refund_window_expires_at per captured payment (captured_at plus the reference-data window). Refuses nothing: an order with no records returns settlement_state none and zero totals.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "TicketWindow order reference to read settlement for, stored verbatim.",
+          "name": "order_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "order_reference": "TW-2026-004512",
+            "currency": "USD",
+            "gross_captured_cents": 9500,
+            "refunded_cents": 4500,
+            "pending_refund_cents": 0,
+            "net_settled_cents": 5000,
+            "remaining_refundable_cents": 5000,
+            "settlement_state": "partially_refunded",
+            "payments": [
+              {
+                "payment_reference": "PMT-2026-000001",
+                "amount_cents": 9500,
+                "tender": "card",
+                "status": "captured",
+                "captured_at": "2026-07-20T10:09:40-04:00",
+                "refund_window_expires_at": "2027-01-16T10:09:40-04:00"
+              }
+            ],
+            "refunds": [
+              {
+                "refund_reference": "RFC-2026-000007",
+                "payment_reference": "PMT-2026-000001",
+                "amount_cents": 4500,
+                "status": "succeeded",
+                "basis": "performance_moved",
+                "confirmed_at": "2026-08-12T11:02:00-04:00"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_payment",
+      "goal": "Reads one payment by its HouseAccounts reference so the clerk can confirm an amount, tender or status before refunding against it.",
+      "behavior": "Pure read. Returns the payment record for a known payment_reference and refuses an unknown one. Never changes state.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "PMT- reference of the payment to read.",
+          "name": "payment_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "payment_reference": "PMT-2026-000001",
+            "order_reference": "TW-2026-004512",
+            "amount_cents": 9500,
+            "currency": "USD",
+            "tender": "card",
+            "processor_reference": "auth-88213",
+            "status": "captured",
+            "authorized_at": "2026-07-20T10:04:11-04:00",
+            "captured_at": "2026-07-20T10:09:40-04:00",
+            "voided_at": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Gives the finance clerk the closed value sets (tender types, refund reasons, bases, statuses, currency, refund window) needed before posting any payment or refund, so callers can supply valid values.",
+      "behavior": "Pure read with no preconditions. Returns the tender catalog, refund reason codes, refund basis codes, payment and refund status vocabularies, currency with minor-unit exponent, the configurable refund window in days measured from a payment's captured_at, the failure-reason examples the desk never emits because refunds settle synchronously, and the identifier formats used. Never changes state.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "currency": "USD",
+            "minor_unit_exponent": 2,
+            "tender_types": [
+              "card",
+              "cash",
+              "check"
+            ],
+            "payment_statuses": [
+              "authorized",
+              "captured",
+              "voided"
+            ],
+            "refund_reasons": [
+              "duplicate",
+              "fraudulent",
+              "requested_by_customer"
+            ],
+            "refund_bases": [
+              "performance_moved",
+              "performance_cancelled",
+              "other"
+            ],
+            "refund_statuses": [
+              "pending",
+              "succeeded",
+              "canceled"
+            ],
+            "settlement_states": [
+              "none",
+              "open",
+              "partially_refunded",
+              "fully_refunded"
+            ],
+            "refund_window_days": 180,
+            "refund_window_source_caveat": "configurable desk parameter, commonly 180 days from the charge; not a per-method rule",
+            "payment_reference_format": "PMT-YYYY-NNNNNN",
+            "refund_reference_format": "RFC-YYYY-NNNNNN",
+            "event_reference_format": "EVT-YYYY-NNNNNN"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_refund",
+      "goal": "Reads one refund confirmation by its RFC- reference with its full correction and void history, so the box office or finance clerk can verify what was confirmed.",
+      "behavior": "Pure read. Returns the refund record plus an events array of its SettlementEvents ordered by occurred_at ascending, showing recorded, corrected, voided and posted transitions with prior and resulting amounts. Refuses an unknown refund_reference. Never changes state.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "RFC- confirmation reference of the refund to read.",
+          "name": "refund_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "refund_reference": "RFC-2026-000007",
+            "order_reference": "TW-2026-004512",
+            "payment_reference": "PMT-2026-000001",
+            "amount_cents": 5000,
+            "currency": "USD",
+            "reason": "requested_by_customer",
+            "basis": "performance_moved",
+            "performance_reference": "PERF-2026-0814",
+            "status": "succeeded",
+            "requested_at": "2026-08-12T10:41:07-04:00",
+            "posted_at": "2026-08-12T11:02:00-04:00",
+            "confirmed_at": "2026-08-12T11:02:00-04:00",
+            "canceled_at": null,
+            "events": [
+              {
+                "event_reference": "EVT-2026-000041",
+                "occurred_at": "2026-08-12T10:41:07-04:00",
+                "event_type": "recorded",
+                "from_status": null,
+                "to_status": "pending",
+                "amount_cents_before": null,
+                "amount_cents_after": 4500
+              },
+              {
+                "event_reference": "EVT-2026-000042",
+                "occurred_at": "2026-08-12T10:55:31-04:00",
+                "event_type": "corrected",
+                "from_status": "pending",
+                "to_status": "pending",
+                "amount_cents_before": 4500,
+                "amount_cents_after": 5000
+              },
+              {
+                "event_reference": "EVT-2026-000043",
+                "occurred_at": "2026-08-12T11:02:00-04:00",
+                "event_type": "posted",
+                "from_status": "pending",
+                "to_status": "succeeded",
+                "amount_cents_before": 5000,
+                "amount_cents_after": 5000
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_payments",
+      "goal": "Finds the captured payments for a TicketWindow order so the clerk can choose the payment a refund should reverse.",
+      "behavior": "Pure read. Filters by order_reference, status and an inclusive captured_at date range (YYYY-MM-DD in America/New_York); all filters optional and combinable. Returns a payments array ordered by authorized_at ascending plus total_count. Never changes state.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "TicketWindow order reference to list payments for; omit to list across orders.",
+          "nullable": true,
+          "name": "order_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to authorized, captured or voided; omit for all statuses.",
+          "enum": [
+            "authorized",
+            "captured",
+            "voided",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive earliest capture date as YYYY-MM-DD, America/New_York; omit for no lower bound.",
+          "nullable": true,
+          "name": "captured_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive latest capture date as YYYY-MM-DD, America/New_York; omit for no upper bound.",
+          "nullable": true,
+          "name": "captured_to",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "payments": [
+              {
+                "payment_reference": "PMT-2026-000001",
+                "order_reference": "TW-2026-004512",
+                "amount_cents": 9500,
+                "currency": "USD",
+                "tender": "card",
+                "status": "captured",
+                "captured_at": "2026-07-20T10:09:40-04:00"
+              }
+            ],
+            "total_count": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_refunds",
+      "goal": "Finds refunds by order, status, basis or performance reference so the clerk can confirm one confirmation per refunded order and see what remains unposted.",
+      "behavior": "Pure read. Optional combinable filters: order_reference, status (pending, succeeded or canceled), basis (performance_moved, performance_cancelled or other), performance_reference, and an inclusive requested_at date range as YYYY-MM-DD in America/New_York. Returns a refunds array ordered by requested_at ascending with total_count. Never changes state.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "TicketWindow order reference to list refunds for; omit to list across orders.",
+          "nullable": true,
+          "name": "order_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to pending, succeeded or canceled; omit for all statuses.",
+          "enum": [
+            "pending",
+            "succeeded",
+            "canceled",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to performance_moved, performance_cancelled or other; omit for all bases.",
+          "enum": [
+            "performance_moved",
+            "performance_cancelled",
+            "other",
+            null
+          ],
+          "nullable": true,
+          "name": "basis",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to refunds carrying this StageCalendar performance reference; omit for all.",
+          "nullable": true,
+          "name": "performance_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive earliest request date as YYYY-MM-DD, America/New_York; omit for no lower bound.",
+          "nullable": true,
+          "name": "requested_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive latest request date as YYYY-MM-DD, America/New_York; omit for no upper bound.",
+          "nullable": true,
+          "name": "requested_to",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "refunds": [
+              {
+                "refund_reference": "RFC-2026-000007",
+                "order_reference": "TW-2026-004512",
+                "payment_reference": "PMT-2026-000001",
+                "amount_cents": 5000,
+                "currency": "USD",
+                "reason": "requested_by_customer",
+                "basis": "performance_moved",
+                "performance_reference": "PERF-2026-0814",
+                "status": "succeeded",
+                "requested_at": "2026-08-12T10:41:07-04:00",
+                "confirmed_at": "2026-08-12T11:02:00-04:00"
+              }
+            ],
+            "total_count": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_settlement_events",
+      "goal": "Reads the append-only correction and void history for one order, payment or refund, so a superseded amount or canceled record can still be traced after later changes.",
+      "behavior": "Pure read. Accepts at least one of order_reference, entity_reference or entity; all supplied filters must match. Returns an events array ordered by occurred_at ascending, each with its event_reference, entity, entity_reference, order_reference, event_type, from_status, to_status and before/after amounts, plus total_count. Returns an empty list when nothing matches and never changes state.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "TicketWindow order reference whose payment and refund events to read; omit to read by entity.",
+          "nullable": true,
+          "name": "order_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "A PMT- payment reference or RFC- refund reference whose events to read; omit to read by order.",
+          "nullable": true,
+          "name": "entity_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to payment or refund events; omit for both.",
+          "enum": [
+            "payment",
+            "refund",
+            null
+          ],
+          "nullable": true,
+          "name": "entity",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "events": [
+              {
+                "event_reference": "EVT-2026-000001",
+                "occurred_at": "2026-07-20T10:04:11-04:00",
+                "entity": "payment",
+                "entity_reference": "PMT-2026-000001",
+                "order_reference": "TW-2026-004512",
+                "event_type": "recorded",
+                "from_status": null,
+                "to_status": "authorized",
+                "amount_cents_before": null,
+                "amount_cents_after": 9500
+              },
+              {
+                "event_reference": "EVT-2026-000002",
+                "occurred_at": "2026-07-20T10:09:40-04:00",
+                "entity": "payment",
+                "entity_reference": "PMT-2026-000001",
+                "order_reference": "TW-2026-004512",
+                "event_type": "captured",
+                "from_status": "authorized",
+                "to_status": "captured",
+                "amount_cents_before": 9500,
+                "amount_cents_after": 9500
+              }
+            ],
+            "total_count": 2
+          }
+        }
+      ]
+    },
+    {
+      "name": "post_refund",
+      "goal": "Posts a reserved refund request to settlement and returns the refund confirmation the box office records on its order, confirming that the money was actually returned.",
+      "behavior": "Requires a pending, unposted refund with a reserved amount that still fits the order's captured money. On posting the desk settles synchronously: status becomes succeeded, posted_at and confirmed_at are stamped from current_time, the reserved amount becomes refunded_cents, and a posted SettlementEvent records the transition to succeeded. Returns the full confirmation object including refund_reference, order_reference, payment_reference, amount_cents, currency, reason, basis, performance_reference, status succeeded and confirmed_at. Refuses an unknown reference, a refund that was already posted to succeeded (no second confirmation is ever issued for the same record), and a canceled refund.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "RFC- reference of the pending refund to post, as returned by record_refund_request or found with list_refunds.",
+          "name": "refund_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "refund_reference": "RFC-2026-000007",
+            "order_reference": "TW-2026-004512",
+            "payment_reference": "PMT-2026-000001",
+            "amount_cents": 5000,
+            "currency": "USD",
+            "reason": "requested_by_customer",
+            "basis": "performance_moved",
+            "performance_reference": "PERF-2026-0814",
+            "compensates_reference": null,
+            "status": "succeeded",
+            "requested_at": "2026-08-12T10:41:07-04:00",
+            "posted_at": "2026-08-12T11:02:00-04:00",
+            "confirmed_at": "2026-08-12T11:02:00-04:00",
+            "canceled_at": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "refund_already_posted",
+              "message": "refund RFC-2026-000007 is already succeeded and cannot be posted again",
+              "field": "refund_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_order_payment",
+      "goal": "Posts the money a TicketWindow order brought in as an authorized payment against that order reference, establishing the capture that later refunds are drawn from.",
+      "behavior": "Requires a non-empty order_reference (stored verbatim from TicketWindow, never parsed), an integer amount_cents greater than zero, and a tender from the catalog. Creates an OrderPayment in status authorized with a new PMT- reference and an authorized_at timestamp from current_time, and appends a recorded SettlementEvent. Refuses an amount of zero or less, a tender outside the catalog, a blank order reference, or an unknown compensates_reference. Returns the created payment record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Opaque TicketWindow order reference, stored verbatim and never parsed.",
+          "name": "order_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "USD cents received, greater than zero (9500 means $95.00).",
+          "name": "amount_cents",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "How the money arrived: card, cash or check.",
+          "enum": [
+            "card",
+            "cash",
+            "check"
+          ],
+          "name": "tender",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional acquirer or card reference, stored verbatim.",
+          "nullable": true,
+          "name": "processor_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional RFC- reference of an earlier succeeded refund this payment offsets.",
+          "nullable": true,
+          "name": "compensates_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "payment_reference": "PMT-2026-000001",
+            "order_reference": "TW-2026-004512",
+            "amount_cents": 9500,
+            "currency": "USD",
+            "tender": "card",
+            "processor_reference": "auth-88213",
+            "compensates_reference": null,
+            "status": "authorized",
+            "authorized_at": "2026-07-20T10:04:11-04:00",
+            "captured_at": null,
+            "voided_at": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_amount",
+              "message": "amount_cents must be greater than zero",
+              "field": "amount_cents"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_refund_request",
+      "goal": "Records the box office's refund request against a TicketWindow order reference and reserves the amount, issuing the HouseAccounts refund confirmation reference that the box office later records on its order.",
+      "behavior": "Requires a non-empty order_reference that has at least one captured payment. payment_reference is required when the order has more than one captured payment and defaults to the sole captured payment otherwise. amount_cents is optional and defaults to the order's current remaining_refundable_cents. Validates that amount_cents is positive and no greater than both the referenced payment's unrefunded amount and the order's remaining_refundable_cents. reason must be one of the catalog values and basis must be performance_moved, performance_cancelled or other. Creates a Refund in status pending with a new RFC- reference, requested_at from current_time, reserving the amount so no second request can spend it, and appends a recorded SettlementEvent. Refuses an order with no captured payment, an unknown or non-captured payment_reference, an amount above the ceiling, a zero or negative amount, a bad reason or basis, or an order_reference that is blank. Returns the created refund record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Opaque TicketWindow order reference with at least one captured payment; stored verbatim.",
+          "name": "order_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Refund reason code: duplicate, fraudulent or requested_by_customer.",
+          "enum": [
+            "duplicate",
+            "fraudulent",
+            "requested_by_customer"
+          ],
+          "name": "reason",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Box-office disposition: performance_moved, performance_cancelled or other.",
+          "enum": [
+            "performance_moved",
+            "performance_cancelled",
+            "other"
+          ],
+          "name": "basis",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "USD cents to return; omit to refund the order's full remaining refundable amount.",
+          "nullable": true,
+          "name": "amount_cents",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Captured PMT- reference to reverse; required when the order has several captured payments.",
+          "nullable": true,
+          "name": "payment_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional StageCalendar performance reference, stored verbatim on the refund only.",
+          "nullable": true,
+          "name": "performance_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional earlier succeeded RFC- reference this refund tops up.",
+          "nullable": true,
+          "name": "compensates_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "refund_reference": "RFC-2026-000007",
+            "order_reference": "TW-2026-004512",
+            "payment_reference": "PMT-2026-000001",
+            "amount_cents": 4500,
+            "currency": "USD",
+            "reason": "requested_by_customer",
+            "basis": "performance_moved",
+            "performance_reference": "PERF-2026-0814",
+            "compensates_reference": null,
+            "status": "pending",
+            "requested_at": "2026-08-12T10:41:07-04:00",
+            "posted_at": null,
+            "confirmed_at": null,
+            "canceled_at": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "amount_exceeds_refundable",
+              "message": "amount_cents exceeds the order's remaining refundable amount of 5000",
+              "field": "amount_cents"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_payment",
+      "goal": "Cancels an authorized payment that will never be captured, so its money is never counted as received or refundable.",
+      "behavior": "Allowed only while the payment is authorized. Sets status voided, stamps voided_at from current_time, and appends a voided SettlementEvent; the amount never enters gross_captured_cents. Refuses a captured payment, stating that a captured payment can only be offset by a refund, and refuses an already voided payment. Returns the updated payment record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "PMT- reference of the authorized payment to cancel.",
+          "name": "payment_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "payment_reference": "PMT-2026-000002",
+            "order_reference": "TW-2026-004520",
+            "amount_cents": 4500,
+            "currency": "USD",
+            "tender": "cash",
+            "status": "voided",
+            "authorized_at": "2026-07-20T10:20:03-04:00",
+            "captured_at": null,
+            "voided_at": "2026-07-20T10:26:55-04:00"
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_refund",
+      "goal": "Cancels a refund request that was never posted, releasing its reserved amount back into the order's refundable balance so the box office can request a different refund.",
+      "behavior": "Allowed only while the refund is pending and unposted. Sets status canceled, stamps canceled_at from current_time, releases the reserved amount so remaining_refundable_cents rises again, and appends a voided SettlementEvent. Refuses a succeeded refund, stating that a confirmed refund cannot be voided and must be offset by a compensating record, and refuses an already canceled refund. Returns the updated refund record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "RFC- reference of the pending refund to cancel.",
+          "name": "refund_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "refund_reference": "RFC-2026-000008",
+            "order_reference": "TW-2026-004530",
+            "payment_reference": "PMT-2026-000004",
+            "amount_cents": 3000,
+            "currency": "USD",
+            "reason": "requested_by_customer",
+            "basis": "other",
+            "performance_reference": null,
+            "status": "canceled",
+            "requested_at": "2026-07-22T09:15:00-04:00",
+            "posted_at": null,
+            "confirmed_at": null,
+            "canceled_at": "2026-07-22T09:31:12-04:00"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,98 @@
+## 1. Direction
+
+`RenderFarmBox` is the pipeline TD's virtual post-production filesystem and paginated render-log console for `/post/2026-08-10/PROD-2026-NOCTURNE/` — the only StudioCut member where the operator inspects and mutates files, pages a long render log, runs deterministic text/frame pipelines, re-queues corrupt EXR frames, applies the `-2.6 dB` loudness trim, and stages a territory-scoped DCP package against a re-keyed ClearanceGate certificate.
+
+## 2. Overview
+
+One signed-in pipeline TD at Pacific Frame Studios operates a rooted virtual tree holding the Reel 4 EDLs (`EDL-R04-V1`, `EDL-R04-V2`), the `CUE-MUS-774` cue sheet, the `renders/reel04` EXR sequence + manifest, the loudness config, `logs/render_reel04.log`, and an empty `dcp/` output directory. The two connected workflows are: **(a) diagnose and repair Reel 4** — page `logs/render_reel04.log` to the incident lines, confirm corrupt EXR frames `1042-1049` (8 frames, `RNODE-07`) with `grep`/`frame_gap_check`, `requeue_frame_range`, and `apply_loudness_trim` `-2.6 dB` from the `-21.4 LUFS` reading, producing an issued **render status** for `REEL-04`/`CUT-R04-V2`; **(b) stage a DCP** — read the re-keyed ClearanceGate NorthAmerica certificate scope and `stage_dcp_package`, which fails closed for EU without rider `RDR-EU-19`.
+
+**Source status.** `RenderFarmBox` is not a vendor product; no public OpenAPI exists and none was searched for in this run. The surface is a simulator adaptation of two documented regimes: (i) POSIX/GNU coreutils and diffutils command contracts (GNU Coreutils manual for `grep`, `wc`, `head`, `tail`, `sort`, `uniq`; GNU Diffutils manual for unified format) and (ii) render-farm job/frame-retry semantics as documented for OpenCue (Academy Software Foundation / Sony Pictures Imageworks: frame states and frame retry) and DCP packaging as defined by SMPTE ST 428-1 / ST 429-2/-4/-7/-8 and the ISDCF Digital Cinema Naming Convention. Nothing here reproduces those products' wire APIs; all JSON envelopes, IDs, cursors and statuses are local and left to Draft. Scope exclusions: no schedule solving, no turnaround math, no license decision, no loudness *compliance verdict* (FrameProbe owns that), no shell execution, no network.
+
+## 3. Entities
+
+**PostFile** (virtual filesystem entry). `path` — absolute, POSIX-normalized, rooted at `/post/2026-08-10/PROD-2026-NOCTURNE`; `entry_type` ∈ {`file`,`directory`}; `size_bytes`; `modified_at` — fixed fixture instant ≤ `2026-08-10T16:00:00Z`, never wall-clock; `read_only` boolean. Directory entries are the only thing `list_directory` returns besides `name`. Files are UTF-8 text unless noted; the EXR sequence is represented by its manifest + per-frame file entries (no binary payload).
+
+**TimelineEdl** (file + minimal header, not a full EDL parser). `reel_id` `REEL-04`; `cut_id` ∈ {`CUT-R04-V1`,`CUT-R04-V2`}; `edl_path` (`edl/EDL-R04-V1.edl`, `edl/EDL-R04-V2.edl`); `frame_rate` `24.0`; body is CMX 3600 text. CMX 3600 column order is documented as event no. / reel / track (`V`,`A`,`A2`,`AA`…) / transition (`C` cut, `D` dissolve with frame count, `W` wipe, `K` key) / source-in / source-out / record-in / record-out, all `HH:MM:SS:FF` at project rate (Avid Media Composer and DaVinci Resolve EDL documentation). Both EDLs are **immutable source evidence**: they may be read, grepped, diffed, but not overwritten or edited; a revised cut must appear as a new file (`edl/EDL-R04-V3.edl`). Structural EDL comparison belongs to FrameProbe; RenderFarmBox only exposes file text/diff.
+
+**CueSheetEntry** (fixture record inside `cue_sheets/`, text/CSV). `cue_id` `CUE-MUS-774`; `license_ref` `SYNC-LIC-2026-091`; `record_in` `00:04:12:00`; `record_out` `00:04:57:00`; `cue_frames` `1080`; `cue_seconds` `45.0`; `frame_rate` `24.0`; `fee_usd` `18500.00` flat; `territories` includes `NorthAmerica` (theatrical + streaming); `EU` theatrical requires rider `RDR-EU-19`. The record-window arithmetic is exact SMPTE non-drop math at 24 fps (SMPTE ST 12-1): `(04:57:00 − 04:12:00) = 45 s = 1,080` frames. **Trap to preserve:** `1080` is a *cue duration in frames from record timecode*; `1042-1049` are *render-pass EXR frame indices* — two different numbering spaces that must never be compared or summed.
+
+**ExrFrameManifest** (`renders/reel04/frame_manifest.csv`) + **RenderFrame**. Manifest columns: `frame_number`, `file` (`NOCT_HBR_R04_1042.exr`), `node_id` (`RNODE-01`,`RNODE-04`,`RNODE-07`), `status` ∈ {`COMPLETE`,`CORRUPT`,`QUEUED`}, `md5` (fixed literal hex). Pass frame range is a Draft-chosen fixture contiguous range that **must** contain `1042-1049`; frame numbering is per render pass, independent of reel record timecode (state this in the fixture/docs). `1042-1049` is exactly 8 frames; all eight carry `node_id RNODE-07` and `status CORRUPT` at open.
+
+**LoudnessConfig** (`config/loudness_reel04*.json`). `reel_id`, `cut_id`, `target_lufs` `-24.0`, `tolerance_lu` `1.0` (band `-25.0` to `-23.0`), `measured_lufs` `-21.4` (re-keyed from the FrameProbe QC reading), `applied_gain_db` `null` at open → `-2.6` after the fix, `source_qc_report_ref` (opaque FrameProbe report id supplied by the operator), `revision` integer, `predicted_lufs_after_trim`. Integrated loudness per ITU-R BS.1770-4 is a logarithmic power measure, so a uniform `g` dB gain shifts the integrated reading by exactly `g` dB: `-21.4 + (-2.6) = -24.0`. (ATSC A/85 recommends `-24 LKFS` with ±2 dB; the studio's ±1.0 LU band is the brief-fixed, stricter delivery spec — do not widen it.)
+
+**RenderStatus** (issued record, the RenderFarmBox → FrameProbe handoff). Keyed by `reel_id` + `cut_id`; `version` (monotonic); `requeued_ranges` `[{first_frame:1042, last_frame:1049, frame_count:8, node_id:"RNODE-07"}]`; `loudness_trim` `{gain_db:-2.6, measured_lufs:-21.4, predicted_lufs:-24.0, config_revision, source_qc_report_ref}`; `issued_at` = deterministic environment clock; `compliance_declared`: always `false` (this member never asserts loudness compliance — FrameProbe does). Every `requeue_frame_range` and `apply_loudness_trim` call issues a new RenderStatus version; earlier versions stay readable.
+
+**DcpStagingJob**. `job_id`; `reel_id`/`cut_id`; `territory` (`NorthAmerica` only at open path); `package_name` following ISDCF naming-convention components (content title, `FTR`, audio config, territory, date `20260810`, and a package-type token) — the exact assembled string is a local choice; `clearance_certificate_ref` (opaque, re-keyed from ClearanceGate); `license_ref`; `patched_frames` `1042-1049`; `loudness_trim_applied`; `status` ∈ {`STAGED`,`FAILED`}; `created_at`; `output_dir` under `dcp/`. No EU job may ever reach `STAGED` without rider `RDR-EU-19`.
+
+## 4. Tools (capabilities; names/signatures/envelopes are Draft's)
+
+Filesystem surface: `list_directory`, `find_files`, `grep_files`, `read_file`, `write_file`, `edit_file`, `diff_files`. Pipeline surface: `run_render_pipeline`, `read_log_page`. Render surface: `requeue_frame_range`, `apply_loudness_trim`, `get_render_status`. Clearance-gated surface: `stage_dcp_package`. (Optional 14th read tool — `get_dcp_staging_status` — is Draft's call within the 13–17 budget.)
+
+- **list_directory(path)** — immediate children only, sorted by `name` (byte order); returns `name`, `entry_type`, `size_bytes`, `modified_at`, `read_only`. Refuses non-directory path (`NOT_A_DIRECTORY`) and paths outside the root (`PATH_OUTSIDE_ROOT`).
+- **find_files(pattern, base_path=root, name_only)** — glob/`*`/`?` matching on entry names or path suffixes, recursive, deterministic depth-first order with children sorted by name; no symlink traversal.
+- **grep_files(pattern, paths_or_glob, case_sensitive=true, max_matches)** — literal-or-regex substring search; returns `path`, `line_number`, `line_text`, `match_count` in path-then-line order. Zero matches is a **successful** result with `match_count:0`, not an error (mirrors GNU grep exit 1 vs 2, mapped explicitly). `max_matches` default small (e.g. 50), truncation flagged.
+- **read_file(path, start_line?, max_lines?)** — bounded window of a text file with total line count; refuses oversized/binary reads (`FILE_TOO_LARGE`, `BINARY_FILE`).
+- **write_file(path, content)** — creates or replaces a whole file; refuses `READ_ONLY_PATH` (the two EDLs, `logs/render_reel04.log`, and any issued RenderStatus/DcpStagingJob file), refuses missing parent when `create_parents=false` (`PARENT_NOT_FOUND`), refuses `..` escape. Returns `bytes_written`, `path`, `created` boolean.
+- **edit_file(path, old_string, new_string, replace_all=false)** — exact-substring replacement requiring a **unique** match unless `replace_all` (str_replace semantics: `NOT_FOUND` / `MULTIPLE_MATCHES` refusals, same read-only path restrictions). Used for textual config/notes; the structured loudness change goes through `apply_loudness_trim`, not free text.
+- **diff_files(path_a, path_b, context_lines=3)** — GNU-diffutils unified format (`---`, `+++`, `@@ -l,s +l,s @@`, 3 context lines, `\ No newline at end of file`), plus counts `lines_added`, `lines_removed`, `hunks`. Identical files yield an empty diff, `identical: true`.
+- **run_render_pipeline(source_path, steps[])** — POSIX pipeline over one file/glob source; `steps` is an ordered list of `{op, args}` with a closed op set: `grep` (`pattern`, `-i`, `-v`, `-c`), `wc` (`-l`/`-w`/`-c`), `head -n`, `tail -n`, `sort` (`-n`, `-r`, `-u`, key column), `uniq` (`-c`, `-d`), and the local custom `frame_gap_check` (`expected_first`, `expected_last`). Refuses unknown ops (`UNSUPPORTED_OPERATION`), ops on unreadable/out-of-root paths, and steps exceeding caps (`head`/`tail` n ≤ 200; output > 500 lines truncated with a flag). Determinism: C-locale byte ordering for `sort`, adjacency-only `uniq` (document that `uniq` without a preceding `sort` only collapses adjacent duplicates), no locale/clock/random input. `wc` in a pipeline returns `{lines, words, bytes}` (GNU `wc` default counts). `frame_gap_check` sorts the frame numbers it receives, compares against `expected_first..expected_last`, and returns `expected_count`, `present_count`, `missing_ranges` (sorted, merged `[[a,b],…]`), `contiguous`; it is order-independent and never reads EXR bytes.
+- **read_log_page(path, cursor, page_size=25)** — opaque `next_cursor` (deterministic encoding of the line offset, `null` on last page), `lines` with `line_number` + `text`, `total_lines`, `has_more`. Page size capped (≤200). Cursor from a different file or a stale/foreign cursor is refused (`INVALID_CURSOR`). Fixture log must be long enough (≥120 lines) that the `1042-1049` / `RNODE-07` incident lines fall on a later page, forcing real pagination.
+- **requeue_frame_range(reel_id, cut_id, first_frame, last_frame, node_id, reason)** — preconditions: cut belongs to `REEL-04`; range within the pass range; `first_frame ≤ last_frame`; every frame in the range exists in the manifest and is currently `CORRUPT` (refuse `FRAME_NOT_FAILED` otherwise, so a duplicate requeue is visible rather than silent); `node_id` must match the failing node recorded for those frames or a known node id (`NODE_MISMATCH`). Effect: those frames → `QUEUED`, a new RenderStatus version issued with the range. Refuses ranges spanning non-contiguous or unknown frames (`UNKNOWN_FRAME`). Recovery for a mistaken range: no in-place undo path is required beyond the next RenderStatus version recording the corrected range; the requeue is never deleted from history.
+- **apply_loudness_trim(reel_id, cut_id, gain_db, measured_lufs, source_qc_report_ref)** — requires `measured_lufs` (negative, plausible) and a non-empty upstream QC reference; computes `predicted = measured_lufs + gain_db` (BS.1770 linearity) and refuses (`TRIM_OUT_OF_BAND`) if the predicted value falls outside the `target ± tolerance` band; refuses a second application against an already-trimmed config revision with the same `source_qc_report_ref` (`ALREADY_APPLIED`). Effect: new config revision with `applied_gain_db`, `predicted_lufs`, `source_qc_report_ref`, plus a new RenderStatus version. It does **not** state "compliant".
+- **get_render_status(reel_id, cut_id)** — returns current + prior RenderStatus versions for the key; this is the citable evidence FrameProbe re-reads.
+- **stage_dcp_package(reel_id, cut_id, territory, clearance_certificate_ref, certificate_scope, license_ref)** — `certificate_scope` carries the re-keyed attested values (`cut_id`, `covered_territories`, `status`, `rider_ref?`). Fail-closed refusals: missing/blank certificate ref (`CLEARANCE_REQUIRED`); scope status ≠ `ACTIVE` (`CERTIFICATE_NOT_ACTIVE`); scope `cut_id` ≠ requested cut (`CERTIFICATE_CUT_MISMATCH`, catches `CUT-R04-V1` certificates); requested `territory` not in `covered_territories` (`TERRITORY_NOT_CLEARED`); `EU` without `RDR-EU-19` (`RIDER_REQUIRED`); frames still `CORRUPT` (no requeue done) or no loudness trim revision for the cut (`PIPELINE_INCOMPLETE`); duplicate staging for the same cut+territory (`PACKAGE_ALREADY_STAGED`, returning the existing `job_id`). Effect: writes package files under `dcp/`, returns the DcpStagingJob with `patched_frames`, `loudness_trim_applied`, `license_ref`, `certificate_ref`. **Documented limitation:** RenderFarmBox holds no shared database with ClearanceGate, so the certificate fields are operator re-keyed assertions validated for internal consistency only; the recorded job is the audit trail, and this must be stated in the tool description rather than implied as independent verification.
+
+## 5. State & Rules
+
+- **Rooting and paths.** All paths absolute and inside `/post/2026-08-10/PROD-2026-NOCTURNE`; `..` escapes, absolute paths outside root, and unknown paths refused (`PATH_OUTSIDE_ROOT`, `NOT_FOUND`). Reads are otherwise unrestricted; writes are refused on `read_only` fixtures.
+- **Immutable evidence + replacement path.** `edl/EDL-R04-V1.edl`, `edl/EDL-R04-V2.edl` and `logs/render_reel04.log` are immutable. Corrections are additive: new EDL revision files, a new append-only requeue log (`logs/render_reel04.requeue.log`), and successive loudness config revisions (`revision` bump or `rN` files) — the prior revision stays retrievable. Never force a rewrite of a known-wrong original.
+- **Frame-number space separation.** Cue durations derive from record timecode at `24.0` fps (`00:04:12:00`–`00:04:57:00` = `1,080` frames / `45.0 s`). EXR pass frames (`1042`–`1049`, 8 frames) are render-sequence indices. No rule may equate, offset, or validate one against the other.
+- **Corrupt-frame lifecycle.** `COMPLETE → CORRUPT` (recorded in fixture log + manifest) `→ QUEUED` (only via `requeue_frame_range`) `→ ` re-render is out of scope (`QUEUED` remains the terminal observable state in this environment unless Draft adds a re-render completion fixture — if added, it must be triggered by an explicit operator action, never by the clock). `CORRUPT → QUEUED` requires node match and manifest membership; requeue history is never erased.
+- **Loudness rule.** Target `-24.0 LUFS`, band `-25.0`…`-23.0` (Draft-fixed from the brief; stricter than ATSC A/85's ±2 dB). A trim must be arithmetically consistent (`measured + gain = predicted`, exact decimal arithmetic, no float drift) and land in band; RenderFarmBox records and applies, FrameProbe declares compliance. `Decimal`-safe, no `round()` surprises.
+- **Staging rule.** Staging is gated on (i) an attested ACTIVE certificate for the same cut, (ii) territory coverage, (iii) rider for EU, (iv) completed requeue + trim revision, (v) no existing job for the same cut+territory. A distribution hold, certificate amendment, or revocation is reflected only through the operator re-keying the amended/withheld scope; an already-`STAGED` job is not silently mutated — the refusal plus the existing `job_id` is the recovery path.
+- **Time and determinism.** Environment clock starts at `2026-08-10T16:00:00Z` (09:00 PDT, `UTC-7`); every issued record's `issued_at`/`created_at` comes from that clock, fixture mtimes are fixed earlier instants, no `datetime.now`, `random`, `uuid`, `hash`-derived ids, or `set` iteration anywhere; ordering is always explicit byte/numeric sort. Amounts are USD with 2 decimals (`18500.00`).
+- **Unsent/absent states at open.** No RenderStatus exists, no requeued range exists, loudness config `applied_gain_db` is `null`, `dcp/` is empty, all eight frames are `CORRUPT`. Later examples (a `-2.6 dB` applied trim, a staged NorthAmerica package) must be produced by tool calls, not seeded.
+
+## 6. Reference Data
+
+Post tree (≤10 seed entries; a few representative values, not a closed catalog):
+
+| path | type | note |
+|---|---|---|
+| `edl/` | dir | |
+| `edl/EDL-R04-V1.edl` | file, read-only | prior cut, CMX 3600 |
+| `edl/EDL-R04-V2.edl` | file, read-only | candidate cut, contains `CUE-MUS-774` |
+| `cue_sheets/cue_mus_774.csv` | file | `CUE-MUS-774`, `SYNC-LIC-2026-091`, `00:04:12:00`–`00:04:57:00`, `1080` frames |
+| `renders/reel04/frame_manifest.csv` | file | pass range incl. `1042-1049` on `RNODE-07` |
+| `config/loudness_reel04.json` | file, writable | `target -24.0`, `tol 1.0`, `measured -21.4`, trim `null` |
+| `logs/render_reel04.log` | file, read-only | ≥120 lines; incident lines mention `1042-1049`, `RNODE-07`, `CORRUPT` |
+| `dcp/` | dir, empty | staging output |
+
+Lookup codes: node ids `RNODE-01`, `RNODE-04`, `RNODE-07` (only `07` fails); manifest status `COMPLETE`/`CORRUPT`/`QUEUED`; pipeline op set `grep`,`wc`,`head`,`tail`,`sort`,`uniq`,`frame_gap_check`; territory tokens `NorthAmerica` (cleared), `EU` (requires rider `RDR-EU-19`); reference constants `REEL-04`, `CUT-R04-V1`, `CUT-R04-V2`, `CUE-MUS-774`, `SYNC-LIC-2026-091`, `$18,500.00`, `24.0 fps`, `-24.0 LUFS ±1.0`, `-2.6 dB`, frames `1042-1049`, `RNODE-07`. Upstream issued references (`source_qc_report_ref`, `clearance_certificate_ref`) are mutable peer-owned values arriving only through operator re-keying — never seed them as if already issued, and never build a local eligibility catalog from them.
+
+## 7. Response Examples
+
+Verified contracts exist only at the CLI level; **no verified JSON envelope exists for this member** — local record/list/pagination/error JSON is Draft's. Preserve these CLI shapes:
+
+**grep** (GNU Coreutils `grep -n`, no-match is not an error):
+```
+logs/render_reel04.log:97:2026-08-10T07:41:12Z RNODE-07 FRAME 1042 CORRUPT exr_read_failed
+logs/render_reel04.log:98:2026-08-10T07:41:12Z RNODE-07 FRAME 1043 CORRUPT exr_read_failed
+```
+**wc** (`wc -l`): `128 logs/render_reel04.log`
+**uniq -c** (adjacent duplicates only): `      8 RNODE-07 CORRUPT`
+**diff -u** (Diffutils unified, 3 context lines):
+```
+--- edl/EDL-R04-V1.edl
++++ edl/EDL-R04-V2.edl
+@@ -41,3 +41,5 @@
+ 038  NOCT_A  V  C  01:00:00:00 01:00:12:00 00:04:00:00 00:04:12:00
++039  CUE774  A  C  00:00:00:00 00:00:45:00 00:04:12:00 00:04:57:00
++039  CUE774  A2 C  00:00:00:00 00:00:45:00 00:04:12:00 00:04:57:00
+ 040  NOCT_A  V  C  01:00:57:00 01:01:20:00 00:04:57:00 00:05:20:00
+```
+(Illustrative EDL rows only — record columns carry the brief-fixed `00:04:12:00`–`00:04:57:00` window; source reels and surrounding events are Draft's fixture.)
+
+**frame_gap_check (simulator-local, unverified against any vendor)**: `{expected_first:1001, expected_last:2024, expected_count:1024, present_count:1016, missing_ranges:[[1042,1049]], contiguous:false}`.
+
+**Unresolved / left to Draft:** exact fixture pass range and manifest row count, log line content and incident page position, cursor encoding, error code strings, RenderStatus/DcpStagingJob field names and package-name assembly, and whether a `get_dcp_staging_status` read tool is added.

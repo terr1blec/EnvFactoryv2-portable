@@ -1,0 +1,1234 @@
+{
+  "name": "ListingBoard",
+  "description": "Kestrel Property Management's versioned rental-listing registry for its Madison, Wisconsin portfolio. The listing agent publishes numbered listing versions with USD rent and deposit, availability date, term and neighborhood, serves a public-safe read that other moving-day members cite by reference and version, and corrects or withdraws without erasing earlier versions.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Listing",
+      "role": "Registry identity: permanent listing reference, published/withdrawn status, current-version pointer, withdrawal record and agent-private notes; the thing peers cite as reference plus version.",
+      "visibility": "direct",
+      "lifecycle": "Minted by publish_draft; read by get_listing and list_listings; current_version_number advanced by revise_listing and reinstate_listing; published -> withdrawn via withdraw_listing and back via reinstate_listing; internal_notes replaced by update_listing_notes.",
+      "fields": [
+        {
+          "name": "listing_reference",
+          "type": "string",
+          "description": "Permanent opaque reference L-<year>-<4-digit sequence> minted once at publication (opening L-2026-0142, L-2026-0149; next minted L-2026-0150); never reused or renumbered."
+        },
+        {
+          "name": "listing_status",
+          "type": "string",
+          "description": "'published' (searchable and publicly readable) or 'withdrawn' (absent from search and public read, still readable by the operator)."
+        },
+        {
+          "name": "current_version_number",
+          "type": "integer",
+          "description": "Highest published version; 1 at publication, incremented by each revise_listing or reinstate_listing."
+        },
+        {
+          "name": "internal_notes",
+          "type": "string",
+          "description": "Agent-private lockbox/owner remarks; never versioned and never returned by get_public_listing or search_listings."
+        },
+        {
+          "name": "withdrawal_reason_code",
+          "type": "string",
+          "description": "leased, owner_withdrew, listing_error or under_renovation; null while published, retained after reinstatement."
+        },
+        {
+          "name": "withdrawal_note",
+          "type": "string",
+          "description": "Free-text withdrawal detail, or null; readable through get_listing."
+        },
+        {
+          "name": "withdrawn_at_utc",
+          "type": "string",
+          "description": "Instant of the current withdrawal, UTC; cleared on reinstatement."
+        },
+        {
+          "name": "created_at_utc",
+          "type": "string",
+          "description": "Publication instant, UTC ISO-8601."
+        },
+        {
+          "name": "updated_at_utc",
+          "type": "string",
+          "description": "Instant of the last lifecycle, version or note change, UTC."
+        }
+      ]
+    },
+    {
+      "name": "ListingVersion",
+      "role": "Immutable terms snapshot and the only carrier of citable listing terms; each numbered version is a self-contained answer to what was advertised at that point.",
+      "visibility": "direct",
+      "lifecycle": "Version 1 written by publish_draft; revise_listing appends N+1 and supersedes N; reinstate_listing appends N+1 with reason 'reinstated'. Read by get_listing_version, check_version_standing, list_listing_versions; only the current version is projected by get_public_listing and search_listings. Never edited or deleted.",
+      "fields": [
+        {
+          "name": "listing_reference",
+          "type": "string",
+          "description": "Parent listing; with version_number it is the citation key."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "1-based, contiguous, strictly increasing per listing."
+        },
+        {
+          "name": "published_at_utc",
+          "type": "string",
+          "description": "Instant the version was written, UTC ISO-8601."
+        },
+        {
+          "name": "property_code",
+          "type": "string",
+          "description": "Portfolio key 'MARQUETTE_LOFTS' or 'WINGRA_TERRACE'; drives property_name and neighborhood_name."
+        },
+        {
+          "name": "property_name",
+          "type": "string",
+          "description": "Derived display name: 'Marquette Lofts' or 'Wingra Terrace'."
+        },
+        {
+          "name": "unit_code",
+          "type": "string",
+          "description": "Unit identifier as advertised, e.g. '4C'; corrections appear in history rather than rewriting a citation."
+        },
+        {
+          "name": "neighborhood_name",
+          "type": "string",
+          "description": "Derived from property_code, spelled exactly 'Marquette' or 'Wingra' so peer commute lookups match; never free text."
+        },
+        {
+          "name": "monthly_rent_usd",
+          "type": "number",
+          "description": "Advertised monthly rent, USD, > 0, two decimals."
+        },
+        {
+          "name": "deposit_usd",
+          "type": "number",
+          "description": "Advertised security deposit, USD, >= 0, two decimals; a stated term never derived from rent or adjusted for a key-release or move date."
+        },
+        {
+          "name": "available_date",
+          "type": "string",
+          "description": "America/Chicago calendar date with no time component, e.g. 2026-08-15; a market fact not recomputed from any lease start."
+        },
+        {
+          "name": "lease_term_months",
+          "type": "integer",
+          "description": "Whole-month term from the catalog (currently 12)."
+        },
+        {
+          "name": "public_description",
+          "type": "string",
+          "description": "Advertised description shown publicly, or null."
+        },
+        {
+          "name": "version_reason_code",
+          "type": "string",
+          "description": "initial_publication, rent_change, deposit_change, availability_change, term_change, unit_correction, neighborhood_correction, description_correction, listing_error or reinstated."
+        },
+        {
+          "name": "change_summary",
+          "type": "string",
+          "description": "What this version changed; generated for version 1 and reinstatement, caller-supplied on revision."
+        },
+        {
+          "name": "supersedes_version_number",
+          "type": "integer",
+          "description": "Version replaced by this one, or null on version 1."
+        }
+      ]
+    },
+    {
+      "name": "ListingDraft",
+      "role": "Unsent staging record letting the agent compose and fix terms before anything becomes citable; has no listing reference and is invisible to search, the public read and version history.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_draft ('open'), edited by update_draft, consumed by publish_draft ('published' with published_listing_reference) or retired by discard_draft ('discarded'); read through list_drafts.",
+      "fields": [
+        {
+          "name": "draft_id",
+          "type": "string",
+          "description": "Identifier DRF-<4-digit sequence> minted by create_draft; unique, never reused, distinct from a listing reference."
+        },
+        {
+          "name": "draft_status",
+          "type": "string",
+          "description": "'open', 'published' or 'discarded'."
+        },
+        {
+          "name": "property_code",
+          "type": "string",
+          "description": "Catalog property key; property_name and neighborhood_name are derived from it."
+        },
+        {
+          "name": "property_name",
+          "type": "string",
+          "description": "Derived display name, refreshed on update_draft."
+        },
+        {
+          "name": "unit_code",
+          "type": "string",
+          "description": "Unit identifier being prepared, e.g. '4C'."
+        },
+        {
+          "name": "neighborhood_name",
+          "type": "string",
+          "description": "Derived from property_code with exact catalog spelling."
+        },
+        {
+          "name": "monthly_rent_usd",
+          "type": "number",
+          "description": "Proposed rent, USD, > 0, two decimals."
+        },
+        {
+          "name": "deposit_usd",
+          "type": "number",
+          "description": "Proposed deposit, USD, >= 0, two decimals."
+        },
+        {
+          "name": "available_date",
+          "type": "string",
+          "description": "Proposed availability date; revalidated against the current local date at publication."
+        },
+        {
+          "name": "lease_term_months",
+          "type": "integer",
+          "description": "Proposed term from the catalog (currently 12)."
+        },
+        {
+          "name": "public_description",
+          "type": "string",
+          "description": "Proposed advertised description, or null."
+        },
+        {
+          "name": "internal_notes",
+          "type": "string",
+          "description": "Private notes copied to the listing at publication."
+        },
+        {
+          "name": "published_listing_reference",
+          "type": "string",
+          "description": "Listing this draft became, or null while open or discarded."
+        },
+        {
+          "name": "created_at_utc",
+          "type": "string",
+          "description": "Creation instant, UTC."
+        },
+        {
+          "name": "updated_at_utc",
+          "type": "string",
+          "description": "Instant of the last edit, discard or publication, UTC."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "check_version_standing",
+      "goal": "Compact gate peers call before quoting a cited version.",
+      "behavior": "Returns current_version_number, version_standing, superseded_by_version_number, listing_status, is_quotable_as_current and the cited available_date without the full snapshot.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Permanent listing reference such as 'L-2026-0149'.",
+          "name": "listing_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The version number a peer intends to quote.",
+          "name": "version_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "listing_reference": "L-2026-0149",
+            "version_number": 1,
+            "current_version_number": 1,
+            "version_standing": "current",
+            "superseded_by_version_number": null,
+            "listing_status": "published",
+            "is_quotable_as_current": true,
+            "available_date": "2026-08-01"
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_draft",
+      "goal": "Starts an unsent listing so wrong values can be fixed before anything is citable.",
+      "behavior": "Validates catalog property, positive rent, non-negative deposit, term from catalog and a non-past local available_date; derives property_name and neighborhood_name; mints DRF-<sequence> with status 'open' and no listing reference.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Portfolio property key, 'MARQUETTE_LOFTS' or 'WINGRA_TERRACE'.",
+          "name": "property_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Unit identifier such as '4C'.",
+          "name": "unit_code",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Advertised monthly rent in USD, greater than 0, at most 2 decimals.",
+          "name": "monthly_rent_usd",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Advertised security deposit in USD, 0 or more, at most 2 decimals.",
+          "name": "deposit_usd",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Availability date, YYYY-MM-DD, not before the current local date.",
+          "name": "available_date",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Whole-month term from the catalog (12).",
+          "name": "lease_term_months",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional advertised description.",
+          "nullable": true,
+          "name": "public_description",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional agent-private notes copied to the listing at publication.",
+          "nullable": true,
+          "name": "internal_notes",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DRF-0001",
+            "draft_status": "open",
+            "property_name": "Marquette Lofts",
+            "unit_code": "4C",
+            "neighborhood_name": "Marquette",
+            "monthly_rent_usd": 1845.0,
+            "deposit_usd": 1845.0,
+            "available_date": "2026-08-15",
+            "lease_term_months": 12,
+            "published_listing_reference": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_available_date",
+              "message": "available_date must be a calendar date on or after the current local date 2026-07-20.",
+              "field": "available_date"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_draft",
+      "goal": "Retires an unsent draft without minting a reference.",
+      "behavior": "Open drafts only; sets 'discarded' and updates the timestamp; the record stays readable through list_drafts.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft identifier such as 'DRF-0001'; must still be 'open'.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DRF-0001",
+            "draft_status": "discarded",
+            "published_listing_reference": null,
+            "updated_at_utc": "2026-07-20T16:40:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_catalogs",
+      "goal": "Closed vocabularies and fixed rules needed before any write.",
+      "behavior": "Static read of neighborhoods, properties, lease-term options, statuses, version and withdrawal reason codes, and currency/time-zone rules.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "neighborhoods": [
+              "Marquette",
+              "Wingra"
+            ],
+            "properties": [
+              {
+                "property_code": "MARQUETTE_LOFTS",
+                "property_name": "Marquette Lofts",
+                "neighborhood_name": "Marquette"
+              }
+            ],
+            "lease_term_options": [
+              12
+            ],
+            "listing_statuses": [
+              "published",
+              "withdrawn"
+            ],
+            "version_reason_codes": [
+              "initial_publication",
+              "rent_change"
+            ],
+            "withdrawal_reason_codes": [
+              "leased",
+              "owner_withdrew",
+              "listing_error",
+              "under_renovation"
+            ],
+            "rules": {
+              "currency": "USD",
+              "amount_decimals": 2,
+              "time_zone": "America/Chicago"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_listing",
+      "goal": "Agent readback of identity, status, current version, notes and withdrawal record.",
+      "behavior": "Operator view for any listing, published or withdrawn, including internal_notes and current version snapshot.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Permanent listing reference such as 'L-2026-0142'.",
+          "name": "listing_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "listing_reference": "L-2026-0142",
+            "listing_status": "published",
+            "current_version_number": 2,
+            "internal_notes": "Lockbox at the north entrance.",
+            "withdrawn_at_utc": null,
+            "current_version": {
+              "version_number": 2,
+              "monthly_rent_usd": 1895.0,
+              "version_reason_code": "rent_change",
+              "published_at_utc": "2026-07-21T15:10:00Z"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_listing_version",
+      "goal": "Re-reads the exact terms a citation pointed at, even after correction or withdrawal.",
+      "behavior": "Returns the immutable snapshot plus derived version_standing, superseded_by_version_number, listing_status and is_quotable_as_current; refuses version numbers never published.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Permanent listing reference such as 'L-2026-0142'.",
+          "name": "listing_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The published version number cited by a peer, starting at 1.",
+          "name": "version_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "listing_reference": "L-2026-0142",
+            "version_number": 1,
+            "version_standing": "superseded",
+            "superseded_by_version_number": 2,
+            "listing_status": "published",
+            "is_quotable_as_current": false,
+            "monthly_rent_usd": 1845.0,
+            "deposit_usd": 1845.0,
+            "available_date": "2026-08-15",
+            "lease_term_months": 12
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "version_not_found",
+              "message": "Version 3 has never been published for this listing; the current version is 2.",
+              "field": "version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_public_listing",
+      "goal": "Public-safe single read the adviser cites downstream.",
+      "behavior": "Current version's allowlist fields for a published listing; a withdrawn listing returns status withdrawn, is_publicly_readable false and the withdrawal reason instead of failing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Permanent listing reference such as 'L-2026-0142'.",
+          "name": "listing_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "listing_reference": "L-2026-0142",
+            "version_number": 1,
+            "property_name": "Marquette Lofts",
+            "unit_code": "4C",
+            "neighborhood_name": "Marquette",
+            "monthly_rent_usd": 1845.0,
+            "deposit_usd": 1845.0,
+            "available_date": "2026-08-15",
+            "lease_term_months": 12,
+            "listing_status": "published",
+            "is_publicly_readable": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "listing_not_found",
+              "message": "No listing exists with that reference.",
+              "field": "listing_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_drafts",
+      "goal": "Discovers and reads back drafts, including the listing a published draft became.",
+      "behavior": "Optional draft_status filter, ordered by creation, paged; drafts never appear in search or public read.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter, 'open', 'published' or 'discarded'.",
+          "nullable": true,
+          "name": "draft_status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, 1-200; defaults to 20.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of drafts to skip; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 1,
+            "has_more": false,
+            "drafts": [
+              {
+                "draft_id": "DRF-0001",
+                "draft_status": "open",
+                "unit_code": "4C",
+                "monthly_rent_usd": 1845.0,
+                "published_listing_reference": null
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_listing_versions",
+      "goal": "Explains why a saved version stopped being current.",
+      "behavior": "All versions of one listing ascending with reason code, change summary, supersession link, derived standing and term snapshot; withdrawn listings keep full history; paged.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Permanent listing reference such as 'L-2026-0142'.",
+          "name": "listing_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Page size, 1-200; defaults to 20.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of versions to skip; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "listing_reference": "L-2026-0142",
+            "total": 2,
+            "has_more": false,
+            "versions": [
+              {
+                "version_number": 1,
+                "version_reason_code": "initial_publication",
+                "change_summary": "Initial publication of Marquette Lofts Unit 4C.",
+                "supersedes_version_number": null,
+                "version_standing": "superseded",
+                "monthly_rent_usd": 1845.0
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_listings",
+      "goal": "Operator browse and reference-recovery path over all registry listings.",
+      "behavior": "All listings including withdrawn, optional status/neighborhood filters, current-version summary rows, paged.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter, 'published' or 'withdrawn'.",
+          "nullable": true,
+          "name": "listing_status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact catalog neighborhood filter.",
+          "nullable": true,
+          "name": "neighborhood_name",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, 1-200; defaults to 20.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of matching rows to skip; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "limit": 20,
+            "offset": 0,
+            "total": 2,
+            "has_more": false,
+            "listings": [
+              {
+                "listing_reference": "L-2026-0142",
+                "listing_status": "published",
+                "current_version_number": 1,
+                "unit_code": "4C",
+                "neighborhood_name": "Marquette",
+                "monthly_rent_usd": 1845.0,
+                "deposit_usd": 1845.0,
+                "available_date": "2026-08-15",
+                "withdrawn_at_utc": null
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "publish_draft",
+      "goal": "The only operation that mints a listing reference, making terms citable at version 1.",
+      "behavior": "Open drafts only, with stored values revalidated; mints the next reference in sequence, writes immutable version 1 (reason initial_publication), sets status published and current version 1, copies internal notes, marks the draft published with published_listing_reference.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft identifier such as 'DRF-0001'; its stored terms are revalidated first.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "listing_reference": "L-2026-0150",
+            "listing_status": "published",
+            "current_version_number": 1,
+            "draft_id": "DRF-0001",
+            "draft_status": "published",
+            "current_version": {
+              "version_number": 1,
+              "unit_code": "6B",
+              "monthly_rent_usd": 1975.0,
+              "available_date": "2026-09-01",
+              "version_reason_code": "initial_publication"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "draft_not_open",
+              "message": "Draft DRF-0001 was already published as L-2026-0150.",
+              "field": "draft_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "reinstate_listing",
+      "goal": "Recovery path for a mistaken withdrawal, visible as a new numbered version.",
+      "behavior": "Withdrawn listing only; writes version N+1 copying current terms with reason 'reinstated', clears withdrawn_at_utc but retains the withdrawal reason and note, returns the listing to published and searchable.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Permanent reference of a withdrawn listing, e.g. 'L-2026-0142'.",
+          "name": "listing_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Short operator statement of why it is reinstated; required and non-blank.",
+          "name": "change_summary",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "listing_reference": "L-2026-0142",
+            "listing_status": "published",
+            "current_version_number": 2,
+            "withdrawal_reason_code": "listing_error",
+            "withdrawn_at_utc": null,
+            "current_version": {
+              "version_number": 2,
+              "version_reason_code": "reinstated",
+              "supersedes_version_number": 1,
+              "available_date": "2026-08-15"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "listing_not_withdrawn",
+              "message": "Listing L-2026-0142 is published, not withdrawn; nothing to reinstate.",
+              "field": "listing_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "revise_listing",
+      "goal": "Corrects advertised terms as a numbered superseding version without rewriting earlier citations.",
+      "behavior": "Published listing plus matching expected_current_version; at least one changed term with a catalog reason code and summary; writes full snapshot N+1 superseding N; withdrawn listings must be reinstated first.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Permanent reference of a published listing, e.g. 'L-2026-0142'.",
+          "name": "listing_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The version the caller last read; a mismatch is refused as stale.",
+          "name": "expected_current_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Catalog revision reason such as 'rent_change' or 'unit_correction'.",
+          "name": "version_reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Short operator statement of what changed; required and non-blank.",
+          "name": "change_summary",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement portfolio property key; neighborhood follows it.",
+          "nullable": true,
+          "name": "property_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement unit identifier.",
+          "nullable": true,
+          "name": "unit_code",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Replacement monthly rent in USD, greater than 0, at most 2 decimals.",
+          "nullable": true,
+          "name": "monthly_rent_usd",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Replacement deposit in USD, 0 or more, at most 2 decimals.",
+          "nullable": true,
+          "name": "deposit_usd",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement availability date YYYY-MM-DD, not before the current local date.",
+          "nullable": true,
+          "name": "available_date",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Replacement whole-month term from the catalog (12).",
+          "nullable": true,
+          "name": "lease_term_months",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement advertised description.",
+          "nullable": true,
+          "name": "public_description",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "listing_reference": "L-2026-0142",
+            "listing_status": "published",
+            "current_version_number": 2,
+            "current_version": {
+              "version_number": 2,
+              "monthly_rent_usd": 1895.0,
+              "deposit_usd": 1845.0,
+              "available_date": "2026-08-15",
+              "version_reason_code": "rent_change",
+              "supersedes_version_number": 1,
+              "published_at_utc": "2026-07-21T15:10:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "stale_version",
+              "message": "expected_current_version 1 is not current; the listing is at version 2.",
+              "field": "expected_current_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_listings",
+      "goal": "Adviser's portfolio discovery of published listings at current versions.",
+      "behavior": "Published only; conjunctive optional filters on neighborhood, property, availability window and rent band; ordered by available_date then reference; public-safe rows.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact catalog neighborhood ('Marquette' or 'Wingra').",
+          "nullable": true,
+          "name": "neighborhood_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Portfolio property key ('MARQUETTE_LOFTS' or 'WINGRA_TERRACE').",
+          "nullable": true,
+          "name": "property_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive lower bound on available_date, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "available_on_or_after",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive upper bound on available_date, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "available_on_or_before",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Inclusive minimum monthly rent in USD.",
+          "nullable": true,
+          "name": "min_monthly_rent_usd",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Inclusive maximum monthly rent in USD.",
+          "nullable": true,
+          "name": "max_monthly_rent_usd",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, 1-200; defaults to 20.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of matching rows to skip; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "limit": 20,
+            "offset": 0,
+            "total": 2,
+            "has_more": false,
+            "listings": [
+              {
+                "listing_reference": "L-2026-0149",
+                "version_number": 1,
+                "property_name": "Wingra Terrace",
+                "unit_code": "2A",
+                "neighborhood_name": "Wingra",
+                "monthly_rent_usd": 1720.0,
+                "deposit_usd": 1720.0,
+                "available_date": "2026-08-01",
+                "lease_term_months": 12,
+                "listing_status": "published"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_draft",
+      "goal": "Corrects an unsent draft in place before publication.",
+      "behavior": "Open drafts only; any subset of term fields, each revalidated; no-op refused; timestamps updated; returns the full draft.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft identifier such as 'DRF-0001'.",
+          "name": "draft_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement portfolio property key; property_name and neighborhood_name follow it.",
+          "nullable": true,
+          "name": "property_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement unit identifier.",
+          "nullable": true,
+          "name": "unit_code",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Replacement monthly rent in USD, greater than 0.",
+          "nullable": true,
+          "name": "monthly_rent_usd",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Replacement deposit in USD, 0 or more.",
+          "nullable": true,
+          "name": "deposit_usd",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement availability date, YYYY-MM-DD, not before the current local date.",
+          "nullable": true,
+          "name": "available_date",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Replacement whole-month term from the catalog (12).",
+          "nullable": true,
+          "name": "lease_term_months",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement advertised description.",
+          "nullable": true,
+          "name": "public_description",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement agent-private notes.",
+          "nullable": true,
+          "name": "internal_notes",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DRF-0001",
+            "draft_status": "open",
+            "monthly_rent_usd": 1845.0,
+            "available_date": "2026-08-15",
+            "updated_at_utc": "2026-07-20T14:12:00Z",
+            "published_listing_reference": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "draft_not_open",
+              "message": "Draft DRF-0001 was already published as L-2026-0150 and can no longer be edited.",
+              "field": "draft_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_listing_notes",
+      "goal": "Maintains agent-private remarks that must never surface publicly.",
+      "behavior": "Replaces internal_notes wholesale on any listing, updates the timestamp, writes no version, and is readable only through get_listing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Permanent listing reference, e.g. 'L-2026-0149'.",
+          "name": "listing_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "New operator-only remarks; replaces the previous note wholesale.",
+          "name": "internal_notes",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "listing_reference": "L-2026-0149",
+            "listing_status": "published",
+            "current_version_number": 1,
+            "internal_notes": "Key with the on-site manager after 09:00.",
+            "updated_at_utc": "2026-07-22T17:00:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_listing",
+      "goal": "Takes a published listing off the market while keeping reference and versions readable.",
+      "behavior": "Published listing plus catalog reason; sets status withdrawn with reason, note and timestamp; writes no version; listing leaves search but stays resolvable and cannot be revised until reinstated.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Permanent reference of a published listing, e.g. 'L-2026-0142'.",
+          "name": "listing_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Catalog reason, 'leased', 'owner_withdrew', 'listing_error' or 'under_renovation'.",
+          "name": "withdrawal_reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional operator-only detail; never shown publicly.",
+          "nullable": true,
+          "name": "withdrawal_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "listing_reference": "L-2026-0142",
+            "listing_status": "withdrawn",
+            "current_version_number": 1,
+            "withdrawal_reason_code": "leased",
+            "withdrawal_note": "Signed for 2026-08-15 start.",
+            "withdrawn_at_utc": "2026-08-06T16:20:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "listing_withdrawn",
+              "message": "Listing L-2026-0142 is already withdrawn; reinstate it before withdrawing again.",
+              "field": "listing_reference"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,107 @@
+## 1. Direction
+
+**VenueBook** — the venue coordinator's room-and-seat reservation desk at Kettler Hall, Bloomington, Indiana, filling the ConferenceTeam gap between the speaker's visit facts and the published schedule: it turns a step-free stage requirement and two meeting needs into a confirmed auditorium seat block and Room 214 hold under one citable room booking reference, and answers the room question for that booking from mirrored session, headcount and catering records.
+
+## 2. Overview
+
+The single operator is the venue coordinator of Kettler Hall, a university conference center staging the 2026 Watershed Practice Forum (6–7 August 2026) in Bloomington, Indiana, America/Indiana/Indianapolis (UTC−4 on 20 July and in August 2026). Two connected workflows: (a) **confirm the keynote-visit booking** — the desk already holds a provisional 40-seat auditorium block and a provisional Room 214 hold for 7 August 12:00–14:00; against the program coordinator's issued visit reference (SpeakerDesk) it confirms both, records the Room 214 delivery address and mints the room booking reference the schedule pins; (b) **answer the affected-booking workup** — mirror the program manager's session record (SessionBoard, with schedule version), the registration coordinator's headcount confirmation and participant list (GuestList) and the caterer's order standing (CateringDesk), then report agreement or disagreement on room, time, address and count without ever editing a peer fact.
+
+**Source basis and limitation.** This composite desk has no single verified public vendor contract. Public room-booking APIs I know of — Springshare's **LibCal Space Booking API** (locations → categories → spaces → availability → create/delete booking), CollegeNET's **25Live** scheduling API, and Mazévo's (Dean Evans & Associates) REST API — all expose room inventory, availability search and booking creation, but none of them models "a citable booking reference that downstream desks mirror a session record and a participant list against". In this run I could not re-verify any of their response envelopes, so I reproduce **no vendor field shapes**; the interval convention rests on RFC 5545 (half-open `[DTSTART, DTEND)`) and RFC 3339 / IANA `America/Indiana/Indianapolis` for timestamps. Everything below marked *adaptation* is a simulator-local business rule derived from the ConferenceTeam handoff contract, not vendor behavior.
+
+**Scope and exclusions.** In scope: room inventory (capacities, delivery addresses, accessibility attributes), provisional holds and seat blocks, confirmation into a booking reference, change by new version, release, and the mirrored peer reads. Out of scope: publishing or moving sessions (SessionBoard), counting or confirming registrations (GuestList), accepting catering orders (CateringDesk), issuing visit references or deciding dietary/accessibility codes (SpeakerDesk), invoicing or payment for room hire.
+
+## 3. Entities
+
+**Room** — static inventory of reservable spaces in Kettler Hall, owned here. `room_code` (local, private), `name`, `room_kind` ∈ {AUDITORIUM, MEETING_ROOM, ATRIUM}, `building_code` = KETTLER, `capacity` (whole seats, > 0), `delivery_address` (structured: building, room label, street address, city, region, postal code, delivery instructions — the address the caterer must match), `step_free` (bool), `wheelchair_spaces` (integer), `interpreter_equipment` (bool), `reservable` (bool), `active` (bool). Capacity and accessibility attributes are what the confirmation rules test. The street address is a simulator fixture (the brief fixes only "Kettler Hall, Bloomington, Indiana").
+
+**Hold** — a *provisional* reservation request, mutable until it is consumed. `hold_reference` (local), `hold_kind` ∈ {SEAT_BLOCK, ROOM_HOLD}, `room_code`, `local_date`, `start_local_time`, `end_local_time`, `time_zone`, `start_at_utc`, `end_at_utc`, `quantity` (seats for a block, allotted places for a room hold), `meeting_kind` (shared code set), `purpose_note`, `status` ∈ {PROVISIONAL, CONSUMED, RELEASED}, `visit_reference` (nullable until the coordinator links it), timestamps. Opening fixture (fixed by the shared brief): `SEAT_BLOCK`, Kettler Auditorium, 2026-08-07 09:00–10:00 local, 40 seats, KEYNOTE; `ROOM_HOLD`, Room 214, 2026-08-07 12:00–14:00 local, 20 places, ROUNDTABLE. Neither is yet linked to a visit and no booking reference exists.
+
+**Booking** — the citable record: `booking_reference` (minted only at confirmation; the shared room booking reference), `forum_code`, `visit_reference` (the SpeakerDesk reference re-read by this desk), `visit_version_number` (the version read at confirmation), `booking_status` ∈ {CONFIRMED, RELEASED}, `current_version_number`, `created_at`, `released_at`, `release_reason_code`. One booking carries both meetings of the visit (that is why one room booking reference can be pinned to the keynote and the roundtable).
+
+**BookingLine** — one reserved space inside a booking version: `line_number`, `line_kind` ∈ {SEAT_BLOCK, ROOM_HOLD}, `room_code`, `room_name`, `local_date`, `start_local_time`, `end_local_time`, `start_at_utc`, `end_at_utc`, `quantity`, `meeting_kind`, `delivery_address` (snapshot, meeting rooms only), and the room attributes relied on at confirmation (`step_free`, `wheelchair_spaces`). Snapshots are not retroactively rewritten when inventory changes.
+
+**BookingVersion** — immutable numbered snapshot of the whole line set: `version_number`, `change_type` ∈ {CONFIRMATION, ROOM_CHANGE, TIME_CHANGE, QUANTITY_CHANGE, LINE_ADDED, LINE_RELEASED, RELEASE, CORRECTION}, `reason_code`, `change_note`, `supersedes_version_number`, lines, `recorded_at`. Version 1 is the confirmation; a room change or count change appends version 2 while the untouched lines carry forward unchanged.
+
+**SessionRecordMirror** — this desk's read-only copy of SessionBoard's published session: `session_reference`, `schedule_version_number`, `meeting_kind`, `local_date`, `start_local_time`, `end_local_time`, `room_code`, `room_name`, `visit_reference`, `title`, `recorded_at`, `superseded_by` (a later schedule version supersedes the earlier mirror; both stay readable). Peer-owned; never corrected here beyond a mis-keyed reference.
+
+**HeadcountMirror** — copy of GuestList's headcount confirmation for the roundtable session: `headcount_confirmation_reference`, `session_reference`, `confirmed_count`, `as_of_local` (the stated local cut-off), participant rows (`participant_reference`, `role`, `dietary_code`, `accessibility_code`, optional display name), `recorded_at`, `superseded_by`. The participant list is what the workup returns.
+
+**CateringOrderMirror** — copy of CateringDesk's order standing for the same booking: `catering_order_reference`, `order_status` ∈ {CONFIRMED, DECLINED, REVISED, CANCELLED}, `service_local_date`, `service_local_time`, `delivery_room_code`, `delivery_address`, `lunch_count`, dietary lines (`dietary_code`, `count`), `recorded_at`, `superseded_by`.
+
+**BookingEvent** — append-only audit row for every hold write, confirmation, revision, release, mirror record, mirror correction and workup read that mattered, with reason code and note.
+
+## 4. Tools
+
+Proposed capability set; local names, signatures, defaults and envelopes are Draft's choice. Every tool operates on the one signed-in venue coordinator's records.
+
+**Inventory and discovery**
+- **Reference read** — return the closed code sets, the room inventory, the forum context (Kettler Hall, 6–7 August 2026, time zone) and the interval/capacity rules, so no caller guesses a status, reason code or room.
+- **List / get room** — browse rooms by kind, minimum capacity, step-free requirement and active flag; read one room's capacity, delivery address and accessibility attributes. This is where the Room 214 delivery address is discovered before it is snapshotted.
+- **Check room availability** — for one or more rooms over a local window, return free/busy intervals and, for a seat-block request, the remaining admissible seats; name the blocking hold or booking. Basis: RFC 5545 half-open interval semantics. Must exclude a hold or booking under revision so a booking does not conflict with itself.
+
+**Holds and booking**
+- **Create hold** — create a provisional seat block or room hold (room, local date, window, quantity, meeting kind, optional visit reference, note). Refuses: unknown/inactive/non-reservable room, window in the past relative to current time, start not before end, quantity over capacity, a meeting-room overlap, and an overlapping seat-block set exceeding capacity.
+- **Update hold** — correct a provisional hold's room, date, window, quantity, meeting kind or note with a reason code, before it is consumed. This is the path that keeps a mistyped room or time out of the booking reference entirely. Refuses once the hold is CONSUMED (must use the revision path) and re-runs every creation check.
+- **Confirm booking** — take one or more provisional holds plus the cited `visit_reference` and the visit version read, and mint the room booking reference: lines become CONFIRMED, version 1 is written, holds become CONSUMED, the delivery address of each meeting-room line is snapshotted (from inventory, with an optional recorded override). Refuses: hold not provisional; missing/inactive visit reference; a booked room that cannot satisfy the visit version's accessibility code; capacity exceeded; a conflict discovered at confirmation; a meeting-room line with no delivery address; a past window.
+- **Revise booking** — append version N+1 changing selected lines only (room, window, quantity, add or release a line) with `expected_version_number`, `change_type` and `reason_code`; unchanged lines and the booking reference stay valid. Refuses on a stale expected version, on a RELEASED booking, and on any capacity/conflict/accessibility violation. A room change here updates that line's delivery-address snapshot and therefore makes a previously mirrored catering order for the old room disagree.
+- **Release booking** — release the whole booking (or a single line) with a catalogue reason code; status becomes RELEASED, the reference stays readable but no longer stands as a room reservation, and it cannot be re-confirmed — a replacement requires new holds and a new reference. Refuses if already released.
+
+**Peer mirrors (recorded as cited, never re-decided here)**
+- **Record session record** — mirror a SessionBoard session: session reference, schedule version, meeting kind, local window, room, visit reference, title. Refuses only on linkage errors (unknown booking reference, visit reference not the booking's visit). A recorded room or time that disagrees with the booked line is accepted and surfaced as a finding, because the program manager, not the venue, moves a session. A newer schedule version for the same session supersedes the earlier mirror.
+- **Record headcount confirmation** — mirror a GuestList confirmation with count, stated local cut-off and participant rows carrying dietary and accessibility codes. Refuses only linkage errors; a count above the line's places is a finding, not a refusal, because the registration coordinator owns the count and the venue owns the places.
+- **Record catering order** — mirror a CateringDesk order standing with service date/time, delivery room and address, lunch count and dietary lines. Refuses only linkage errors; address/time/count disagreement is a finding, because the caterer alone accepts or declines.
+- **Correct / void peer mirror** — replace or retire a mis-keyed mirror row (wrong reference, wrong session, wrong order) while the erroneous row stays readable as superseded/voided.
+- **Workup read** — the answer read for one booking: its lines, the current session record per meeting, the current headcount confirmation with participant list and dietary/accessibility tallies, the current catering order standing, and coded findings (session room or time off the booked line; count over allotted places; catering address, room, time or count mismatch; missing session, headcount or order; booking released; visit withdrawn upstream). Returns one completeness verdict — nothing here authorizes the caterer to accept.
+
+**Inventory maintenance** — correct a room's capacity, delivery address or accessibility attributes. Existing booking snapshots are deliberately left as they were.
+
+## 5. State & Rules
+
+**R1 Lifecycle.** PROVISIONAL hold → CONFIRMED booking (version 1, reference minted) → zero or more appended versions (change) → RELEASED. Holds are editable only before confirmation; booking versions are immutable; a release is terminal and the reference is never reused. *(Adaptation; the ConferenceTeam brief fixes only that confirmation issues a room booking reference and that change is confirmed here.)*
+
+**R2 Confirmation preconditions.** All holds provisional; the cited visit reference exists and stands (not withdrawn at SpeakerDesk); each room satisfies the visit version's accessibility code; quantities within capacity; no live conflict; meeting-room lines have a delivery address; windows in the future. *(Adaptation grounded in the handoff: "the step-free stage requirement and the two meeting needs reach the venue coordinator, who turns them into the auditorium seat block and the Room 214 hold".)*
+
+**R3 Capacity and exclusivity.** A seat block may not exceed the room's capacity; a room hold's places may not exceed the room's capacity. Overlapping seat blocks in the **same auditorium** are allowed only while the sum of quantities in the overlap stays within capacity (partial blocking); **meeting rooms are exclusive**, so any overlap of live reservations is refused. No turnaround buffer is imposed *(local choice; a 15-minute changeover would be a defensible variant, but it is not in the brief)*.
+
+**R4 Intervals and time.** All windows are local `America/Indiana/Indianapolis` half-open `[start, end)`; in July–August 2026 the offset is −4 (EDT). Local and UTC instants are both stored; a comparison never mixes offsets. *(RFC 5545 interval convention; RFC 3339 timestamps; IANA tz database.)*
+
+**R5 Accessibility.** If the visit version read at confirmation carries `STEP_FREE` or `WHEELCHAIR_SPACE`, every booked room must be step-free (and offer at least the needed wheelchair spaces); otherwise confirmation is refused with a coded reason and the coordinator chooses another room. A later visit version raising the requirement does not retroactively void the booking, but the workup flags the mismatch and a room change must be issued here.
+
+**R6 Delivery address.** Each MEETING_ROOM line carries the room's delivery address snapshot taken at confirmation (Kettler Hall, Room 214). The caterer must match that address; a room change in a later version changes the snapshot and immediately produces an address-mismatch finding against any order recorded for the old room. Inventory corrections do not rewrite existing snapshots.
+
+**R7 Peer facts are mirrored, not adjudicated.** Session records, headcount confirmations and catering order standings are recorded exactly as the owning desk states them. Only linkage errors are refused. A newer peer version supersedes the earlier mirror; the earlier row remains readable. VenueBook never edits a count, a session time or an order — it reports disagreement. In particular it must **not** refuse a headcount confirmation because its stated cut-off lies after the desk's current time: the brief's confirmation is "as of 20 July 12:00 local" while the shared instant is 10:00 local, and that clock is GuestList's to own.
+
+**R8 Places versus count.** The venue owns the allotted places on the Room 214 line (20, within capacity 24); the registration coordinator owns the confirmed count (18). A confirmation exceeding the line's places is a finding that can only be resolved by a `QUANTITY_CHANGE` revision here (if capacity allows) and a re-read by the program manager and registration coordinator — never by editing the peer's count.
+
+**R9 Schedule disagreement.** If the published session names a different room or a window outside the booked line, the workup reports it; only SessionBoard may publish a new version. The booking reference stays the same and remains pinned.
+
+**R10 Correction and replacement coverage.** Wrong room/time/quantity on a provisional hold → update before confirmation (no reference consumed). Wrong room/time/quantity after confirmation → new booking version, version 1 preserved. Wrong visit reference at confirmation → release and confirm afresh from new holds; references are not reused. Mis-keyed peer reference → corrected or voided mirror row. Wrong inventory value → inventory correction, with existing snapshots untouched. A released booking plus its mirrored records stays fully readable, and its orphaned catering order is surfaced as a finding rather than silently cancelled.
+
+**R11 Timing.** The opening instant is 2026-07-20T14:00:00Z (10:00 local). A booking for 7 August is legitimately future and must be accepted without any early-processing tolerance; conversely no peer fact may be treated as received before the desk actually records it. Nothing is dispatched to a peer by this desk.
+
+**R12 No cross-member writes.** VenueBook creates no sessions, confirms no headcounts, accepts no orders and issues no visit references; its writes stop at its own holds, bookings and mirrors.
+
+## 6. Reference Data
+
+**Rooms (simulator inventory; capacities and accessibility attributes are fixtures, delivery addresses are fixtures).** Needed to choose the block and hold, to test capacity and accessibility, and to source the delivery address the caterer matches.
+
+| room_code | name | kind | capacity | step_free | wheelchair_spaces | delivery address (fixture) |
+|---|---|---|---|---|---|---|
+| AUD | Kettler Auditorium | AUDITORIUM | 240 | yes | 6 | Kettler Hall, Auditorium, 2000 N. Kettler Way, Bloomington, IN 47405 |
+| R214 | Room 214 | MEETING_ROOM | 24 | yes | 2 | Kettler Hall, Room 214, 2000 N. Kettler Way, Bloomington, IN 47405 |
+| R212 | Room 212 | MEETING_ROOM | 12 | yes | 1 | Kettler Hall, Room 212, same building address |
+| R216 | Room 216 | MEETING_ROOM | 16 | yes | 1 | Kettler Hall, Room 216, same building address |
+| R220 | Room 220 | MEETING_ROOM | 30 | yes | 2 | Kettler Hall, Room 220, same building address |
+| R301 | Room 301 | MEETING_ROOM | 30 | no | 0 | Kettler Hall, Room 301, same building address |
+
+R220 gives a feasible room-change target for a 20-place roundtable; R301 exists so the accessibility refusal is exercisable. Rooms are reservable and active by default.
+
+**Shared closed code sets (fixed by the brief, used on participant and dietary lines):** meeting kind `KEYNOTE / ROUNDTABLE / BRIEFING`; dietary `NONE / VEGETARIAN / VEGAN / GLUTEN_FREE / NUT_FREE`; accessibility `NONE / STEP_FREE / WHEELCHAIR_SPACE / SIGN_INTERPRETER`; participant role `SPEAKER / PANELIST / INVITEE / STAFF / PRESS`. The keynote visit opens with VEGETARIAN and STEP_FREE; the roundtable participant list must therefore include a VEGETARIAN line that the caterer's order also carries.
+
+**Local code sets (adaptation).** Hold kinds `SEAT_BLOCK / ROOM_HOLD`. Booking statuses `CONFIRMED / RELEASED`. Change types as in §3. Change reason codes (≤10): `ROOM_CHANGE, TIME_CHANGE, QUANTITY_CHANGE, SPEAKER_REQUIREMENT_CHANGE, SESSION_RESCHEDULED, CORRECTION, LINE_ADDED, LINE_RELEASED`. Release reason codes (≤10): `VISIT_WITHDRAWN, SESSION_CANCELLED, DUPLICATE_BOOKING, ENTERED_IN_ERROR, VENUE_UNAVAILABLE, FORUM_CANCELLED`. Finding codes (≤10): `SESSION_ROOM_MISMATCH, SESSION_TIME_OUTSIDE_HOLD, SESSION_RECORD_MISSING, HEADCOUNT_OVER_PLACES, HEADCOUNT_MISSING, CATERING_ADDRESS_MISMATCH, CATERING_TIME_OUTSIDE_HOLD, CATERING_COUNT_MISMATCH, CATERING_ORDER_MISSING, BOOKING_RELEASED`. Refusal codes: `HOLD_NOT_PROVISIONAL, ROOM_UNAVAILABLE, CAPACITY_EXCEEDED, ROOM_CONFLICT, ACCESSIBILITY_UNMET, DELIVERY_ADDRESS_MISSING, VISIT_REFERENCE_REQUIRED, PAST_WINDOW, STALE_VERSION, BOOKING_RELEASED, UNKNOWN_BOOKING`.
+
+**Prerequisite peer facts (arrive only through the normal workflow, at their proper time):** the visit reference from SpeakerDesk (not present at opening — the opening holds carry no visit link); session reference and schedule version 2 from SessionBoard; headcount confirmation reference for 18 as of 20 July 12:00 local with the participant list from GuestList; the confirmed catering order reference from CateringDesk. None of these exists in VenueBook at 20 July 10:00 local.
+
+## 7. Response Examples
+
+No verified vendor response shapes are reproduced: this desk's contract is the ConferenceTeam handoff, and the public room-booking APIs consulted from memory (Springshare LibCal Space Booking API, CollegeNET 25Live, Mazévo) could not be re-verified in this run, so their envelopes, error bodies and pagination must not be imitated. Local record, list, version-history, finding and error JSON — including the room booking reference format, the workup envelope and pagination style — is left to Draft. The consequential shared values are already fixed above and in the brief: the emitted `room booking reference` (pinned by the schedule to both meetings), and the consumed `visit reference`, `session reference` + `schedule version`, `headcount confirmation reference` and `catering order reference`; each member keeps its own internal identifiers private.

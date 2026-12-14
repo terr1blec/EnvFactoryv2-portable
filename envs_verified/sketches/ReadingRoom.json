@@ -1,0 +1,1403 @@
+{
+  "name": "ReadingRoom",
+  "description": "The signed-in reader's own portal at Marston Library, Calder University: she files an evidence request with her claim, the citation exactly as held and the output she needs, then reads only the numbered, issued bibliography versions addressed to that request, opens PDF pages, encyclopedia sections and LaTeX source files separately, and sees supersession, correction standing and uncitable entries.",
+  "domain": "academic",
+  "entities": [
+    {
+      "name": "ReaderAccount",
+      "role": "The one signed-in reader and the authorization scope for every read and write in the portal; owns all requests and drafts.",
+      "visibility": "direct",
+      "lifecycle": "Exists at open (exactly one account) and is read by get_reader_profile; its display_name is snapshotted onto each filed EvidenceRequest, its notice_channel and notice_destination are changed by update_notice_destination and snapshotted onto each BibliographyVersion at publication.",
+      "fields": [
+        {
+          "name": "reader_account_ref",
+          "type": "string",
+          "description": "Stable local reference (RDR-0001); the value emitted as reader_account_ref on every filed request and used to scope every tool."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "The reader's name, sent as reader_display_name when a request is filed."
+        },
+        {
+          "name": "university_email",
+          "type": "string",
+          "description": "Calder University e-mail address used as the default notice destination."
+        },
+        {
+          "name": "programme",
+          "type": "string",
+          "description": "Programme and department note, e.g. a doctoral candidate writing a review chapter."
+        },
+        {
+          "name": "account_status",
+          "type": "string",
+          "description": "active or suspended; only an active account can file or read."
+        },
+        {
+          "name": "notice_channel",
+          "type": "string",
+          "description": "Where 'a version was issued to your request' notices go: email or sms."
+        },
+        {
+          "name": "notice_destination",
+          "type": "string",
+          "description": "The current address or number for notices; changed only by update_notice_destination."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "UTC instant the account was created."
+        },
+        {
+          "name": "last_signed_in_at",
+          "type": "string",
+          "description": "UTC instant of the current sign-in, fixed at the shared opening instant."
+        }
+      ]
+    },
+    {
+      "name": "RequestDraft",
+      "role": "The reader's single unsent working copy, invisible to the library and the only place a mistake can still be fixed before filing.",
+      "visibility": "direct",
+      "lifecycle": "Created and replaced by save_request_draft, read by get_request_draft, deleted by discard_request_draft or consumed by submit_evidence_request; never mints a request_ref and never reaches the library.",
+      "fields": [
+        {
+          "name": "draft_id",
+          "type": "string",
+          "description": "Local draft reference (DFT-0001), minted when the draft is first saved."
+        },
+        {
+          "name": "reader_account_ref",
+          "type": "string",
+          "description": "Owner of the draft; always the signed-in reader."
+        },
+        {
+          "name": "claim_as_stated",
+          "type": "string",
+          "description": "The claim the reader wants evidenced, in her own words; frozen onto the request at filing."
+        },
+        {
+          "name": "citation_as_held",
+          "type": "string",
+          "description": "The citation exactly as she holds it, one verbatim block including author list, year and page footnote."
+        },
+        {
+          "name": "requested_output_type",
+          "type": "string",
+          "description": "Closed set: exact_identifiers, corrected_citation, source_section."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "UTC instant the draft was first saved."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "UTC instant of the most recent replacement."
+        }
+      ]
+    },
+    {
+      "name": "EvidenceRequest",
+      "role": "The filed request and the shared case key the reference librarian records in RequestDesk; carries the frozen claim, the citation as held and the requested output.",
+      "visibility": "direct",
+      "lifecycle": "Created only by submit_evidence_request, which mints request_ref and clears the draft; read by list_my_requests, get_my_request and every version tool; its status projection changes only when record_bibliography_version or void_bibliography_version writes a version outcome. Never edited or withdrawn after filing.",
+      "fields": [
+        {
+          "name": "request_ref",
+          "type": "string",
+          "description": "Minted at filing (RR-2026-0001, increasing and never reused); the case key handed to RequestDesk."
+        },
+        {
+          "name": "reader_account_ref",
+          "type": "string",
+          "description": "Owning account; a request with any other value is not readable or writable here."
+        },
+        {
+          "name": "reader_display_name",
+          "type": "string",
+          "description": "Snapshot of the reader's display name at filing."
+        },
+        {
+          "name": "filed_at",
+          "type": "string",
+          "description": "UTC instant of filing, taken from the portal clock; displayed in America/Chicago."
+        },
+        {
+          "name": "claim_as_stated",
+          "type": "string",
+          "description": "The claim exactly as filed; immutable."
+        },
+        {
+          "name": "citation_as_held",
+          "type": "string",
+          "description": "The citation exactly as filed, one verbatim block; immutable and compared against already_current versions."
+        },
+        {
+          "name": "requested_output_type",
+          "type": "string",
+          "description": "exact_identifiers, corrected_citation or source_section."
+        },
+        {
+          "name": "same_day_commitment",
+          "type": "boolean",
+          "description": "True when filed_at falls 09:00-16:00 America/Chicago on a weekday."
+        },
+        {
+          "name": "expected_work_date",
+          "type": "string",
+          "description": "America/Chicago local date the library is expected to work the request: the filing date when the same-day commitment holds, otherwise the next business day."
+        },
+        {
+          "name": "latest_version_number",
+          "type": "integer",
+          "description": "Highest bibliography version number recorded for this request; null until a version is published."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Projection derived from the latest version: filed_awaiting_library, version_issued, already_current or awaiting_replacement_version."
+        }
+      ]
+    },
+    {
+      "name": "BibliographyVersion",
+      "role": "One numbered, immutable bibliography version the library published to this request; the whole point is that a later change produces version n+1 rather than an edit.",
+      "visibility": "direct",
+      "lifecycle": "Created only by record_bibliography_version, which also supersedes its predecessor; status becomes superseded when a successor is recorded, or voided by void_bibliography_version, which leaves content readable. Read by list_bibliography_versions and get_bibliography_version; its entries are opened through open_locator.",
+      "fields": [
+        {
+          "name": "request_ref",
+          "type": "string",
+          "description": "The request this version was issued against."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "1-based, per request, contiguous and never reused."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "UTC instant the library issued the version; may not be later than the portal clock."
+        },
+        {
+          "name": "verification_as_of",
+          "type": "string",
+          "description": "UTC instant the library's verification stands at; the date the correction standing is stated against."
+        },
+        {
+          "name": "watch_currency_as_of",
+          "type": "string",
+          "description": "UTC instant the correction watch was last checked."
+        },
+        {
+          "name": "catalogue_currency_as_of",
+          "type": "string",
+          "description": "Date the catalogue holdings were current through, reported by the library (2026-07-17 at open)."
+        },
+        {
+          "name": "supersedes_version_number",
+          "type": "integer",
+          "description": "The predecessor version; null only for version 1, otherwise must equal the request's latest version number."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "current, superseded or voided."
+        },
+        {
+          "name": "superseded_by_version_number",
+          "type": "integer",
+          "description": "Set when a successor is recorded; null while nothing replaces the version."
+        },
+        {
+          "name": "request_outcome",
+          "type": "string",
+          "description": "issued, or already_current when the reader's held citation turned out to be the corrected one."
+        },
+        {
+          "name": "void_reason_code",
+          "type": "string",
+          "description": "issued_in_error, wrong_reader or wrong_entry_set; null unless voided."
+        },
+        {
+          "name": "void_note",
+          "type": "string",
+          "description": "The corrections librarian's stated reason for the void; null unless voided."
+        },
+        {
+          "name": "notice_destination_at_issue",
+          "type": "string",
+          "description": "The notice destination in force when the version was published; unchanged by later destination updates."
+        },
+        {
+          "name": "published_to_reader_at",
+          "type": "string",
+          "description": "UTC instant the version became readable in the portal."
+        },
+        {
+          "name": "entries",
+          "type": "array",
+          "description": "Ordered BibliographyEntry records for this version; written once at publication and never edited."
+        }
+      ]
+    },
+    {
+      "name": "BibliographyEntry",
+      "role": "The reader-visible slice of one issued version: the corrected citation, each identifier with its owning desk, the locator bound to a file version, the correction standing beside the citation, both readings of any disagreement, and any unverifiable note.",
+      "visibility": "direct",
+      "lifecycle": "Written only inside a BibliographyVersion by record_bibliography_version and never edited afterwards; read by get_bibliography_version and consumed by open_locator. Its citation_status and locator effective_status are reported as stored, except that a locator whose checksum matches a WithdrawnFileVersion for the same request is reported as withdrawn and a stored current citation_status as uncitable_pending_reverification.",
+      "fields": [
+        {
+          "name": "sequence",
+          "type": "integer",
+          "description": "Position of the entry within the version, starting at 1."
+        },
+        {
+          "name": "entry_label",
+          "type": "string",
+          "description": "Reader-facing label such as 'Entry 1'; the librarian's checkable-entry grouping is not exposed."
+        },
+        {
+          "name": "corrected_citation",
+          "type": "string",
+          "description": "The citation as corrected by the library, printed as one text block; unchanged from the held citation when the request outcome is already_current."
+        },
+        {
+          "name": "identifiers",
+          "type": "array",
+          "description": "Identifier records, each {scheme: doi|isbn|study_registration, value, owning_desk: ScholarIndex|TitleIndex|StudyRegistry}; the three schemes are never merged or substituted."
+        },
+        {
+          "name": "locator",
+          "type": "object",
+          "description": "Null when the entry carries no locator; otherwise {locator_ref, locator_type: pdf_page|encyclopedia_section_anchor|latex_source_line_range, target: {page, destination_label} | {anchor_id} | {file_path, start_line, end_line}, target_label, held_object_title, file_version_number, checksum (SHA-256 hex, shown verbatim), effective_status: resolves|withdrawn}."
+        },
+        {
+          "name": "correction_standing",
+          "type": "object",
+          "description": "{standing_code, standing_label, controlling_notice_ref, notice_type, effective_date, statement}; displayed beside the citation with its effective date and never folded into the citation text."
+        },
+        {
+          "name": "disagreements",
+          "type": "array",
+          "description": "Records {field_code, reading_a, reading_b} giving both readings of a disagreement between the library edition and the published record; the portal never picks one."
+        },
+        {
+          "name": "unverifiable_note",
+          "type": "string",
+          "description": "The library's plain note of anything it could not verify for this entry; null when nothing is outstanding."
+        },
+        {
+          "name": "citation_status",
+          "type": "string",
+          "description": "current, uncitable_pending_reverification or withdrawn, as reported by the library; a withdrawn-checksum match overrides a stored current to uncitable_pending_reverification in reads."
+        }
+      ]
+    },
+    {
+      "name": "PublishedPassage",
+      "role": "The reader-facing content behind one locator, supplied with the version at publication so the portal can open a PDF page, encyclopedia section or LaTeX source file without contacting the repository.",
+      "visibility": "direct",
+      "lifecycle": "Created with its entry by record_bibliography_version; returned only by open_locator, which refuses to return it when the version is voided, the entry is uncitable, the checksum is withdrawn or the content was not supplied. Never edited.",
+      "fields": [
+        {
+          "name": "locator_ref",
+          "type": "string",
+          "description": "The locator this passage belongs to; unique within the version."
+        },
+        {
+          "name": "content_kind",
+          "type": "string",
+          "description": "pdf_page, encyclopedia_section or latex_source_file; it must agree with the locator's locator_type."
+        },
+        {
+          "name": "target",
+          "type": "object",
+          "description": "The same target object as the locator, in that kind's own vocabulary: page and destination label, anchor_id, or file_path with start_line and end_line."
+        },
+        {
+          "name": "content",
+          "type": "string",
+          "description": "The page text, section text, or the source lines in the stated range, shown verbatim."
+        },
+        {
+          "name": "checksum",
+          "type": "string",
+          "description": "SHA-256 hex of the file version the excerpt was taken from; must equal the entry locator checksum."
+        },
+        {
+          "name": "availability",
+          "type": "string",
+          "description": "resolves or unavailable; an unavailable passage makes open_locator refuse with refused_passage_unavailable."
+        }
+      ]
+    },
+    {
+      "name": "WithdrawnFileVersion",
+      "role": "Portal-side register of file versions the repository has withdrawn, keyed by SHA-256, so that every locator in this request bound to that checksum stops resolving and reads as uncitable without rewriting any issued version.",
+      "visibility": "indirect",
+      "lifecycle": "Created by record_bibliography_version when an incoming entry reports its locator effective_status as withdrawn; consumed by get_bibliography_version and open_locator to derive effective locator and citation status on every version of the same request. Never deleted.",
+      "fields": [
+        {
+          "name": "request_ref",
+          "type": "string",
+          "description": "The request whose versions are affected."
+        },
+        {
+          "name": "checksum",
+          "type": "string",
+          "description": "SHA-256 hex of the withdrawn file version; matches entry locator checksums verbatim."
+        },
+        {
+          "name": "file_version_number",
+          "type": "string",
+          "description": "The repository's own version label for the withdrawn file, as reported with the locator."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "UTC instant the portal learned of the withdrawal."
+        },
+        {
+          "name": "recorded_from_version_number",
+          "type": "integer",
+          "description": "The version whose entry reported the withdrawal."
+        }
+      ]
+    },
+    {
+      "name": "PassageOpening",
+      "role": "Append-only record that the reader opened one locator of one entry of one version, whether it resolved or was refused, so the refused-open path and the re-verification need stay inspectable.",
+      "visibility": "direct",
+      "lifecycle": "Created only by open_locator; read by list_passage_openings. Changes no version status and no content.",
+      "fields": [
+        {
+          "name": "opening_ref",
+          "type": "string",
+          "description": "Local reference such as OPN-0001."
+        },
+        {
+          "name": "request_ref",
+          "type": "string",
+          "description": "The request the version belongs to."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "The version opened."
+        },
+        {
+          "name": "locator_ref",
+          "type": "string",
+          "description": "The locator that was requested."
+        },
+        {
+          "name": "opened_at",
+          "type": "string",
+          "description": "UTC instant of the attempt."
+        },
+        {
+          "name": "result_code",
+          "type": "string",
+          "description": "resolved, refused_version_voided, refused_entry_uncitable, refused_locator_withdrawn or refused_passage_unavailable."
+        },
+        {
+          "name": "detail",
+          "type": "string",
+          "description": "One sentence the reader sees explaining the outcome, e.g. that the entry must be re-verified against the current file version."
+        }
+      ]
+    },
+    {
+      "name": "ReaderEvent",
+      "role": "Append-only portal trail of the reader-visible events on her own case: draft saved or discarded, request filed, version published, superseded or voided, passage opened or refused, notice destination changed.",
+      "visibility": "indirect",
+      "lifecycle": "Appended by the mutating tools named above; read only through get_my_request with include_events true, newest first. Never edited or deleted.",
+      "fields": [
+        {
+          "name": "event_ref",
+          "type": "string",
+          "description": "Local reference such as EVT-0001."
+        },
+        {
+          "name": "event_type",
+          "type": "string",
+          "description": "draft_saved, draft_discarded, request_filed, version_published, version_superseded, version_voided, passage_opened, passage_refused, notice_destination_changed."
+        },
+        {
+          "name": "request_ref",
+          "type": "string",
+          "description": "The request the event concerns; null for draft and notice events before any request exists."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "The version concerned, when the event concerns one."
+        },
+        {
+          "name": "occurred_at",
+          "type": "string",
+          "description": "UTC instant of the event."
+        },
+        {
+          "name": "summary",
+          "type": "string",
+          "description": "One plain sentence describing what happened."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "discard_request_draft",
+      "goal": "Abandons the unsent draft so a mistyped claim or wrong output type never reaches the library and no request reference is consumed.",
+      "behavior": "Deletes the reader's current RequestDraft and appends a draft_discarded ReaderEvent. No request_ref is minted or released. Refuses with code draft_not_found when no draft exists; state is otherwise unchanged.",
+      "writes": true,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "discarded_draft_id": "DFT-0001",
+            "draft": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "draft_not_found",
+              "message": "There is no saved draft to discard.",
+              "field": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_bibliography_version",
+      "goal": "One issued version exactly as the reader may see it, so she can read each entry's corrected citation, identifiers with owning desks, locator with file version and checksum, correction standing with effective date, both readings of any disagreement and any unverifiable note.",
+      "behavior": "Returns the version header and its entries in sequence order. Each entry reports corrected_citation, identifiers (scheme, value, owning_desk), locator (locator_ref, locator_type, target in that kind's own vocabulary, target_label, held_object_title, file_version_number, checksum, effective_status), correction_standing (standing_code, standing_label, controlling_notice_ref, notice_type, effective_date, statement), disagreements (field_code, reading_a, reading_b), unverifiable_note and citation_status. Locator effective_status and citation_status are derived at read time: when the checksum matches a WithdrawnFileVersion for this request, the locator reports withdrawn and a stored citation_status of current reports uncitable_pending_reverification, without rewriting the stored entry. When the version is voided, every entry also reports citable false. Superseded and voided versions stay readable in full. An unknown request_ref or version_number, or another reader's request, is refused with request_not_found.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The request the version was issued against.",
+          "name": "request_ref",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The 1-based version number from list_bibliography_versions.",
+          "name": "version_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "version": {
+              "request_ref": "RR-2026-0001",
+              "version_number": 1,
+              "status": "superseded",
+              "superseded_by_version_number": 2,
+              "request_outcome": "issued",
+              "issued_at": "2026-07-20T19:30:00Z",
+              "verification_as_of": "2026-07-20T18:00:00Z",
+              "watch_currency_as_of": "2026-07-20T17:45:00Z",
+              "catalogue_currency_as_of": "2026-07-17",
+              "supersedes_version_number": null,
+              "void_reason_code": null,
+              "void_note": null,
+              "entries": [
+                {
+                  "sequence": 1,
+                  "entry_label": "Entry 1",
+                  "corrected_citation": "string",
+                  "identifiers": [
+                    {
+                      "scheme": "doi",
+                      "value": "10.1000/example.2021.14",
+                      "owning_desk": "ScholarIndex"
+                    },
+                    {
+                      "scheme": "isbn",
+                      "value": "978-0-000000-00-0",
+                      "owning_desk": "TitleIndex"
+                    }
+                  ],
+                  "locator": {
+                    "locator_ref": "LOC-0001",
+                    "locator_type": "pdf_page",
+                    "target": {
+                      "page": 214,
+                      "destination_label": "Discussion"
+                    },
+                    "target_label": "PDF page 214",
+                    "held_object_title": "string",
+                    "file_version_number": "v3",
+                    "checksum": "9f2c0b7d1a4e58f30c9d6b21e7a4f508d3c2b1a09e8f7d6c5b4a39281706f5e4d",
+                    "effective_status": "withdrawn"
+                  },
+                  "correction_standing": {
+                    "standing_code": "correction_notice",
+                    "standing_label": "Correction notice",
+                    "controlling_notice_ref": "ERR-2026-0114",
+                    "notice_type": "correction",
+                    "effective_date": "2026-07-21",
+                    "statement": "string"
+                  },
+                  "disagreements": [
+                    {
+                      "field_code": "publication_year",
+                      "reading_a": "2020",
+                      "reading_b": "2021"
+                    }
+                  ],
+                  "unverifiable_note": null,
+                  "citation_status": "uncitable_pending_reverification",
+                  "citable": false
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "request_not_found",
+              "message": "No version with that number exists for this reader's request.",
+              "field": "version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_my_request",
+      "goal": "One request in full, so the reader can reread the claim and citation exactly as filed, see the derived status and same-day expectation, and list the versions issued to it.",
+      "behavior": "Returns the request, its derived status and same-day expectation, and its version list (version_number, status, request_outcome, issued_at, verification_as_of, superseded_by_version_number) newest first; with include_events true it also returns the ReaderEvent trail for this request newest first. A request_ref owned by another reader is refused with code request_not_found, never request_forbidden, so the portal never confirms that another reader's case exists. An unknown request_ref gets the same refusal.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The request reference returned by submit_evidence_request or found in list_my_requests.",
+          "name": "request_ref",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "When true, also return the reader-visible event trail for this request, newest first; defaults to false.",
+          "name": "include_events",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "request": {
+              "request_ref": "RR-2026-0001",
+              "reader_display_name": "string",
+              "filed_at": "2026-07-20T15:00:00Z",
+              "claim_as_stated": "string",
+              "citation_as_held": "string",
+              "requested_output_type": "source_section",
+              "same_day_commitment": true,
+              "expected_work_date": "2026-07-20",
+              "status": "version_issued",
+              "latest_version_number": 1,
+              "current_version_number": 1
+            },
+            "versions": [
+              {
+                "version_number": 1,
+                "status": "current",
+                "request_outcome": "issued",
+                "issued_at": "2026-07-20T19:30:00Z",
+                "verification_as_of": "2026-07-20T18:00:00Z",
+                "superseded_by_version_number": null
+              }
+            ],
+            "events": [
+              {
+                "event_ref": "EVT-0002",
+                "event_type": "version_published",
+                "version_number": 1,
+                "occurred_at": "2026-07-20T19:30:00Z",
+                "summary": "string"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "request_not_found",
+              "message": "No request with that reference belongs to this reader.",
+              "field": "request_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reader_profile",
+      "goal": "Establishes the signed-in reader whose account scopes every other call, and shows the current notice destination so she can see where a version-issued notice will go.",
+      "behavior": "Pure read, no parameters. Returns the single signed-in ReaderAccount plus counts of her filed requests and her saved draft (0 or 1). Refuses with code account_inactive if account_status is not active. Never returns another account's data.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "reader": {
+              "reader_account_ref": "RDR-0001",
+              "display_name": "string",
+              "university_email": "string",
+              "programme": "string",
+              "account_status": "active",
+              "notice_channel": "email",
+              "notice_destination": "string",
+              "created_at": "2026-06-01T14:20:00Z",
+              "last_signed_in_at": "2026-07-20T15:00:00Z"
+            },
+            "request_count": 0,
+            "has_open_draft": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "account_inactive",
+              "message": "This reader account is not active.",
+              "field": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Returns the portal's closed catalogs and desk clock so a caller knows the accepted requested_output_type values, the status vocabularies and the same-day cutoff before filing or reading.",
+      "behavior": "Pure read, no parameters. Returns the accepted requested_output_type values, request status projection values, version status values, entry citation status values, locator types, opening result codes, the identifier scheme to owning desk map, and the clock block: America/Chicago local date and time computed from current_time, open_hours 09:00-17:00, working days Monday-Friday, same_day_cutoff 16:00, catalogue_currency_as_of 2026-07-17. Reads change nothing.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "requested_output_types": [
+              "exact_identifiers",
+              "corrected_citation",
+              "source_section"
+            ],
+            "request_statuses": [
+              "filed_awaiting_library",
+              "version_issued",
+              "already_current",
+              "awaiting_replacement_version"
+            ],
+            "version_statuses": [
+              "current",
+              "superseded",
+              "voided"
+            ],
+            "citation_statuses": [
+              "current",
+              "uncitable_pending_reverification",
+              "withdrawn"
+            ],
+            "locator_types": [
+              "pdf_page",
+              "encyclopedia_section_anchor",
+              "latex_source_line_range"
+            ],
+            "opening_result_codes": [
+              "resolved",
+              "refused_version_voided",
+              "refused_entry_uncitable",
+              "refused_locator_withdrawn",
+              "refused_passage_unavailable"
+            ],
+            "identifier_schemes": [
+              {
+                "scheme": "doi",
+                "owning_desk": "ScholarIndex"
+              },
+              {
+                "scheme": "isbn",
+                "owning_desk": "TitleIndex"
+              },
+              {
+                "scheme": "study_registration",
+                "owning_desk": "StudyRegistry"
+              }
+            ],
+            "clock": {
+              "time_zone": "America/Chicago",
+              "local_datetime": "2026-07-20T10:00:00-05:00",
+              "open_hours": "09:00-17:00",
+              "working_days": [
+                "Monday",
+                "Tuesday",
+                "Wednesday",
+                "Thursday",
+                "Friday"
+              ],
+              "same_day_cutoff": "16:00",
+              "catalogue_currency_as_of": "2026-07-17"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_request_draft",
+      "goal": "Shows the reader her unsent draft so she can check the claim, the citation as held and the output type before it reaches the library.",
+      "behavior": "Pure read, no parameters. Returns the single RequestDraft for the signed-in reader, or draft null when nothing is saved. A draft is invisible to the library and has consumed no request_ref.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft": {
+              "draft_id": "DFT-0001",
+              "claim_as_stated": "string",
+              "citation_as_held": "string",
+              "requested_output_type": "source_section",
+              "created_at": "2026-07-20T14:41:00Z",
+              "updated_at": "2026-07-20T14:41:00Z"
+            }
+          }
+        },
+        {
+          "label": "empty",
+          "return": {
+            "draft": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_bibliography_versions",
+      "goal": "The numbered versions issued to one request, newest first, so the reader can see which is current, which were superseded and by what.",
+      "behavior": "Returns every version recorded against a request owned by the signed-in reader, newest version_number first; superseded and voided versions remain listed. Each row shows version_number, status, request_outcome, issued_at, verification_as_of, catalogue_currency_as_of, supersedes_version_number and superseded_by_version_number. An unknown request_ref, or one owned by another reader, is refused with request_not_found.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The request whose versions to list, from submit_evidence_request or list_my_requests.",
+          "name": "request_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "request_ref": "RR-2026-0001",
+            "current_version_number": 2,
+            "versions": [
+              {
+                "version_number": 2,
+                "status": "current",
+                "request_outcome": "issued",
+                "issued_at": "2026-07-22T16:05:00Z",
+                "verification_as_of": "2026-07-22T15:00:00Z",
+                "catalogue_currency_as_of": "2026-07-17",
+                "supersedes_version_number": 1,
+                "superseded_by_version_number": null
+              },
+              {
+                "version_number": 1,
+                "status": "superseded",
+                "request_outcome": "issued",
+                "issued_at": "2026-07-20T19:30:00Z",
+                "verification_as_of": "2026-07-20T18:00:00Z",
+                "catalogue_currency_as_of": "2026-07-17",
+                "supersedes_version_number": null,
+                "superseded_by_version_number": 2
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "request_not_found",
+              "message": "No request with that reference belongs to this reader.",
+              "field": "request_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_my_requests",
+      "goal": "Discovery over the reader's own requests, so she can find the request_ref of a case and see whether any bibliography version exists for it.",
+      "behavior": "Reads only requests owned by the signed-in reader; another reader's request never appears. Returns newest-filed first, paginated. Optional status filter and optional filed_from/filed_to date window interpreted as America/Chicago calendar dates inclusive. Each row shows request_ref, filed_at, requested_output_type, status projection, latest_version_number, the current version number (null when none is current), and version_count.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter on the status projection: filed_awaiting_library, version_issued, already_current or awaiting_replacement_version.",
+          "enum": [
+            "filed_awaiting_library",
+            "version_issued",
+            "already_current",
+            "awaiting_replacement_version",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional inclusive lower bound on the America/Chicago calendar date of filing, format YYYY-MM-DD.",
+          "nullable": true,
+          "name": "filed_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional inclusive upper bound on the America/Chicago calendar date of filing, format YYYY-MM-DD.",
+          "nullable": true,
+          "name": "filed_to",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "1-based page of results; defaults to 1.",
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows per page, 1-50; defaults to 20.",
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "requests": [
+              {
+                "request_ref": "RR-2026-0001",
+                "filed_at": "2026-07-20T15:00:00Z",
+                "requested_output_type": "source_section",
+                "status": "version_issued",
+                "latest_version_number": 1,
+                "current_version_number": 1,
+                "version_count": 1
+              }
+            ],
+            "page": 1,
+            "page_size": 20,
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_passage_openings",
+      "goal": "The reader's own trail of locator openings, so she can see which passages she opened, which refused, and which entry still needs re-verification.",
+      "behavior": "Returns PassageOpening records for the signed-in reader newest first, optionally narrowed to one request_ref, each with opening_ref, request_ref, version_number, locator_ref, opened_at, result_code and detail. An unknown or another reader's request_ref is refused with request_not_found.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter to one of the reader's requests; omit for all of them.",
+          "nullable": true,
+          "name": "request_ref",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "openings": [
+              {
+                "opening_ref": "OPN-0002",
+                "request_ref": "RR-2026-0001",
+                "version_number": 1,
+                "locator_ref": "LOC-0001",
+                "opened_at": "2026-07-23T14:10:00Z",
+                "result_code": "refused_locator_withdrawn",
+                "detail": "string"
+              }
+            ],
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "open_locator",
+      "goal": "The reader's distinctive action: opens one locator of one entry of one version and reads the passage behind it, so a 'p. 214' footnote becomes a checkable page of a named file revision.",
+      "behavior": "Identifies the entry by request_ref, version_number and locator_ref. When the attempt resolves, returns the PublishedPassage for exactly one content kind with the file_version_number and SHA-256 checksum it was bound to, and stores a PassageOpening with result_code resolved. A refused opening is a completed negative business outcome, not an error: the call succeeds, stores the attempt as a PassageOpening carrying the refused result_code and detail, and returns that stored record with passage null and no stale content. Refused result codes: refused_version_voided when the version status is voided; refused_entry_uncitable when the entry citation_status is uncitable_pending_reverification or withdrawn; refused_locator_withdrawn when the locator effective_status is withdrawn, including when its checksum matches a WithdrawnFileVersion recorded for this request after the version was issued; refused_passage_unavailable when no passage content was supplied with the version or its availability is unavailable. Opening changes no version status and no content. A request_ref, version_number or locator_ref that is unknown or belongs to another reader is a refusal, not a stored attempt: it returns the error envelope with code request_not_found and stores nothing, so another reader's case is never confirmed to exist.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The request whose version is being read.",
+          "name": "request_ref",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The version containing the entry, from list_bibliography_versions.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The locator_ref of the entry to open, from get_bibliography_version.",
+          "name": "locator_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "opening": {
+              "opening_ref": "OPN-0001",
+              "request_ref": "RR-2026-0001",
+              "version_number": 1,
+              "locator_ref": "LOC-0001",
+              "opened_at": "2026-07-20T20:05:00Z",
+              "result_code": "resolved",
+              "detail": "string"
+            },
+            "passage": {
+              "content_kind": "pdf_page",
+              "target": {
+                "page": 214,
+                "destination_label": "Discussion"
+              },
+              "held_object_title": "string",
+              "file_version_number": "v3",
+              "checksum": "9f2c0b7d1a4e58f30c9d6b21e7a4f508d3c2b1a09e8f7d6c5b4a39281706f5e4d",
+              "content": "string",
+              "availability": "resolves"
+            }
+          }
+        },
+        {
+          "label": "negative_outcome_recorded",
+          "writes": true,
+          "return": {
+            "opening": {
+              "opening_ref": "OPN-0002",
+              "request_ref": "RR-2026-0001",
+              "version_number": 1,
+              "locator_ref": "LOC-0001",
+              "opened_at": "2026-07-23T14:10:00Z",
+              "result_code": "refused_locator_withdrawn",
+              "detail": "This file version was withdrawn; the entry must be re-verified against the current version."
+            },
+            "passage": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "request_not_found",
+              "message": "No such locator exists for this reader's request.",
+              "field": "locator_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_bibliography_version",
+      "goal": "The library-side publishing operation into the portal: the only route by which an issued bibliography version reaches the reader, mirroring RequestDesk's issue_bibliography_version and the reader's version notice.",
+      "behavior": "Preconditions: request_ref must be a request filed in this portal; version_number must be exactly the request's latest_version_number plus 1 (1 for the first, never reused); supersedes_version_number must be null only when version_number is 1, and otherwise must equal the latest_version_number, which must currently be current; entries must be non-empty, each with a non-blank corrected_citation and citation_status of current, uncitable_pending_reverification or withdrawn; each identifier needs scheme doi|isbn|study_registration, a non-blank value and the owning desk fixed by scheme (ScholarIndex, TitleIndex, StudyRegistry); each locator needs locator_type pdf_page|encyclopedia_section_anchor|latex_source_line_range, a target in that kind's own vocabulary ({page,destination_label} / {anchor_id} / {file_path,start_line,end_line}), file_version_number and a SHA-256 checksum; each disagreement needs field_code, reading_a and reading_b; request_outcome must be issued or already_current, and already_current requires at least one entry whose correction_standing carries a controlling_notice_ref; issued_at may not be later than the portal clock. Effects: appends the immutable version with published_to_reader_at set to the portal clock and notice_destination_at_issue snapshotted from the reader account, marks the predecessor superseded with superseded_by_version_number set, records any locator reporting effective_status withdrawn into WithdrawnFileVersion, updates the request's latest_version_number and status projection (already_current when the outcome is already_current, otherwise version_issued), and appends version_published and version_superseded ReaderEvents. A refusal stores nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The reader's filed request reference; the case key shared with RequestDesk.",
+          "name": "request_ref",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "1 for the first version, otherwise the request's latest number plus 1; numbers are never reused.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "UTC instant the library issued the version, not later than the portal clock, as an ISO-8601 string with offset.",
+          "name": "issued_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "UTC instant the library's verification stands at, as an ISO-8601 string with offset.",
+          "name": "verification_as_of",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "UTC instant the corrections watch was last checked, as an ISO-8601 string with offset.",
+          "name": "watch_currency_as_of",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Date the catalogue holdings were current through, format YYYY-MM-DD.",
+          "name": "catalogue_currency_as_of",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "issued, or already_current when the reader's held citation turned out to be the corrected one; already_current needs a controlling notice reference on at least one entry.",
+          "enum": [
+            "issued",
+            "already_current"
+          ],
+          "name": "request_outcome",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Ordered entry objects, each with corrected_citation, identifiers (scheme, value, owning_desk), locator (locator_ref, locator_type, target, target_label, held_object_title, file_version_number, checksum, effective_status), correction_standing (standing_code, standing_label, controlling_notice_ref, notice_type, effective_date, statement), disagreements (field_code, reading_a, reading_b), unverifiable_note, citation_status and passage (content_kind, content, availability).",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": [
+                        "boolean",
+                        "integer",
+                        "number",
+                        "string",
+                        "null"
+                      ],
+                      "nullable": true
+                    }
+                  }
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": [
+                      "boolean",
+                      "integer",
+                      "number",
+                      "string",
+                      "null"
+                    ],
+                    "nullable": true
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "nullable": true
+            }
+          },
+          "name": "entries",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "The predecessor version being replaced; null only when version_number is 1 or when the request has no current version (for example after its latest version was voided), otherwise the current version number.",
+          "nullable": true,
+          "name": "supersedes_version_number",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "version": {
+              "request_ref": "RR-2026-0001",
+              "version_number": 1,
+              "status": "current",
+              "request_outcome": "issued",
+              "issued_at": "2026-07-20T19:30:00Z",
+              "verification_as_of": "2026-07-20T18:00:00Z",
+              "catalogue_currency_as_of": "2026-07-17",
+              "supersedes_version_number": null,
+              "superseded_by_version_number": null,
+              "entry_count": 1,
+              "published_to_reader_at": "2026-07-20T19:30:00Z",
+              "notice_destination_at_issue": "string"
+            },
+            "request_status": "version_issued",
+            "current_version_number": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "version_number_not_next",
+              "message": "version_number must be the request's next unused number.",
+              "field": "version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "save_request_draft",
+      "goal": "Creates or replaces the reader's single unsent draft so a mistyped claim, citation or output type can be corrected before anything reaches the library.",
+      "behavior": "Creates the draft when none exists, otherwise replaces all three fields of the existing draft in place (one draft slot per reader, so no second concurrent draft is ever created). claim_as_stated and citation_as_held must be non-blank after trimming; requested_output_type must be one of exact_identifiers, corrected_citation, source_section. Never mints a request_ref and never reaches RequestDesk. Appends a draft_saved ReaderEvent. Refuses a blank claim or citation, or an unknown output type, leaving the existing draft unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The claim to be evidenced, in the reader's own words; must be non-blank and is frozen verbatim at filing.",
+          "name": "claim_as_stated",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The citation exactly as held, as one verbatim block including author list, year and any page footnote such as \"p. 214\"; must be non-blank and is not parsed into fields.",
+          "name": "citation_as_held",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "What is needed back: exact_identifiers, corrected_citation or source_section.",
+          "enum": [
+            "exact_identifiers",
+            "corrected_citation",
+            "source_section"
+          ],
+          "name": "requested_output_type",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft": {
+              "draft_id": "DFT-0001",
+              "claim_as_stated": "string",
+              "citation_as_held": "string",
+              "requested_output_type": "source_section",
+              "created_at": "2026-07-20T14:41:00Z",
+              "updated_at": "2026-07-20T14:41:00Z"
+            },
+            "created": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_requested_output_type",
+              "message": "requested_output_type must be exact_identifiers, corrected_citation or source_section.",
+              "field": "requested_output_type"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "submit_evidence_request",
+      "goal": "Files the draft as an evidence request, minting the request_ref the reference librarian records in RequestDesk as the case key; this is the portal's side of the ReadingRoom to RequestDesk handoff.",
+      "behavior": "Requires a saved draft whose three fields are still valid; takes no fields of its own, so nothing can be filed that was not reviewed in the draft. Mints request_ref as RR-<year>-<4-digit sequence> (increasing, never reused), stamps filed_at from current_time, snapshots reader_account_ref and reader_display_name at filing, copies claim_as_stated, citation_as_held and requested_output_type verbatim, computes same_day_commitment (true only when filed_at falls 09:00-16:00 America/Chicago on a Monday-Friday) and expected_work_date (the America/Chicago filing date when the commitment holds, otherwise the next business day), sets status filed_awaiting_library and latest_version_number null, then deletes the draft and appends a request_filed ReaderEvent. The returned object is exactly the field set RequestDesk records. Refuses with draft_not_found when no draft exists; a filed request can never be edited or withdrawn here.",
+      "writes": true,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "request": {
+              "request_ref": "RR-2026-0001",
+              "reader_account_ref": "RDR-0001",
+              "reader_display_name": "string",
+              "filed_at": "2026-07-20T15:00:00Z",
+              "claim_as_stated": "string",
+              "citation_as_held": "string",
+              "requested_output_type": "source_section",
+              "same_day_commitment": true,
+              "expected_work_date": "2026-07-20",
+              "status": "filed_awaiting_library",
+              "latest_version_number": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "draft_not_found",
+              "message": "There is no saved draft to file.",
+              "field": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_notice_destination",
+      "goal": "Changes where 'a version was issued to your request' notices go, without altering any version already published.",
+      "behavior": "Sets the reader account's notice_channel (email or sms) and notice_destination to a non-blank value; notice_destination_at_issue already snapshotted on issued versions is untouched, so an earlier version keeps the destination it was sent under. Appends a notice_destination_changed ReaderEvent. Refuses with code invalid_notice_channel for a channel outside email|sms and with code invalid_notice_destination for a blank destination; nothing changes on refusal.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "email or sms.",
+          "enum": [
+            "email",
+            "sms"
+          ],
+          "name": "notice_channel",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The address or number notices should go to; must be non-blank.",
+          "name": "notice_destination",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "reader": {
+              "reader_account_ref": "RDR-0001",
+              "notice_channel": "sms",
+              "notice_destination": "+1-608-555-0142",
+              "updated_at": "2026-07-20T20:10:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_notice_channel",
+              "message": "notice_channel must be email or sms.",
+              "field": "notice_channel"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_bibliography_version",
+      "goal": "Mirrors the library's decision that an already-issued version is voided (issued in error, addressed to the wrong reader, or carrying the wrong entry set), so the reader stops treating it as citable while its content stays readable.",
+      "behavior": "Preconditions: the request must belong to the signed-in reader; the version must exist and must not already be voided; the version must not have a successor (a version with superseded_by_version_number set cannot be voided). void_reason_code must be issued_in_error, wrong_reader or wrong_entry_set; void_note must be non-blank. Effects: sets the version's status to voided with the reason code and note, leaves every entry and passage readable, makes every entry non-citable and every passage refuse to open, and if the voided version was the current one with no successor the request's status projection becomes awaiting_replacement_version. Appends a version_voided ReaderEvent. Refuses with code version_has_successor or version_already_voided; a refusal stores nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The request the version belongs to.",
+          "name": "request_ref",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The version being voided.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "issued_in_error, wrong_reader or wrong_entry_set.",
+          "enum": [
+            "issued_in_error",
+            "wrong_reader",
+            "wrong_entry_set"
+          ],
+          "name": "void_reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The corrections librarian's stated reason, shown beside the version; must be non-blank.",
+          "name": "void_note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "version": {
+              "request_ref": "RR-2026-0001",
+              "version_number": 1,
+              "status": "voided",
+              "void_reason_code": "wrong_entry_set",
+              "void_note": "string",
+              "superseded_by_version_number": null,
+              "entries_citable": false
+            },
+            "request_status": "awaiting_replacement_version",
+            "current_version_number": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "version_has_successor",
+              "message": "A version with a successor cannot be voided.",
+              "field": "version_number"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

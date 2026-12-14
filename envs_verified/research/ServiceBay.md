@@ -1,0 +1,79 @@
+1. **Direction**
+ServiceBay — the maintenance coordinator's fault-classification and hold desk for the Alder Commons car-sharing cooperative in Tacoma, Washington. It fills the CarShare gap between ReturnBay's observed return condition and VehicleYard's live availability: a reported fault becomes a severity decision, and, where warranted, an active maintenance hold that VehicleYard and BookingBoard can read.
+
+2. **Overview**
+One signed-in operator (the maintenance coordinator) works two connected workflows: (a) fault intake from a return ticket → severity/decision classification → maintenance hold on one fleet number → repair progress → release only against verified repair evidence; and (b) correction of wrong intake data, wrong severity, or a hold placed in error, without erasing the audit trail. It also serves the fleet maintenance status read that VehicleYard mirrors into availability and BookingBoard uses to flag later reservations on a held vehicle.
+
+**Source basis and limitation.** Alder Commons is fictional and no public API specification exists for a cooperative's maintenance-hold desk. The closest documented real contract is Samsara's Fleet Maintenance / DVIR API (Samsara Developer Documentation, Fleet Maintenance and DVIR endpoints), which exposes driver vehicle inspection reports with defect lists, an inspection status, mechanic notes/signatures and defect-resolution timestamps. The defect-reporting and repair-certification business rules are grounded in FMCSA 49 CFR 396.11 and 396.13 (driver vehicle inspection reports: report content, three-month carrier retention, and no operation until the defect is repaired or repair is certified unnecessary), used here as business basis rather than as a Washington legal requirement for a private co-op. This run had no web access, so Samsara's exact field names, paths and response envelopes could not be re-verified; they are marked unverified and left to Draft. Local references, statuses and thresholds below are simulator choices, labelled as such.
+
+**Scope exclusions.** ServiceBay does not inspect or operate vehicles, does not price rentals, does not cancel or reassign reservations, does not read BookingBoard/ReturnBay/VehicleYard internal records, and does not remove a vehicle from the fleet — it only issues, corrects, releases and voids holds.
+
+3. **Entities**
+
+**FleetVehicle (local reference mirror of VehicleYard fleet numbers).** Purpose: resolve the opaque `fleet_number` used on every fault and hold, and carry ServiceBay's own derived maintenance standing. Fields: `fleet_number` (string, exact opaque key shared with VehicleYard, e.g. `AC-01`), `vehicle_class` (compact | van | EV), `make`, `model`, `model_year` (int), `home_lot` (string), `in_service` (bool, local mirror flag only). Derived, not stored as authority: `maintenance_status` ∈ `clear` | `hold_active` | `pending_disposal_review`, `open_fault_count`, `active_hold_reference`. VehicleYard remains the authority on live availability; this mirror exists so ServiceBay can reject invented fleet numbers.
+
+**FaultReport.** Purpose: the immutable observation handed over from a return check-in, plus ServiceBay's intake metadata. Fields: `fault_reference` (ServiceBay-issued, e.g. `SB-F-0007`), `return_ticket_reference` (ReturnBay ticket, opaque), `booking_reference` (BookingBoard reference, opaque), `fleet_number`, `observed_at` (PDT timestamp with `-07:00` offset), `odometer_miles` (integer miles, non-decreasing per fleet number), `reported_by` (return attendant name as text), `fault_category` (closed catalog), `description` (required free text), `evidence_references` (optional list of ReturnBay photo/attachment ids), `status` ∈ `recorded` | `classified` | `resolved` | `voided`, `void_reason` (nullable). One return ticket can produce several reports only when categories differ; the same (return ticket, fleet number, category) is one report.
+
+**FaultClassification (versioned decision).** Purpose: ServiceBay's own judgement, separable from the observation. Fields: `classification_reference`, `fault_reference`, `version` (int, 1..n), `severity` ∈ `minor` | `major` | `critical`, `service_decision` ∈ `release_ok` | `monitor_and_repair` | `do_not_release`, `rationale` (required), `classified_by`, `classified_at`, `supersedes_classification_reference` (nullable), `override_reason` (nullable; required when the fault is stale relative to a later verified repair), `evidence_status` ∈ `current` | `superseded_by_repair`.
+
+**MaintenanceHold.** Purpose: the record VehicleYard and BookingBoard read. Fields: `hold_reference` (e.g. `SB-H-0003`), `fleet_number`, `reason_code` (closed catalog), `fault_references` (list; required for fault-driven reasons, empty only for `scheduled_service`), `status` ∈ `active` | `released` | `voided`, `work_state` ∈ `awaiting_repair` | `awaiting_parts` | `in_repair` | `pending_disposal_review` (active holds only), `placed_at`, `placed_by`, `expected_release_at` (nullable PDT timestamp), `note`, `version` (int, incremented by corrections), `release` (nullable object: `work_order_reference`, `repaired_at`, `verified_at`, `verified_by`, `repair_odometer_miles`, `repair_notes`), `void` (nullable object: `reason`, `voided_at`, `voided_by`, `replacement_hold_reference` or `superseding_classification_reference`).
+
+**MaintenanceEvent (append-only audit).** Fields: `event_id`, `occurred_at` (PDT), `event_type` ∈ `fault_recorded` | `fault_corrected` | `fault_voided` | `classified` | `reclassified` | `hold_placed` | `hold_corrected` | `repair_progress_recorded` | `hold_released` | `hold_voided`, `actor`, `note`, `references` (fault/hold/classification refs touched).
+
+Relationships: FleetVehicle 1→N FaultReport; FaultReport 1→N FaultClassification versions (only the latest is current); FaultReport 0..1→current MaintenanceHold (through `fault_references`); FleetVehicle 1→0..1 active MaintenanceHold; all writes append MaintenanceEvents.
+
+4. **Tools**
+Local names and signatures are Draft's choice; the required capabilities are:
+
+- **Reference and status discovery.** Read the closed catalogs and the fleet reference (categories, severities, decisions, hold reasons, work states, fleet roster). Read per-fleet maintenance status for one or all fleet numbers — the readback VehicleYard mirrors and BookingBoard uses to flag later reservations. It must expose `fleet_number`, `maintenance_status`, `active_hold_reference`, `hold_since`, `expected_release_at`, `open_fault_references`, and never claim reservation state.
+- **Fault intake.** Record a fault report from a return ticket: requires return ticket reference, booking reference, fleet number, observed time, odometer miles, reporter, category and description; refuses unknown fleet numbers, future observation times, an odometer below the last recorded return odometer for that fleet number, and a duplicate (return ticket, fleet number, category).
+- **Fault correction.** Correct a report that is still `recorded` (fleet number, odometer, observed time, category, description, evidence list), refusing edits once a classification exists. Void a report (duplicate, wrong vehicle, not a fault) with a reason; refuse while any active hold references it.
+- **Classification.** Classify a `recorded` fault with severity, service decision, rationale, and — when ServiceBay's own records show a verified repair on the same fleet number and category later than `observed_at` — an `evidence_status` plus `override_reason`. Reclassify an already-classified fault by superseding the prior version (new version, reason required); the earlier version stays readable.
+- **Hold lifecycle.** Place a hold on a fleet number with reason code, linked fault references, expected release and note; refuse a second concurrent active hold on the same fleet number (the operator instead attaches the additional fault to the existing hold). Correct an active hold's fleet number, expected release date, note, work state or fault links, incrementing the version. Record repair progress (work state, work order reference, parts/ETA note) without releasing. Release an active hold only with complete repair evidence. Void an active hold only as a placement error and only when a replacement hold or a superseding classification removes the do-not-release condition.
+- **Audit read.** List maintenance events filtered by fault reference, hold reference or fleet number, newest first.
+
+5. **State & Rules**
+
+Lifecycle: `fault recorded → classified (v1..vn) → hold placed (active) → repair progress → released`; alternates: `recorded → voided`, `classified → voided`, `active hold → voided` (placement error), `released` is terminal for that hold, `voided` is terminal for that hold.
+
+R1 **Identity.** `fleet_number` must match ServiceBay's fleet reference exactly; the operator cannot invent a fleet number or reinterpret ReturnBay's. A report whose fleet number is wrong is corrected before classification, or voided and re-recorded. Booking and return-ticket references are opaque strings stored as supplied; ServiceBay never resolves them against peer systems and never asserts peer state from them.
+
+R2 **Time and units.** All timestamps are PDT (`-07:00`); opening instant is 2026-07-24T16:00:00-07:00. `observed_at` cannot be in the future; `placed_at`, `classified_at`, `repaired_at`, `verified_at` default to the current instant and cannot be in the future. Odometer is an integer in miles and cannot decrease per fleet number. Faults are observed at return, so no fault or hold exists at opening.
+
+R3 **Classification gate.** No hold may be placed for a fault before that fault has a current classification. `critical` must carry `do_not_release`; `do_not_release` requires an active hold (or a hold placed in the same operation). `monitor_and_repair` may proceed without a hold, but the fault stays open until a later report or repair resolves it. Classification is a judgement with a written rationale, not a copy of ReturnBay's wording.
+
+R4 **Stale or superseded evidence.** If ServiceBay's own release records show a verified repair on the same fleet number and category at or after `observed_at`, the classification must set `evidence_status = superseded_by_repair`; producing `do_not_release` then requires `override_reason`. A fault whose evidence is superseded and not overridden stays `release_ok`/`monitor_and_repair` and cannot drive a hold. Reclassifying does not edit the old version.
+
+R5 **Hold uniqueness and scope.** At most one `active` hold per fleet number. Fault-driven holds require at least one linked fault reference; `scheduled_service` holds require none. Additional faults found while a hold is active are attached to that hold by correcting it, not by placing a second hold. A hold is scoped to one fleet number only; moving it is a correction that keeps the same hold reference and increments `version`.
+
+R6 **Release evidence.** Release requires: hold `active`; non-empty `work_order_reference`; `repaired_at` at or after every linked fault's `observed_at`; `verified_at` at or after `repaired_at` and not after now; `verified_by`; repair odometer not below the fault odometer. On release, linked faults become `resolved`, the hold becomes `released`, and the vehicle's derived `maintenance_status` becomes `clear` only if no other active hold exists. ServiceBay never marks the vehicle available itself; VehicleYard derives availability from the absence of an active hold.
+
+R7 **Voiding a hold.** Voiding is only for a hold placed in error (wrong fleet number, duplicate, mis-keyed reason), never a substitute for repair. It requires a reason and either a replacement active hold on the correct fleet number or a superseding classification that no longer requires a hold; otherwise the void is refused, so a `do_not_release` fault is never left without a hold. A voided hold does not resolve its faults; they revert to `classified` and must be handled.
+
+R8 **Correction versus replacement.** Observations are corrected only while `recorded`; after classification, mistakes are handled by a new classification version or by voiding the report and recording a fresh one with the correct evidence. No record is deleted; superseded versions, voided holds and voided faults remain readable in `list_*` and in the event trail.
+
+R9 **No reservation action.** ServiceBay's hold is the only signal it emits about a vehicle. It must not cancel, reassign or flag a booking record itself; a later reservation on a held fleet number is BookingBoard's to move or cancel. A just-returned trip settles elsewhere regardless of the hold.
+
+R10 **Long-lived and terminal states.** A hold judged not economically repairable moves to `work_state = pending_disposal_review` and stays `active` with `expected_release_at` nullable; the vehicle remains unavailable and ServiceBay escalates through the event note. ServiceBay does not retire the vehicle from the fleet — that decision belongs outside this system, so no removal operation exists.
+
+Unresolved/for Draft: exact wording of severity definitions and the numeric threshold between `major` and `critical`; whether `monitor_and_repair` faults auto-close on a clean later return; pagination and error envelopes (see §7).
+
+6. **Reference Data**
+
+Fleet reference (prerequisite for every fault and hold; 8 seeded vehicles, representative entries): `AC-01` compact 2022 Kia Niro, `AC-04` van 2021 Toyota Sienna, `AC-06` EV 2023 Chevrolet Bolt EUV, `AC-08` compact 2020 Honda Civic — all `home_lot = Alder Commons North Lot`, `in_service = true`. These are simulator-local identifiers; VehicleYard owns the live list and availability.
+
+Severity catalog: `minor` (cosmetic or convenience; does not affect safe operation), `major` (affects operation or reliability; repair before next release may be required), `critical` (safety system or structural/high-voltage defect; must not be released). Service-decision catalog: `release_ok`, `monitor_and_repair`, `do_not_release`.
+
+Fault categories (closed, 10): `brakes`, `tires_and_wheels`, `lights_and_electrical`, `steering_and_suspension`, `body_and_glass`, `fluids_and_leaks`, `battery_and_charging`, `interior_and_cleanliness`, `safety_equipment`, `other`.
+
+Hold reason codes: `safety_defect`, `mechanical_defect`, `damage_assessment`, `scheduled_service`, `cleanliness_hazard`. Work states: `awaiting_repair`, `awaiting_parts`, `in_repair`, `pending_disposal_review`.
+
+Opening state: catalogs and fleet reference seeded; zero fault reports, zero classifications, zero holds, zero events at 2026-07-24T16:00:00-07:00, consistent with the shared fact that no booking, return ticket or charge existed at start. Faults and holds are created only through the normal intake workflow after a 2026-07-25 return.
+
+7. **Response Examples**
+
+No verified source response envelope exists for this business function, and this run had no web access to confirm Samsara's DVIR schema, so no source JSON is asserted. Draft owns local record, list, pagination and error envelopes.
+
+The only source-grounded evidence shape is the regulatory report content (49 CFR 396.11): a report must identify the vehicle, list each defect or deficiency discovered (or state that none was found), and be signed by the person preparing it, with the carrier retaining it for three months and certifying repair before further operation. ServiceBay's FaultReport and MaintenanceHold.release fields above map onto that content; the mapping is a simulator adaptation, not a vendor contract. Unverified details for Draft to settle: Samsara's exact DVIR field names and inspection-status vocabulary, whether a resolution requires a separate mechanic signature object, and the peer-facing hold-readback shape.
+
+No contract conflicts found against the supplied CarShare facts (fleet number and booking reference matching, USD/hourly pricing, PDT times, empty opening booking state).

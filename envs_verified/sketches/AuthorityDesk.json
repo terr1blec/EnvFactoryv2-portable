@@ -1,0 +1,1850 @@
+{
+  "name": "AuthorityDesk",
+  "description": "The supervising attorney's verification desk at Clearwater Community Legal Clinic: it mirrors librarian source notes and CiteWatch currency notices, reads the standing of one exact source version and anchor, records or returns per-matter verifications with a verified-as-of date, and lapses, restores or withdraws them when reliance changes.",
+  "domain": "legal",
+  "entities": [
+    {
+      "name": "MirroredSourceNote",
+      "role": "AuthorityDesk's local mirror of one StatuteShelf source note handed over for verification; it is the only unit the attorney verifies, and it is per matter even when the source is shared.",
+      "visibility": "indirect",
+      "lifecycle": "Created and re-recorded by record_source_note (re-callable to refresh peer status, supersession link or a corrected matter reference for the same note_reference); read by get_source_note and list_source_notes; consumed by verify_source_note and return_source_note. AuthorityDesk never edits peer values; a note whose status is no longer current blocks new verifications and is shown on every verification readback.",
+      "fields": [
+        {
+          "name": "note_reference",
+          "type": "string",
+          "description": "StatuteShelf's source-note reference; the key AuthorityDesk opens and carries back to the librarian."
+        },
+        {
+          "name": "matter_reference",
+          "type": "string",
+          "description": "Clinic matter reference string supplied by the peer, compared exactly with the matter the attorney verifies for; changed only by a peer re-record."
+        },
+        {
+          "name": "source_identifier",
+          "type": "string",
+          "description": "Peer source identifier, e.g. \"Fla. Stat. § 83.57\"; AuthorityDesk keeps no source catalog of its own."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "Version of that source the note is keyed to; a fresh version always arrives as a fresh note."
+        },
+        {
+          "name": "anchor_path",
+          "type": "string",
+          "description": "Slash-delimited path from most general to most specific, e.g. \"/83.57/2\"; matched segment-wise against a notice's affected_anchor_path."
+        },
+        {
+          "name": "proposition",
+          "type": "string",
+          "description": "The single proposition the librarian states the anchor supports; copied immutably onto any verification."
+        },
+        {
+          "name": "note_date",
+          "type": "string",
+          "format": "date",
+          "description": "Clinic business date (YYYY-MM-DD) on which the librarian saved the note; a verification may not predate it."
+        },
+        {
+          "name": "standing_observed",
+          "type": "string",
+          "description": "CiteWatch standing label the librarian read before saving: permitted | permitted_with_qualification | not_permitted | untracked. \"untracked\" is the desk's only evidence that CiteWatch does not track the version, until a notice for that exact version is mirrored."
+        },
+        {
+          "name": "notice_reference",
+          "type": "string",
+          "description": "Notice the librarian's standing read named, or null when it named none."
+        },
+        {
+          "name": "notice_effective_date",
+          "type": "string",
+          "format": "date",
+          "description": "Effective date (YYYY-MM-DD) of that notice, or null."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Peer note status: current | superseded | withdrawn. Only current notes can be verified."
+        },
+        {
+          "name": "superseded_by_note_reference",
+          "type": "string",
+          "description": "Fresh note that replaces this one, or null."
+        },
+        {
+          "name": "replaces_note_reference",
+          "type": "string",
+          "description": "Earlier note this one replaces, or null."
+        },
+        {
+          "name": "withdrawn_reason",
+          "type": "string",
+          "description": "Peer-stated reason when the librarian withdrew the note, otherwise null."
+        },
+        {
+          "name": "mirrored_at",
+          "type": "string",
+          "format": "date-time",
+          "description": "Instant this mirror was last written from the peer record."
+        }
+      ]
+    },
+    {
+      "name": "MirroredCurrencyNotice",
+      "role": "AuthorityDesk's mirror of the CiteWatch notice that changes what reliance is permitted, keyed to one exact source identifier and version; it is the evidence that lapses a verification and is never authored here.",
+      "visibility": "indirect",
+      "lifecycle": "Created and re-recorded by record_currency_notice; a re-read at a higher current_revision_number replaces the mirrored revision and recomputes standing from the corrected effective date, anchor and effect. Read by list_currency_notices, get_currency_standing and get_source_note. Persistent time-driven transition (runtime advance hook): when the clinic business date reaches a pending published notice's effective_date, that notice lapses the matching current verifications exactly as if it had just been recorded.",
+      "fields": [
+        {
+          "name": "notice_reference",
+          "type": "string",
+          "description": "CiteWatch's notice reference; the identity stamped onto any verification it lapses."
+        },
+        {
+          "name": "current_revision_number",
+          "type": "integer",
+          "description": "Peer revision of the notice; a higher value replaces the mirrored revision, an equal value changes nothing, a lower value is refused."
+        },
+        {
+          "name": "source_identifier",
+          "type": "string",
+          "description": "Source the notice is keyed to."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "Exact source version the notice is keyed to."
+        },
+        {
+          "name": "notice_kind",
+          "type": "string",
+          "description": "CiteWatch vocabulary: amended | repealed | overruled | receded_from."
+        },
+        {
+          "name": "reliance_effect",
+          "type": "string",
+          "description": "Mirrored CiteWatch label: permitted | permitted_with_qualification | not_permitted."
+        },
+        {
+          "name": "effective_date",
+          "type": "string",
+          "format": "date",
+          "description": "Local calendar date (YYYY-MM-DD) the effect takes hold; future dates are legitimate and never treated as already in force."
+        },
+        {
+          "name": "affected_anchor_path",
+          "type": "string",
+          "description": "Anchor the notice is scoped to, or null when it affects the whole version."
+        },
+        {
+          "name": "successor_version_number",
+          "type": "integer",
+          "description": "Version the notice points to, or null; quoted in return guidance."
+        },
+        {
+          "name": "authority_citation",
+          "type": "string",
+          "description": "Peer citation text for the notice, shown in readbacks."
+        },
+        {
+          "name": "notice_status",
+          "type": "string",
+          "description": "published | withdrawn. A withdrawn notice lapses nothing and unlocks the restore path for verifications it lapsed."
+        },
+        {
+          "name": "mirrored_at",
+          "type": "string",
+          "format": "date-time",
+          "description": "Instant this mirror was last written from the peer record."
+        }
+      ]
+    },
+    {
+      "name": "Verification",
+      "role": "The attorney's per-matter judgment on exactly one note at one business date, and the only artifact of this desk that other members may cite.",
+      "visibility": "direct",
+      "lifecycle": "Minted by verify_source_note with revision_number 1 and status current; amended by correct_verification (date, outcome and limitation only, each appending a numbered revision); lapsed automatically by a mirrored published notice that removes reliance; made terminal by withdraw_verification; returned to current only by restore_verification. Read by get_verification, list_verifications and get_matter_verification_summary.",
+      "fields": [
+        {
+          "name": "verification_reference",
+          "type": "string",
+          "description": "AuthorityDesk-minted reference, VRF-YYYY-NNNN; the value handed to PacketDesk."
+        },
+        {
+          "name": "matter_reference",
+          "type": "string",
+          "description": "Clinic matter this judgment belongs to, taken exactly from the note."
+        },
+        {
+          "name": "note_reference",
+          "type": "string",
+          "description": "The mirrored note this judgment rests on; immutable once recorded."
+        },
+        {
+          "name": "source_identifier",
+          "type": "string",
+          "description": "Copied from the note at record time and never changed."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "Copied from the note at record time and never changed."
+        },
+        {
+          "name": "anchor_path",
+          "type": "string",
+          "description": "Copied from the note at record time and never changed."
+        },
+        {
+          "name": "proposition",
+          "type": "string",
+          "description": "Copied from the note at record time and never changed."
+        },
+        {
+          "name": "verified_as_of_date",
+          "type": "string",
+          "format": "date",
+          "description": "Clinic business date (YYYY-MM-DD) the reliance judgment is made as of; between the note_date and the current clinic business date."
+        },
+        {
+          "name": "outcome",
+          "type": "string",
+          "description": "verified | verified_with_limitation."
+        },
+        {
+          "name": "limitation_statement",
+          "type": "string",
+          "description": "Attorney's wording of the limitation; required and non-empty for verified_with_limitation, null for verified."
+        },
+        {
+          "name": "governing_notice_reference",
+          "type": "string",
+          "description": "Notice the standing read named at record time, or null when reliance was unqualified."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "current | lapsed | withdrawn. Only current verifications on a still-current note are citable."
+        },
+        {
+          "name": "lapse_notice_reference",
+          "type": "string",
+          "description": "Notice that caused the lapse; retained as history even after a restore."
+        },
+        {
+          "name": "lapse_effective_date",
+          "type": "string",
+          "format": "date",
+          "description": "Effective date (YYYY-MM-DD) of the lapsed notice."
+        },
+        {
+          "name": "lapse_reason_code",
+          "type": "string",
+          "description": "notice_amended | notice_repealed | notice_overruled | notice_receded, mapped from the notice kind."
+        },
+        {
+          "name": "lapsed_business_date",
+          "type": "string",
+          "format": "date",
+          "description": "Clinic business date (YYYY-MM-DD) on which the lapse was applied."
+        },
+        {
+          "name": "restored_business_date",
+          "type": "string",
+          "format": "date",
+          "description": "Clinic business date (YYYY-MM-DD) of a restore, or null."
+        },
+        {
+          "name": "replaces_verification_reference",
+          "type": "string",
+          "description": "Lapsed or withdrawn predecessor on the same matter and source this judgment supersedes, or null."
+        },
+        {
+          "name": "withdrawal_reason_code",
+          "type": "string",
+          "description": "recorded_in_error | wrong_note | wrong_matter | wrong_verified_date | limitation_missing, set only by withdraw_verification."
+        },
+        {
+          "name": "withdrawal_note",
+          "type": "string",
+          "description": "Attorney's stated reason for withdrawal, retained for readability."
+        },
+        {
+          "name": "withdrawn_business_date",
+          "type": "string",
+          "format": "date",
+          "description": "Clinic business date (YYYY-MM-DD) of withdrawal, or null."
+        },
+        {
+          "name": "revision_number",
+          "type": "integer",
+          "description": "1 when recorded, incremented by each correct_verification."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "format": "date-time",
+          "description": "Instant the verification was minted."
+        }
+      ]
+    },
+    {
+      "name": "VerificationCorrection",
+      "role": "Append-only numbered revision of a verification's verified-as-of date, outcome or limitation, so a mistyped judgment is repaired without erasing what was first recorded.",
+      "visibility": "indirect",
+      "lifecycle": "Appended by correct_verification together with a bumped revision_number on the Verification; surfaced inside get_verification; never edited or deleted.",
+      "fields": [
+        {
+          "name": "verification_reference",
+          "type": "string",
+          "description": "The verification this revision belongs to."
+        },
+        {
+          "name": "revision_number",
+          "type": "integer",
+          "description": "Resulting revision number of the verification after this correction."
+        },
+        {
+          "name": "verified_as_of_date",
+          "type": "string",
+          "format": "date",
+          "description": "Verified-as-of clinic business date (YYYY-MM-DD) in force after this revision."
+        },
+        {
+          "name": "outcome",
+          "type": "string",
+          "description": "Outcome in force after this revision: verified | verified_with_limitation."
+        },
+        {
+          "name": "limitation_statement",
+          "type": "string",
+          "description": "Limitation wording in force after this revision, or null."
+        },
+        {
+          "name": "correction_reason",
+          "type": "string",
+          "description": "Attorney's stated reason for the correction."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "format": "date-time",
+          "description": "Instant the revision was appended."
+        }
+      ]
+    },
+    {
+      "name": "NoteReturn",
+      "role": "The stored refusal that makes a declined verification visible to the librarian and downstream, with the coded reason and the remedial action required upstream.",
+      "visibility": "direct",
+      "lifecycle": "Created by return_source_note and left open until the same note is later verified, which sets resolved_by_verification_reference and the resolution date; read by get_source_note and list_source_notes. Never mints a verification reference.",
+      "fields": [
+        {
+          "name": "return_reference",
+          "type": "string",
+          "description": "AuthorityDesk-minted reference, RTN-YYYY-NNNN."
+        },
+        {
+          "name": "note_reference",
+          "type": "string",
+          "description": "The note returned to the librarian."
+        },
+        {
+          "name": "matter_reference",
+          "type": "string",
+          "description": "The matter the attorney was verifying for; may differ from the note's matter, which is the note_matter_mismatch case."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "Closed code: note_superseded | note_withdrawn | superseded_source | notice_removes_reliance | standing_untracked | note_matter_mismatch | anchor_not_covered | proposition_not_supported | duplicate_verification | verified_date_infeasible."
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Attorney's stated reason, quoting the governing notice reference and effective date where one applies."
+        },
+        {
+          "name": "required_action",
+          "type": "string",
+          "description": "What the librarian must do, e.g. save a fresh note on the successor version, correct the note's matter reference, supply the anchor text."
+        },
+        {
+          "name": "decided_business_date",
+          "type": "string",
+          "format": "date",
+          "description": "Clinic business date (YYYY-MM-DD) the return was recorded."
+        },
+        {
+          "name": "decided_at",
+          "type": "string",
+          "format": "date-time",
+          "description": "Instant the return was recorded."
+        },
+        {
+          "name": "resolved_by_verification_reference",
+          "type": "string",
+          "description": "Verification that later settled the defect on this same note, or null while open."
+        },
+        {
+          "name": "resolved_business_date",
+          "type": "string",
+          "format": "date",
+          "description": "Clinic business date (YYYY-MM-DD) that resolution was recorded, or null."
+        }
+      ]
+    },
+    {
+      "name": "VerificationEvent",
+      "role": "Internal append-only trail of what happened to each note, notice and verification, used so a readback can explain a lapse, restore, correction or return.",
+      "visibility": "internal",
+      "lifecycle": "Appended by record_source_note, record_currency_notice, verify_source_note, return_source_note, correct_verification, withdraw_verification and restore_verification; exposed only inside get_verification (include_events) and get_source_note, never through a separate audit tool.",
+      "fields": [
+        {
+          "name": "subject_type",
+          "type": "string",
+          "description": "source_note | currency_notice | verification."
+        },
+        {
+          "name": "subject_reference",
+          "type": "string",
+          "description": "The note, notice or verification reference the event belongs to."
+        },
+        {
+          "name": "event_type",
+          "type": "string",
+          "description": "note_recorded | note_rerecorded | notice_recorded | notice_rerecorded | verification_recorded | verification_corrected | verification_lapsed | verification_restored | verification_withdrawn | note_returned | note_return_resolved."
+        },
+        {
+          "name": "business_date",
+          "type": "string",
+          "format": "date",
+          "description": "Clinic business date (YYYY-MM-DD) of the event."
+        },
+        {
+          "name": "occurred_at",
+          "type": "string",
+          "format": "date-time",
+          "description": "Instant of the event."
+        },
+        {
+          "name": "details",
+          "type": "object",
+          "description": "Compact event payload, e.g. the notice reference and effective date on a lapse, or the reason code on a return."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "correct_verification",
+      "goal": "Appends a numbered revision fixing a mistyped verified-as-of date, a wrong outcome or wrong limitation wording on a verification the attorney actually made, without erasing the first record.",
+      "behavior": "Preconditions: the verification exists and its status is current or lapsed (a withdrawn verification is terminal and cannot be corrected); at least one of verified_as_of_date, outcome or limitation_statement is supplied; a supplied verified_as_of_date lies between the note's note_date and the current clinic business date; outcome verified_with_limitation carries a non-empty limitation_statement, and outcome verified with a non-null limitation_statement is refused as contradictory. The supplied values replace the stored ones, revision_number increments, a VerificationCorrection row is appended with the correction_reason and instant, and a verification_corrected event is recorded. Rebinding to a different note_reference, matter_reference, source, version or anchor is not correctable and must be refused. Returns the verification after the revision plus the appended correction.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The verification being corrected.",
+          "name": "verification_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Attorney's stated reason for the correction; stored on the revision.",
+          "name": "correction_reason",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected clinic business date (YYYY-MM-DD), between the note_date and the current business date; omit to keep the stored value.",
+          "nullable": true,
+          "name": "verified_as_of_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected outcome: verified or verified_with_limitation; omit to keep the stored value.",
+          "enum": [
+            "verified",
+            "verified_with_limitation",
+            null
+          ],
+          "nullable": true,
+          "name": "outcome",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected limitation wording; required when the outcome becomes verified_with_limitation and must be cleared when it becomes verified.",
+          "nullable": true,
+          "name": "limitation_statement",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "verification": {
+              "verification_reference": "VRF-2026-0007",
+              "verified_as_of_date": "2026-07-17",
+              "outcome": "verified",
+              "limitation_statement": null,
+              "status": "current",
+              "revision_number": 2,
+              "recorded_at": "2026-07-20T14:20:00+00:00"
+            },
+            "correction": {
+              "revision_number": 2,
+              "verified_as_of_date": "2026-07-17",
+              "outcome": "verified",
+              "limitation_statement": null,
+              "correction_reason": "Verified-as-of date was keyed as the note date; the check was completed 2026-07-17.",
+              "recorded_at": "2026-07-20T15:02:00+00:00"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "verification_not_correctable",
+              "message": "A withdrawn verification is terminal; record a fresh verification instead.",
+              "field": "verification_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_currency_standing",
+      "goal": "Answers the decisive question for one exact source version and anchor: whether reliance is permitted as of a date, which notice governs, and which notices are still pending — the read that both verify_source_note and the attorney's judgment depend on.",
+      "behavior": "Read only. Combines the mirrored notes' standing_observed baseline for that source and version with every mirrored notice for it, honouring affected_anchor_path scope and effective_date against as_of_date. Returns permitted = true only when no published notice effective on or before as_of_date with reliance_effect not_permitted covers the anchor and the baseline is not not_permitted or untracked; a covering notice with reliance_effect permitted_with_qualification yields reliance_label permitted_with_qualification with that notice as governing_notice_reference. A version whose only evidence is untracked returns tracked = false and permitted = false with reason standing_untracked. When as_of_date is omitted it defaults to the current clinic business date; a future as_of_date is refused.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Source identifier, e.g. \"Fla. Stat. § 83.57\".",
+          "name": "source_identifier",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact source version to read standing for.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Anchor to test scope against; omit to read the whole version.",
+          "nullable": true,
+          "name": "anchor_path",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Clinic business date to evaluate as of (YYYY-MM-DD); defaults to the current business date.",
+          "nullable": true,
+          "name": "as_of_date",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "source_identifier": "Fla. Stat. § 83.57",
+            "version_number": 2,
+            "anchor_path": "/83.57/2",
+            "as_of_date": "2026-07-20",
+            "tracked": true,
+            "permitted": false,
+            "reliance_label": "not_permitted",
+            "governing_notice_reference": "CWN-2026-0031",
+            "governing_notice_kind": "amended",
+            "governing_effective_date": "2026-07-20",
+            "successor_version_number": 3,
+            "pending_notices": [],
+            "reason": "A published amendment effective 2026-07-20 removes reliance for this anchor."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "invalid_as_of_date",
+              "message": "as_of_date may not postdate the current clinic business date.",
+              "field": "as_of_date"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_matter_verification_summary",
+      "goal": "The downstream read PacketDesk makes for one matter: which verifications are citable now, the conservative verified-through date, and which lapsed or withdrawn verifications are excluded and why.",
+      "behavior": "Read only. Returns the matter_reference, the current verifications citable for it (each with verification_reference, note_reference, source_identifier, version_number, anchor_path, proposition, verified_as_of_date, outcome, limitation_statement, governing_notice_reference), the earliest verified_as_of_date among them as verified_through_date (null when none), and separately every lapsed or withdrawn verification with its status, lapse notice reference, lapse effective date and lapse reason code or withdrawal reason code. A verification counts as citable only when its status is current, its mirrored note's peer status is still current, and the standing read for its source version and anchor permits reliance as of as_of_date. When as_of_date is supplied, verifications whose verified_as_of_date is after it are not citable; a future as_of_date is refused. Returns an empty citable list rather than an error when the matter has nothing standing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Clinic matter reference as carried on the verifications.",
+          "name": "matter_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Clinic business date to read the summary as of (YYYY-MM-DD); defaults to the current business date.",
+          "nullable": true,
+          "name": "as_of_date",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "matter_reference": "CLM-2026-0117",
+            "as_of_date": "2026-07-20",
+            "citable_verifications": [
+              {
+                "verification_reference": "VRF-2026-0008",
+                "note_reference": "NOTE-2026-0043",
+                "source_identifier": "Fla. Stat. § 83.57",
+                "version_number": 3,
+                "anchor_path": "/83.57/2",
+                "proposition": "The landlord must wait seven days after delivery of the notice before filing.",
+                "verified_as_of_date": "2026-07-20",
+                "outcome": "verified",
+                "limitation_statement": null,
+                "governing_notice_reference": null
+              }
+            ],
+            "verified_through_date": "2026-07-20",
+            "excluded_verifications": [
+              {
+                "verification_reference": "VRF-2026-0007",
+                "note_reference": "NOTE-2026-0042",
+                "status": "lapsed",
+                "lapse_notice_reference": "CWN-2026-0031",
+                "lapse_effective_date": "2026-07-20",
+                "lapse_reason_code": "notice_amended",
+                "withdrawal_reason_code": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "invalid_as_of_date",
+              "message": "as_of_date may not postdate the current clinic business date.",
+              "field": "as_of_date"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Gives the attorney the desk's closed vocabularies and clinic clock so no write requires a guessed code, and so return, lapse and withdrawal codes can be read before they are used.",
+      "behavior": "Pure read of static reference data plus the current clinic business date derived from the desk clock. Returns the time zone, clinic hours, the current instant and local business date, the verification statuses, outcomes, return reason codes, lapse reason codes, withdrawal reason codes, and the notice kinds and reliance-effect labels mirrored from CiteWatch. Never mutates anything.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "time_zone": "America/New_York",
+            "current_time": "2026-07-20T14:00:00+00:00",
+            "current_business_date": "2026-07-20",
+            "clinic_hours": "09:00-17:00 local, Monday-Friday",
+            "verification_statuses": [
+              "current",
+              "lapsed",
+              "withdrawn"
+            ],
+            "outcomes": [
+              "verified",
+              "verified_with_limitation"
+            ],
+            "return_reason_codes": [
+              "note_superseded",
+              "note_withdrawn",
+              "superseded_source",
+              "notice_removes_reliance",
+              "standing_untracked",
+              "note_matter_mismatch",
+              "anchor_not_covered",
+              "proposition_not_supported",
+              "duplicate_verification",
+              "verified_date_infeasible"
+            ],
+            "lapse_reason_codes": [
+              "notice_amended",
+              "notice_repealed",
+              "notice_overruled",
+              "notice_receded"
+            ],
+            "withdrawal_reason_codes": [
+              "recorded_in_error",
+              "wrong_note",
+              "wrong_matter",
+              "wrong_verified_date",
+              "limitation_missing"
+            ],
+            "notice_kinds": [
+              "amended",
+              "repealed",
+              "overruled",
+              "receded_from"
+            ],
+            "reliance_effects": [
+              "permitted",
+              "permitted_with_qualification",
+              "not_permitted"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_source_note",
+      "goal": "Opens one mirrored source note by its reference for the attorney's anchor check, together with its CiteWatch standing evidence, its return history and any verification already recorded on it.",
+      "behavior": "Read only. Returns the mirrored note, the open and resolved NoteReturn records for it, the current verification recorded on it if any (reference and status), the mirrored notices for its exact source version, and the note's event trail. Refuses with not_found for an unknown note_reference.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Source-note reference handed over by the librarian.",
+          "name": "note_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "note": {
+              "note_reference": "NOTE-2026-0042",
+              "matter_reference": "CLM-2026-0117",
+              "source_identifier": "Fla. Stat. § 83.57",
+              "version_number": 2,
+              "anchor_path": "/83.57/2",
+              "proposition": "The landlord must wait seven days after delivery of the notice before filing.",
+              "note_date": "2026-07-20",
+              "standing_observed": "permitted",
+              "notice_reference": null,
+              "notice_effective_date": null,
+              "status": "current",
+              "superseded_by_note_reference": null,
+              "replaces_note_reference": null,
+              "withdrawn_reason": null,
+              "mirrored_at": "2026-07-20T14:05:00+00:00"
+            },
+            "verification": null,
+            "returns": [],
+            "notices": [],
+            "events": [
+              {
+                "event_type": "note_recorded",
+                "business_date": "2026-07-20",
+                "occurred_at": "2026-07-20T14:05:00+00:00",
+                "details": {}
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "note_not_found",
+              "message": "No mirrored source note has that note_reference.",
+              "field": "note_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_verification",
+      "goal": "Reads one verification by its reference with the note it rests on, its current CiteWatch standing, its correction revisions and, optionally, its event trail, so a lapse or withdrawal can be explained and PacketDesk can confirm what it cites.",
+      "behavior": "Read only. Returns the verification record, the mirrored note it rests on (peer status included), the standing read for its source_identifier, version_number and anchor_path as of the current business date (so a pending or newly effective notice is visible), any verification it replaces and any that replace it, all correction revisions, and the event trail when include_events is true. Refuses with not_found for an unknown reference.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Verification reference, e.g. VRF-2026-0007.",
+          "name": "verification_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Include the append-only event trail; default false.",
+          "nullable": true,
+          "name": "include_events",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "verification": {
+              "verification_reference": "VRF-2026-0007",
+              "matter_reference": "CLM-2026-0117",
+              "note_reference": "NOTE-2026-0042",
+              "source_identifier": "Fla. Stat. § 83.57",
+              "version_number": 2,
+              "anchor_path": "/83.57/2",
+              "proposition": "The landlord must wait seven days after delivery of the notice before filing.",
+              "verified_as_of_date": "2026-07-20",
+              "outcome": "verified",
+              "limitation_statement": null,
+              "governing_notice_reference": null,
+              "status": "lapsed",
+              "lapse_notice_reference": "CWN-2026-0031",
+              "lapse_effective_date": "2026-07-20",
+              "lapse_reason_code": "notice_amended",
+              "lapsed_business_date": "2026-07-20",
+              "restored_business_date": null,
+              "replaces_verification_reference": null,
+              "withdrawal_reason_code": null,
+              "withdrawal_note": null,
+              "withdrawn_business_date": null,
+              "revision_number": 1,
+              "recorded_at": "2026-07-20T14:20:00+00:00"
+            },
+            "note": {
+              "note_reference": "NOTE-2026-0042",
+              "status": "current",
+              "note_date": "2026-07-20"
+            },
+            "standing": {
+              "tracked": true,
+              "permitted": false,
+              "reliance_label": "not_permitted",
+              "governing_notice_reference": "CWN-2026-0031",
+              "pending_notices": []
+            },
+            "replaced_by_verification_reference": null,
+            "corrections": [],
+            "events": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "verification_not_found",
+              "message": "No verification has that verification_reference.",
+              "field": "verification_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_currency_notices",
+      "goal": "Lets the attorney find every mirrored CiteWatch notice by source, version or status, so a lapse can be traced to the notice that caused it and pending or withdrawn notices can be reviewed before a decision.",
+      "behavior": "Read only, filtered and paginated. Returns matching mirrored notices newest effective_date first, each with an affected_verification_count, plus the total. Filters combine with AND; an unknown filter value returns an empty page rather than an error.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to notices for this source identifier.",
+          "nullable": true,
+          "name": "source_identifier",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Restrict to notices for this exact version.",
+          "nullable": true,
+          "name": "version_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to published or withdrawn notices.",
+          "enum": [
+            "published",
+            "withdrawn",
+            null
+          ],
+          "nullable": true,
+          "name": "notice_status",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "When true, only published notices whose effective_date is after the current clinic business date; default false.",
+          "nullable": true,
+          "name": "pending_only",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "1-based page, default 1.",
+          "nullable": true,
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows per page, default 20, maximum 100.",
+          "nullable": true,
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notices": [
+              {
+                "notice_reference": "CWN-2026-0031",
+                "current_revision_number": 1,
+                "source_identifier": "Fla. Stat. § 83.57",
+                "version_number": 2,
+                "notice_kind": "amended",
+                "reliance_effect": "not_permitted",
+                "effective_date": "2026-07-20",
+                "affected_anchor_path": "/83.57/2",
+                "successor_version_number": 3,
+                "notice_status": "published",
+                "affected_verification_count": 1
+              }
+            ],
+            "page": 1,
+            "page_size": 20,
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_source_notes",
+      "goal": "Shows the attorney's queue of mirrored librarian notes so each note handed over for a matter can be found and opened, and so unverified, returned and already-verified notes are distinguishable.",
+      "behavior": "Read only, filtered and paginated. Returns mirrored notes newest note_date first with a derived review_state (unverified | returned | verified | note_not_current) computed from the note's peer status, any open NoteReturn and any verification recorded on it. All filters combine with AND; unknown values yield an empty page rather than an error.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to notes keyed to this clinic matter reference.",
+          "nullable": true,
+          "name": "matter_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to notes on this source identifier.",
+          "nullable": true,
+          "name": "source_identifier",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Restrict to notes on this exact version.",
+          "nullable": true,
+          "name": "version_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to peer note status: current, superseded or withdrawn.",
+          "enum": [
+            "current",
+            "superseded",
+            "withdrawn",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to unverified, returned, verified or note_not_current.",
+          "enum": [
+            "unverified",
+            "returned",
+            "verified",
+            "note_not_current",
+            null
+          ],
+          "nullable": true,
+          "name": "review_state",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive earliest note_date (YYYY-MM-DD).",
+          "nullable": true,
+          "name": "note_date_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive latest note_date (YYYY-MM-DD).",
+          "nullable": true,
+          "name": "note_date_to",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "1-based page, default 1.",
+          "nullable": true,
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows per page, default 20, maximum 100.",
+          "nullable": true,
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notes": [
+              {
+                "note_reference": "NOTE-2026-0042",
+                "matter_reference": "CLM-2026-0117",
+                "source_identifier": "Fla. Stat. § 83.57",
+                "version_number": 2,
+                "anchor_path": "/83.57/2",
+                "note_date": "2026-07-20",
+                "status": "current",
+                "standing_observed": "permitted",
+                "review_state": "unverified",
+                "open_return_reference": null,
+                "verification_reference": null
+              }
+            ],
+            "page": 1,
+            "page_size": 20,
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_verifications",
+      "goal": "Finds verifications by matter, status, source or verified-date range, so the attorney can review what stands, what lapsed and what was withdrawn for a matter.",
+      "behavior": "Read only, filtered and paginated. Returns verifications newest verified_as_of_date first with matter_reference, note_reference, source_identifier, version_number, anchor_path, status, outcome and any lapse notice. Filters combine with AND; unknown values yield an empty page.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to this clinic matter reference.",
+          "nullable": true,
+          "name": "matter_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to current, lapsed or withdrawn.",
+          "enum": [
+            "current",
+            "lapsed",
+            "withdrawn",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to verifications on this source identifier.",
+          "nullable": true,
+          "name": "source_identifier",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Restrict to verifications on this exact version.",
+          "nullable": true,
+          "name": "version_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive earliest verified_as_of_date (YYYY-MM-DD).",
+          "nullable": true,
+          "name": "verified_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive latest verified_as_of_date (YYYY-MM-DD).",
+          "nullable": true,
+          "name": "verified_to",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "1-based page, default 1.",
+          "nullable": true,
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows per page, default 20, maximum 100.",
+          "nullable": true,
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "verifications": [
+              {
+                "verification_reference": "VRF-2026-0007",
+                "matter_reference": "CLM-2026-0117",
+                "note_reference": "NOTE-2026-0042",
+                "source_identifier": "Fla. Stat. § 83.57",
+                "version_number": 2,
+                "anchor_path": "/83.57/2",
+                "verified_as_of_date": "2026-07-20",
+                "outcome": "verified",
+                "status": "current",
+                "lapse_notice_reference": null,
+                "replaces_verification_reference": null
+              }
+            ],
+            "page": 1,
+            "page_size": 20,
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_currency_notice",
+      "goal": "Receives the CiteWatch handoff: mirrors one published, corrected or withdrawn currency notice by its notice_reference and, on the spot, lapses every current verification the notice removes reliance from.",
+      "behavior": "Upsert keyed on notice_reference. First call mirrors the notice; a later call with a higher current_revision_number replaces the mirrored revision (effective date, anchor, kind, reliance effect, status, successor) and recomputes standing from the corrected values; an equal revision changes nothing and returns the stored notice; a lower revision is refused. When the stored notice is published, its reliance_effect is not_permitted, and its effective_date is on or before the current clinic business date, every current verification bound to that exact source_identifier and version_number whose anchor_path equals or falls under the notice's affected_anchor_path (null = whole version) becomes lapsed, stamped with lapse_notice_reference, lapse_effective_date, lapsed_business_date and the lapse_reason_code mapped from notice_kind. A future effective_date is stored and reported as pending, and lapses nothing until the clinic business date reaches it. A withdrawn notice lapses nothing on record and releases verifications it had lapsed to the restore_verification path. Appends notice_recorded or notice_rerecorded events, plus one verification_lapsed event per affected verification. Returns the stored notice, the verifications lapsed by this call and the count still pending on it.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "CiteWatch notice reference; the identity stamped on any verification it lapses.",
+          "name": "notice_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "CiteWatch revision of the notice; higher replaces the mirror, lower is refused.",
+          "name": "current_revision_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Source the notice is keyed to; must match the version the affected verifications cite.",
+          "name": "source_identifier",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact source version the notice is keyed to.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "amended, repealed, overruled or receded_from; maps to the lapse reason code.",
+          "enum": [
+            "amended",
+            "repealed",
+            "overruled",
+            "receded_from"
+          ],
+          "name": "notice_kind",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "permitted, permitted_with_qualification or not_permitted.",
+          "enum": [
+            "permitted",
+            "permitted_with_qualification",
+            "not_permitted"
+          ],
+          "name": "reliance_effect",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local calendar date the effect takes hold (YYYY-MM-DD).",
+          "name": "effective_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "published or withdrawn; a withdrawn notice lapses nothing.",
+          "enum": [
+            "published",
+            "withdrawn"
+          ],
+          "name": "notice_status",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Anchor the notice is scoped to, or null for the whole version.",
+          "nullable": true,
+          "name": "affected_anchor_path",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Version the notice points to, or null; quoted in return guidance.",
+          "nullable": true,
+          "name": "successor_version_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Peer citation text for the notice, shown in readbacks.",
+          "nullable": true,
+          "name": "authority_citation",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notice": {
+              "notice_reference": "CWN-2026-0031",
+              "current_revision_number": 1,
+              "source_identifier": "Fla. Stat. § 83.57",
+              "version_number": 2,
+              "notice_kind": "amended",
+              "reliance_effect": "not_permitted",
+              "effective_date": "2026-07-20",
+              "affected_anchor_path": "/83.57/2",
+              "successor_version_number": 3,
+              "authority_citation": "Fla. Stat. § 83.57 (2026 amendment)",
+              "notice_status": "published",
+              "mirrored_at": "2026-07-20T15:10:00+00:00"
+            },
+            "lapsed_verifications": [
+              {
+                "verification_reference": "VRF-2026-0007",
+                "matter_reference": "CLM-2026-0117",
+                "note_reference": "NOTE-2026-0042",
+                "status": "lapsed",
+                "lapse_notice_reference": "CWN-2026-0031",
+                "lapse_effective_date": "2026-07-20",
+                "lapse_reason_code": "notice_amended"
+              }
+            ],
+            "pending_verification_count": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "notice_revision_conflict",
+              "message": "A stored revision of this notice is newer than the revision supplied.",
+              "field": "current_revision_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_source_note",
+      "goal": "Receives the StatuteShelf handoff: mirrors one librarian source note by its note_reference so the attorney can open it, and re-records the same note when the librarian refreshes its peer status, supersession link or corrected matter reference.",
+      "behavior": "Upsert keyed on note_reference. The first call mirrors the note; later calls re-record peer values for the same reference and never edit the peer record itself. Binding fields source_identifier, version_number and anchor_path are immutable per note_reference: a re-record that changes any of them is refused (the librarian must save a fresh note for a new version). matter_reference may change only while no current verification rests on the note, which is the mis-keyed-matter repair path; otherwise the call is refused and the attorney must withdraw the affected verification first. note_date may not postdate the current clinic business date. A status of superseded or withdrawn is accepted and makes the note uncitable for new verifications without changing existing verifications. Appends a note_recorded or note_rerecorded event. Returns the mirrored note plus any open returns on it.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "StatuteShelf source-note reference; the identity of the mirror.",
+          "name": "note_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Clinic matter reference exactly as the librarian keyed it.",
+          "name": "matter_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "StatuteShelf source identifier, e.g. \"Fla. Stat. § 83.57\".",
+          "name": "source_identifier",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version of that source the note is keyed to; minimum 1.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Slash-delimited anchor from most general to most specific, e.g. \"/83.57/2\".",
+          "name": "anchor_path",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The single proposition the anchor is said to support.",
+          "name": "proposition",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Clinic business date the librarian saved the note (YYYY-MM-DD).",
+          "name": "note_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CiteWatch standing read before saving: permitted, permitted_with_qualification, not_permitted or untracked.",
+          "enum": [
+            "permitted",
+            "permitted_with_qualification",
+            "not_permitted",
+            "untracked"
+          ],
+          "name": "standing_observed",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Peer note status: current, superseded or withdrawn.",
+          "enum": [
+            "current",
+            "superseded",
+            "withdrawn"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Notice the standing read named, or null.",
+          "nullable": true,
+          "name": "notice_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Effective date (YYYY-MM-DD) of that notice, or null.",
+          "nullable": true,
+          "name": "notice_effective_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Fresh note that replaces this one, or null.",
+          "nullable": true,
+          "name": "superseded_by_note_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Earlier note this one replaces, or null.",
+          "nullable": true,
+          "name": "replaces_note_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Peer-stated withdrawal reason, or null.",
+          "nullable": true,
+          "name": "withdrawn_reason",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "note": {
+              "note_reference": "NOTE-2026-0042",
+              "matter_reference": "CLM-2026-0117",
+              "source_identifier": "Fla. Stat. § 83.57",
+              "version_number": 2,
+              "anchor_path": "/83.57/2",
+              "proposition": "The landlord must wait seven days after delivery of the notice before filing.",
+              "note_date": "2026-07-20",
+              "standing_observed": "permitted",
+              "notice_reference": null,
+              "notice_effective_date": null,
+              "status": "current",
+              "superseded_by_note_reference": null,
+              "replaces_note_reference": null,
+              "withdrawn_reason": null,
+              "mirrored_at": "2026-07-20T14:05:00+00:00"
+            },
+            "created": true,
+            "open_returns": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "note_binding_locked",
+              "message": "matter_reference cannot change while a current verification rests on this note; withdraw that verification first.",
+              "field": "matter_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "restore_verification",
+      "goal": "Returns a lapsed verification to current when CiteWatch withdrew the notice that lapsed it and nothing else removes reliance, keeping the original verified-as-of date intact.",
+      "behavior": "Preconditions, all enforced: the verification's status is lapsed; every mirrored notice that lapsed it is now notice_status withdrawn; no other published notice effective on or before the current clinic business date with reliance_effect not_permitted covers its source version and anchor; the mirrored note it rests on is still status current; and the standing read for its source version and anchor now permits reliance. On success sets status back to current, records restored_business_date, appends a verification_restored event and keeps lapse_notice_reference, lapse_effective_date and lapse_reason_code readable as history; verified_as_of_date is unchanged. A verification whose notice still stands is refused with the notice reference quoted. Returns the restored verification.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The lapsed verification to restore.",
+          "name": "verification_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Attorney's stated reason, stored on the restoration event.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "verification": {
+              "verification_reference": "VRF-2026-0007",
+              "matter_reference": "CLM-2026-0117",
+              "note_reference": "NOTE-2026-0042",
+              "status": "current",
+              "verified_as_of_date": "2026-07-20",
+              "restored_business_date": "2026-07-20",
+              "lapse_notice_reference": "CWN-2026-0031",
+              "lapse_effective_date": "2026-07-20",
+              "lapse_reason_code": "notice_amended",
+              "revision_number": 1
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "lapse_notice_still_stands",
+              "message": "CiteWatch notice CWN-2026-0031 is still published and effective; reliance is not restored.",
+              "field": "verification_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "return_source_note",
+      "goal": "Stores the attorney's refusal of a note with a coded reason and the remedial action the librarian must take, so a declined verification is a recorded, readable business outcome rather than a silent no-op.",
+      "behavior": "Preconditions: the note_reference is mirrored; matter_reference is supplied (it may differ from the note's matter, which is the note_matter_mismatch case). Records a NoteReturn with a minted RTN-YYYY-NNNN, the closed reason_code, the attorney's reason, the required_action and the clinic business date, appends a note_returned event and mints no verification reference. The response is labelled result note_returned and leads with the stored return_record. A note that already carries a current verification cannot be returned: the request is refused with the error envelope and nothing is stored. An open return on the same note and matter is not duplicated: the existing record is returned unchanged with result note_returned and created false.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The mirrored note being returned to the librarian.",
+          "name": "note_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The clinic matter the attorney was verifying for; may differ from the note's matter_reference.",
+          "name": "matter_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Closed code from get_reference_data return_reason_codes.",
+          "enum": [
+            "note_superseded",
+            "note_withdrawn",
+            "superseded_source",
+            "notice_removes_reliance",
+            "standing_untracked",
+            "note_matter_mismatch",
+            "anchor_not_covered",
+            "proposition_not_supported",
+            "duplicate_verification",
+            "verified_date_infeasible"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Attorney's stated reason; quote the governing notice reference and effective date when one applies.",
+          "name": "reason",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "What the librarian must do upstream, e.g. save a fresh note on the successor version.",
+          "name": "required_action",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "result": "note_returned",
+            "created": true,
+            "return_record": {
+              "return_reference": "RTN-2026-0003",
+              "note_reference": "NOTE-2026-0041",
+              "matter_reference": "CLM-2026-0117",
+              "reason_code": "superseded_source",
+              "reason": "CiteWatch notice CWN-2026-0031 (amended, effective 2026-07-20) removes reliance on Fla. Stat. § 83.57 version 2 at anchor /83.57/2.",
+              "required_action": "Save a fresh note on version 3 and present it for verification.",
+              "decided_business_date": "2026-07-20",
+              "decided_at": "2026-07-20T14:25:00+00:00",
+              "resolved_by_verification_reference": null,
+              "resolved_business_date": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "note_already_verified",
+              "message": "This note carries a current verification and cannot be returned.",
+              "field": "note_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "verify_source_note",
+      "goal": "Records the attorney's per-matter verification of one librarian note at a business date, minting the verification_reference PacketDesk cites, and resolves any open return on that note.",
+      "behavior": "Preconditions, all enforced against stored state: the note_reference is mirrored; the note's status is current; matter_reference equals the note's matter_reference exactly; the standing read for the note's source_identifier, version_number and anchor_path permits reliance as of verified_as_of_date (a covering notice removing reliance yields the completed negative outcome below, and an untracked version is refused as a returnable defect); verified_as_of_date is not after the current clinic business date and not before the note's note_date; outcome verified_with_limitation carries a non-empty limitation_statement and, when the standing read named a qualifying notice, sets governing_notice_reference from it; no other current verification exists on the same note_reference or on the same matter_reference with the same source_identifier, version_number and anchor_path. On success mints VRF-YYYY-NNNN with revision_number 1 and status current, copies the note's source_identifier, version_number, anchor_path and proposition immutably, optionally sets replaces_verification_reference (must be a lapsed or withdrawn verification on the same matter_reference and source_identifier), resolves any open NoteReturn on the note with this reference, and returns result verification_recorded. A note that fails an eligibility rule is not verified: the call succeeds as a completed negative outcome labelled result note_returned, stores a NoteReturn with reason_code mapped from the defect (note_superseded, note_withdrawn, superseded_source, notice_removes_reliance, standing_untracked, note_matter_mismatch, duplicate_verification or verified_date_infeasible) and mints no verification reference. Every response carries result, verification and return_record so the two branches are distinguishable; a malformed request is refused with the error envelope and changes nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Clinic matter the attorney is verifying for; must equal the note's matter_reference exactly.",
+          "name": "matter_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The mirrored source note being judged; from list_source_notes or the librarian's handoff.",
+          "name": "note_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Clinic business date the judgment is made as of (YYYY-MM-DD); between the note_date and the current business date.",
+          "name": "verified_as_of_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "verified or verified_with_limitation; the latter requires limitation_statement.",
+          "enum": [
+            "verified",
+            "verified_with_limitation"
+          ],
+          "name": "outcome",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Attorney's wording of the limitation; required and non-empty when outcome is verified_with_limitation, otherwise null or omitted.",
+          "nullable": true,
+          "name": "limitation_statement",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Lapsed or withdrawn predecessor on the same matter and source this judgment supersedes, or null.",
+          "nullable": true,
+          "name": "replaces_verification_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "result": "verification_recorded",
+            "verification": {
+              "verification_reference": "VRF-2026-0007",
+              "matter_reference": "CLM-2026-0117",
+              "note_reference": "NOTE-2026-0042",
+              "source_identifier": "Fla. Stat. § 83.57",
+              "version_number": 2,
+              "anchor_path": "/83.57/2",
+              "proposition": "The landlord must wait seven days after delivery of the notice before filing.",
+              "verified_as_of_date": "2026-07-20",
+              "outcome": "verified",
+              "limitation_statement": null,
+              "governing_notice_reference": null,
+              "status": "current",
+              "lapse_notice_reference": null,
+              "lapse_effective_date": null,
+              "lapse_reason_code": null,
+              "lapsed_business_date": null,
+              "restored_business_date": null,
+              "replaces_verification_reference": null,
+              "withdrawal_reason_code": null,
+              "withdrawal_note": null,
+              "withdrawn_business_date": null,
+              "revision_number": 1,
+              "recorded_at": "2026-07-20T14:20:00+00:00"
+            },
+            "return_record": null,
+            "resolved_return_reference": null
+          }
+        },
+        {
+          "label": "note_returned",
+          "writes": true,
+          "return": {
+            "result": "note_returned",
+            "verification": null,
+            "return_record": {
+              "return_reference": "RTN-2026-0003",
+              "note_reference": "NOTE-2026-0041",
+              "matter_reference": "CLM-2026-0117",
+              "reason_code": "superseded_source",
+              "reason": "CiteWatch notice CWN-2026-0031 (amended, effective 2026-07-20) removes reliance on Fla. Stat. § 83.57 version 2 at anchor /83.57/2.",
+              "required_action": "Save a fresh note on version 3 and present it for verification.",
+              "decided_business_date": "2026-07-20",
+              "decided_at": "2026-07-20T14:25:00+00:00",
+              "resolved_by_verification_reference": null,
+              "resolved_business_date": null
+            },
+            "resolved_return_reference": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "limitation_required",
+              "message": "outcome verified_with_limitation requires a non-empty limitation_statement.",
+              "field": "limitation_statement"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_verification",
+      "goal": "Retires a verification the attorney recorded in error — a wrong note, wrong matter, wrong date or missing limitation — as a terminal outcome, so no packet can cite a judgment the attorney did not make.",
+      "behavior": "Preconditions: the verification exists and its status is current or lapsed (a withdrawn verification is already terminal and the call is refused). Sets status withdrawn, stamps withdrawal_reason_code from the closed vocabulary, the attorney's withdrawal_note and the withdrawn_business_date, appends a verification_withdrawn event, and leaves every other field readable. The record cannot be corrected or restored afterwards; the recovery path is a fresh verify_source_note on the correct note, optionally naming this reference as replaces_verification_reference. Returns the withdrawn verification.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The verification being retired.",
+          "name": "verification_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "recorded_in_error, wrong_note, wrong_matter, wrong_verified_date or limitation_missing.",
+          "enum": [
+            "recorded_in_error",
+            "wrong_note",
+            "wrong_matter",
+            "wrong_verified_date",
+            "limitation_missing"
+          ],
+          "name": "withdrawal_reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Attorney's stated reason, retained on the record and shown in readbacks.",
+          "name": "withdrawal_note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "verification": {
+              "verification_reference": "VRF-2026-0007",
+              "matter_reference": "CLM-2026-0117",
+              "note_reference": "NOTE-2026-0042",
+              "status": "withdrawn",
+              "withdrawal_reason_code": "wrong_note",
+              "withdrawal_note": "Verified the note for the wrong proposition; a fresh note is required.",
+              "withdrawn_business_date": "2026-07-20",
+              "revision_number": 1
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "verification_already_withdrawn",
+              "message": "This verification is already withdrawn and terminal.",
+              "field": "verification_reference"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

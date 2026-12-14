@@ -1,0 +1,2838 @@
+{
+  "name": "TravelBook",
+  "description": "Travel coordinator's rail-and-lodging booking desk for Kettler Hall's 2026 Watershed Practice Forum keynote visit: it mirrors the SpeakerDesk visit, searches Chicago-Bloomington corridor rail services and Bloomington hotels, revalidates time-limited offers, books, rebooks or cancels rail and lodging, mirrors rail timetable-change notices, and issues the travel booking reference carrying the booked arrival time and hotel address.",
+  "domain": "travel",
+  "entities": [
+    {
+      "name": "VisitMirror",
+      "role": "TravelBook's versioned copy of SpeakerDesk's accepted speaker visit; it gates every search, offer, booking, notice and travel reference and supplies the arrival/departure windows, required nights and dietary/accessibility codes.",
+      "visibility": "direct",
+      "lifecycle": "Created and revised only by record_visit_mirror; read by get_visit and list_visits; consumed by search_rail_offers, search_hotels, search_room_offers, book_rail, book_lodging, issue_travel_booking_reference and revise_travel_booking_reference. A revision supersedes the prior version but both stay readable.",
+      "fields": [
+        {
+          "name": "visit_reference",
+          "type": "string",
+          "description": "Opaque reference issued by SpeakerDesk; TravelBook never mints or changes it."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Monotonic mirror version starting at 1; a revision increments by one."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Prior version replaced by this one, or null for version 1."
+        },
+        {
+          "name": "superseded_by_version",
+          "type": "integer",
+          "description": "Later version that replaced this one, or null while active."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE for the latest version, SUPERSEDED for an earlier readable version."
+        },
+        {
+          "name": "speaker_name",
+          "type": "string",
+          "description": "Speaker named on the accepted invitation; copied from the SpeakerDesk handoff."
+        },
+        {
+          "name": "origin_city",
+          "type": "string",
+          "description": "Speaker's origin city, e.g. Chicago."
+        },
+        {
+          "name": "arrival_after_local",
+          "type": "string",
+          "description": "Earliest permitted local arrival, wall-clock without offset, e.g. 2026-08-06T18:00:00; the window edge is strict."
+        },
+        {
+          "name": "departure_before_local",
+          "type": "string",
+          "description": "Latest permitted local departure, wall-clock without offset, e.g. 2026-08-08T14:00:00; the window edge is strict."
+        },
+        {
+          "name": "required_nights",
+          "type": "array",
+          "description": "Local night dates the windows require, derived on each version from arrival_after_local and departure_before_local, e.g. [\"2026-08-06\",\"2026-08-07\"]; hotel search and lodging booking default to it."
+        },
+        {
+          "name": "dietary_code",
+          "type": "string",
+          "description": "Shared dietary code NONE, VEGETARIAN, VEGAN, GLUTEN_FREE or NUT_FREE; carried but not acted on by TravelBook."
+        },
+        {
+          "name": "accessibility_code",
+          "type": "string",
+          "description": "Shared accessibility code NONE, STEP_FREE, WHEELCHAIR_SPACE or SIGN_INTERPRETER; STEP_FREE or WHEELCHAIR_SPACE requires step-free rail and lodging choices."
+        },
+        {
+          "name": "meeting_needs",
+          "type": "array",
+          "description": "Carried meeting facts: objects with meeting_kind (KEYNOTE, ROUNDTABLE, BRIEFING), date, start_local, end_local and room_name."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "UTC instant at which this version was mirrored."
+        }
+      ]
+    },
+    {
+      "name": "RailService",
+      "role": "Immutable corridor timetable reference with per-version stop times and seat capacities; supplies the services, local times and governing timetable version used to price and book rail.",
+      "visibility": "direct",
+      "lifecycle": "Seeded with corridor services and timetable 2026-SUMMER; record_rail_schedule_change appends a new coherent timetable version with shifted or cancelled stop times; read by search_rail_offers and get_rail_service.",
+      "fields": [
+        {
+          "name": "trip_id",
+          "type": "string",
+          "description": "GTFS-style trip identifier, e.g. TRN-406."
+        },
+        {
+          "name": "route_id",
+          "type": "string",
+          "description": "Corridor route identifier, e.g. R-CHI-BLM."
+        },
+        {
+          "name": "origin_station_code",
+          "type": "string",
+          "description": "GTFS-style origin stop code, e.g. CHI."
+        },
+        {
+          "name": "destination_station_code",
+          "type": "string",
+          "description": "GTFS-style destination stop code, e.g. BLM."
+        },
+        {
+          "name": "service_calendar",
+          "type": "object",
+          "description": "days_of_week array plus start_date and end_date; determines whether the trip operates on a service date."
+        },
+        {
+          "name": "coach_capacity",
+          "type": "integer",
+          "description": "Seats sold in COACH on one service date."
+        },
+        {
+          "name": "business_capacity",
+          "type": "integer",
+          "description": "Seats sold in BUSINESS on one service date."
+        },
+        {
+          "name": "reservation_required",
+          "type": "boolean",
+          "description": "Whether all travellers need a reservation."
+        },
+        {
+          "name": "accessible",
+          "type": "boolean",
+          "description": "Whether the service offers step-free boarding; required for a STEP_FREE visit."
+        },
+        {
+          "name": "timetable_versions",
+          "type": "array",
+          "description": "Published versions: objects with version, published_at, status CURRENT or SUPERSEDED, supersedes, cancelled boolean, and stop_times array of {stop_sequence, station_code, arrival_time_local, departure_time_local, pickup, drop_off}. Every version is internally coherent: times increase with stop_sequence, each stop's departure is at or after its arrival, and a terminal stop's departure equals its arrival."
+        }
+      ]
+    },
+    {
+      "name": "RailFareOffer",
+      "role": "Time-limited priced rail quote that records the timetable version, fare rule, seat count and revalidation verdict needed before purchase.",
+      "visibility": "direct",
+      "lifecycle": "Issued by search_rail_offers; read by get_rail_offer; revalidated by revalidate_rail_offer; consumed by book_rail or rebook_rail; otherwise expires or is withdrawn. Offers are never edited.",
+      "fields": [
+        {
+          "name": "offer_id",
+          "type": "string",
+          "description": "Opaque offer identifier carried into revalidate_rail_offer and book_rail."
+        },
+        {
+          "name": "trip_id",
+          "type": "string",
+          "description": "Service being priced."
+        },
+        {
+          "name": "service_date",
+          "type": "string",
+          "description": "Local service date in YYYY-MM-DD form."
+        },
+        {
+          "name": "fare_class",
+          "type": "string",
+          "description": "COACH or BUSINESS."
+        },
+        {
+          "name": "travellers",
+          "type": "integer",
+          "description": "Party size priced by the offer."
+        },
+        {
+          "name": "price_usd",
+          "type": "number",
+          "description": "Total price in USD for the party."
+        },
+        {
+          "name": "fare_rule_code",
+          "type": "string",
+          "description": "COACH-FLEX, COACH-SAVER or BUSINESS-FLEX; determines refund and change terms."
+        },
+        {
+          "name": "timetable_version",
+          "type": "string",
+          "description": "Timetable version against which the offer was priced."
+        },
+        {
+          "name": "free_cancellation_deadline_local",
+          "type": "string",
+          "description": "Property-local wall-clock deadline for free cancellation, without offset."
+        },
+        {
+          "name": "free_cancellation_deadline_utc",
+          "type": "string",
+          "description": "UTC instant of the free-cancellation deadline."
+        },
+        {
+          "name": "expires_at",
+          "type": "string",
+          "description": "UTC instant after which the offer cannot be revalidated or booked."
+        },
+        {
+          "name": "places_remaining",
+          "type": "integer",
+          "description": "Seats still available in the fare class at issuance."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ISSUED, EXPIRED, WITHDRAWN or CONSUMED."
+        },
+        {
+          "name": "withdrawal_reason",
+          "type": "string",
+          "description": "Reason when the operator or timetable change withdrew the offer, otherwise null."
+        },
+        {
+          "name": "revalidation",
+          "type": "object",
+          "description": "Latest stored verdict: status VALID or INVALID, checked_at, reason_code, expected_price_usd, confirmed_price_usd and confirmed_places_remaining; null before first revalidation."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "UTC instant at which the offer was issued."
+        }
+      ]
+    },
+    {
+      "name": "RailBooking",
+      "role": "TravelBook's owned rail purchase record and the authoritative source of the booked arrival time handed to SpeakerDesk.",
+      "visibility": "direct",
+      "lifecycle": "Created by book_rail; set CHANGE_PENDING by record_rail_schedule_change; superseded by rebook_rail; cancelled by cancel_rail_booking; read by get_visit and get_travel_booking_reference. Terminal records stay readable and are never re-cancelled.",
+      "fields": [
+        {
+          "name": "rail_booking_reference",
+          "type": "string",
+          "description": "Stable booking reference, e.g. RB-2026-0001."
+        },
+        {
+          "name": "visit_reference",
+          "type": "string",
+          "description": "Visit this booking belongs to."
+        },
+        {
+          "name": "direction",
+          "type": "string",
+          "description": "OUTBOUND for Chicago-to-Bloomington, RETURN for Bloomington-to-Chicago."
+        },
+        {
+          "name": "offer_id",
+          "type": "string",
+          "description": "Offer consumed to create the booking."
+        },
+        {
+          "name": "trip_id",
+          "type": "string",
+          "description": "Booked service."
+        },
+        {
+          "name": "route_id",
+          "type": "string",
+          "description": "Corridor route identifier."
+        },
+        {
+          "name": "service_date",
+          "type": "string",
+          "description": "Local service date, YYYY-MM-DD."
+        },
+        {
+          "name": "origin_station_code",
+          "type": "string",
+          "description": "Boarding station code."
+        },
+        {
+          "name": "destination_station_code",
+          "type": "string",
+          "description": "Alighting station code."
+        },
+        {
+          "name": "scheduled_departure_local",
+          "type": "string",
+          "description": "Local wall-clock departure under the booked timetable version, without offset."
+        },
+        {
+          "name": "scheduled_departure_utc",
+          "type": "string",
+          "description": "UTC instant of scheduled departure."
+        },
+        {
+          "name": "scheduled_arrival_local",
+          "type": "string",
+          "description": "Local wall-clock arrival under the booked timetable version, without offset."
+        },
+        {
+          "name": "scheduled_arrival_utc",
+          "type": "string",
+          "description": "UTC instant of scheduled arrival."
+        },
+        {
+          "name": "booked_arrival_local",
+          "type": "string",
+          "description": "Arrival fact copied to the travel reference; derived from the service stop time, never typed by the caller."
+        },
+        {
+          "name": "booked_arrival_utc",
+          "type": "string",
+          "description": "UTC instant of the booked arrival."
+        },
+        {
+          "name": "fare_class",
+          "type": "string",
+          "description": "COACH or BUSINESS."
+        },
+        {
+          "name": "fare_paid_usd",
+          "type": "number",
+          "description": "Fare recorded at purchase."
+        },
+        {
+          "name": "fare_rule_code",
+          "type": "string",
+          "description": "Fare rule applied at purchase: COACH-FLEX, COACH-SAVER or BUSINESS-FLEX."
+        },
+        {
+          "name": "timetable_version_at_booking",
+          "type": "string",
+          "description": "Timetable version in force when the booking was created or rebooked."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "BOOKED, CHANGE_PENDING, REBOOKED or CANCELLED."
+        },
+        {
+          "name": "revision",
+          "type": "integer",
+          "description": "Booking revision; a successor booking starts at predecessor revision plus one."
+        },
+        {
+          "name": "supersedes",
+          "type": "string",
+          "description": "Predecessor booking reference, or null."
+        },
+        {
+          "name": "superseded_by",
+          "type": "string",
+          "description": "Successor booking reference, or null."
+        },
+        {
+          "name": "change_notice_id",
+          "type": "string",
+          "description": "Notice that put the booking into CHANGE_PENDING, or null."
+        },
+        {
+          "name": "window_compliance",
+          "type": "string",
+          "description": "OK, or BREACH when the booked arrival/departure no longer satisfies the active visit windows; recomputed on booking, rebooking, cancellation, visit revision and timetable change."
+        },
+        {
+          "name": "window_compliance_reason",
+          "type": "string",
+          "description": "Which window and visit version the breach comes from, or null."
+        },
+        {
+          "name": "cancelled_at",
+          "type": "string",
+          "description": "UTC cancellation instant, or null."
+        },
+        {
+          "name": "refund_due_usd",
+          "type": "number",
+          "description": "Amount refundable under the recorded fare rule at cancellation, or null."
+        },
+        {
+          "name": "cancellation_charge_usd",
+          "type": "number",
+          "description": "Amount retained under the recorded fare rule at cancellation, or null."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "UTC creation instant."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "UTC instant of the latest state change."
+        }
+      ]
+    },
+    {
+      "name": "Hotel",
+      "role": "Bloomington lodging catalogue with address, distance, check-in times, step-free facts and room types; supplies the hotel address recorded on a lodging booking.",
+      "visibility": "direct",
+      "lifecycle": "Seeded reference data; read by search_hotels and get_hotel_availability. Never mutated by a workflow.",
+      "fields": [
+        {
+          "name": "hotel_id",
+          "type": "string",
+          "description": "Property identifier, e.g. HTL-KETTLER-INN."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Property name."
+        },
+        {
+          "name": "address",
+          "type": "object",
+          "description": "lines, city_name, state_code, postal_code, country_code; the hotel address recorded on a lodging booking comes from here."
+        },
+        {
+          "name": "geo_code",
+          "type": "object",
+          "description": "latitude and longitude."
+        },
+        {
+          "name": "distance",
+          "type": "object",
+          "description": "value and unit (KM) from Kettler Hall."
+        },
+        {
+          "name": "timezone",
+          "type": "string",
+          "description": "IANA timezone, America/Indiana/Indianapolis."
+        },
+        {
+          "name": "check_in_time",
+          "type": "string",
+          "description": "Property-local check-in wall-clock time, e.g. 15:00."
+        },
+        {
+          "name": "check_out_time",
+          "type": "string",
+          "description": "Property-local check-out wall-clock time, e.g. 12:00."
+        },
+        {
+          "name": "front_desk_24h",
+          "type": "boolean",
+          "description": "Whether the front desk is staffed overnight, which is what makes a late arrival note meaningful."
+        },
+        {
+          "name": "step_free_entrance",
+          "type": "boolean",
+          "description": "Whether the entrance is step free."
+        },
+        {
+          "name": "room_types",
+          "type": "array",
+          "description": "Objects with room_type_code (KING, QUEEN-2, ACCESSIBLE-KING), bed_type, category, max_occupancy and step_free boolean."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE for every sellable property."
+        }
+      ]
+    },
+    {
+      "name": "RoomAvailability",
+      "role": "Append-only per-hotel, per-room-type, per-night room inventory observation that conserves room-nights across bookings, releases, replacements and cancellations.",
+      "visibility": "internal",
+      "lifecycle": "Seeded with opening observations as of 2026-07-20T14:00Z; every hold/release by book_lodging, cancel_lodging_booking and rebook-by-replacement appends an observation; a mis-keyed balance is repaired by get_hotel_availability with a CORRECTED_OBSERVATION row; read through the rooms_remaining and availability values on search_hotels, search_room_offers, get_hotel_availability, book_lodging and cancel_lodging_booking.",
+      "fields": [
+        {
+          "name": "observation_id",
+          "type": "string",
+          "description": "Identifier of the append-only observation."
+        },
+        {
+          "name": "hotel_id",
+          "type": "string",
+          "description": "Property the observation belongs to."
+        },
+        {
+          "name": "room_type_code",
+          "type": "string",
+          "description": "KING, QUEEN-2 or ACCESSIBLE-KING."
+        },
+        {
+          "name": "stay_date",
+          "type": "string",
+          "description": "Local night date in YYYY-MM-DD form."
+        },
+        {
+          "name": "rooms_delta",
+          "type": "integer",
+          "description": "Signed change applied to rooms_remaining: negative when a booking holds rooms, positive when rooms are released or a corrected balance is raised."
+        },
+        {
+          "name": "rooms_remaining",
+          "type": "integer",
+          "description": "Rooms of this type still sellable on this night after the delta."
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "SEED, BOOKING_HELD, BOOKING_RELEASED, CANCELLED_RELEASE or CORRECTED_OBSERVATION."
+        },
+        {
+          "name": "as_of",
+          "type": "string",
+          "description": "UTC instant at which the observation was recorded."
+        }
+      ]
+    },
+    {
+      "name": "RoomOffer",
+      "role": "Time-limited priced lodging quote for one hotel, room type and rate-plan version over the stay, with the property-local cancellation deadline the coordinator revalidates before purchase.",
+      "visibility": "direct",
+      "lifecycle": "Issued by search_room_offers; read by get_room_offer; revalidated by revalidate_room_offer; consumed by book_lodging, including its replacement path; otherwise expires. Never edited.",
+      "fields": [
+        {
+          "name": "offer_id",
+          "type": "string",
+          "description": "Opaque offer identifier carried into revalidation and booking."
+        },
+        {
+          "name": "hotel_id",
+          "type": "string",
+          "description": "Property being priced."
+        },
+        {
+          "name": "room_type_code",
+          "type": "string",
+          "description": "KING, QUEEN-2 or ACCESSIBLE-KING."
+        },
+        {
+          "name": "rate_plan_code",
+          "type": "string",
+          "description": "FLEX-RO, FLEX-BB or SAVER-RO."
+        },
+        {
+          "name": "rate_plan_version",
+          "type": "integer",
+          "description": "Rate-plan version priced; a revalidation fails if the plan has moved on."
+        },
+        {
+          "name": "board_type",
+          "type": "string",
+          "description": "ROOM_ONLY or BREAKFAST."
+        },
+        {
+          "name": "check_in_date",
+          "type": "string",
+          "description": "Local check-in date, 2026-08-06 for the keynote stay."
+        },
+        {
+          "name": "check_out_date",
+          "type": "string",
+          "description": "Local check-out date, 2026-08-08 for the keynote stay."
+        },
+        {
+          "name": "nights",
+          "type": "integer",
+          "description": "Number of nights priced; covers every night in the visit's required_nights, two for the opening visit."
+        },
+        {
+          "name": "guests",
+          "type": "integer",
+          "description": "Adults priced; must not exceed the room type's max_occupancy times rooms."
+        },
+        {
+          "name": "rooms",
+          "type": "integer",
+          "description": "Rooms priced."
+        },
+        {
+          "name": "nightly_breakdown",
+          "type": "array",
+          "description": "Objects with stay_date and rate_usd."
+        },
+        {
+          "name": "total_usd",
+          "type": "number",
+          "description": "Total price in USD."
+        },
+        {
+          "name": "free_cancellation_deadline_local",
+          "type": "string",
+          "description": "Property-local wall-clock cancellation deadline without offset, or null for non-refundable plans."
+        },
+        {
+          "name": "expires_at",
+          "type": "string",
+          "description": "UTC instant after which the offer cannot be revalidated or booked."
+        },
+        {
+          "name": "available",
+          "type": "boolean",
+          "description": "Whether the room type had enough rooms on every night at issuance."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ISSUED, EXPIRED, WITHDRAWN or CONSUMED."
+        },
+        {
+          "name": "withdrawal_reason",
+          "type": "string",
+          "description": "Reason when the offer was withdrawn, otherwise null."
+        },
+        {
+          "name": "revalidation",
+          "type": "object",
+          "description": "Latest stored verdict: status VALID or INVALID, checked_at, reason_code, expected_price_usd, confirmed_price_usd and confirmed_rooms_remaining; null before first revalidation."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "UTC instant at which the offer was issued."
+        }
+      ]
+    },
+    {
+      "name": "LodgingBooking",
+      "role": "TravelBook's owned hotel purchase record holding the room-nights it consumes, the hotel address as booked, the cancellation deadline and any late-arrival expectation.",
+      "visibility": "direct",
+      "lifecycle": "Created by book_lodging (appending room-night hold observations); a replacement created by book_lodging with replaces_lodging_booking_reference releases the predecessor's nights exactly once and holds its own; cancelled once by cancel_lodging_booking; annotated by note_late_arrival and amend_lodging_booking; read by get_travel_booking_reference. Terminal records stay readable.",
+      "fields": [
+        {
+          "name": "lodging_booking_reference",
+          "type": "string",
+          "description": "Stable booking reference, e.g. LB-2026-0001."
+        },
+        {
+          "name": "visit_reference",
+          "type": "string",
+          "description": "Visit this booking belongs to."
+        },
+        {
+          "name": "offer_id",
+          "type": "string",
+          "description": "Room offer consumed to create the booking."
+        },
+        {
+          "name": "hotel_id",
+          "type": "string",
+          "description": "Property booked."
+        },
+        {
+          "name": "hotel_address",
+          "type": "object",
+          "description": "Address as booked, copied from the hotel record: lines, city_name, state_code, postal_code, country_code. This is the value handed to SpeakerDesk."
+        },
+        {
+          "name": "room_type_code",
+          "type": "string",
+          "description": "KING, QUEEN-2 or ACCESSIBLE-KING."
+        },
+        {
+          "name": "rate_plan_code",
+          "type": "string",
+          "description": "Rate plan applied at purchase."
+        },
+        {
+          "name": "rate_plan_version",
+          "type": "integer",
+          "description": "Rate-plan version in force at purchase."
+        },
+        {
+          "name": "check_in_date",
+          "type": "string",
+          "description": "Local check-in date; 2026-08-06 for the keynote stay."
+        },
+        {
+          "name": "check_out_date",
+          "type": "string",
+          "description": "Local check-out date; 2026-08-08 for the keynote stay."
+        },
+        {
+          "name": "nights",
+          "type": "integer",
+          "description": "Night count covering the visit's required nights, 6 and 7 August for the opening visit."
+        },
+        {
+          "name": "rooms",
+          "type": "integer",
+          "description": "Rooms booked; the number of room-nights held per night."
+        },
+        {
+          "name": "guest_name",
+          "type": "string",
+          "description": "Guest name on the reservation; correctable by amend_lodging_booking."
+        },
+        {
+          "name": "total_usd",
+          "type": "number",
+          "description": "Total charged per the rate plan at purchase."
+        },
+        {
+          "name": "free_cancellation_deadline_local",
+          "type": "string",
+          "description": "Property-local wall-clock deadline, or null for a non-refundable plan."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "BOOKED, LATE_ARRIVAL_NOTED, SUPERSEDED or CANCELLED."
+        },
+        {
+          "name": "revision",
+          "type": "integer",
+          "description": "Booking revision; a successor starts at predecessor revision plus one, and amendments increment it."
+        },
+        {
+          "name": "supersedes",
+          "type": "string",
+          "description": "Predecessor lodging booking reference, or null."
+        },
+        {
+          "name": "superseded_by",
+          "type": "string",
+          "description": "Successor lodging booking reference, or null."
+        },
+        {
+          "name": "replacement_reason",
+          "type": "string",
+          "description": "Reason recorded when this booking superseded another, or null."
+        },
+        {
+          "name": "rooms_released",
+          "type": "boolean",
+          "description": "True once this booking's room-nights have been returned to inventory by a replacement or a cancellation, so a night can never be released twice."
+        },
+        {
+          "name": "window_compliance",
+          "type": "string",
+          "description": "OK, or BREACH when the stay no longer covers the visit nights under the active visit version."
+        },
+        {
+          "name": "window_compliance_reason",
+          "type": "string",
+          "description": "Which visit version and which night the breach comes from, or null."
+        },
+        {
+          "name": "late_arrival_expected_local",
+          "type": "string",
+          "description": "Property-local wall-clock arrival the front desk is told to expect, or null; room, rate plan and nights are unchanged."
+        },
+        {
+          "name": "late_arrival_note",
+          "type": "string",
+          "description": "Note text supplied with the late-arrival expectation, or null."
+        },
+        {
+          "name": "cancelled_at",
+          "type": "string",
+          "description": "UTC cancellation instant, or null."
+        },
+        {
+          "name": "refund_due_usd",
+          "type": "number",
+          "description": "Amount refundable under the recorded rate plan at cancellation, or null."
+        },
+        {
+          "name": "cancellation_charge_usd",
+          "type": "number",
+          "description": "Amount retained under the recorded rate plan at cancellation, or null."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "UTC creation instant."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "UTC instant of the latest state change."
+        }
+      ]
+    },
+    {
+      "name": "RailScheduleChange",
+      "role": "TravelBook's mirror of the rail operator's published timetable-change notice, matched to booked segments by trip and service date, and the change case opened for it.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_rail_schedule_change, which also publishes the notice's new coherent timetable version; matched bookings move to CHANGE_PENDING; the case closes when every matched booking is rebooked or cancelled; read by list_rail_schedule_changes and get_rail_service. Corrected or retracted notices stay readable.",
+      "fields": [
+        {
+          "name": "notice_id",
+          "type": "string",
+          "description": "Notice identifier, e.g. alert-TRN-406-20260806."
+        },
+        {
+          "name": "trip_id",
+          "type": "string",
+          "description": "Trip the notice affects."
+        },
+        {
+          "name": "service_date",
+          "type": "string",
+          "description": "Service date in YYYYMMDD form, matching GTFS-RT startDate."
+        },
+        {
+          "name": "previous_timetable_version",
+          "type": "string",
+          "description": "Timetable version the booking was priced against."
+        },
+        {
+          "name": "new_timetable_version",
+          "type": "string",
+          "description": "Timetable version the notice publishes for that service date."
+        },
+        {
+          "name": "schedule_relationship",
+          "type": "string",
+          "description": "GTFS-RT value: SCHEDULED, SKIPPED, CANCELED, NO_DATA or UNSCHEDULED."
+        },
+        {
+          "name": "effect",
+          "type": "string",
+          "description": "GTFS-RT effect: SIGNIFICANT_DELAYS, MODIFIED_SERVICE, NO_SERVICE, DETOUR or OTHER_EFFECT."
+        },
+        {
+          "name": "cause",
+          "type": "string",
+          "description": "GTFS-RT cause: CONSTRUCTION, MAINTENANCE, WEATHER, TECHNICAL_PROBLEM or OTHER_CAUSE."
+        },
+        {
+          "name": "severity_level",
+          "type": "string",
+          "description": "GTFS-RT severity: UNKNOWN_SEVERITY, INFO, WARNING or SEVERE."
+        },
+        {
+          "name": "header_text",
+          "type": "string",
+          "description": "Short operator header, e.g. revised Bloomington arrival."
+        },
+        {
+          "name": "description_text",
+          "type": "string",
+          "description": "Longer operator description naming the superseding timetable version."
+        },
+        {
+          "name": "active_period_start",
+          "type": "string",
+          "description": "UTC instant from which the notice is active."
+        },
+        {
+          "name": "active_period_end",
+          "type": "string",
+          "description": "UTC instant at which the notice lapses, or null."
+        },
+        {
+          "name": "revised_arrival_local",
+          "type": "string",
+          "description": "Revised destination arrival stated by the notice, or null; it equals the destination stop time under the new timetable version."
+        },
+        {
+          "name": "published_at",
+          "type": "string",
+          "description": "UTC instant the notice was mirrored."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "PUBLISHED, CORRECTED or RETRACTED."
+        },
+        {
+          "name": "supersedes_notice_id",
+          "type": "string",
+          "description": "Earlier notice this one corrects, or null."
+        },
+        {
+          "name": "matched_rail_booking_references",
+          "type": "array",
+          "description": "Bookings matched by trip_id and service_date at receipt."
+        },
+        {
+          "name": "change_case_status",
+          "type": "string",
+          "description": "OPEN while a matched booking is CHANGE_PENDING; CLOSED once every matched booking is rebooked or cancelled."
+        }
+      ]
+    },
+    {
+      "name": "TravelBookingReference",
+      "role": "The handoff record SpeakerDesk cites: the stable travel booking reference carrying the booked arrival time and hotel address plus both component booking references.",
+      "visibility": "direct",
+      "lifecycle": "Issued by issue_travel_booking_reference once rail and lodging are both booked; revised by revise_travel_booking_reference (same reference string, higher revision) after a rebook, a corrected citation, or to revive a CANCELLED reference that again cites live components; read by get_travel_booking_reference. Every earlier revision stays readable.",
+      "fields": [
+        {
+          "name": "travel_booking_reference",
+          "type": "string",
+          "description": "Stable reference string, e.g. TB-2026-0001; never changes across revisions."
+        },
+        {
+          "name": "visit_reference",
+          "type": "string",
+          "description": "Visit this reference belongs to."
+        },
+        {
+          "name": "revision",
+          "type": "integer",
+          "description": "Starts at 1 and increments on each revision."
+        },
+        {
+          "name": "rail_booking_reference",
+          "type": "string",
+          "description": "Current outbound rail booking cited; arrival is derived from it."
+        },
+        {
+          "name": "lodging_booking_reference",
+          "type": "string",
+          "description": "Current lodging booking cited; hotel address is derived from it."
+        },
+        {
+          "name": "booked_arrival_local",
+          "type": "string",
+          "description": "Booked Bloomington arrival, wall-clock without offset, derived from the cited rail booking."
+        },
+        {
+          "name": "booked_arrival_utc",
+          "type": "string",
+          "description": "UTC instant of the booked arrival."
+        },
+        {
+          "name": "hotel_address",
+          "type": "object",
+          "description": "Hotel address as booked, derived from the cited lodging booking."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ISSUED or REVISED while both cited components stand; CANCELLED once a cited component is cancelled, until a revision cites live components again."
+        },
+        {
+          "name": "change_summary",
+          "type": "string",
+          "description": "Short statement of what the latest revision changed, e.g. rebooked arrival 22:15."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "UTC instant of the first issue."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "UTC instant of the latest revision."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "amend_lodging_booking",
+      "goal": "Correct a transcribed lodging field (the guest name) on a live booking by an appended revision, so a mis-keyed name is repaired without forging a new hotel, rate or stay.",
+      "behavior": "Preconditions: the booking belongs to the visit and is BOOKED or LATE_ARRIVAL_NOTED. Effects: guest_name is replaced, revision increments by one and updated_at is set; nights, rooms, rate plan, total, hotel address and the room-nights held are unchanged and no availability observation is written. Refuses a SUPERSEDED or CANCELLED booking, an empty guest_name, and any attempt to change dates, rooms, rate or address through this tool (a different room or rate requires book_lodging with replaces_lodging_booking_reference).",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Mirrored visit the booking belongs to.",
+          "name": "visit_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Lodging booking to correct.",
+          "name": "lodging_booking_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected guest name.",
+          "name": "guest_name",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "lodging_booking": {
+              "lodging_booking_reference": "LB-2026-0001",
+              "guest_name": "Dr. Lena Kowalski",
+              "status": "BOOKED",
+              "revision": 2,
+              "check_in_date": "2026-08-06",
+              "check_out_date": "2026-08-08",
+              "nights": 2,
+              "rooms": 1,
+              "total_usd": 378.0,
+              "updated_at": "2026-07-21T13:00:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "BOOKING_TERMINAL",
+              "message": "LB-2026-0001 is CANCELLED and can no longer be amended.",
+              "field": "lodging_booking_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "book_lodging",
+      "goal": "Buy hotel room-nights against a revalidated room offer and the mirrored visit, holding the rooms per night, recording the hotel address as booked, and optionally replacing an earlier lodging booking so no room-night is lost or double-spent.",
+      "behavior": "Preconditions: visit mirrored; offer ISSUED and unexpired; a stored VALID revalidation for that exact offer checked after issuance and within 15 minutes of current_time; rooms_remaining covers the offer's rooms on every night; check_in_date is at or before the visit's first required night and check_out_date at or after the day after the last required night, so every keynote night is covered (2026-08-06 to 2026-08-08 for the opening visit); guests within the room type's max occupancy times rooms; the room type is step-free when the visit accessibility_code is STEP_FREE or WHEELCHAIR_SPACE. Effects: appends one BOOKING_HELD observation per night reducing rooms_remaining by the rooms booked; creates a BOOKED LodgingBooking copying the hotel address, rate plan and version, total and property-local cancellation deadline; marks the offer CONSUMED. With replaces_lodging_booking_reference the predecessor must be BOOKED or LATE_ARRIVAL_NOTED for the same visit; the predecessor becomes SUPERSEDED with superseded_by set and rooms_released true, and its held rooms are returned by appending one BOOKING_RELEASED observation per predecessor night (positive delta) before the replacement's holds, so a replace-then-cancel chain restores the original rooms_remaining exactly and a night is never released twice; the successor carries revision predecessor revision plus 1, supersedes and replacement_reason; any travel booking reference citing the predecessor is revised to cite the successor with the new hotel_address, while a reference that is CANCELLED keeps that status until revise_travel_booking_reference cites two live components. Refuses a second live lodging booking for the visit without replaces_lodging_booking_reference, a predecessor already CANCELLED or SUPERSEDED, dates that miss a required night, a non-step-free room type for a STEP_FREE or WHEELCHAIR_SPACE visit, and occupancy over the cap.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Mirrored visit the booking is made for.",
+          "name": "visit_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Room offer already revalidated with a VALID verdict in the last 15 minutes.",
+          "name": "offer_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Guest name on the reservation, e.g. Dr. Lena Kowalski.",
+          "name": "guest_name",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional predecessor lodging booking this one supersedes.",
+          "nullable": true,
+          "name": "replaces_lodging_booking_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Required when replacing; why the stay is rebooked.",
+          "nullable": true,
+          "name": "replacement_reason",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "lodging_booking": {
+              "lodging_booking_reference": "LB-2026-0001",
+              "visit_reference": "VISIT-SD-2026-0417",
+              "offer_id": "HOF-3c81ad",
+              "hotel_id": "HTL-KETTLER-INN",
+              "hotel_address": {
+                "lines": [
+                  "900 E 7th St"
+                ],
+                "city_name": "Bloomington",
+                "state_code": "IN",
+                "postal_code": "47405",
+                "country_code": "US"
+              },
+              "room_type_code": "ACCESSIBLE-KING",
+              "rate_plan_code": "FLEX-RO",
+              "rate_plan_version": 1,
+              "check_in_date": "2026-08-06",
+              "check_out_date": "2026-08-08",
+              "nights": 2,
+              "rooms": 1,
+              "guest_name": "Dr. Lena Kowalski",
+              "total_usd": 378.0,
+              "free_cancellation_deadline_local": "2026-08-04T15:00:00",
+              "status": "BOOKED",
+              "revision": 1,
+              "supersedes": null,
+              "superseded_by": null,
+              "rooms_released": false,
+              "window_compliance": "OK",
+              "created_at": "2026-07-20T14:20:00Z"
+            },
+            "availability": [
+              {
+                "stay_date": "2026-08-06",
+                "room_type_code": "ACCESSIBLE-KING",
+                "rooms_remaining": 1
+              },
+              {
+                "stay_date": "2026-08-07",
+                "room_type_code": "ACCESSIBLE-KING",
+                "rooms_remaining": 1
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "STAY_DOES_NOT_COVER_VISIT_NIGHTS",
+              "message": "The offer covers 2026-08-06 to 2026-08-07 and misses the night of 2026-08-07.",
+              "field": "offer_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "book_rail",
+      "goal": "Buy a rail segment against a revalidated offer and the mirrored visit, deriving the booked arrival from the service's stop time under the timetable version in force so the arrival handed to SpeakerDesk is never typed by the coordinator.",
+      "behavior": "Preconditions: visit mirrored; offer status ISSUED and unexpired; a stored revalidation verdict for that exact offer with status VALID, checked after issuance and no more than 15 minutes before current_time (simulator choice); travellers fit remaining seats; the service is accessible when the visit's accessibility_code is STEP_FREE or WHEELCHAIR_SPACE; origin/destination equal the trip's endpoints. Direction is derived: destination BLM is OUTBOUND, destination CHI is RETURN. For OUTBOUND the derived arrival must be strictly after the active visit's arrival_after_local; for RETURN the derived departure must be strictly before departure_before_local. Effects: creates a BOOKED RailBooking with revision 1, scheduled and booked arrival in local wall clock and UTC, fare from the offer, timetable version at booking, window_compliance OK; marks the offer CONSUMED; seats remaining shrink because live BOOKED and CHANGE_PENDING bookings are subtracted from capacity. Refuses a second live booking of the same direction for the visit (cancel or rebook the existing one), a visit_reference that does not own the offer, and any window breach. Side effect: an existing travel booking reference is not touched here; it is revised by rebook_rail, book_lodging's replacement path or revise_travel_booking_reference.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Mirrored visit the booking is made for.",
+          "name": "visit_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Rail offer already revalidated with a VALID verdict in the last 15 minutes.",
+          "name": "offer_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Traveller name on the ticket, e.g. Dr. Lena Kowalski.",
+          "name": "passenger_name",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "rail_booking": {
+              "rail_booking_reference": "RB-2026-0001",
+              "visit_reference": "VISIT-SD-2026-0417",
+              "direction": "OUTBOUND",
+              "offer_id": "ROF-7f3a91",
+              "trip_id": "TRN-406",
+              "route_id": "R-CHI-BLM",
+              "service_date": "2026-08-06",
+              "origin_station_code": "CHI",
+              "destination_station_code": "BLM",
+              "scheduled_departure_local": "2026-08-06T15:55:00",
+              "scheduled_departure_utc": "2026-08-06T19:55:00Z",
+              "scheduled_arrival_local": "2026-08-06T18:40:00",
+              "scheduled_arrival_utc": "2026-08-06T22:40:00Z",
+              "booked_arrival_local": "2026-08-06T18:40:00",
+              "booked_arrival_utc": "2026-08-06T22:40:00Z",
+              "fare_class": "COACH",
+              "fare_paid_usd": 64.0,
+              "fare_rule_code": "COACH-FLEX",
+              "timetable_version_at_booking": "2026-SUMMER",
+              "status": "BOOKED",
+              "revision": 1,
+              "supersedes": null,
+              "superseded_by": null,
+              "window_compliance": "OK",
+              "created_at": "2026-07-20T14:10:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ARRIVAL_BEFORE_WINDOW",
+              "message": "Derived arrival 2026-08-06T16:05:00 is not after the visit arrival window 2026-08-06T18:00:00.",
+              "field": "offer_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "cancel_lodging_booking",
+      "goal": "Cancel a live lodging booking under the rate plan recorded at purchase, returning its room-nights exactly once and recording the refund and charge due.",
+      "behavior": "Preconditions: the booking belongs to the visit and is BOOKED or LATE_ARRIVAL_NOTED. Effects: status CANCELLED with cancelled_at equal to current_time and rooms_released true; one CANCELLED_RELEASE observation per night returns the rooms booked, so rooms_remaining is restored exactly once and can never be released twice; refund_due_usd is the full total when current_time is at or before the free-cancellation deadline, otherwise the total minus the plan's cancellation penalty (zero for a non-refundable plan); cancellation_charge_usd is the remainder; a travel booking reference citing this booking becomes CANCELLED, keeping its reference string so revise_travel_booking_reference can revive it once live components exist again. Refuses an already CANCELLED booking or a SUPERSEDED predecessor (cancel the successor instead). The record stays readable.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Mirrored visit the booking belongs to.",
+          "name": "visit_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Lodging booking to cancel.",
+          "name": "lodging_booking_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "lodging_booking": {
+              "lodging_booking_reference": "LB-2026-0001",
+              "status": "CANCELLED",
+              "revision": 1,
+              "cancelled_at": "2026-07-25T16:00:00Z",
+              "total_usd": 378.0,
+              "free_cancellation_deadline_local": "2026-08-04T15:00:00",
+              "refund_due_usd": 378.0,
+              "cancellation_charge_usd": 0.0,
+              "rooms_released": true
+            },
+            "availability": [
+              {
+                "stay_date": "2026-08-06",
+                "room_type_code": "ACCESSIBLE-KING",
+                "rooms_remaining": 2
+              },
+              {
+                "stay_date": "2026-08-07",
+                "room_type_code": "ACCESSIBLE-KING",
+                "rooms_remaining": 2
+              }
+            ],
+            "travel_booking_reference": {
+              "travel_booking_reference": "TB-2026-0001",
+              "status": "CANCELLED"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "BOOKING_SUPERSEDED",
+              "message": "LB-2026-0001 was replaced by LB-2026-0002; cancel the successor instead.",
+              "field": "lodging_booking_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "cancel_rail_booking",
+      "goal": "Cancel a live rail booking under the fare rule recorded at purchase, returning its seats and recording the refund and cancellation charge due, so a declined rebook or a changed plan ends in a grounded terminal record.",
+      "behavior": "Preconditions: the booking belongs to the visit and is BOOKED or CHANGE_PENDING. Effects: status CANCELLED with cancelled_at equal to current_time; refund_due_usd and cancellation_charge_usd computed from the fare rule recorded on the booking: full fare refunded when current_time is at or before the free-cancellation deadline, otherwise refund_percent_inside_window percent of the fare, with the remainder charged; the booking's seats return because only live bookings count; a travel booking reference citing this booking becomes CANCELLED (the reference string is kept and can be revived by revise_travel_booking_reference once live components exist again); a change case closes once every booking it matched is terminal. Refuses an already CANCELLED or a REBOOKED predecessor (cancel the successor instead), and leaves the lodging booking untouched. Nothing is deleted; the cancelled record stays readable.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Mirrored visit the booking belongs to.",
+          "name": "visit_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Rail booking to cancel.",
+          "name": "rail_booking_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "rail_booking": {
+              "rail_booking_reference": "RB-2026-0002",
+              "visit_reference": "VISIT-SD-2026-0417",
+              "direction": "OUTBOUND",
+              "trip_id": "TRN-406",
+              "service_date": "2026-08-06",
+              "status": "CANCELLED",
+              "revision": 2,
+              "cancelled_at": "2026-07-22T15:00:00Z",
+              "fare_paid_usd": 64.0,
+              "free_cancellation_deadline_utc": "2026-08-05T19:55:00Z",
+              "refund_due_usd": 64.0,
+              "cancellation_charge_usd": 0.0
+            },
+            "travel_booking_reference": {
+              "travel_booking_reference": "TB-2026-0001",
+              "status": "CANCELLED"
+            },
+            "change_case_status": "CLOSED"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "BOOKING_SUPERSEDED",
+              "message": "RB-2026-0001 was replaced by RB-2026-0002; cancel the successor instead.",
+              "field": "rail_booking_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_hotel_availability",
+      "goal": "Read the append-only room-night availability observations for a hotel and stay so the coordinator can see why an offer was refused, and record a corrected observation after a mis-keyed sold-out row.",
+      "behavior": "Returns every observation for the hotel across the requested nights with stay_date, room_type_code, rooms_delta, rooms_remaining, reason and as_of, plus the resulting rooms_remaining per room type and night. When correct_room_type_code, correct_stay_date and correct_rooms_remaining are all supplied, appends one CORRECTED_OBSERVATION row with the signed delta that makes that night's balance equal the supplied value; the supplied value must not be negative and must not be below the rooms already held by live lodging bookings on that night. Refuses an unknown hotel_id, a partial correction, or a correction that would contradict a live booking. Reads never expire offers or release rooms.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Property from search_hotels.",
+          "name": "hotel_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local first night of the read window, YYYY-MM-DD.",
+          "name": "check_in_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local check-out date; nights run up to the day before.",
+          "name": "check_out_date",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional room type to correct: KING, QUEEN-2 or ACCESSIBLE-KING.",
+          "nullable": true,
+          "name": "correct_room_type_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional night to correct, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "correct_stay_date",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Optional corrected rooms remaining for that room type and night.",
+          "nullable": true,
+          "name": "correct_rooms_remaining",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "hotel_id": "HTL-KETTLER-INN",
+            "nights": [
+              {
+                "stay_date": "2026-08-06",
+                "room_types": [
+                  {
+                    "room_type_code": "ACCESSIBLE-KING",
+                    "rooms_remaining": 2,
+                    "observations": [
+                      {
+                        "observation_id": "OBS-0001",
+                        "rooms_delta": 2,
+                        "rooms_remaining": 2,
+                        "reason": "SEED",
+                        "as_of": "2026-07-20T14:00:00Z"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "stay_date": "2026-08-07",
+                "room_types": [
+                  {
+                    "room_type_code": "ACCESSIBLE-KING",
+                    "rooms_remaining": 2,
+                    "observations": [
+                      {
+                        "observation_id": "OBS-0002",
+                        "rooms_delta": 2,
+                        "rooms_remaining": 2,
+                        "reason": "SEED",
+                        "as_of": "2026-07-20T14:00:00Z"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CORRECTION_CONTRADICTS_BOOKING",
+              "message": "1 ACCESSIBLE-KING room is already held on 2026-08-06; rooms_remaining cannot be set below that.",
+              "field": "correct_rooms_remaining"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_rail_offer",
+      "goal": "Read one rail offer in full, including its fare rule terms and its stored revalidation verdict, so the coordinator can see whether it is still usable or has expired.",
+      "behavior": "Returns the offer with fare rule terms, timetable version, free-cancellation deadline, expiry, seats remaining and the latest revalidation verdict. Reports effective_status EXPIRED when current_time is past expires_at even though the stored status is still ISSUED. Refuses an unknown offer_id. Never changes state.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Offer identifier returned by search_rail_offers.",
+          "name": "offer_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "offer": {
+              "offer_id": "ROF-7f3a91",
+              "trip_id": "TRN-406",
+              "service_date": "2026-08-06",
+              "fare_class": "COACH",
+              "travellers": 1,
+              "price_usd": 64.0,
+              "fare_rule_code": "COACH-FLEX",
+              "fare_rule": {
+                "refundable": true,
+                "changeable": true,
+                "free_cancellation_hours_before_departure": 24,
+                "refund_percent_outside_window": 100,
+                "refund_percent_inside_window": 50,
+                "change_fee_usd": 0.0
+              },
+              "timetable_version": "2026-SUMMER",
+              "departure_local": "15:55:00",
+              "arrival_local": "18:40:00",
+              "free_cancellation_deadline_local": "2026-08-05T15:55:00",
+              "expires_at": "2026-07-20T14:35:00Z",
+              "places_remaining": 38,
+              "status": "ISSUED",
+              "effective_status": "ISSUED",
+              "revalidation": null,
+              "issued_at": "2026-07-20T14:05:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "OFFER_NOT_FOUND",
+              "message": "No rail offer exists with the supplied offer_id.",
+              "field": "offer_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_rail_service",
+      "goal": "Read one service's stop times under the timetable version in force on a service date, plus any governing change notice, so an empty search, a superseded offer or a changed arrival can be explained.",
+      "behavior": "Returns the trip's route, service calendar, capacities, accessibility, every published timetable version with status and coherent stop times, the version in force on the supplied service_date, seats remaining per class, and the active notice matching that trip and date when one exists. Refuses an unknown trip_id or a service_date on which the service does not operate. Never changes state.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Trip identifier, e.g. TRN-406.",
+          "name": "trip_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local service date, YYYY-MM-DD; determines the version in force and any notice.",
+          "name": "service_date",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "trip_id": "TRN-406",
+            "route_id": "R-CHI-BLM",
+            "origin_station_code": "CHI",
+            "destination_station_code": "BLM",
+            "accessible": true,
+            "coach_capacity": 40,
+            "business_capacity": 12,
+            "service_date": "2026-08-06",
+            "timetable_version_in_force": "2026-SUMMER",
+            "stop_times": [
+              {
+                "stop_sequence": 1,
+                "station_code": "CHI",
+                "arrival_time_local": "15:55:00",
+                "departure_time_local": "15:55:00",
+                "pickup": true,
+                "drop_off": false
+              },
+              {
+                "stop_sequence": 2,
+                "station_code": "BLM",
+                "arrival_time_local": "18:40:00",
+                "departure_time_local": "18:40:00",
+                "pickup": false,
+                "drop_off": true
+              }
+            ],
+            "timetable_versions": [
+              {
+                "version": "2026-SUMMER",
+                "status": "CURRENT",
+                "published_at": "2026-06-15T00:00:00Z",
+                "cancelled": false
+              }
+            ],
+            "seats_remaining": {
+              "COACH": 38,
+              "BUSINESS": 12
+            },
+            "governing_notice": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SERVICE_NOT_OPERATING",
+              "message": "TRN-406 does not operate on 2026-08-05.",
+              "field": "service_date"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_room_offer",
+      "goal": "Read one room offer in full, including per-night breakdown, rate-plan terms, property-local cancellation deadline and the stored revalidation verdict, so the coordinator can decide whether to book or re-search.",
+      "behavior": "Returns the offer with hotel address, room type, board type, nights, guests, rooms, nightly breakdown, total, cancellation deadline, expiry, availability and the latest revalidation verdict. Reports effective_status EXPIRED when current_time is past expires_at even though the stored status is still ISSUED. Refuses an unknown offer_id. Never changes state.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Room offer identifier returned by search_room_offers.",
+          "name": "offer_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "offer": {
+              "offer_id": "HOF-3c81ad",
+              "hotel_id": "HTL-KETTLER-INN",
+              "hotel_address": {
+                "lines": [
+                  "900 E 7th St"
+                ],
+                "city_name": "Bloomington",
+                "state_code": "IN",
+                "postal_code": "47405",
+                "country_code": "US"
+              },
+              "room_type_code": "ACCESSIBLE-KING",
+              "rate_plan_code": "FLEX-RO",
+              "rate_plan_version": 1,
+              "board_type": "ROOM_ONLY",
+              "check_in_date": "2026-08-06",
+              "check_out_date": "2026-08-08",
+              "nights": 2,
+              "guests": 1,
+              "rooms": 1,
+              "nightly_breakdown": [
+                {
+                  "stay_date": "2026-08-06",
+                  "rate_usd": 189.0
+                },
+                {
+                  "stay_date": "2026-08-07",
+                  "rate_usd": 189.0
+                }
+              ],
+              "total_usd": 378.0,
+              "free_cancellation_deadline_local": "2026-08-04T15:00:00",
+              "expires_at": "2026-07-20T14:35:00Z",
+              "status": "ISSUED",
+              "effective_status": "ISSUED",
+              "revalidation": null,
+              "issued_at": "2026-07-20T14:12:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "OFFER_NOT_FOUND",
+              "message": "No room offer exists with the supplied offer_id.",
+              "field": "offer_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_travel_booking_reference",
+      "goal": "Read the travel booking reference SpeakerDesk cites, with its current revision, cited bookings, derived booked arrival time, hotel address and status, so the coordinator can verify what the upstream desk will see and whether the handoff needs reviving.",
+      "behavior": "Returns the reference with the current revision and every earlier revision, the cited rail and lodging booking summaries, booked_arrival_local and booked_arrival_utc, hotel_address, status and change_summary. Reports needs_revision true, with successor_candidates naming the visit's live rail and lodging bookings, when a cited booking is no longer live but a live successor exists, and also when the reference is CANCELLED while the visit holds one live OUTBOUND rail booking and one live lodging booking — the coordinator then revives it with revise_travel_booking_reference. Refuses an unknown reference or one belonging to a different visit. Never changes state and persists no expiry while reading.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Mirrored visit the reference belongs to.",
+          "name": "visit_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Stable reference string to read, e.g. TB-2026-0001.",
+          "name": "travel_booking_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "travel_booking_reference": {
+              "travel_booking_reference": "TB-2026-0001",
+              "visit_reference": "VISIT-SD-2026-0417",
+              "revision": 2,
+              "rail_booking_reference": "RB-2026-0002",
+              "lodging_booking_reference": "LB-2026-0001",
+              "booked_arrival_local": "2026-08-06T22:15:00",
+              "booked_arrival_utc": "2026-08-07T02:15:00Z",
+              "hotel_address": {
+                "lines": [
+                  "900 E 7th St"
+                ],
+                "city_name": "Bloomington",
+                "state_code": "IN",
+                "postal_code": "47405",
+                "country_code": "US"
+              },
+              "status": "REVISED",
+              "change_summary": "rebooked arrival 22:15",
+              "needs_revision": false,
+              "successor_candidates": [],
+              "issued_at": "2026-07-20T14:30:00Z",
+              "updated_at": "2026-07-22T15:10:00Z"
+            },
+            "revisions": [
+              {
+                "revision": 1,
+                "booked_arrival_local": "2026-08-06T18:40:00",
+                "rail_booking_reference": "RB-2026-0001"
+              },
+              {
+                "revision": 2,
+                "booked_arrival_local": "2026-08-06T22:15:00",
+                "rail_booking_reference": "RB-2026-0002"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "REFERENCE_NOT_FOUND",
+              "message": "No travel booking reference TB-2026-9999 exists for VISIT-SD-2026-0417.",
+              "field": "travel_booking_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_visit",
+      "goal": "Read a mirrored visit with the windows it must book inside, its required nights, its active rail and lodging bookings, compliance flags and cited travel booking reference, so the operator can see what still needs doing after a revision or a timetable change.",
+      "behavior": "Returns the requested mirror version (default the ACTIVE version) plus every rail and lodging booking recorded against the visit, each with status, revision and window_compliance. Refuses an unknown visit_reference or a version that does not exist. Never changes state; expiry and deadlines are computed against the clock at read time only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Visit reference previously mirrored from SpeakerDesk.",
+          "name": "visit_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Specific mirror version to read; omit for the ACTIVE version.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "visit": {
+              "visit_reference": "VISIT-SD-2026-0417",
+              "version": 2,
+              "status": "ACTIVE",
+              "arrival_after_local": "2026-08-06T18:00:00",
+              "departure_before_local": "2026-08-08T14:00:00",
+              "required_nights": [
+                "2026-08-06",
+                "2026-08-07"
+              ],
+              "dietary_code": "VEGETARIAN",
+              "accessibility_code": "STEP_FREE"
+            },
+            "rail_bookings": [
+              {
+                "rail_booking_reference": "RB-2026-0001",
+                "direction": "OUTBOUND",
+                "trip_id": "TRN-406",
+                "service_date": "2026-08-06",
+                "booked_arrival_local": "2026-08-06T18:40:00",
+                "fare_class": "COACH",
+                "status": "BOOKED",
+                "revision": 1,
+                "window_compliance": "OK"
+              }
+            ],
+            "lodging_bookings": [
+              {
+                "lodging_booking_reference": "LB-2026-0001",
+                "hotel_id": "HTL-KETTLER-INN",
+                "room_type_code": "ACCESSIBLE-KING",
+                "check_in_date": "2026-08-06",
+                "check_out_date": "2026-08-08",
+                "status": "BOOKED",
+                "window_compliance": "OK"
+              }
+            ],
+            "travel_booking_reference": {
+              "travel_booking_reference": "TB-2026-0001",
+              "revision": 1,
+              "status": "ISSUED",
+              "booked_arrival_local": "2026-08-06T18:40:00"
+            },
+            "attention": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VISIT_NOT_FOUND",
+              "message": "No visit mirror exists for visit_reference VISIT-SD-2026-9999.",
+              "field": "visit_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "issue_travel_booking_reference",
+      "goal": "Issue the handoff record SpeakerDesk cites once rail and lodging are both booked, carrying the booked arrival time and hotel address derived from those two bookings.",
+      "behavior": "Preconditions: the visit is mirrored; exactly one live OUTBOUND rail booking and one live lodging booking exist for the visit; no travel booking reference has ever been issued for it (a cancelled reference is revived with revise_travel_booking_reference instead of replaced by a second string). Effects: creates a TravelBookingReference with a new stable reference string, revision 1, status ISSUED, rail_booking_reference and lodging_booking_reference set, booked_arrival_local and booked_arrival_utc copied from the cited rail booking, hotel_address copied from the cited lodging booking, change_summary 'rail and lodging booked', issued_at and updated_at equal to current_time. Refuses while either component is missing (RAIL_BOOKING_MISSING, LODGING_BOOKING_MISSING), when a cited booking is not live, and when a reference already exists for the visit (use revise_travel_booking_reference).",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Mirrored visit the reference is issued for.",
+          "name": "visit_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "travel_booking_reference": {
+              "travel_booking_reference": "TB-2026-0001",
+              "visit_reference": "VISIT-SD-2026-0417",
+              "revision": 1,
+              "rail_booking_reference": "RB-2026-0001",
+              "lodging_booking_reference": "LB-2026-0001",
+              "booked_arrival_local": "2026-08-06T18:40:00",
+              "booked_arrival_utc": "2026-08-06T22:40:00Z",
+              "hotel_address": {
+                "lines": [
+                  "900 E 7th St"
+                ],
+                "city_name": "Bloomington",
+                "state_code": "IN",
+                "postal_code": "47405",
+                "country_code": "US"
+              },
+              "status": "ISSUED",
+              "change_summary": "rail and lodging booked",
+              "issued_at": "2026-07-20T14:30:00Z",
+              "updated_at": "2026-07-20T14:30:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "LODGING_BOOKING_MISSING",
+              "message": "No live lodging booking exists for VISIT-SD-2026-0417; book lodging before issuing the travel reference.",
+              "field": "visit_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_rail_schedule_changes",
+      "goal": "List mirrored timetable-change notices with their matched bookings and change-case status so the coordinator can find an open change case and the trip and date on which to search a replacement.",
+      "behavior": "Returns one row per notice, newest first, with trip, service date, previous and new timetable versions, effect, cause, severity, active period, status, matched rail booking references and change_case_status. Optional change_case_status filter (OPEN or CLOSED) and trip_id filter narrow the list. Returns an empty list when nothing matches; never changes state.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter, OPEN or CLOSED.",
+          "nullable": true,
+          "name": "change_case_status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter on the affected trip, e.g. TRN-406.",
+          "nullable": true,
+          "name": "trip_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notices": [
+              {
+                "notice_id": "alert-TRN-406-20260806",
+                "trip_id": "TRN-406",
+                "service_date": "20260806",
+                "previous_timetable_version": "2026-SUMMER",
+                "new_timetable_version": "2026-SUMMER-R1",
+                "effect": "SIGNIFICANT_DELAYS",
+                "cause": "CONSTRUCTION",
+                "severity_level": "WARNING",
+                "status": "PUBLISHED",
+                "matched_rail_booking_references": [
+                  "RB-2026-0001"
+                ],
+                "change_case_status": "OPEN"
+              }
+            ],
+            "count": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_visits",
+      "goal": "List the mirrored visits this desk holds so the operator can find a visit reference and see which ones already have rail, lodging or an issued travel reference.",
+      "behavior": "Returns one row per visit_reference with the active mirror version, speaker, windows, accessibility code, counts of live rail and lodging bookings, travel reference status and whether any booking is in BREACH or CHANGE_PENDING. Optional status filter restricts rows to visits whose active version status matches. Returns an empty list when nothing matches; no state changes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter on the active visit version status: ACTIVE or SUPERSEDED.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "visits": [
+              {
+                "visit_reference": "VISIT-SD-2026-0417",
+                "active_version": 1,
+                "speaker_name": "Dr. Lena Kowalski",
+                "arrival_after_local": "2026-08-06T18:00:00",
+                "departure_before_local": "2026-08-08T14:00:00",
+                "accessibility_code": "STEP_FREE",
+                "rail_bookings_active": 1,
+                "lodging_bookings_active": 1,
+                "travel_booking_reference_status": "ISSUED",
+                "needs_attention": false
+              }
+            ],
+            "count": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "note_late_arrival",
+      "goal": "Record the expected late arrival the front desk must be told about after a rail change, without changing the room, rate plan or the nights of 6 and 7 August.",
+      "behavior": "Preconditions: the lodging booking belongs to the visit and is BOOKED or LATE_ARRIVAL_NOTED; the hotel has front_desk_24h true; the expected arrival is property-local wall clock on the booking's check_in_date. Effects: status becomes LATE_ARRIVAL_NOTED, late_arrival_expected_local and late_arrival_note are stored, revision increments and updated_at is set; nights, rooms, room type, rate plan, total and held room-nights are untouched and no availability observation is written. Refuses a CANCELLED or SUPERSEDED booking, a hotel without a 24-hour front desk, and an arrival on a date other than the check-in date.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Mirrored visit the booking belongs to.",
+          "name": "visit_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Lodging booking to annotate.",
+          "name": "lodging_booking_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Property-local wall clock, e.g. 2026-08-06T22:45:00.",
+          "name": "expected_arrival_local",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Note for the front desk, e.g. rail arrival moved to 22:15.",
+          "name": "note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "lodging_booking": {
+              "lodging_booking_reference": "LB-2026-0001",
+              "status": "LATE_ARRIVAL_NOTED",
+              "revision": 3,
+              "late_arrival_expected_local": "2026-08-06T22:45:00",
+              "late_arrival_note": "Rail arrival moved to 22:15 by timetable 2026-SUMMER-R1.",
+              "room_type_code": "ACCESSIBLE-KING",
+              "rate_plan_code": "FLEX-RO",
+              "check_in_date": "2026-08-06",
+              "check_out_date": "2026-08-08",
+              "nights": 2,
+              "total_usd": 378.0
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "FRONT_DESK_NOT_24H",
+              "message": "HTL-FARTHING-GARDEN has no 24-hour front desk; a late arrival cannot be held.",
+              "field": "lodging_booking_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "rebook_rail",
+      "goal": "Replace a booked or change-pending rail segment with a revalidated replacement offer on the new timetable version, keeping the original booking readable and recording the later arrival on the travel booking reference.",
+      "behavior": "Preconditions: predecessor booking belongs to the visit and is BOOKED or CHANGE_PENDING; the replacement offer carries a fresh VALID revalidation (checked after issuance and within 15 minutes of current_time) on a timetable version that is current for that trip and service date; the replacement has the same direction as the predecessor and its derived arrival/departure still satisfies the active visit windows. Effects: predecessor status becomes REBOOKED with superseded_by set; a new BOOKED booking is created with revision predecessor revision plus 1, supersedes set to the predecessor reference and a new rail_booking_reference; the predecessor's seats are released and the replacement's seats are held because only live BOOKED and CHANGE_PENDING bookings count; the replacement offer becomes CONSUMED; any travel booking reference citing the predecessor is revised automatically to cite the successor with the new booked_arrival_local and a change_summary, incrementing its revision (a reference already CANCELLED stays CANCELLED here and is revived only by revise_travel_booking_reference citing two live components); the change case closes once every booking matched by its notice is REBOOKED or CANCELLED. Refuses a predecessor that is already CANCELLED or REBOOKED, a stale or INVALID revalidation, a direction mismatch, or a window breach.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Mirrored visit the booking belongs to.",
+          "name": "visit_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Predecessor rail booking being replaced.",
+          "name": "rail_booking_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Replacement rail offer on the timetable version now in force, already revalidated.",
+          "name": "offer_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the segment is replaced, e.g. timetable notice moved the arrival to 22:15.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "rail_booking": {
+              "rail_booking_reference": "RB-2026-0002",
+              "visit_reference": "VISIT-SD-2026-0417",
+              "direction": "OUTBOUND",
+              "trip_id": "TRN-406",
+              "service_date": "2026-08-06",
+              "scheduled_arrival_local": "2026-08-06T22:15:00",
+              "scheduled_arrival_utc": "2026-08-07T02:15:00Z",
+              "booked_arrival_local": "2026-08-06T22:15:00",
+              "fare_class": "COACH",
+              "fare_paid_usd": 64.0,
+              "timetable_version_at_booking": "2026-SUMMER-R1",
+              "status": "BOOKED",
+              "revision": 2,
+              "supersedes": "RB-2026-0001",
+              "superseded_by": null,
+              "window_compliance": "OK"
+            },
+            "predecessor": {
+              "rail_booking_reference": "RB-2026-0001",
+              "status": "REBOOKED",
+              "superseded_by": "RB-2026-0002"
+            },
+            "travel_booking_reference": {
+              "travel_booking_reference": "TB-2026-0001",
+              "revision": 2,
+              "status": "REVISED",
+              "booked_arrival_local": "2026-08-06T22:15:00"
+            },
+            "change_case_status": "CLOSED"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "REVALIDATION_REQUIRED",
+              "message": "Offer ROF-91cc02 has no VALID revalidation within the last 15 minutes; call revalidate_rail_offer first.",
+              "field": "offer_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_rail_schedule_change",
+      "goal": "Mirror the rail operator's published timetable-change notice, publish its new coherent timetable version, match it to booked segments by trip and service date, and open the change case the coordinator must resolve by rebooking or cancelling.",
+      "behavior": "Requires the trip to exist and previous_timetable_version to be the version currently in force for that trip and service_date. Effects: stores a PUBLISHED RailScheduleChange with the GTFS-RT enum values; appends new_timetable_version to the trip as a complete, coherent timetable rather than a patched row: the affected destination stop's arrival_time_local is set to revised_arrival_local and its departure_time_local is set to the same value, every stop after the affected stop shifts by the same delta, every stop before it keeps its times, and each stop keeps its pickup/drop_off flags, so times increase with stop_sequence, no stop departs before it arrives and the terminal departure equals the terminal arrival. revised_arrival_local must be strictly later than the origin departure of that trip under the new version, otherwise the notice is refused as IMPOSSIBLE_TIMETABLE and nothing is published. The previous version is marked SUPERSEDED and the new one CURRENT; every BOOKED rail booking whose trip_id and service_date match becomes CHANGE_PENDING with change_notice_id set; the change case opens as OPEN. Offers priced against the superseded version are not withdrawn but fail revalidation with TIMETABLE_VERSION_SUPERSEDED, so the coordinator must search and revalidate on the new version. No lodging booking, no arrival on the travel booking reference and no other visit fact changes here. A corrected notice supersedes the earlier notice, which becomes CORRECTED and stays readable; a NO_SERVICE or CANCELED notice leaves matched bookings CHANGE_PENDING for the coordinator to cancel under the fare rule. Refuses an unknown trip_id, a service_date on which the trip does not operate, an unknown enum value, or a new version identical to the previous one.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Operator notice identifier, e.g. alert-TRN-406-20260806.",
+          "name": "notice_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Trip the notice affects, e.g. TRN-406.",
+          "name": "trip_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Affected service date as YYYYMMDD, matching GTFS-RT startDate.",
+          "name": "service_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Version the bookings were priced against, e.g. 2026-SUMMER.",
+          "name": "previous_timetable_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Version the notice publishes, e.g. 2026-SUMMER-R1.",
+          "name": "new_timetable_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SCHEDULED, SKIPPED, CANCELED, NO_DATA or UNSCHEDULED.",
+          "name": "schedule_relationship",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SIGNIFICANT_DELAYS, MODIFIED_SERVICE, NO_SERVICE, DETOUR or OTHER_EFFECT.",
+          "name": "effect",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CONSTRUCTION, MAINTENANCE, WEATHER, TECHNICAL_PROBLEM or OTHER_CAUSE.",
+          "name": "cause",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "UNKNOWN_SEVERITY, INFO, WARNING or SEVERE.",
+          "name": "severity_level",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Short operator header, e.g. revised Bloomington arrival 22:15.",
+          "name": "header_text",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Longer operator text naming the superseding timetable version.",
+          "name": "description_text",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Revised destination arrival, local wall clock YYYY-MM-DDTHH:MM:SS.",
+          "name": "revised_arrival_local",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "UTC instant from which the notice is active.",
+          "name": "active_period_start",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional UTC instant at which the notice lapses.",
+          "nullable": true,
+          "name": "active_period_end",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional earlier notice this one corrects.",
+          "nullable": true,
+          "name": "supersedes_notice_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notice": {
+              "notice_id": "alert-TRN-406-20260806",
+              "trip_id": "TRN-406",
+              "service_date": "20260806",
+              "previous_timetable_version": "2026-SUMMER",
+              "new_timetable_version": "2026-SUMMER-R1",
+              "schedule_relationship": "SCHEDULED",
+              "effect": "SIGNIFICANT_DELAYS",
+              "cause": "CONSTRUCTION",
+              "severity_level": "WARNING",
+              "header_text": "Train 406 delayed; revised Bloomington arrival 22:15",
+              "revised_arrival_local": "2026-08-06T22:15:00",
+              "active_period_start": "2026-07-22T14:00:00Z",
+              "status": "PUBLISHED",
+              "published_at": "2026-07-22T14:02:00Z",
+              "matched_rail_booking_references": [
+                "RB-2026-0001"
+              ],
+              "change_case_status": "OPEN"
+            },
+            "timetable_version": {
+              "version": "2026-SUMMER-R1",
+              "status": "CURRENT",
+              "supersedes": "2026-SUMMER",
+              "cancelled": false,
+              "stop_times": [
+                {
+                  "stop_sequence": 1,
+                  "station_code": "CHI",
+                  "arrival_time_local": "15:55:00",
+                  "departure_time_local": "15:55:00",
+                  "pickup": true,
+                  "drop_off": false
+                },
+                {
+                  "stop_sequence": 2,
+                  "station_code": "BLM",
+                  "arrival_time_local": "22:15:00",
+                  "departure_time_local": "22:15:00",
+                  "pickup": false,
+                  "drop_off": true
+                }
+              ]
+            },
+            "rail_bookings": [
+              {
+                "rail_booking_reference": "RB-2026-0001",
+                "status": "CHANGE_PENDING",
+                "change_notice_id": "alert-TRN-406-20260806"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "TIMETABLE_VERSION_MISMATCH",
+              "message": "2026-SUMMER is not the version in force for TRN-406 on 20260806.",
+              "field": "previous_timetable_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_visit_mirror",
+      "goal": "Mirror the SpeakerDesk visit handoff so every search, offer, booking, notice and travel reference can cite it; this is the gate that creates the visit reference record TravelBook works from.",
+      "behavior": "Creates visit mirror version 1 for an unseen visit_reference. If the visit already exists, the call records a NEW version (version = active + 1, supersedes the active version, which becomes SUPERSEDED but stays readable) only when at least one of arrival_after_local, departure_before_local, dietary_code, accessibility_code, speaker_name, origin_city or meeting_needs differs; identical values are refused as DUPLICATE_VISIT_VERSION and change nothing. Refuses an unknown or empty visit_reference, an arrival/departure pair where arrival_after_local is not strictly before departure_before_local, a code outside the shared dietary set (NONE, VEGETARIAN, VEGAN, GLUTEN_FREE, NUT_FREE) or accessibility set (NONE, STEP_FREE, WHEELCHAIR_SPACE, SIGN_INTERPRETER), and a meeting_kind outside KEYNOTE, ROUNDTABLE, BRIEFING. Every version derives required_nights as the local nights from the arrival date through the night before the departure date. On a revision it recomputes required_nights from the new windows and re-evaluates window_compliance on every live rail and lodging booking for the visit (a booking that no longer fits becomes BREACH with the visit version and window named in window_compliance_reason); no booking is silently cancelled or amended. Returns the new visit version, the visit's bookings and its travel booking reference.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Opaque SpeakerDesk reference; TravelBook never mints it.",
+          "name": "visit_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Speaker named on the accepted invitation.",
+          "name": "speaker_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Speaker's origin city (e.g. Chicago); its station is the OUTBOUND origin.",
+          "name": "origin_city",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Earliest permitted local arrival, wall clock YYYY-MM-DDTHH:MM:SS, strict.",
+          "name": "arrival_after_local",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Latest permitted local departure, wall clock YYYY-MM-DDTHH:MM:SS, strict.",
+          "name": "departure_before_local",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "NONE, VEGETARIAN, VEGAN, GLUTEN_FREE or NUT_FREE; carried, never acted on here.",
+          "name": "dietary_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "NONE, STEP_FREE, WHEELCHAIR_SPACE or SIGN_INTERPRETER.",
+          "name": "accessibility_code",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Objects with meeting_kind (KEYNOTE, ROUNDTABLE, BRIEFING), date (YYYY-MM-DD), start_local and end_local (HH:MM) and room_name.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "name": "meeting_needs",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "visit": {
+              "visit_reference": "VISIT-SD-2026-0417",
+              "version": 1,
+              "supersedes_version": null,
+              "superseded_by_version": null,
+              "status": "ACTIVE",
+              "speaker_name": "Dr. Lena Kowalski",
+              "origin_city": "Chicago",
+              "arrival_after_local": "2026-08-06T18:00:00",
+              "departure_before_local": "2026-08-08T14:00:00",
+              "required_nights": [
+                "2026-08-06",
+                "2026-08-07"
+              ],
+              "dietary_code": "VEGETARIAN",
+              "accessibility_code": "STEP_FREE",
+              "meeting_needs": [
+                {
+                  "meeting_kind": "KEYNOTE",
+                  "date": "2026-08-07",
+                  "start_local": "09:00",
+                  "end_local": "10:00",
+                  "room_name": "Kettler Auditorium"
+                }
+              ],
+              "received_at": "2026-07-20T14:05:00Z"
+            },
+            "rail_bookings": [],
+            "lodging_bookings": [],
+            "travel_booking_reference": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VISIT_NOT_FOUND",
+              "message": "No visit mirror exists for visit_reference VISIT-SD-2026-9999; mirror the SpeakerDesk handoff first.",
+              "field": "visit_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "revalidate_rail_offer",
+      "goal": "Re-check a time-limited rail offer against the clock, offer status, current seat inventory, party size and the timetable version still in force, storing the verdict that book_rail and rebook_rail require.",
+      "behavior": "Always stores a verdict on the offer with checked_at equal to current_time and returns it; a failed verdict is a completed business outcome, not a refusal. Verdict is VALID only when the offer is ISSUED and unexpired, its travellers still fit the seats left, its price still matches the fare rule, and the timetable version it was priced against is still the version in force for that trip and service date. Otherwise INVALID with reason_code OFFER_EXPIRED, OFFER_NOT_ISSUED, INSUFFICIENT_PLACES, TIMETABLE_VERSION_SUPERSEDED or PRICE_CHANGED; the price is never silently applied. Refuses only an unknown offer_id or a visit_reference that does not own the offer.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Mirrored visit the offer was issued for.",
+          "name": "visit_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Rail offer to revalidate.",
+          "name": "offer_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "offer_id": "ROF-7f3a91",
+            "revalidation": {
+              "status": "VALID",
+              "checked_at": "2026-07-20T14:06:00Z",
+              "reason_code": null,
+              "expected_price_usd": 64.0,
+              "confirmed_price_usd": 64.0,
+              "confirmed_places_remaining": 38,
+              "timetable_version": "2026-SUMMER"
+            },
+            "booking_ready": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "OFFER_NOT_FOUND",
+              "message": "No rail offer exists with the supplied offer_id.",
+              "field": "offer_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "revalidate_room_offer",
+      "goal": "Re-check a time-limited room offer against the clock, its status, the rate-plan version still current and the rooms left on every night, storing the verdict book_lodging and its replacement path require.",
+      "behavior": "Always stores a verdict with checked_at equal to current_time and returns it; a failed verdict is a completed business outcome, not a refusal. VALID only when the offer is ISSUED and unexpired, its rate_plan_code is still at the priced rate_plan_version for that hotel, rooms_remaining covers its rooms on every night, and its total still matches the plan's nightly rate. Otherwise INVALID with reason_code OFFER_EXPIRED, OFFER_NOT_ISSUED, RATE_PLAN_VERSION_SUPERSEDED, INSUFFICIENT_ROOMS or PRICE_CHANGED. Refuses only an unknown offer_id or a visit_reference that does not own the offer.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Mirrored visit the offer was issued for.",
+          "name": "visit_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Room offer to revalidate.",
+          "name": "offer_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "offer_id": "HOF-3c81ad",
+            "revalidation": {
+              "status": "VALID",
+              "checked_at": "2026-07-20T14:13:00Z",
+              "reason_code": null,
+              "expected_price_usd": 378.0,
+              "confirmed_price_usd": 378.0,
+              "confirmed_rooms_remaining": {
+                "2026-08-06": 2,
+                "2026-08-07": 2
+              },
+              "rate_plan_version": 1
+            },
+            "booking_ready": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "OFFER_NOT_FOUND",
+              "message": "No room offer exists with the supplied offer_id.",
+              "field": "offer_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "revise_travel_booking_reference",
+      "goal": "Re-issue the travel booking reference with a higher revision, after a rebook, for a mis-keyed citation, or to revive a CANCELLED reference once live components exist again, so SpeakerDesk always reads the current arrival and hotel address on the same reference string.",
+      "behavior": "Preconditions: a reference exists for the visit; the supplied rail and lodging booking references belong to the same visit and are live (BOOKED, CHANGE_PENDING or LATE_ARRIVAL_NOTED). Effects: revision increments by one; rail_booking_reference and lodging_booking_reference are replaced; booked_arrival_local and booked_arrival_utc are re-derived from the cited rail booking and hotel_address from the cited lodging booking, so the caller cannot type either value; status becomes REVISED, including when the reference was CANCELLED because a cited component was cancelled and both new components are live, so a cancel-then-rebook chain restores the visit's handoff on the same stable reference string; change_summary states what changed and updated_at is set; every earlier revision, including the cancelled one, stays readable. rebook_rail and book_lodging with a replacement already perform this automatically while the reference stands, so an explicit call is needed for a mis-keyed citation, a citation that lags a replacement, or a cancelled reference whose visit is live again. Refuses an unknown reference, a component belonging to another visit, a terminal component, or a call that would not change anything.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Mirrored visit the reference belongs to.",
+          "name": "visit_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Stable reference string to revise, e.g. TB-2026-0001.",
+          "name": "travel_booking_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Rail booking to cite from now on; it must be live.",
+          "name": "rail_booking_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Lodging booking to cite from now on; it must be live.",
+          "name": "lodging_booking_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "What the revision changes, e.g. cited the rebooked segment after the timetable change.",
+          "name": "change_summary",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "travel_booking_reference": {
+              "travel_booking_reference": "TB-2026-0001",
+              "visit_reference": "VISIT-SD-2026-0417",
+              "revision": 2,
+              "rail_booking_reference": "RB-2026-0002",
+              "lodging_booking_reference": "LB-2026-0001",
+              "booked_arrival_local": "2026-08-06T22:15:00",
+              "booked_arrival_utc": "2026-08-07T02:15:00Z",
+              "hotel_address": {
+                "lines": [
+                  "900 E 7th St"
+                ],
+                "city_name": "Bloomington",
+                "state_code": "IN",
+                "postal_code": "47405",
+                "country_code": "US"
+              },
+              "status": "REVISED",
+              "change_summary": "cited the rebooked rail segment after the timetable change",
+              "issued_at": "2026-07-20T14:30:00Z",
+              "updated_at": "2026-07-22T15:10:00Z"
+            },
+            "previous_revisions": [
+              {
+                "revision": 1,
+                "rail_booking_reference": "RB-2026-0001",
+                "booked_arrival_local": "2026-08-06T18:40:00",
+                "status": "ISSUED"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "COMPONENT_NOT_LIVE",
+              "message": "RB-2026-0001 is REBOOKED and cannot be cited on a new revision.",
+              "field": "rail_booking_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_hotels",
+      "goal": "Find Bloomington hotels near Kettler Hall with address, distance, check-in times, step-free facts and the rooms still sellable on each visit night, so the coordinator can pick a property for the stay.",
+      "behavior": "Requires a mirrored visit_reference; stay dates default to the visit's required_nights and may be overridden by check_in_date and check_out_date. Returns every ACTIVE hotel whose distance from Kettler Hall is within radius_km when supplied, with address, geo code, distance, property-local check-in/check-out times, front_desk_24h, step_free_entrance, each room type with bed type, max occupancy and step_free flag, and per-night rooms_remaining computed from the append-only availability observations as of current_time. Reports step_free_suitable true when the visit accessibility_code is STEP_FREE or WHEELCHAIR_SPACE and the hotel has a step-free room type with rooms on every night. Refuses an unknown visit_reference or a stay that is not a positive number of nights. Never changes state.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Mirrored visit supplying the required nights and accessibility requirement.",
+          "name": "visit_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Optional maximum distance from Kettler Hall in kilometres.",
+          "nullable": true,
+          "name": "radius_km",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional local check-in date YYYY-MM-DD; defaults to the visit's first night.",
+          "nullable": true,
+          "name": "check_in_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional local check-out date YYYY-MM-DD; defaults to the day after the last night.",
+          "nullable": true,
+          "name": "check_out_date",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "hotels": [
+              {
+                "hotel_id": "HTL-KETTLER-INN",
+                "name": "Kettler Hall Inn",
+                "address": {
+                  "lines": [
+                    "900 E 7th St"
+                  ],
+                  "city_name": "Bloomington",
+                  "state_code": "IN",
+                  "postal_code": "47405",
+                  "country_code": "US"
+                },
+                "geo_code": {
+                  "latitude": 39.1682,
+                  "longitude": -86.5231
+                },
+                "distance": {
+                  "value": 0.4,
+                  "unit": "KM"
+                },
+                "timezone": "America/Indiana/Indianapolis",
+                "check_in_time": "15:00",
+                "check_out_time": "12:00",
+                "front_desk_24h": true,
+                "step_free_entrance": true,
+                "step_free_suitable": true,
+                "room_types": [
+                  {
+                    "room_type_code": "ACCESSIBLE-KING",
+                    "bed_type": "KING",
+                    "category": "SUPERIOR_ROOM",
+                    "max_occupancy": 2,
+                    "step_free": true,
+                    "rooms_remaining": {
+                      "2026-08-06": 2,
+                      "2026-08-07": 2
+                    }
+                  }
+                ]
+              }
+            ],
+            "stay": {
+              "check_in_date": "2026-08-06",
+              "check_out_date": "2026-08-08",
+              "nights": 2
+            },
+            "count": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VISIT_NOT_FOUND",
+              "message": "No visit mirror exists for the supplied visit_reference.",
+              "field": "visit_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_rail_offers",
+      "goal": "Search the Chicago-Bloomington corridor for services inside the visit windows and issue one priced, time-limited rail offer per operating service and fare class, giving the coordinator the local departure and arrival, seats left, timetable version and expiry needed to choose a train.",
+      "behavior": "Requires a mirrored visit_reference. Returns one ISSUED offer per service that operates on service_date, has seats left for the party in the fare class, departs at or after earliest_departure_local when supplied and arrives at or before latest_arrival_local when supplied; times compare as property-local wall clock for America/Indiana/Indianapolis. Priced against the timetable version in force for that trip on that service date; places_remaining is class capacity minus seats held by live bookings; expires_at is current_time plus 30 minutes; the free-cancellation deadline comes from the fare rule. Services that do not operate, are cancelled by the version in force, or lack seats are omitted, so an empty result is explained by get_rail_service. Refuses an unknown station code, an unknown fare_class, a service_date outside every service calendar, or travellers below 1.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Mirrored visit the offers are issued for.",
+          "name": "visit_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Boarding station code: CHI for the outbound, BLM for the return.",
+          "name": "origin_station_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Alighting station code: BLM for the outbound, CHI for the return.",
+          "name": "destination_station_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local service date, YYYY-MM-DD.",
+          "name": "service_date",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Party size, at least 1; also checked against seats left.",
+          "name": "travellers",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional COACH or BUSINESS filter; omit for one offer per class.",
+          "nullable": true,
+          "name": "fare_class",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional local HH:MM:SS lower bound on departure.",
+          "nullable": true,
+          "name": "earliest_departure_local",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional local HH:MM:SS upper bound on arrival.",
+          "nullable": true,
+          "name": "latest_arrival_local",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "offers": [
+              {
+                "offer_id": "ROF-7f3a91",
+                "trip_id": "TRN-406",
+                "service_date": "2026-08-06",
+                "fare_class": "COACH",
+                "travellers": 1,
+                "price_usd": 64.0,
+                "fare_rule_code": "COACH-FLEX",
+                "timetable_version": "2026-SUMMER",
+                "departure_local": "15:55:00",
+                "arrival_local": "18:40:00",
+                "places_remaining": 38,
+                "free_cancellation_deadline_utc": "2026-08-05T19:55:00Z",
+                "expires_at": "2026-07-20T14:35:00Z",
+                "status": "ISSUED"
+              }
+            ],
+            "count": 1,
+            "timetable_versions_in_force": [
+              "2026-SUMMER"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "UNKNOWN_STATION",
+              "message": "Station code IND is not in the corridor catalogue.",
+              "field": "origin_station_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_room_offers",
+      "goal": "Issue one time-limited USD room offer per room type and current rate-plan version for a hotel and stay, with total, per-night breakdown and the property-local cancellation deadline, so the coordinator can pick a room and revalidate it before purchase.",
+      "behavior": "Requires a mirrored visit_reference and a known hotel_id. The stay must cover every night in the visit's required_nights: check_in_date at or before the first required night and check_out_date at or after the day after the last required night (2026-08-06 to 2026-08-08 for the opening visit). Issues one ISSUED offer per room type and current rate-plan version whose rooms_remaining covers the requested rooms on every night and whose max_occupancy times rooms covers guests; offer total is the nightly rate summed over the nights, expires_at is current_time plus 30 minutes, and free_cancellation_deadline_local is the property-local wall clock derived from the plan's free-cancellation hours before check-in, or null for a non-refundable plan. Offers for sold-out or over-occupancy combinations are omitted, and an all-empty result is explained by the per-night rooms_remaining in search_hotels. Refuses an unknown hotel_id, a stay that misses a required night, or rooms below 1.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Mirrored visit the offers are issued for.",
+          "name": "visit_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Property from search_hotels, e.g. HTL-KETTLER-INN.",
+          "name": "hotel_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local check-in date YYYY-MM-DD, 2026-08-06 for the keynote stay.",
+          "name": "check_in_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local check-out date YYYY-MM-DD, 2026-08-08 for the keynote stay.",
+          "name": "check_out_date",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Rooms requested, at least 1; each room-night must be available.",
+          "name": "rooms",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Adults staying; must fit the room type's occupancy times rooms.",
+          "name": "guests",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "offers": [
+              {
+                "offer_id": "HOF-3c81ad",
+                "hotel_id": "HTL-KETTLER-INN",
+                "room_type_code": "ACCESSIBLE-KING",
+                "rate_plan_code": "FLEX-RO",
+                "rate_plan_version": 1,
+                "board_type": "ROOM_ONLY",
+                "check_in_date": "2026-08-06",
+                "check_out_date": "2026-08-08",
+                "nights": 2,
+                "guests": 1,
+                "rooms": 1,
+                "nightly_breakdown": [
+                  {
+                    "stay_date": "2026-08-06",
+                    "rate_usd": 189.0
+                  },
+                  {
+                    "stay_date": "2026-08-07",
+                    "rate_usd": 189.0
+                  }
+                ],
+                "total_usd": 378.0,
+                "free_cancellation_deadline_local": "2026-08-04T15:00:00",
+                "expires_at": "2026-07-20T14:35:00Z",
+                "available": true,
+                "status": "ISSUED"
+              }
+            ],
+            "count": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "HOTEL_NOT_FOUND",
+              "message": "No hotel exists with hotel_id HTL-UNKNOWN.",
+              "field": "hotel_id"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

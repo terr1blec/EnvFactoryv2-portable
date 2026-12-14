@@ -1,0 +1,2728 @@
+{
+  "name": "SourceArchive",
+  "description": "SourceArchive is the Port Agnes Library local-history room's archival evidence console, where the archivist accessions cited sources and their revisions, gates consultation of restricted material, opens page and image anchors, and records citation checks that support or challenge a museum object's attribution claim.",
+  "domain": "academic",
+  "entities": [
+    {
+      "name": "SourceDocument",
+      "role": "One accessioned holding in the Port Agnes Library local-history room and the unit the museum curator cites; owns archival identity, description, access conditions and rights, but never attribution, bibliography or loan facts.",
+      "visibility": "direct",
+      "lifecycle": "Created only by register_source_document, which mints source_reference and revision 1 with its anchor index. Description and access fields change only through correct_source_document, which appends to corrections[]. status moves active -> retired via retire_source_document and retired -> active via reinstate_source_document. Read by search_holdings and get_source_document; consumed by open_passage, record_citation_check and record_access_decision, whose refusals depend on status, access_condition_code and closure_until.",
+      "fields": [
+        {
+          "name": "source_reference",
+          "type": "string",
+          "description": "Room-minted immutable reference code in the form PA-LH-<collection>-<4 digits>, e.g. PA-LH-HCR-0001; never reused for another document, including after retirement."
+        },
+        {
+          "name": "former_references",
+          "type": "array",
+          "description": "Legacy call numbers carried by the document as strings; unique across all holdings including retired ones; searchable and extended only by correct_source_document."
+        },
+        {
+          "name": "collection_reference",
+          "type": "string",
+          "description": "Archival collection code: PA-LH-HCR (Harbor Commission records), PA-LH-CEP (City Engineer plat books), PA-LH-SDB (Sorensen & Dahl boatyard papers), PA-LH-PAR (Port Agnes Register morgue) or PA-LH-HPS (Harbor photographic survey)."
+        },
+        {
+          "name": "series_title",
+          "type": "string",
+          "description": "Series within the collection per ISAD(G) 3.1.4; null when the document sits at collection level."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Title as catalogued by the room."
+        },
+        {
+          "name": "creator_name_as_printed",
+          "type": "string",
+          "description": "Creator as printed on the item, not an authority heading; the name an attribution claim is tested against."
+        },
+        {
+          "name": "issuing_body",
+          "type": "string",
+          "description": "Body that issued or published the item, as printed; null for unique manuscripts and photographs."
+        },
+        {
+          "name": "document_kind",
+          "type": "string",
+          "description": "Closed catalog value: harbor_commission_report, city_directory, plat_map, newspaper_issue, photograph, postcard, manuscript_ledger, oral_history_transcript, pamphlet or typescript_study."
+        },
+        {
+          "name": "dates_of_creation_display",
+          "type": "string",
+          "description": "Human-readable date statement as catalogued, e.g. '1908-1916' or 'ca. 1912'."
+        },
+        {
+          "name": "date_earliest",
+          "type": "string",
+          "description": "ISO date (YYYY-MM-DD) lower bound of creation; null when unknown. Used for search_holdings date-range filtering."
+        },
+        {
+          "name": "date_latest",
+          "type": "string",
+          "description": "ISO date (YYYY-MM-DD) upper bound of creation; null when unknown."
+        },
+        {
+          "name": "place_of_creation",
+          "type": "string",
+          "description": "Place of creation or publication as catalogued."
+        },
+        {
+          "name": "extent",
+          "type": "string",
+          "description": "Extent statement per ISAD(G) 3.1.5, e.g. '42 p.' or '1 photograph: b&w; 13 x 18 cm'."
+        },
+        {
+          "name": "language_code",
+          "type": "string",
+          "description": "ISO 639-1 language of the item, e.g. 'en'; echoed as document_language on every citation check drawn from this document."
+        },
+        {
+          "name": "publisher_or_printer_note",
+          "type": "string",
+          "description": "Printer or publisher statement transcribed from the item; null when none."
+        },
+        {
+          "name": "edition_statement_note",
+          "type": "string",
+          "description": "ISBD area 2 edition or printing wording, used to tell one printing from another; null when the item carries none."
+        },
+        {
+          "name": "library_work_id",
+          "type": "string",
+          "description": "LibraryCatalog work identifier supplied by the curator; peer-owned, never minted here, nullable until bound."
+        },
+        {
+          "name": "library_author_id",
+          "type": "string",
+          "description": "LibraryCatalog author identifier supplied by the curator; peer-owned, nullable."
+        },
+        {
+          "name": "library_edition_id",
+          "type": "string",
+          "description": "LibraryCatalog edition identifier supplied by the curator; peer-owned; at most one active document may carry a given value."
+        },
+        {
+          "name": "access_condition_code",
+          "type": "string",
+          "description": "Closed catalog value: open, reading_room_only, donor_restricted, closed_period or unprocessed; governs whether open_passage needs an access decision."
+        },
+        {
+          "name": "closure_until",
+          "type": "string",
+          "description": "ISO date of the last closed local day; required when access_condition_code is closed_period and null otherwise. The document becomes openable on the following local day and no access decision can override it."
+        },
+        {
+          "name": "access_note",
+          "type": "string",
+          "description": "Free-text access condition statement per ISAD(G) 3.4.1 / EAD3 accessrestrict; null when none."
+        },
+        {
+          "name": "rights_note",
+          "type": "string",
+          "description": "Conditions governing reproduction per ISAD(G) 3.4.2; null when none."
+        },
+        {
+          "name": "reproduction_permitted",
+          "type": "boolean",
+          "description": "Whether images may be reproduced; false still permits citation and short quotation downstream."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "active or retired; only an active document can be opened, checked or given an access decision."
+        },
+        {
+          "name": "retired_at",
+          "type": "string",
+          "description": "ISO 8601 instant in America/Chicago when the document was retired; null while active."
+        },
+        {
+          "name": "retirement_reason_code",
+          "type": "string",
+          "description": "Closed catalog value recorded at retirement: issuer_retraction, registered_in_error, donor_withdrawal, unrecoverable_damage or deaccessioned; null while active."
+        },
+        {
+          "name": "retirement_note",
+          "type": "string",
+          "description": "Archivist's note recorded at retirement; null while active."
+        },
+        {
+          "name": "current_revision_id",
+          "type": "string",
+          "description": "revision_id of the current SourceRevision; the only revision that can back a new or rechecked citation check."
+        },
+        {
+          "name": "revision_count",
+          "type": "integer",
+          "description": "Number of revisions accessioned for this document, starting at 1."
+        },
+        {
+          "name": "catalogued_at",
+          "type": "string",
+          "description": "ISO 8601 instant in America/Chicago when the document was registered; server-set."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "ISO 8601 instant in America/Chicago of the last metadata correction, revision accession, retirement or reinstatement; server-set."
+        },
+        {
+          "name": "corrections",
+          "type": "array",
+          "description": "Append-only metadata-correction history; each entry is {correction_index, reason_code, note, changed_fields[], prior_values{}, at} and is never rewritten."
+        }
+      ]
+    },
+    {
+      "name": "SourceRevision",
+      "role": "One immutable version of a source document (original item, issuer reissue, corrected scan or replacement copy); revision identity, not wording, is what a citation check binds to.",
+      "visibility": "direct",
+      "lifecycle": "Revision 1 is minted inside register_source_document with revision_kind original_item. Later revisions are minted only by record_source_revision, which atomically marks the prior current revision superseded and stales every citable check bound to it. Revisions are never edited: a content change is a new revision. Read through get_source_document's revision chain and addressed by revision_id in open_passage.",
+      "fields": [
+        {
+          "name": "revision_id",
+          "type": "string",
+          "description": "Immutable identifier in the form <source_reference>-R<n>, e.g. PA-LH-HCR-0001-R2."
+        },
+        {
+          "name": "source_reference",
+          "type": "string",
+          "description": "The document this revision belongs to."
+        },
+        {
+          "name": "revision_number",
+          "type": "integer",
+          "description": "Sequence number within the document, starting at 1 and increasing by one per accession."
+        },
+        {
+          "name": "revision_kind",
+          "type": "string",
+          "description": "original_item for revision 1; issuer_reissue, corrected_scan or replacement_copy for later revisions."
+        },
+        {
+          "name": "issued_date",
+          "type": "string",
+          "description": "ISO date the printing or reissue was issued by its creator; may predate the local received_at."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "ISO 8601 instant in America/Chicago when the room accessioned this revision; server-set, never caller-supplied."
+        },
+        {
+          "name": "file_hash",
+          "type": "string",
+          "description": "SHA-256 digest of the captured file as 64 lowercase hex characters; compared when a corrected_scan is accessioned."
+        },
+        {
+          "name": "file_name",
+          "type": "string",
+          "description": "Name of the captured file, e.g. hcr_1911_annual_report.pdf."
+        },
+        {
+          "name": "page_count",
+          "type": "integer",
+          "description": "Number of pages captured in this revision."
+        },
+        {
+          "name": "plate_count",
+          "type": "integer",
+          "description": "Number of plates or illustrations captured in this revision."
+        },
+        {
+          "name": "anchor_coverage_summary",
+          "type": "string",
+          "description": "Short server-derived summary of the anchor index, e.g. '42 page anchors; 2 image regions'."
+        },
+        {
+          "name": "change_summary",
+          "type": "string",
+          "description": "What changed against the prior revision; null for revision 1 and required for every later revision."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "current or superseded."
+        },
+        {
+          "name": "superseded_at",
+          "type": "string",
+          "description": "ISO 8601 instant in America/Chicago when the revision stopped being current; null while current."
+        },
+        {
+          "name": "superseded_by_revision_id",
+          "type": "string",
+          "description": "revision_id that replaced this one; null while current."
+        },
+        {
+          "name": "supersession_reason_code",
+          "type": "string",
+          "description": "Closed catalog value recorded when superseded: issuer_reissue, corrected_scan, replacement_copy, additional_pages_found or wrong_file_replaced; null while current."
+        }
+      ]
+    },
+    {
+      "name": "AnchorPassage",
+      "role": "The openable unit of a revision: a page, page line range or plate/image region with its transcribed passage, supplying the text that anchor coverage and verbatim checked_wording are validated against.",
+      "visibility": "indirect",
+      "lifecycle": "Minted with its revision at registration or at record_source_revision and immutable thereafter. anchor_ids appear as coverage in get_source_document so the archivist can choose one, and their text or caption is returned only by open_passage; the returned passage is what record_citation_check and recheck_citation_check test checked_wording against.",
+      "fields": [
+        {
+          "name": "anchor_id",
+          "type": "string",
+          "description": "Immutable identifier in the form <revision_id>-A<nn>, e.g. PA-LH-HCR-0001-R1-A07."
+        },
+        {
+          "name": "revision_id",
+          "type": "string",
+          "description": "The revision this passage belongs to."
+        },
+        {
+          "name": "anchor_type",
+          "type": "string",
+          "description": "page, page_line_range or plate_image_region."
+        },
+        {
+          "name": "page_label",
+          "type": "string",
+          "description": "Printed page designation, e.g. 'p. 12'; required for page and page_line_range anchors, null for image regions."
+        },
+        {
+          "name": "page_number",
+          "type": "integer",
+          "description": "Sequential page number within the file when known; null otherwise."
+        },
+        {
+          "name": "line_start",
+          "type": "integer",
+          "description": "First line of the passage on the page; required for page_line_range anchors."
+        },
+        {
+          "name": "line_end",
+          "type": "integer",
+          "description": "Last line of the passage on the page; required for page_line_range anchors."
+        },
+        {
+          "name": "plate_label",
+          "type": "string",
+          "description": "Plate designation, e.g. 'Plate 7'; null when the anchor is a page or carries no plate label."
+        },
+        {
+          "name": "figure_label",
+          "type": "string",
+          "description": "Figure or image designation within a plate; null when absent."
+        },
+        {
+          "name": "image_region",
+          "type": "string",
+          "description": "IIIF Image API 3.0 region string: 'full', 'square', 'x,y,w,h' or 'pct:x,y,w,h', e.g. '1240,380,900,420'; required for plate_image_region anchors and null otherwise."
+        },
+        {
+          "name": "heading",
+          "type": "string",
+          "description": "Heading or column title covering the passage; shown as anchor coverage so an anchor can be chosen."
+        },
+        {
+          "name": "text",
+          "type": "string",
+          "description": "Transcribed passage text; the verbatim source for checked_wording on page and page_line_range anchors."
+        },
+        {
+          "name": "caption",
+          "type": "string",
+          "description": "Caption or inscription transcribed for an illustration; the verbatim source for checked_wording on plate_image_region anchors; null otherwise."
+        },
+        {
+          "name": "is_illustration",
+          "type": "boolean",
+          "description": "True for plate/image-region anchors, false for page text anchors."
+        }
+      ]
+    },
+    {
+      "name": "AccessDecision",
+      "role": "The room's recorded answer to a consultation request for a document that is not open; a refusal is a legitimate readable outcome that tells the curator to find another source.",
+      "visibility": "direct",
+      "lifecycle": "Created only by record_access_decision for a non-open document. Read back inside get_source_document and list_access_decisions, and consumed by open_passage, which requires a granted decision whose valid_from..valid_through range covers the local open date for reading_room_only, donor_restricted and unprocessed documents. Decisions are never edited or deleted; a changed answer is a new decision whose later validity window governs.",
+      "fields": [
+        {
+          "name": "access_decision_reference",
+          "type": "string",
+          "description": "Room-minted identifier in the form PA-AD-<4 digits>, e.g. PA-AD-0001; immutable."
+        },
+        {
+          "name": "source_reference",
+          "type": "string",
+          "description": "The document the request concerns; must be active and not open-accessioned."
+        },
+        {
+          "name": "requester_name",
+          "type": "string",
+          "description": "Name of the person requesting consultation, e.g. 'M. Ostrander, CityMuseum curator'."
+        },
+        {
+          "name": "requester_role",
+          "type": "string",
+          "description": "Closed set: curator, librarian or registrar."
+        },
+        {
+          "name": "purpose",
+          "type": "string",
+          "description": "Closed set: attribution_verification, label_research or provenance_research."
+        },
+        {
+          "name": "decision",
+          "type": "string",
+          "description": "granted or refused; a refused decision is stored and readable like a grant."
+        },
+        {
+          "name": "valid_from",
+          "type": "string",
+          "description": "ISO local date from which the decision applies."
+        },
+        {
+          "name": "valid_through",
+          "type": "string",
+          "description": "ISO local date through which the decision applies, inclusive; null means no expiry."
+        },
+        {
+          "name": "refusal_reason_code",
+          "type": "string",
+          "description": "Required when decision is refused, null when granted: donor_restriction, closure_period, unprocessed_collection, condition_too_fragile or rights_holder_refusal."
+        },
+        {
+          "name": "first_consultation_date",
+          "type": "string",
+          "description": "Optional ISO local date of the first on-site consultation; must be Monday-Saturday, on or after valid_from, and within valid_through when set."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Archivist's note explaining the decision; null when none."
+        },
+        {
+          "name": "decided_by",
+          "type": "string",
+          "description": "The signed-in local-history archivist who recorded the decision."
+        },
+        {
+          "name": "decided_at",
+          "type": "string",
+          "description": "ISO 8601 instant in America/Chicago when the decision was recorded; server-set."
+        }
+      ]
+    },
+    {
+      "name": "CitationCheck",
+      "role": "The room's only citable artifact: a recorded finding that a cited source revision at a named anchor supports, challenges or leaves inconclusive a specific object_number + attribution_version claim; this is the value SelectionDesk cites.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_citation_check only after open_passage recorded a covering open of the document's current revision; rechecked by recheck_citation_check after a reissue (mints a replacement and marks the original replaced); repaired in place by correct_citation_check, which appends to corrections[]; ended by withdraw_citation_check. status becomes stale when its revision is superseded or its document retired, and reinstatement never revives it. Read by get_citation_check and list_citation_checks; citable is the boolean SelectionDesk consumes.",
+      "fields": [
+        {
+          "name": "citation_check_reference",
+          "type": "string",
+          "description": "Room-minted immutable identifier in the form PA-CC-<5 digits>, e.g. PA-CC-00042."
+        },
+        {
+          "name": "object_number",
+          "type": "string",
+          "description": "CollectionIndex object identifier supplied by the curator and recorded verbatim, e.g. '1998.42.7'."
+        },
+        {
+          "name": "attribution_version",
+          "type": "string",
+          "description": "CollectionIndex attribution version the claim is about, recorded verbatim, e.g. '3'."
+        },
+        {
+          "name": "claim_element",
+          "type": "string",
+          "description": "Closed set: maker, date_of_making, place_of_making or provenance."
+        },
+        {
+          "name": "claim_summary",
+          "type": "string",
+          "description": "The curator's stated claim being tested, in the curator's words; required even when the finding is inconclusive."
+        },
+        {
+          "name": "checked_wording",
+          "type": "string",
+          "description": "Verbatim wording taken from the opened passage; null only when finding is inconclusive."
+        },
+        {
+          "name": "finding",
+          "type": "string",
+          "description": "supports, challenges or inconclusive."
+        },
+        {
+          "name": "document_language",
+          "type": "string",
+          "description": "Language code copied from the source document at check time."
+        },
+        {
+          "name": "source_reference",
+          "type": "string",
+          "description": "The document cited."
+        },
+        {
+          "name": "revision_id",
+          "type": "string",
+          "description": "The revision the evidence was read in; the binding that staleness is computed from."
+        },
+        {
+          "name": "revision_number",
+          "type": "integer",
+          "description": "Copy of that revision's sequence number for display."
+        },
+        {
+          "name": "anchor_type",
+          "type": "string",
+          "description": "page, page_line_range or plate_image_region; copied from the opened anchor."
+        },
+        {
+          "name": "page_anchor",
+          "type": "object",
+          "description": "{page_label, line_start, line_end} copied from the opened anchor; null for image anchors."
+        },
+        {
+          "name": "image_anchor",
+          "type": "object",
+          "description": "{plate_label, figure_label, image_region} copied from the opened anchor; null for page anchors."
+        },
+        {
+          "name": "library_work_id",
+          "type": "string",
+          "description": "LibraryCatalog work identifier echoed for the label; null when the curator supplied none and the document carries no binding."
+        },
+        {
+          "name": "library_author_id",
+          "type": "string",
+          "description": "LibraryCatalog author identifier echoed for the label; null when absent."
+        },
+        {
+          "name": "library_edition_id",
+          "type": "string",
+          "description": "LibraryCatalog edition identifier echoed for the label; must match the document's bound edition when that binding exists."
+        },
+        {
+          "name": "opened_at",
+          "type": "string",
+          "description": "opened_at of the OpenEvent that covers this check; never later than checked_at."
+        },
+        {
+          "name": "checked_at",
+          "type": "string",
+          "description": "ISO 8601 instant in America/Chicago when the check was recorded; server-set."
+        },
+        {
+          "name": "checked_by",
+          "type": "string",
+          "description": "The signed-in local-history archivist."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "citable, stale, replaced or withdrawn."
+        },
+        {
+          "name": "citable",
+          "type": "boolean",
+          "description": "True only while status is citable; the flag SelectionDesk and ExhibitionDesk verify before approval."
+        },
+        {
+          "name": "status_reason_code",
+          "type": "string",
+          "description": "source_revision_superseded, source_document_retired, replaced_by_recheck or withdrawn_by_archivist; null while citable."
+        },
+        {
+          "name": "replaces_check_reference",
+          "type": "string",
+          "description": "The earlier check this one replaces, set when minted by recheck_citation_check; null otherwise."
+        },
+        {
+          "name": "replaced_by_check_reference",
+          "type": "string",
+          "description": "The later check that replaced this one; null unless status is replaced."
+        },
+        {
+          "name": "corrections",
+          "type": "array",
+          "description": "Append-only check-correction history; each entry is {correction_index, reason_code, note, changed_fields[], prior_values{}, at}."
+        },
+        {
+          "name": "events",
+          "type": "array",
+          "description": "Local audit trail of status transitions, each {event, at, reason_code, note}; kept out of any peer payload."
+        }
+      ]
+    },
+    {
+      "name": "OpenEvent",
+      "role": "Records that one revision was opened at a covering range by the signed-in archivist, making the cite-only-what-was-consulted rule checkable rather than asserted.",
+      "visibility": "internal",
+      "lifecycle": "Created only by open_passage, which also returns the passage text or caption. Never edited or deleted. Consulted by record_citation_check and recheck_citation_check to confirm a covering open exists for the revision and anchor, and its opened_at is copied onto the check it backs. Not exposed as its own record; only the opened_at instant and the passage are returned.",
+      "fields": [
+        {
+          "name": "open_event_id",
+          "type": "string",
+          "description": "Immutable identifier in the form PA-OPEN-<6 digits>."
+        },
+        {
+          "name": "revision_id",
+          "type": "string",
+          "description": "The revision opened."
+        },
+        {
+          "name": "source_reference",
+          "type": "string",
+          "description": "The document the opened revision belongs to."
+        },
+        {
+          "name": "anchor_id",
+          "type": "string",
+          "description": "The anchor passage opened."
+        },
+        {
+          "name": "anchor_type",
+          "type": "string",
+          "description": "page, page_line_range or plate_image_region."
+        },
+        {
+          "name": "page_label",
+          "type": "string",
+          "description": "Page label of the opened anchor; null for image anchors."
+        },
+        {
+          "name": "line_start",
+          "type": "integer",
+          "description": "First line opened; null unless a page_line_range anchor."
+        },
+        {
+          "name": "line_end",
+          "type": "integer",
+          "description": "Last line opened; null unless a page_line_range anchor."
+        },
+        {
+          "name": "plate_label",
+          "type": "string",
+          "description": "Plate label of the opened anchor; null for page anchors."
+        },
+        {
+          "name": "image_region",
+          "type": "string",
+          "description": "IIIF region string of the opened image anchor; null for page anchors."
+        },
+        {
+          "name": "opened_at",
+          "type": "string",
+          "description": "ISO 8601 instant in America/Chicago when the passage was opened; server-set from the simulator clock."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "correct_citation_check",
+      "goal": "Repair a mis-keyed anchor, mis-transcribed wording, claim summary, claim element, finding or wrong peer identifier on an existing check while retaining the originals in an append-only correction history.",
+      "behavior": "Applies only the supplied fields, appends one corrections[] entry with the reason code, note, changed fields and prior values, and leaves opened_at, checked_at, checked_by and the source/revision binding unchanged; a check is never re-keyed to a different source document (record a fresh check instead). A corrected checked_wording must still be found verbatim in the passage of the check's opened revision, otherwise the archivist must withdraw and record a fresh check. Correcting a stale, replaced or withdrawn check is allowed and does not restore its citable flag. Refuses, storing nothing, when reason_code is outside check_correction_reason_code; when no correctable field is supplied; when source_reference or revision_id is targeted; when the corrected checked_wording is not verbatim in the opened passage; when the corrected claim_element or finding is outside its catalog; or when the corrected object_number or attribution_version is blank.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Check to correct, e.g. PA-CC-00001.",
+          "name": "citation_check_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "miskeyed_anchor, miskeyed_peer_identity, miskeyed_wording, misstated_claim, misstated_finding or other_archivist_correction.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "What was wrong and what the correction relies on.",
+          "name": "note",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected verbatim wording from the opened passage.",
+          "nullable": true,
+          "name": "checked_wording",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected statement of the claim tested.",
+          "nullable": true,
+          "name": "claim_summary",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected claim element catalog value.",
+          "nullable": true,
+          "name": "claim_element",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected finding catalog value.",
+          "nullable": true,
+          "name": "finding",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected CollectionIndex object identifier.",
+          "nullable": true,
+          "name": "object_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected CollectionIndex attribution version.",
+          "nullable": true,
+          "name": "attribution_version",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected LibraryCatalog work identifier.",
+          "nullable": true,
+          "name": "library_work_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected LibraryCatalog author identifier.",
+          "nullable": true,
+          "name": "library_author_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected LibraryCatalog edition identifier.",
+          "nullable": true,
+          "name": "library_edition_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "citation_check_reference": "PA-CC-00042",
+            "changed_fields": [
+              "attribution_version"
+            ],
+            "status": "citable",
+            "citable": true,
+            "correction": {
+              "correction_index": 1,
+              "reason_code": "miskeyed_peer_identity",
+              "note": "Curator's attribution version was 3, not 2.",
+              "changed_fields": [
+                "attribution_version"
+              ],
+              "prior_values": {
+                "attribution_version": "2"
+              },
+              "at": "2026-07-20T10:44:51-05:00"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_source_document",
+      "goal": "Repair a catalogued description, access condition or library binding on a document while preserving the prior values in an append-only correction history, so a mis-keyed fact never forces a wrong revision.",
+      "behavior": "Applies only the supplied fields, appends one corrections[] entry naming the reason code, note, changed fields and prior values, and updates updated_at; never alters a revision, its hash, its anchors or any recorded citation check. Supply at least one correctable field. Refuses, storing nothing, when reason_code is outside document_correction_reason_code; when no correctable field is supplied; when source_reference itself, a revision, or a revision's content is targeted; when a new former_reference is already used by another holding; when a new library_edition_id is already bound to another active document; or when the resulting access condition is closed_period without a closure_until, or a closure_until is supplied for a condition other than closed_period or donor_restricted. A document may be corrected while retired, which does not reopen it for opening or checking.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Document to correct, from search_holdings or get_source_document.",
+          "name": "source_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "cataloguing_error, donor_information, issuer_information, binding_correction or access_condition_change.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "What was wrong and what the correction relies on.",
+          "name": "note",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected title.",
+          "nullable": true,
+          "name": "title",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected creator as printed.",
+          "nullable": true,
+          "name": "creator_name_as_printed",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected issuing body.",
+          "nullable": true,
+          "name": "issuing_body",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected series title.",
+          "nullable": true,
+          "name": "series_title",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected date statement.",
+          "nullable": true,
+          "name": "dates_of_creation_display",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected ISO date (YYYY-MM-DD) lower bound.",
+          "nullable": true,
+          "name": "date_earliest",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected ISO date (YYYY-MM-DD) upper bound.",
+          "nullable": true,
+          "name": "date_latest",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected place of creation.",
+          "nullable": true,
+          "name": "place_of_creation",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected extent statement.",
+          "nullable": true,
+          "name": "extent",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected ISO 639-1 language code.",
+          "nullable": true,
+          "name": "language_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected printer or publisher statement.",
+          "nullable": true,
+          "name": "publisher_or_printer_note",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected edition or printing wording.",
+          "nullable": true,
+          "name": "edition_statement_note",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Replacement list of legacy call numbers, each unique across holdings.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "former_references",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected LibraryCatalog work identifier.",
+          "nullable": true,
+          "name": "library_work_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected LibraryCatalog author identifier.",
+          "nullable": true,
+          "name": "library_author_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected LibraryCatalog edition identifier.",
+          "nullable": true,
+          "name": "library_edition_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected access condition catalog value.",
+          "nullable": true,
+          "name": "access_condition_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected closure end date (YYYY-MM-DD); required when the resulting condition is closed_period, permitted for donor_restricted, refused for every other condition.",
+          "nullable": true,
+          "name": "closure_until",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected access note.",
+          "nullable": true,
+          "name": "access_note",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected rights note.",
+          "nullable": true,
+          "name": "rights_note",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Corrected reproduction permission.",
+          "nullable": true,
+          "name": "reproduction_permitted",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "source_reference": "PA-LH-HPS-0004",
+            "updated_at": "2026-07-20T10:02:37-05:00",
+            "changed_fields": [
+              "creator_name_as_printed",
+              "library_edition_id"
+            ],
+            "correction": {
+              "correction_index": 1,
+              "reason_code": "binding_correction",
+              "note": "Bound to the checked LibraryCatalog edition.",
+              "changed_fields": [
+                "creator_name_as_printed",
+                "library_edition_id"
+              ],
+              "prior_values": {
+                "creator_name_as_printed": "Unknown",
+                "library_edition_id": null
+              },
+              "at": "2026-07-20T10:02:37-05:00"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_citation_check",
+      "goal": "Read one citation check in full — revision identity, anchor, verbatim wording, finding, citable flag and status reason, replacement links, corrections and event trail — the readback the curator uses when a citation looks stale and the record SelectionDesk verifies before approving a version.",
+      "behavior": "Pure read by citation_check_reference. Returns the peer identity the check names, the source/revision binding, the anchor (page_anchor or image_anchor), checked_wording, finding, document_language, opened_at, checked_at, checked_by, status, citable, status_reason_code, replacement links, corrections[] and events[]. Unknown reference returns citation_check_not_found and stores nothing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Minted check identifier, e.g. PA-CC-00042.",
+          "name": "citation_check_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "citation_check_reference": "PA-CC-00042",
+            "object_number": "1998.42.7",
+            "attribution_version": "3",
+            "claim_element": "maker",
+            "claim_summary": "Built by Sorensen & Dahl, not by the Harbor Commission yard.",
+            "checked_wording": "built by Sorensen & Dahl, boatbuilders",
+            "finding": "supports",
+            "document_language": "en",
+            "source_reference": "PA-LH-PAR-0002",
+            "revision_id": "PA-LH-PAR-0002-R1",
+            "revision_number": 1,
+            "anchor_type": "page_line_range",
+            "page_anchor": {
+              "page_label": "p. 3",
+              "line_start": 12,
+              "line_end": 18
+            },
+            "image_anchor": null,
+            "library_work_id": "W-00412",
+            "library_author_id": "A-00187",
+            "library_edition_id": "E-01133",
+            "opened_at": "2026-07-20T09:14:22-05:00",
+            "checked_at": "2026-07-20T09:21:05-05:00",
+            "checked_by": "archivist@pa-library.local",
+            "status": "citable",
+            "citable": true,
+            "status_reason_code": null,
+            "replaces_check_reference": null,
+            "replaced_by_check_reference": null,
+            "corrections": [],
+            "events": [
+              {
+                "event": "recorded",
+                "at": "2026-07-20T09:21:05-05:00",
+                "reason_code": null,
+                "note": null
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_citation_check_lineage",
+      "goal": "Walk the whole replacement chain of a citation check so the curator can see which check in a reissue history is currently citable and which earlier ones were replaced, without collecting each reference by hand.",
+      "behavior": "Pure read by citation_check_reference. Follows replaces_check_reference backwards to the earliest check and replaced_by_check_reference forwards to the latest, returning the chain in chronological order with each member's finding, source_reference, revision_id, status, citable and status_reason_code, plus current_citable_reference naming the one member whose citable flag is true (null when none is, e.g. after a withdrawal or retirement). Withdrawals and staleness on individual members are reported but do not break the chain. Unknown reference returns citation_check_not_found and stores nothing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Any member of the chain, e.g. PA-CC-00042 or its replacement.",
+          "name": "citation_check_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object_number": "1998.42.7",
+            "attribution_version": "3",
+            "claim_element": "maker",
+            "current_citable_reference": "PA-CC-00061",
+            "chain": [
+              {
+                "citation_check_reference": "PA-CC-00042",
+                "revision_id": "PA-LH-PAR-0002-R1",
+                "revision_number": 1,
+                "finding": "supports",
+                "status": "replaced",
+                "citable": false,
+                "status_reason_code": "replaced_by_recheck",
+                "checked_at": "2026-07-20T09:21:05-05:00"
+              },
+              {
+                "citation_check_reference": "PA-CC-00061",
+                "revision_id": "PA-LH-PAR-0002-R2",
+                "revision_number": 2,
+                "finding": "supports",
+                "status": "citable",
+                "citable": true,
+                "status_reason_code": null,
+                "checked_at": "2026-07-20T13:26:02-05:00"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Give the archivist every closed catalog, collection code, room clock context and validation rule before any write, so no code or format is guessed; call it first when preparing a registration, an access decision or a citation check.",
+      "behavior": "Pure read of the console's reference data; no parameters. Returns the closed catalogs verbatim, the mutable collection codes, the printed-vs-unique document-kind split that decides whether library identifiers are mandatory on a check, and the validation rules. Nothing here is per-document state; use search_holdings or get_source_document for holdings.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "room": {
+              "name": "Port Agnes Library Local History Room",
+              "time_zone": "America/Chicago",
+              "local_date": "2026-07-20",
+              "opening_hours": "Mon-Sat 10:00-17:00"
+            },
+            "catalogs": {
+              "document_kind": [
+                "harbor_commission_report",
+                "city_directory",
+                "plat_map",
+                "newspaper_issue",
+                "photograph",
+                "postcard",
+                "manuscript_ledger",
+                "oral_history_transcript",
+                "pamphlet",
+                "typescript_study"
+              ],
+              "access_condition_code": [
+                "open",
+                "reading_room_only",
+                "donor_restricted",
+                "closed_period",
+                "unprocessed"
+              ],
+              "revision_kind": [
+                "original_item",
+                "issuer_reissue",
+                "corrected_scan",
+                "replacement_copy"
+              ],
+              "supersession_reason_code": [
+                "issuer_reissue",
+                "corrected_scan",
+                "replacement_copy",
+                "additional_pages_found",
+                "wrong_file_replaced"
+              ],
+              "retirement_reason_code": [
+                "issuer_retraction",
+                "registered_in_error",
+                "donor_withdrawal",
+                "unrecoverable_damage",
+                "deaccessioned"
+              ],
+              "finding": [
+                "supports",
+                "challenges",
+                "inconclusive"
+              ],
+              "claim_element": [
+                "maker",
+                "date_of_making",
+                "place_of_making",
+                "provenance"
+              ],
+              "refusal_reason_code": [
+                "donor_restriction",
+                "closure_period",
+                "unprocessed_collection",
+                "condition_too_fragile",
+                "rights_holder_refusal"
+              ],
+              "anchor_type": [
+                "page",
+                "page_line_range",
+                "plate_image_region"
+              ],
+              "withdrawal_reason_code": [
+                "source_does_not_support",
+                "claim_withdrawn",
+                "recorded_in_error",
+                "duplicate_of_other_check"
+              ],
+              "check_correction_reason_code": [
+                "miskeyed_anchor",
+                "miskeyed_peer_identity",
+                "miskeyed_wording",
+                "misstated_claim",
+                "misstated_finding",
+                "other_archivist_correction"
+              ],
+              "document_correction_reason_code": [
+                "cataloguing_error",
+                "donor_information",
+                "issuer_information",
+                "binding_correction",
+                "access_condition_change"
+              ]
+            },
+            "printed_document_kinds": [
+              "harbor_commission_report",
+              "city_directory",
+              "plat_map",
+              "newspaper_issue",
+              "pamphlet",
+              "typescript_study"
+            ],
+            "unique_document_kinds": [
+              "photograph",
+              "postcard",
+              "manuscript_ledger",
+              "oral_history_transcript"
+            ],
+            "collections": [
+              {
+                "collection_reference": "PA-LH-HCR",
+                "title": "Port Agnes Harbor Commission records"
+              },
+              {
+                "collection_reference": "PA-LH-CEP",
+                "title": "City Engineer plat books"
+              },
+              {
+                "collection_reference": "PA-LH-SDB",
+                "title": "Sorensen & Dahl boatyard papers"
+              },
+              {
+                "collection_reference": "PA-LH-PAR",
+                "title": "Port Agnes Register newspaper morgue"
+              },
+              {
+                "collection_reference": "PA-LH-HPS",
+                "title": "Harbor photographic survey"
+              }
+            ],
+            "rules": {
+              "image_region_syntax": "IIIF Image API 3.0 region: full, square, x,y,w,h or pct:x,y,w,h",
+              "file_hash_format": "SHA-256, 64 lowercase hex characters",
+              "verbatim_test": "checked_wording must appear in the opened passage (text, or caption for plate_image_region) after whitespace collapsing, case-insensitively",
+              "access_gate": "open needs no decision; reading_room_only, donor_restricted and unprocessed need a granted decision valid on the local open date; closed_period cannot be opened before closure_until elapses and no decision overrides it",
+              "instants_are_server_set": "received_at, opened_at, checked_at, decided_at and every status transition use the console clock in America/Chicago; caller-supplied times are not accepted"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_source_document",
+      "goal": "Read one holding in full — description, access block, the whole revision chain with supersession trail, the anchor coverage of every revision (so an anchor_id can be chosen for open_passage) and the access decisions on file — before opening or citing it.",
+      "behavior": "Pure read by source_reference. Returns the description and rights fields, status and any retirement/reinstatement instants, the library binding echoed from the curator, corrections[], every revision with its supersession trail, and for each revision its anchor coverage listing anchor_id, type, page or plate labels, IIIF region, heading and is_illustration but never the transcribed text. Also returns access_decisions[] on file (grants and refusals) and counts of citable, stale, replaced and withdrawn checks. Unknown reference returns source_not_found and stores nothing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Room-minted reference from search_holdings, e.g. PA-LH-HCR-0001.",
+          "name": "source_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "source_reference": "PA-LH-CEP-0014",
+            "title": "City Engineer plat book, sheet 14, harbor district",
+            "document_kind": "plat_map",
+            "collection_reference": "PA-LH-CEP",
+            "series_title": "Plat books",
+            "creator_name_as_printed": "Office of the City Engineer",
+            "issuing_body": "City of Port Agnes",
+            "dates_of_creation_display": "1923",
+            "date_earliest": "1923-01-01",
+            "date_latest": "1923-12-31",
+            "place_of_creation": "Port Agnes, Minnesota",
+            "extent": "1 sheet; 61 x 92 cm",
+            "language_code": "en",
+            "publisher_or_printer_note": null,
+            "edition_statement_note": null,
+            "former_references": [
+              "CEP-PLAT-14"
+            ],
+            "library_work_id": null,
+            "library_author_id": null,
+            "library_edition_id": null,
+            "access_condition_code": "open",
+            "closure_until": null,
+            "access_note": null,
+            "rights_note": "Public domain.",
+            "reproduction_permitted": true,
+            "status": "active",
+            "retired_at": null,
+            "retirement_reason_code": null,
+            "retirement_note": null,
+            "reinstated_at": null,
+            "current_revision_id": "PA-LH-CEP-0014-R1",
+            "revision_count": 1,
+            "catalogued_at": "2026-06-30T14:05:00-05:00",
+            "updated_at": "2026-06-30T14:05:00-05:00",
+            "corrections": [],
+            "revisions": [
+              {
+                "revision_id": "PA-LH-CEP-0014-R1",
+                "revision_number": 1,
+                "revision_kind": "original_item",
+                "issued_date": "1923-05-01",
+                "received_at": "2026-06-30T14:05:00-05:00",
+                "file_hash": "3f1a…c9",
+                "file_name": "cep_plat_14_1923.tif",
+                "page_count": 1,
+                "plate_count": 1,
+                "anchor_coverage_summary": "1 image region",
+                "change_summary": null,
+                "status": "current",
+                "superseded_at": null,
+                "superseded_by_revision_id": null,
+                "supersession_reason_code": null,
+                "anchor_coverage": [
+                  {
+                    "anchor_id": "PA-LH-CEP-0014-R1-A01",
+                    "anchor_type": "plate_image_region",
+                    "page_label": null,
+                    "line_start": null,
+                    "line_end": null,
+                    "plate_label": "Sheet 14",
+                    "figure_label": "Harbor district, north wharves",
+                    "image_region": "1240,380,900,420",
+                    "heading": "Harbor district",
+                    "is_illustration": true
+                  }
+                ]
+              }
+            ],
+            "access_decisions": [],
+            "citation_check_counts": {
+              "citable": 0,
+              "stale": 0,
+              "replaced": 0,
+              "withdrawn": 0
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_access_decisions",
+      "goal": "List the consultation decisions on file so the archivist can find the decision reference covering an open date, and so a refused request stays discoverable for the curator to route around.",
+      "behavior": "Pure read. Filters AND-combine; source_reference restricts to one document. Results ordered by decided_at descending and paged by limit/offset with total. Each row includes the decision, validity window, refusal reason and requester so a grant's coverage of a given local date can be judged. The same rows also appear inside get_source_document.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to decisions about this document.",
+          "nullable": true,
+          "name": "source_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "granted or refused.",
+          "nullable": true,
+          "name": "decision",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "curator, librarian or registrar.",
+          "nullable": true,
+          "name": "requester_role",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "attribution_verification, label_research or provenance_research.",
+          "nullable": true,
+          "name": "purpose",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size 1-100, default 20.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Decisions to skip, default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "access_decision_reference": "PA-AD-0007",
+                "source_reference": "PA-LH-SDB-0003",
+                "requester_name": "M. Ostrander, CityMuseum curator",
+                "requester_role": "curator",
+                "purpose": "attribution_verification",
+                "decision": "granted",
+                "valid_from": "2026-07-20",
+                "valid_through": "2026-09-18",
+                "refusal_reason_code": null,
+                "first_consultation_date": "2026-07-21",
+                "decided_at": "2026-07-20T09:31:44-05:00"
+              }
+            ],
+            "total": 1,
+            "limit": 20,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_citation_checks",
+      "goal": "Return the standing of every citation check matching an object claim, a source, a status, a finding or an explicit set of check references; this is the single call the curator makes before approving a selection version.",
+      "behavior": "Pure read. All supplied filters are AND-combined; check_references returns exactly those references in the order given, ignoring other filters. Results are ordered by checked_at descending then citation_check_reference, and paged by limit/offset with total for the unpaged match. Each row carries the peer pair, finding, source/revision binding, status, citable and status_reason_code so a stale or replaced check is visible without a second call. An unknown reference inside check_references is reported in not_found_references rather than refused.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "CollectionIndex object identifier recorded on the check.",
+          "nullable": true,
+          "name": "object_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Attribution version recorded on the check, used with object_number.",
+          "nullable": true,
+          "name": "attribution_version",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to checks citing this document.",
+          "nullable": true,
+          "name": "source_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "citable, stale, replaced or withdrawn.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "supports, challenges or inconclusive.",
+          "nullable": true,
+          "name": "finding",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "maker, date_of_making, place_of_making or provenance.",
+          "nullable": true,
+          "name": "claim_element",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Explicit list of check references to return.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "check_references",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size 1-100, default 20.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Checks to skip, default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "citation_check_reference": "PA-CC-00042",
+                "object_number": "1998.42.7",
+                "attribution_version": "3",
+                "claim_element": "maker",
+                "finding": "supports",
+                "source_reference": "PA-LH-PAR-0002",
+                "revision_id": "PA-LH-PAR-0002-R1",
+                "revision_number": 1,
+                "status": "stale",
+                "citable": false,
+                "status_reason_code": "source_revision_superseded",
+                "checked_at": "2026-07-20T09:21:05-05:00",
+                "replaced_by_check_reference": null
+              }
+            ],
+            "total": 1,
+            "limit": 20,
+            "offset": 0,
+            "not_found_references": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "open_passage",
+      "goal": "Open one anchor of one revision and return the transcribed passage or caption while recording the open event, so the archivist can read the evidence and a later citation check can prove what was consulted.",
+      "behavior": "Resolves the anchor by anchor_id (or by page_label / plate_label with optional line_start/line_end / image_region when no anchor_id is given) within the named revision, applies the access gate, returns the passage and appends an OpenEvent with opened_at server-set. Access gate: open documents need nothing; reading_room_only, donor_restricted and unprocessed need a granted decision whose valid_from..valid_through covers the console's local open date; closed_period is refused while the local date is on or before closure_until, no decision overrides that, and once closure_until has passed the document is openable without any decision. Opening a superseded revision is allowed for historical reading but citable_for_new_check is false. Refuses, storing nothing, when the document or revision is unknown; when the document is retired; when the anchor is outside the revision's coverage; when no access decision is on file (access_decision_required); when the only decisions are refusals (access_decision_refused); when a grant has expired or has not yet begun (access_decision_expired); or when a closed_period document is still within its closure.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Document being opened.",
+          "name": "source_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Revision to open; defaults to the document's current revision.",
+          "nullable": true,
+          "name": "revision_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact anchor from the revision's anchor coverage, e.g. PA-LH-PAR-0002-R1-A01.",
+          "nullable": true,
+          "name": "anchor_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Page designation used instead of anchor_id, e.g. 'p. 3'.",
+          "nullable": true,
+          "name": "page_label",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "First line requested when narrowing to a page_line_range anchor.",
+          "nullable": true,
+          "name": "line_start",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Last line requested when narrowing to a page_line_range anchor.",
+          "nullable": true,
+          "name": "line_end",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Plate designation used instead of anchor_id for image anchors.",
+          "nullable": true,
+          "name": "plate_label",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "IIIF region string to match an image anchor, e.g. 1240,380,900,420.",
+          "nullable": true,
+          "name": "image_region",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "open_event_id": "PA-OPEN-000118",
+            "source_reference": "PA-LH-PAR-0002",
+            "revision_id": "PA-LH-PAR-0002-R1",
+            "revision_number": 1,
+            "revision_status": "current",
+            "anchor_id": "PA-LH-PAR-0002-R1-A03",
+            "anchor_type": "page_line_range",
+            "page_label": "p. 3",
+            "line_start": 12,
+            "line_end": 18,
+            "plate_label": null,
+            "figure_label": null,
+            "image_region": null,
+            "heading": "Launch notes",
+            "text": "The launch Annie M. was built by Sorensen & Dahl, boatbuilders, in the winter of 1910 and ran the harbor ferry until 1919.",
+            "caption": null,
+            "is_illustration": false,
+            "reproduction_permitted": true,
+            "opened_at": "2026-07-20T09:14:22-05:00",
+            "citable_for_new_check": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "access_decision_required",
+              "message": "Document PA-LH-SDB-0003 is donor_restricted and no granted access decision is on file.",
+              "field": "source_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "recheck_citation_check",
+      "goal": "Verify the same claim against the document's current revision after a reissue, minting a replacement check and marking the earlier one replaced, so the curator can re-approve a selection version with a citable citation.",
+      "behavior": "Copies object_number, attribution_version, claim_element and claim_summary from the earlier check unless overridden, requires a covering OpenEvent of the document's current revision at the same anchor identity (or the anchor_id given), and mints a new check with replaces_check_reference set to the earlier check while the earlier one becomes status replaced with status_reason_code replaced_by_recheck, replaced_by_check_reference set and citable false. The new check's checked_wording defaults to the earlier wording and must be found verbatim in the newly opened passage. Works on a check that is citable, stale or replaced. Refuses, storing nothing, when the document is retired; when no open covers the current revision at that anchor; when the anchor identity no longer exists in the current revision; when the wording no longer appears in the current revision (the archivist must record a fresh check with the new wording and withdraw the old one); or when the earlier check is withdrawn.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The earlier check being rechecked, e.g. PA-CC-00001.",
+          "name": "citation_check_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Anchor in the current revision to check against; defaults to the same page or plate anchor identity when present.",
+          "nullable": true,
+          "name": "anchor_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Wording to verify in the current revision; defaults to the earlier wording.",
+          "nullable": true,
+          "name": "checked_wording",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Finding for the replacement check; defaults to the earlier finding.",
+          "nullable": true,
+          "name": "finding",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restated claim summary when the claim itself is restated.",
+          "nullable": true,
+          "name": "claim_summary",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "citation_check_reference": "PA-CC-00061",
+            "replaces_check_reference": "PA-CC-00042",
+            "object_number": "1998.42.7",
+            "attribution_version": "3",
+            "claim_element": "maker",
+            "finding": "supports",
+            "checked_wording": "built by Sorensen & Dahl, boatbuilders",
+            "source_reference": "PA-LH-PAR-0002",
+            "revision_id": "PA-LH-PAR-0002-R2",
+            "revision_number": 2,
+            "anchor_type": "page_line_range",
+            "page_anchor": {
+              "page_label": "p. 3",
+              "line_start": 12,
+              "line_end": 18
+            },
+            "image_anchor": null,
+            "opened_at": "2026-07-20T13:20:44-05:00",
+            "checked_at": "2026-07-20T13:26:02-05:00",
+            "status": "citable",
+            "citable": true,
+            "status_reason_code": null,
+            "earlier_check": {
+              "citation_check_reference": "PA-CC-00042",
+              "status": "replaced",
+              "citable": false,
+              "status_reason_code": "replaced_by_recheck",
+              "replaced_by_check_reference": "PA-CC-00061"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_access_decision",
+      "goal": "Record the room's answer to a consultation request for a document that is not open, granting or refusing it for one named requester, purpose and validity window, so open_passage can gate on it.",
+      "behavior": "Records a decision on an active document whose access_condition_code is reading_room_only, donor_restricted, unprocessed or closed_period; a refusal is stored and readable exactly like a grant, and a later decision is a new record whose window governs. decided_by and decided_at are server-set. first_consultation_date, when supplied, must be Monday-Saturday, on or after valid_from and no later than valid_through when that is set. Refuses, storing nothing, when the document is retired or unknown; when the document is open (no decision is needed); when decision is granted against a closed_period document whose closure_until has not yet passed at the console's local date; when decision is refused without a refusal_reason_code, or a reason code is supplied with a grant; when decision, requester_role or purpose is outside its catalog; when valid_through is earlier than valid_from; or when first_consultation_date falls on a Sunday or outside the validity window.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Document the request concerns.",
+          "name": "source_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Name of the person requesting consultation.",
+          "name": "requester_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "curator, librarian or registrar.",
+          "name": "requester_role",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "attribution_verification, label_research or provenance_research.",
+          "name": "purpose",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "granted or refused.",
+          "name": "decision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO local date (YYYY-MM-DD) from which the decision applies.",
+          "name": "valid_from",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ISO local date through which it applies, inclusive; omit for no expiry.",
+          "nullable": true,
+          "name": "valid_through",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Required when refused: donor_restriction, closure_period, unprocessed_collection, condition_too_fragile or rights_holder_refusal.",
+          "nullable": true,
+          "name": "refusal_reason_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional first on-site date (YYYY-MM-DD); must be Monday-Saturday and inside the validity window.",
+          "nullable": true,
+          "name": "first_consultation_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Archivist's note explaining the decision.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "access_decision_reference": "PA-AD-0008",
+            "source_reference": "PA-LH-SDB-0003",
+            "requester_name": "M. Ostrander, CityMuseum curator",
+            "requester_role": "curator",
+            "purpose": "attribution_verification",
+            "decision": "refused",
+            "valid_from": "2026-07-20",
+            "valid_through": null,
+            "refusal_reason_code": "donor_restriction",
+            "first_consultation_date": null,
+            "note": "Donor deed of gift bars consultation.",
+            "decided_by": "archivist@pa-library.local",
+            "decided_at": "2026-07-20T12:18:02-05:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "closure_period_not_elapsed",
+              "message": "Document PA-LH-SDB-0003 is closed through 2027-12-31; no access decision can grant consultation before then.",
+              "field": "decision"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_citation_check",
+      "goal": "Record the room's finding that a cited source supports, challenges or leaves inconclusive a specific object_number + attribution_version claim, minting the citation_check_reference the curator carries into SelectionDesk.",
+      "behavior": "Requires a covering OpenEvent by the signed-in archivist for the named revision and anchor, and requires that revision to be the document's current revision; opened_at is copied from that open and checked_at, checked_by and citation_check_reference are server-set. The check echoes the peer pair verbatim and the LibraryCatalog identifiers (caller-supplied, else the document's binding). For supports and challenges, checked_wording is required and must appear in the opened passage after whitespace collapsing, case-insensitively; for inconclusive, checked_wording may be omitted but claim_summary must state what was sought. Refuses, storing nothing, when object_number or attribution_version is blank; when claim_element or finding is outside its catalog; when the document is retired, or the named revision is not the document's current revision; when no OpenEvent covers that revision and anchor (no_open_for_anchor); when checked_wording is not found verbatim in the opened passage; when the document's kind is a printed kind and no library_work_id or library_author_id is supplied or bound; or when a supplied library_edition_id differs from the document's bound edition.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "CollectionIndex object identifier, recorded verbatim, e.g. 1998.42.7.",
+          "name": "object_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CollectionIndex attribution version, recorded verbatim, e.g. 3.",
+          "name": "attribution_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "maker, date_of_making, place_of_making or provenance.",
+          "name": "claim_element",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The curator's stated claim being tested, in the curator's words.",
+          "name": "claim_summary",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "supports, challenges or inconclusive.",
+          "name": "finding",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Document cited.",
+          "name": "source_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Revision the evidence was read in; defaults to the current revision.",
+          "nullable": true,
+          "name": "revision_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Anchor from the opened passage.",
+          "nullable": true,
+          "name": "anchor_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Page designation of the opened passage when anchor_id is omitted.",
+          "nullable": true,
+          "name": "page_label",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "First line of the opened passage; must match the covering open.",
+          "nullable": true,
+          "name": "line_start",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Last line of the opened passage; must match the covering open.",
+          "nullable": true,
+          "name": "line_end",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Plate designation of an opened image anchor.",
+          "nullable": true,
+          "name": "plate_label",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "IIIF region of an opened image anchor, e.g. 1240,380,900,420.",
+          "nullable": true,
+          "name": "image_region",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Verbatim wording from the opened passage; required unless inconclusive.",
+          "nullable": true,
+          "name": "checked_wording",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "LibraryCatalog work identifier; defaults to the document's binding.",
+          "nullable": true,
+          "name": "library_work_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "LibraryCatalog author identifier; defaults to the document's binding.",
+          "nullable": true,
+          "name": "library_author_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "LibraryCatalog edition actually checked; must match the bound edition.",
+          "nullable": true,
+          "name": "library_edition_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "citation_check_reference": "PA-CC-00042",
+            "object_number": "1998.42.7",
+            "attribution_version": "3",
+            "claim_element": "maker",
+            "finding": "supports",
+            "checked_wording": "built by Sorensen & Dahl, boatbuilders",
+            "document_language": "en",
+            "source_reference": "PA-LH-PAR-0002",
+            "revision_id": "PA-LH-PAR-0002-R1",
+            "revision_number": 1,
+            "anchor_type": "page_line_range",
+            "page_anchor": {
+              "page_label": "p. 3",
+              "line_start": 12,
+              "line_end": 18
+            },
+            "image_anchor": null,
+            "library_work_id": "W-00412",
+            "library_author_id": "A-00187",
+            "library_edition_id": "E-01133",
+            "opened_at": "2026-07-20T09:14:22-05:00",
+            "checked_at": "2026-07-20T09:21:05-05:00",
+            "checked_by": "archivist@pa-library.local",
+            "status": "citable",
+            "citable": true,
+            "status_reason_code": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "wording_not_in_opened_passage",
+              "message": "checked_wording does not appear in the passage opened for PA-LH-PAR-0002-R1-A03.",
+              "field": "checked_wording"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_source_revision",
+      "goal": "Accession a reissue, corrected scan or replacement copy as the document's new current revision, so the curator can recheck a citation against the version now held.",
+      "behavior": "Requires at least one anchor for the new revision. Mints revision_id <source_reference>-R<n> and revision_number = prior + 1 with received_at server-set, marks the prior current revision superseded (superseded_at, superseded_by_revision_id, supersession_reason_code), sets it as current_revision_id and increments revision_count, all in one call. Every check bound to the superseded revision that is not already withdrawn or replaced becomes status stale with status_reason_code source_revision_superseded and citable false at the same instant; no check is rebound. Refuses, storing nothing, when the document is retired; when revision_kind is original_item or outside the catalog; when supersession_reason_code is outside the catalog; when a corrected_scan carries a file_hash identical to the current revision's; when change_summary is blank; or when the anchor index is empty or malformed.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Document receiving the new revision.",
+          "name": "source_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "issuer_reissue, corrected_scan or replacement_copy.",
+          "name": "revision_kind",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "issuer_reissue, corrected_scan, replacement_copy, additional_pages_found or wrong_file_replaced.",
+          "name": "supersession_reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO date (YYYY-MM-DD) the reissue was issued; may predate receipt.",
+          "name": "issued_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SHA-256 of the new capture, 64 lowercase hex characters.",
+          "name": "file_hash",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "File name of the new capture.",
+          "name": "file_name",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Pages captured in the new revision.",
+          "name": "page_count",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Plates or illustrations captured in the new revision.",
+          "name": "plate_count",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "What changed against the prior revision.",
+          "name": "change_summary",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Anchor index of at least one anchor object with anchor_type, page_label, page_number, line_start, line_end, plate_label, figure_label, image_region, heading, text and caption.",
+          "items": {
+            "type": "object"
+          },
+          "name": "anchors",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "source_reference": "PA-LH-PAR-0002",
+            "current_revision_id": "PA-LH-PAR-0002-R2",
+            "revision_count": 2,
+            "revision": {
+              "revision_id": "PA-LH-PAR-0002-R2",
+              "revision_number": 2,
+              "revision_kind": "issuer_reissue",
+              "supersession_reason_code": "issuer_reissue",
+              "issued_date": "1911-03-15",
+              "received_at": "2026-07-20T11:10:03-05:00",
+              "status": "current",
+              "change_summary": "Library's reissued microfilm scan; p. 3 column reset."
+            },
+            "superseded_revision": {
+              "revision_id": "PA-LH-PAR-0002-R1",
+              "status": "superseded",
+              "superseded_at": "2026-07-20T11:10:03-05:00",
+              "superseded_by_revision_id": "PA-LH-PAR-0002-R2"
+            },
+            "staled_checks": [
+              "PA-CC-00042"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "register_source_document",
+      "goal": "Accession a new holding: mint the immutable source_reference and revision 1 with its file hash and anchor index, so the document can be opened, cited and searched by the curator.",
+      "behavior": "Mints the next free source_reference for the collection (PA-LH-<collection suffix>-<4 digits>, never a retired one) and revision 1 with revision_kind original_item, received_at and catalogued_at server-set. An anchor index of at least one passage is required; each anchor gets an anchor_id. Refuses, storing nothing, when document_kind or access_condition_code is outside the catalog; when a supplied library_edition_id is already bound to an active document (names the existing source_reference); when a supplied former_reference is already used by any holding, active or retired; when access_condition_code is closed_period and closure_until is missing, or closure_until is supplied for a condition other than closed_period or donor_restricted; when file_hash is not 64 lowercase hex characters; when the anchor index is empty or an anchor lacks its required fields (page_label for page, line_start/line_end for page_line_range, a valid IIIF image_region for plate_image_region); or when date_earliest is later than date_latest.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Collection code, e.g. PA-LH-HCR.",
+          "name": "collection_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Title as the room will catalogue it.",
+          "name": "title",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Creator exactly as printed on the item.",
+          "name": "creator_name_as_printed",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One document_kind catalog value.",
+          "name": "document_kind",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Human-readable date statement, e.g. 'ca. 1912'.",
+          "name": "dates_of_creation_display",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Extent statement, e.g. '42 p.'.",
+          "name": "extent",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One access_condition_code catalog value.",
+          "name": "access_condition_code",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Revision 1 payload with issued_date (YYYY-MM-DD), file_hash, file_name, page_count, plate_count and anchors[]; each anchor has anchor_type, page_label, page_number, line_start, line_end, plate_label, figure_label, image_region, heading, text and caption.",
+          "name": "revision",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Series within the collection; omit at collection level.",
+          "nullable": true,
+          "name": "series_title",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Body that issued the item as printed.",
+          "nullable": true,
+          "name": "issuing_body",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ISO date lower bound of creation; omit when unknown.",
+          "nullable": true,
+          "name": "date_earliest",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ISO date upper bound of creation; omit when unknown.",
+          "nullable": true,
+          "name": "date_latest",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Place of creation or publication.",
+          "nullable": true,
+          "name": "place_of_creation",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "ISO 639-1 code, default en.",
+          "name": "language_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Printer or publisher statement as transcribed.",
+          "nullable": true,
+          "name": "publisher_or_printer_note",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ISBD edition or printing wording.",
+          "nullable": true,
+          "name": "edition_statement_note",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Legacy call numbers, each unused across all holdings.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "former_references",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "LibraryCatalog work identifier, peer-owned and optional.",
+          "nullable": true,
+          "name": "library_work_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "LibraryCatalog author identifier, peer-owned and optional.",
+          "nullable": true,
+          "name": "library_author_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "LibraryCatalog edition identifier; at most one active document may hold it.",
+          "nullable": true,
+          "name": "library_edition_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Last closed local day (YYYY-MM-DD); required for closed_period, permitted for donor_restricted, refused for every other condition.",
+          "nullable": true,
+          "name": "closure_until",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Access condition statement for the finding aid.",
+          "nullable": true,
+          "name": "access_note",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Conditions governing reproduction.",
+          "nullable": true,
+          "name": "rights_note",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "Whether images may be reproduced; default false.",
+          "name": "reproduction_permitted",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "source_reference": "PA-LH-HCR-0006",
+            "status": "active",
+            "current_revision_id": "PA-LH-HCR-0006-R1",
+            "revision_count": 1,
+            "catalogued_at": "2026-07-20T09:42:11-05:00",
+            "anchor_count": 3,
+            "revision": {
+              "revision_id": "PA-LH-HCR-0006-R1",
+              "revision_number": 1,
+              "revision_kind": "original_item",
+              "issued_date": "1913-01-01",
+              "received_at": "2026-07-20T09:42:11-05:00",
+              "file_hash": "9c2b6f0d5a7e4c1183bd20f6a4e59c7d13ab8e0f2d64c95b71e3a8d0c4f61b2e",
+              "file_name": "hcr_1913_annual.pdf",
+              "status": "current"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "library_edition_already_bound",
+              "message": "LibraryCatalog edition E-01133 is already bound to active document PA-LH-HCR-0001.",
+              "field": "library_edition_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "reinstate_source_document",
+      "goal": "Undo a mistaken retirement so the document and its current revision become openable and checkable again, without silently reviving checks that went stale.",
+      "behavior": "Sets status active, clears retired_at, retirement_reason_code and retirement_note, records reinstated_at and updates updated_at; the current revision returns to being the only revision that can back a new check. Checks that went stale under source_document_retired stay stale with their reason and must be recovered one by one through recheck_citation_check or a fresh check; this call never changes any check. Refuses, storing nothing, when the document is not retired.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Retired document to reinstate, from search_holdings with status retired.",
+          "name": "source_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the retirement was mistaken and who authorised the reinstatement.",
+          "name": "note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "source_reference": "PA-LH-SDB-0003",
+            "status": "active",
+            "reinstated_at": "2026-07-20T12:05:19-05:00",
+            "current_revision_id": "PA-LH-SDB-0003-R1",
+            "still_stale_checks": [
+              "PA-CC-00051",
+              "PA-CC-00052"
+            ],
+            "revived_checks": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "retire_source_document",
+      "goal": "Terminally withdraw a holding from use — issuer retraction, registered in error, donor withdrawal, unrecoverable damage or deaccession — so the curator can no longer open or cite it, while its reference and history stay readable.",
+      "behavior": "Sets status retired with retired_at server-set, records retirement_reason_code and note, and stales every citable check on the document with status_reason_code source_document_retired and citable false. The reference is never reissued to another document and the document stays readable through search_holdings (status retired) and get_source_document. Refuses, storing nothing, when the document is already retired or when retirement_reason_code is outside the catalog.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Document to retire.",
+          "name": "source_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "issuer_retraction, registered_in_error, donor_withdrawal, unrecoverable_damage or deaccessioned.",
+          "name": "retirement_reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the document leaves use, and who decided.",
+          "name": "note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "source_reference": "PA-LH-SDB-0003",
+            "status": "retired",
+            "retired_at": "2026-07-20T11:32:48-05:00",
+            "retirement_reason_code": "donor_withdrawal",
+            "retirement_note": "Donor family withdrew the ledger from public use.",
+            "staled_checks": [
+              "PA-CC-00051",
+              "PA-CC-00052"
+            ],
+            "reinstatable": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_holdings",
+      "goal": "Let the archivist find an accessioned source by wording, kind, collection, creator, dates, access condition, status or legacy call number so a cited source can be located before reading or checking it; scoped to this room's holdings only, not a web or union-catalogue search.",
+      "behavior": "Pure read with AND-combined filters; text query matches title, creator_name_as_printed, issuing_body and series_title case-insensitively. issued_from/issued_to compare against the document's date_earliest/date_latest overlap. former_reference matches any legacy call number exactly. has_citation_checks true returns only documents with at least one citable check, false only those with none. Results are ordered by source_reference and paged by limit/offset; total is the unpaged count. Returns no passage text and no peer-owned data.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Free text over title, creator as printed, issuing body and series title.",
+          "nullable": true,
+          "name": "query",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "One document_kind catalog value from get_reference_data.",
+          "nullable": true,
+          "name": "document_kind",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "One collection code, e.g. PA-LH-HCR.",
+          "nullable": true,
+          "name": "collection_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Substring of creator_name_as_printed.",
+          "nullable": true,
+          "name": "creator_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ISO date (YYYY-MM-DD); keeps documents whose range reaches on or after it.",
+          "nullable": true,
+          "name": "issued_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ISO date (YYYY-MM-DD); keeps documents whose range starts on or before it.",
+          "nullable": true,
+          "name": "issued_to",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "One access_condition_code catalog value.",
+          "nullable": true,
+          "name": "access_condition_code",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "active (default) or retired; retired holdings need an explicit request.",
+          "enum": [
+            "active",
+            "retired"
+          ],
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Legacy call number to match exactly.",
+          "nullable": true,
+          "name": "former_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "true keeps documents with a citable check, false those with none.",
+          "nullable": true,
+          "name": "has_citation_checks",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size 1-100, default 20.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Documents to skip, default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "source_reference": "PA-LH-HCR-0001",
+                "title": "Annual report of the Harbor Commission of Port Agnes, 1911",
+                "document_kind": "harbor_commission_report",
+                "collection_reference": "PA-LH-HCR",
+                "creator_name_as_printed": "Port Agnes Harbor Commission",
+                "dates_of_creation_display": "1911",
+                "date_earliest": "1911-01-01",
+                "date_latest": "1911-12-31",
+                "access_condition_code": "open",
+                "status": "active",
+                "current_revision": {
+                  "revision_id": "PA-LH-HCR-0001-R1",
+                  "revision_number": 1,
+                  "status": "current"
+                },
+                "revision_count": 1,
+                "citable_check_count": 1,
+                "stale_check_count": 0
+              }
+            ],
+            "total": 5,
+            "limit": 20,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_citation_check",
+      "goal": "Terminally retract a citable check the source no longer supports, keeping its wording, anchor and reason readable while it stops being citable for any selection version.",
+      "behavior": "Sets status withdrawn with status_reason_code withdrawn_by_archivist and citable false, records the withdrawal_reason_code and note in events[], and leaves the wording, anchor, finding, revision binding and any corrections intact for later reading. Withdrawal is terminal: a withdrawn check is never rechecked or revived, and a new check must be recorded from a fresh open. Refuses, storing nothing, when the check is unknown, when it is not currently citable (already stale, replaced or withdrawn), or when withdrawal_reason_code is outside its catalog.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Check to withdraw, e.g. PA-CC-00001.",
+          "name": "citation_check_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "source_does_not_support, claim_withdrawn, recorded_in_error or duplicate_of_other_check.",
+          "name": "withdrawal_reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the check is retracted and what the curator should rely on instead.",
+          "name": "note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "citation_check_reference": "PA-CC-00043",
+            "status": "withdrawn",
+            "citable": false,
+            "status_reason_code": "withdrawn_by_archivist",
+            "withdrawn_at": "2026-07-20T13:02:10-05:00",
+            "withdrawal_reason_code": "duplicate_of_other_check",
+            "checked_wording_retained": "built by Sorensen & Dahl, boatbuilders"
+          }
+        }
+      ]
+    }
+  ]
+}

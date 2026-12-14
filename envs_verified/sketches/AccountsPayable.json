@@ -1,0 +1,1587 @@
+{
+  "name": "AccountsPayable",
+  "description": "MapleAdvisory's AP specialist console for vendor invoices and employee reimbursements: records purchase evidence, runs three-way matching, approves or holds invoices, receives reimbursement batches, schedules and exports payment batches, imports Treasury confirmations, and exports September 2026 AP aging.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Vendor",
+      "role": "Read-only AP vendor reference used by purchase orders, vendor invoices and vendor payment lines.",
+      "visibility": "direct",
+      "lifecycle": "Seeded reference row; read by list_reference_data; consumed by record_purchase_order, record_vendor_invoice and save_payment_batch. AP does not create vendors.",
+      "fields": [
+        {
+          "name": "vendor_id",
+          "type": "string",
+          "description": "Exact case-sensitive vendor ID, e.g. V-0031 or V-0044."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Vendor display name."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE for both supported vendors."
+        },
+        {
+          "name": "default_currency",
+          "type": "string",
+          "description": "USD for both supported vendors."
+        }
+      ]
+    },
+    {
+      "name": "Employee",
+      "role": "Read-only employee reference used to resolve reimbursement batches and employee payment lines.",
+      "visibility": "direct",
+      "lifecycle": "Seeded reference row; read by list_reference_data; consumed by import_reimbursement_batch and save_payment_batch.",
+      "fields": [
+        {
+          "name": "employee_id",
+          "type": "string",
+          "description": "Exact case-sensitive employee ID, e.g. EMP-0142 or EMP-0207."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Employee display name."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE for both supported employees."
+        }
+      ]
+    },
+    {
+      "name": "BankAccount",
+      "role": "Read-only funding account reference used only as the payment-batch funding_account value.",
+      "visibility": "direct",
+      "lifecycle": "Seeded reference row; read by list_reference_data; consumed by save_payment_batch and export_payment_batch. AP does not custody or reconcile the account.",
+      "fields": [
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "Exact account ID; BANK-OPER-01 is the only allowed funding account."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "USD."
+        },
+        {
+          "name": "purpose",
+          "type": "string",
+          "description": "MapleAdvisory operating account."
+        }
+      ]
+    },
+    {
+      "name": "PurchaseOrder",
+      "role": "Local ordered-evidence record for line-level three-way matching.",
+      "visibility": "direct",
+      "lifecycle": "Created OPEN by record_purchase_order; read by list_match_evidence; consumed by record_purchase_receipt and record_vendor_invoice. Procurement closure/cancellation is outside this console, so status remains OPEN.",
+      "fields": [
+        {
+          "name": "po_id",
+          "type": "string",
+          "description": "AP-generated purchase-order ID."
+        },
+        {
+          "name": "vendor_id",
+          "type": "string",
+          "description": "Vendor receiving the order."
+        },
+        {
+          "name": "po_date",
+          "type": "string",
+          "description": "Calendar order date, YYYY-MM-DD."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "USD."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "OPEN only."
+        },
+        {
+          "name": "lines",
+          "type": "array",
+          "description": "Line objects with po_line_id, description, quantity, unit_price and amount; amount equals quantity x unit_price rounded half-up to USD 2 decimals."
+        }
+      ]
+    },
+    {
+      "name": "PurchaseReceipt",
+      "role": "Posted goods or service acceptance evidence supporting three-way matching.",
+      "visibility": "direct",
+      "lifecycle": "Created POSTED by record_purchase_receipt; voided by void_purchase_receipt; read by list_match_evidence; consumed by invoice matching and stale-hold re-evaluation.",
+      "fields": [
+        {
+          "name": "receipt_id",
+          "type": "string",
+          "description": "AP-generated receipt ID."
+        },
+        {
+          "name": "po_id",
+          "type": "string",
+          "description": "Purchase order received against."
+        },
+        {
+          "name": "received_date",
+          "type": "string",
+          "description": "Calendar receipt date, YYYY-MM-DD."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "POSTED or VOID."
+        },
+        {
+          "name": "lines",
+          "type": "array",
+          "description": "Line objects with po_line_id and quantity_received."
+        }
+      ]
+    },
+    {
+      "name": "VendorInvoice",
+      "role": "Local vendor payable record with match, approval and payment state.",
+      "visibility": "direct",
+      "lifecycle": "Opening VINV-2026-0442 v1 is approved, unpaid, NO_PO and seeded for V-0031 at 18,400.00 USD. Created by record_vendor_invoice; reviewed by review_vendor_invoice; revised by revise_vendor_invoice; voided by void_vendor_invoice; payment state updated by SETTLED confirmations; read by list_payables; consumed by save_payment_batch and export_ap_aging.",
+      "fields": [
+        {
+          "name": "invoice_id",
+          "type": "string",
+          "description": "Exact local payable ID, e.g. VINV-2026-0442."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Positive integer starting at 1; highest non-void version is current for balance."
+        },
+        {
+          "name": "vendor_id",
+          "type": "string",
+          "description": "Supported vendor from reference data."
+        },
+        {
+          "name": "vendor_invoice_number",
+          "type": "string",
+          "description": "Vendor's invoice number; unique among current non-void invoices for the same vendor."
+        },
+        {
+          "name": "invoice_date",
+          "type": "string",
+          "description": "Calendar invoice date, YYYY-MM-DD."
+        },
+        {
+          "name": "due_date",
+          "type": "string",
+          "description": "Calendar due date, YYYY-MM-DD; must not precede invoice_date."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "USD."
+        },
+        {
+          "name": "lines",
+          "type": "array",
+          "description": "Line objects with line_id, nullable po_line_id, description, quantity, unit_price and amount; amount is computed and rounded half-up to USD 2 decimals."
+        },
+        {
+          "name": "total_amount",
+          "type": "number",
+          "description": "Sum of line amounts, USD 2 decimals."
+        },
+        {
+          "name": "match_status",
+          "type": "string",
+          "description": "NO_PO, MATCHED, VARIANCE or MISSING_RECEIPT."
+        },
+        {
+          "name": "approval_status",
+          "type": "string",
+          "description": "PENDING, APPROVED, HELD or VOID."
+        },
+        {
+          "name": "payment_status",
+          "type": "string",
+          "description": "UNPAID, PARTIALLY_PAID or PAID."
+        },
+        {
+          "name": "paid_amount",
+          "type": "number",
+          "description": "USD paid by SETTLED payment-batch lines."
+        },
+        {
+          "name": "open_amount",
+          "type": "number",
+          "description": "total_amount minus paid_amount; zero for VOID or fully paid invoices."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Timezone-aware ISO instant when AP recorded the invoice."
+        },
+        {
+          "name": "approved_at",
+          "type": "string",
+          "description": "Timezone-aware ISO instant of approval, or null before approval."
+        },
+        {
+          "name": "hold_reason",
+          "type": "string",
+          "description": "Reason for HELD state, such as PRICE_VARIANCE, MISSING_RECEIPT, RECEIPT_VOIDED or OPERATOR_HOLD; null otherwise."
+        },
+        {
+          "name": "override_reason",
+          "type": "string",
+          "description": "Documented reason allowing approval of a variance or missing receipt; null otherwise."
+        }
+      ]
+    },
+    {
+      "name": "ReceivedReimbursementBatch",
+      "role": "Verbatim ExpenseReview reimbursement wire record plus AP local payment state.",
+      "visibility": "direct",
+      "lifecycle": "Opening RB-2026-0907 v1 is present exactly as supplied and is current APPROVED. Imported by import_reimbursement_batch; read by list_payables; consumed by save_payment_batch and export_ap_aging; payment_state becomes PAID on matching SETTLED confirmation. Every received version is retained; highest nonterminal version is current and VOID is terminal.",
+      "fields": [
+        {
+          "name": "batch_id",
+          "type": "string",
+          "description": "Exact reimbursement batch ID from ExpenseReview."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Positive integer; highest received nonterminal version is current."
+        },
+        {
+          "name": "report_id",
+          "type": "string",
+          "description": "ExpenseReview report ID, preserved as received."
+        },
+        {
+          "name": "employee_id",
+          "type": "string",
+          "description": "Supported employee payee."
+        },
+        {
+          "name": "reimbursement_total",
+          "type": "number",
+          "description": "USD amount to reimburse; positive and preserved verbatim."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "USD."
+        },
+        {
+          "name": "payment_method",
+          "type": "string",
+          "description": "ACH or CHECK."
+        },
+        {
+          "name": "pay_date",
+          "type": "string",
+          "description": "Calendar scheduled pay date, YYYY-MM-DD; retained even when status is VOID."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "APPROVED or VOID."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Timezone-aware ISO instant when AP imported the version."
+        },
+        {
+          "name": "payment_state",
+          "type": "string",
+          "description": "Local UNPAID or PAID state; never rewrites the wire status."
+        }
+      ]
+    },
+    {
+      "name": "PaymentBatch",
+      "role": "Local payment batch and outbound TreasuryOperations wire, with transmission and settlement tracking.",
+      "visibility": "direct",
+      "lifecycle": "Opening PB-2026-1001 v1 is present as an unsent READY batch for 18,925.20 USD with the two supplied lines. Created or edited by save_payment_batch; discarded by discard_payment_batch; exported by export_payment_batch; cancellation prepared by cancel_payment_batch and exported by export_payment_batch; settlement, return or exception applied by import_payment_confirmation; read by list_payment_batches; only the highest version holds local reservations.",
+      "fields": [
+        {
+          "name": "batch_id",
+          "type": "string",
+          "description": "Exact payment-batch business ID."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Positive integer; highest version is locally current."
+        },
+        {
+          "name": "payment_date",
+          "type": "string",
+          "description": "Calendar scheduled payment date, YYYY-MM-DD."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "USD."
+        },
+        {
+          "name": "total_amount",
+          "type": "number",
+          "description": "Sum of line amounts; 0.00 for CANCELLED."
+        },
+        {
+          "name": "payment_count",
+          "type": "integer",
+          "description": "Number of lines; 0 for CANCELLED."
+        },
+        {
+          "name": "funding_account",
+          "type": "string",
+          "description": "BANK-OPER-01 only."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "READY or CANCELLED."
+        },
+        {
+          "name": "lines",
+          "type": "array",
+          "description": "Line objects with exactly payment_id, payee_type EMPLOYEE or VENDOR, payee_id, amount and reference_id; CANCELLED has an empty array."
+        },
+        {
+          "name": "transmission_state",
+          "type": "string",
+          "description": "UNSENT or SENT to TreasuryOperations."
+        },
+        {
+          "name": "settlement_state",
+          "type": "string",
+          "description": "OPEN, SETTLED, RETURNED, CANCELLED or local EXCEPTION."
+        },
+        {
+          "name": "exported_at",
+          "type": "string",
+          "description": "Timezone-aware ISO instant of the latest export, or null while unsent."
+        },
+        {
+          "name": "settlement_exception",
+          "type": "string",
+          "description": "Reason when a SETTLED confirmation amount or count does not match the batch; null otherwise."
+        }
+      ]
+    },
+    {
+      "name": "PaymentConfirmation",
+      "role": "Verbatim TreasuryOperations confirmation evidencing bank execution or return.",
+      "visibility": "direct",
+      "lifecycle": "Imported by import_payment_confirmation; read by list_close_records; terminal evidence for the named batch version; exact duplicates are refused without writes. It never rewrites the payment-batch wire status.",
+      "fields": [
+        {
+          "name": "batch_id",
+          "type": "string",
+          "description": "Payment batch confirmed."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Exact payment-batch version confirmed."
+        },
+        {
+          "name": "confirmation_id",
+          "type": "string",
+          "description": "Exact Treasury confirmation ID."
+        },
+        {
+          "name": "payment_date",
+          "type": "string",
+          "description": "Calendar bank payment date, YYYY-MM-DD."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "USD."
+        },
+        {
+          "name": "total_paid",
+          "type": "number",
+          "description": "Amount actually debited; 0.00 when RETURNED."
+        },
+        {
+          "name": "payment_count",
+          "type": "integer",
+          "description": "Payment count reported by Treasury."
+        },
+        {
+          "name": "bank_reference",
+          "type": "string",
+          "description": "Treasury bank reference."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "SETTLED or RETURNED."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Timezone-aware ISO instant when AP imported the confirmation."
+        }
+      ]
+    },
+    {
+      "name": "APAgingSnapshot",
+      "role": "Versioned AP aging close snapshot exported to MonthEndClose.",
+      "visibility": "direct",
+      "lifecycle": "Created by export_ap_aging; read by list_close_records; a re-export of the same aging_id creates a new FINAL version and marks the prior local version SUPERSEDED. It does not mutate invoices, reimbursement batches or payment batches.",
+      "fields": [
+        {
+          "name": "aging_id",
+          "type": "string",
+          "description": "AP-YYYY-MM, e.g. AP-2026-09."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Positive integer; highest version is current."
+        },
+        {
+          "name": "period",
+          "type": "string",
+          "description": "YYYY-MM in America/New_York; 2026-09 for this close."
+        },
+        {
+          "name": "as_of_date",
+          "type": "string",
+          "description": "Calendar aging date, YYYY-MM-DD."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "USD."
+        },
+        {
+          "name": "total_ap",
+          "type": "number",
+          "description": "Sum of the four aging buckets, USD 2 decimals."
+        },
+        {
+          "name": "current_amount",
+          "type": "number",
+          "description": "USD not yet due at as_of_date."
+        },
+        {
+          "name": "days_30",
+          "type": "number",
+          "description": "USD 1-30 days past due."
+        },
+        {
+          "name": "days_60",
+          "type": "number",
+          "description": "USD 31-60 days past due."
+        },
+        {
+          "name": "days_90_plus",
+          "type": "number",
+          "description": "USD 61+ days past due residual."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "FINAL or SUPERSEDED."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Timezone-aware ISO instant when the snapshot was exported."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "cancel_payment_batch",
+      "goal": "Prepare a CANCELLED replacement version for a sent READY payment batch that has not been terminally confirmed.",
+      "behavior": "Finds the highest SENT READY OPEN version for batch_id; refuses if none exists, if any terminal confirmation has settled or returned the batch, or if it is already cancelled. Discards any existing unsent correction draft and creates the next version with status CANCELLED, lines [], total_amount 0.00, payment_count 0, preserving payment_date, currency and funding_account from the sent READY version. The cancellation draft is UNSENT with settlement_state OPEN and releases local reservations until exported or discarded. The operator must call export_payment_batch to send it.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Payment-batch ID whose highest sent version is READY and still awaiting settlement, or holds a settlement exception (amount/count mismatch) that must be released so the liability can be re-batched. Any unsent draft above it is discarded.",
+          "name": "batch_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "batch_id": "PB-2026-1001",
+            "version": 2,
+            "payment_date": "2026-10-09",
+            "currency": "USD",
+            "total_amount": 0.0,
+            "payment_count": 0,
+            "funding_account": "BANK-OPER-01",
+            "status": "CANCELLED",
+            "lines": [],
+            "transmission_state": "UNSENT",
+            "settlement_state": "OPEN",
+            "exported_at": null,
+            "settlement_exception": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_payment_batch",
+      "goal": "Delete an unsent payment-batch draft and release its local reservations without creating a wire version.",
+      "behavior": "Finds the highest version for batch_id; it must be UNSENT. Deletes that version. If no lower version remains, the batch is removed; otherwise the prior version becomes locally current again and its reservations revive. Refuses a SENT version or unknown batch. Returns the discarded version and the active version, if any.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Payment-batch ID whose highest version is an unsent draft. A sent version cannot be discarded; cancel or correct it instead.",
+          "name": "batch_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "batch_id": "PB-2026-1002",
+            "discarded_version": 1,
+            "active_version": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_ap_aging",
+      "goal": "Build and send the versioned September AP aging snapshot to MonthEndClose from current open payables.",
+      "behavior": "Requires period 2026-09, as_of_date within September 2026, and USD. Includes current approved unpaid or partially paid vendor invoices with invoice_date on or before as_of_date and positive open_amount, plus current approved UNPAID reimbursement batches with pay_date on or before as_of_date. Excludes VOID, fully paid, superseded and settled liabilities. Ages from due_date or reimbursement pay_date: due on or after as_of_date is current; 1-30 days is days_30; 31-60 days is days_60; 61+ days is days_90_plus. Rounds each bucket half-up to USD 2 decimals and sets total_ap to their sum. Creates AP-YYYY-MM as a new FINAL version and marks prior local versions SUPERSEDED. Returns exactly the shared wire keys and does not mutate any liability.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "YYYY-MM period; must be \"2026-09\" for this close.",
+          "name": "period",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Calendar aging date within 2026-09-01 through 2026-09-30, YYYY-MM-DD.",
+          "name": "as_of_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be \"USD\".",
+          "name": "currency",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "aging_id": "AP-2026-09",
+            "version": 1,
+            "period": "2026-09",
+            "as_of_date": "2026-09-30",
+            "currency": "USD",
+            "total_ap": 18925.2,
+            "current_amount": 18925.2,
+            "days_30": 0.0,
+            "days_60": 0.0,
+            "days_90_plus": 0.0,
+            "status": "FINAL"
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_payment_batch",
+      "goal": "Send the current unsent READY payment batch, or its prepared CANCELLED replacement, to TreasuryOperations using the fixed shared wire.",
+      "behavior": "Requires an existing current unsent version. For READY, revalidates every line against current sources and other current reservations, refuses if any line is invalid, then sets transmission_state SENT and exported_at to current_time and settlement_state OPEN; a prior sent READY version becomes superseded for currentness. For CANCELLED, requires a prior sent READY OPEN version with no terminal confirmation, sets transmission_state SENT and settlement_state CANCELLED, and releases reservations. Returns exactly the shared wire keys with no local transmission fields. Refuses unknown batches, no unsent version, empty or invalid READY lines, settled or returned batches, and cancellation after terminal confirmation.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Payment-batch ID whose highest version is unsent. READY batches are revalidated line by line before transmission; a CANCELLED version requires a sent READY predecessor still awaiting settlement or holding a settlement exception.",
+          "name": "batch_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success_ready",
+          "return": {
+            "batch_id": "PB-2026-1001",
+            "version": 1,
+            "payment_date": "2026-10-09",
+            "currency": "USD",
+            "total_amount": 18925.2,
+            "payment_count": 2,
+            "funding_account": "BANK-OPER-01",
+            "status": "READY",
+            "lines": [
+              {
+                "payment_id": "PAY-2026-1001-01",
+                "payee_type": "EMPLOYEE",
+                "payee_id": "EMP-0142",
+                "amount": 525.2,
+                "reference_id": "RB-2026-0907"
+              },
+              {
+                "payment_id": "PAY-2026-1001-02",
+                "payee_type": "VENDOR",
+                "payee_id": "V-0031",
+                "amount": 18400.0,
+                "reference_id": "VINV-2026-0442"
+              }
+            ]
+          }
+        },
+        {
+          "label": "success_cancelled",
+          "return": {
+            "batch_id": "PB-2026-1001",
+            "version": 2,
+            "payment_date": "2026-10-09",
+            "currency": "USD",
+            "total_amount": 0.0,
+            "payment_count": 0,
+            "funding_account": "BANK-OPER-01",
+            "status": "CANCELLED",
+            "lines": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_payment_confirmation",
+      "goal": "Receive TreasuryOperations payment evidence, preserve it verbatim, and settle, return or flag the named sent payment-batch version.",
+      "behavior": "Accepts the flat wire fields exactly. Requires USD, status SETTLED or RETURNED, integer payment_count, and payment_date not later than the current America/New_York date. Same confirmation_id or same batch_id/version with identical payload is a duplicate refusal with no write; same batch/version with different payload is a conflict. The named version must be the current SENT READY OPEN version with no higher SENT version. RETURNED requires total_paid 0.00, sets the batch RETURNED, releases reservations and leaves liabilities open. SETTLED with total_paid equal to batch total_amount and payment_count equal to batch payment_count sets the batch SETTLED, consumes reservations and applies each line to its current invoice or reimbursement; a source invalid at settlement is marked PAID with a local settlement_exception. SETTLED with a different amount or count preserves the confirmation, sets settlement_state EXCEPTION, allocates nothing, and leaves liabilities open and reserved. Any higher unsent draft for the batch is discarded on terminal confirmation. Stores every wire value plus received_at.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Payment batch confirmed by Treasury.",
+          "name": "batch_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact sent READY payment-batch version confirmed.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact Treasury confirmation ID, unique per import.",
+          "name": "confirmation_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Calendar bank payment date, YYYY-MM-DD; not later than today in America/New_York.",
+          "name": "payment_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be \"USD\".",
+          "name": "currency",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "USD actually debited; 0.00 when status is RETURNED.",
+          "name": "total_paid",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer payment count reported by Treasury.",
+          "name": "payment_count",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Treasury bank reference, preserved verbatim.",
+          "name": "bank_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "\"SETTLED\" or \"RETURNED\".",
+          "enum": [
+            "SETTLED",
+            "RETURNED"
+          ],
+          "name": "status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "batch_id": "PB-2026-1001",
+            "version": 1,
+            "confirmation_id": "PC-2026-1009-01",
+            "payment_date": "2026-10-09",
+            "currency": "USD",
+            "total_paid": 18925.2,
+            "payment_count": 2,
+            "bank_reference": "ACH-20261009-0142",
+            "status": "SETTLED",
+            "received_at": "2026-10-09T15:00:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_reimbursement_batch",
+      "goal": "Receive an ExpenseReview reimbursement batch wire, preserve every version verbatim, and establish payable currentness.",
+      "behavior": "Accepts the flat wire fields exactly. Validates an ACTIVE employee, USD, payment_method ACH or CHECK, status APPROVED or VOID, and a positive reimbursement_total. Same batch_id/version with identical payload is a duplicate refusal with no write; same version with different payload is a conflict; a lower version is stale. A higher version is accepted while the current version is nonterminal, becomes current, and VOID is terminal. Stores every wire value plus received_at and payment_state UNPAID. A VOID current version removes matching lines from UNSENT payment drafts and deletes empty drafts. Refusals use the shared error envelope.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact reimbursement batch ID from ExpenseReview.",
+          "name": "batch_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive version; the highest received non-terminal version becomes current.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ExpenseReview report ID, preserved verbatim.",
+          "name": "report_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACTIVE employee ID from list_reference_data.",
+          "name": "employee_id",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Positive USD amount to reimburse, at most two decimals.",
+          "name": "reimbursement_total",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be \"USD\".",
+          "name": "currency",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "\"ACH\" or \"CHECK\".",
+          "enum": [
+            "ACH",
+            "CHECK"
+          ],
+          "name": "payment_method",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Calendar scheduled pay date, YYYY-MM-DD; retained when status is VOID.",
+          "name": "pay_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "\"APPROVED\" or \"VOID\"; VOID is terminal.",
+          "enum": [
+            "APPROVED",
+            "VOID"
+          ],
+          "name": "status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "batch_id": "RB-2026-1003",
+            "version": 1,
+            "report_id": "ER-2026-1003",
+            "employee_id": "EMP-0207",
+            "reimbursement_total": 120.0,
+            "currency": "USD",
+            "payment_method": "ACH",
+            "pay_date": "2026-10-16",
+            "status": "APPROVED",
+            "received_at": "2026-10-01T13:00:00Z",
+            "payment_state": "UNPAID"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DUPLICATE_IMPORT",
+              "message": "This exact reimbursement batch version has already been imported.",
+              "field": "version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_close_records",
+      "goal": "Read imported Treasury payment confirmations and exported AP aging snapshots by their documented identifiers.",
+      "behavior": "Returns payment_confirmations and ap_aging_snapshots. Confirmations can be filtered by confirmation_id, batch_id and version; aging snapshots by aging_id. Confirmation rows retain every wire field plus received_at; aging rows retain every wire field plus created_at. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional Treasury confirmation ID filter.",
+          "nullable": true,
+          "name": "confirmation_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional payment-batch ID filter for confirmations.",
+          "nullable": true,
+          "name": "batch_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional payment-batch version filter for confirmations.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional AP aging ID filter, e.g. \"AP-2026-09\"; all versions are returned.",
+          "nullable": true,
+          "name": "aging_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "payment_confirmations": [
+              {
+                "batch_id": "PB-2026-1001",
+                "version": 1,
+                "confirmation_id": "PC-2026-1009-01",
+                "payment_date": "2026-10-09",
+                "currency": "USD",
+                "total_paid": 18925.2,
+                "payment_count": 2,
+                "bank_reference": "ACH-20261009-0142",
+                "status": "SETTLED",
+                "received_at": "2026-10-09T15:00:00Z"
+              }
+            ],
+            "ap_aging_snapshots": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_match_evidence",
+      "goal": "Read local purchase orders and receipts so the operator can discover PO and receipt IDs and verify match evidence.",
+      "behavior": "Returns purchase_orders and purchase_receipts with all lines and statuses, optionally filtered to one po_id. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional purchase-order ID filter; when supplied only that order and its receipts are returned. Use the returned po_id and po_line_id values for receipts and matching.",
+          "nullable": true,
+          "name": "po_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "purchase_orders": [
+              {
+                "po_id": "PO-2026-0001",
+                "vendor_id": "V-0031",
+                "po_date": "2026-09-10",
+                "currency": "USD",
+                "status": "OPEN",
+                "lines": [
+                  {
+                    "po_line_id": "POL-2026-0001-01",
+                    "description": "Research services",
+                    "quantity": 1.0,
+                    "unit_price": 18400.0,
+                    "amount": 18400.0
+                  }
+                ]
+              }
+            ],
+            "purchase_receipts": [
+              {
+                "receipt_id": "PR-2026-0001",
+                "po_id": "PO-2026-0001",
+                "received_date": "2026-09-15",
+                "status": "POSTED",
+                "lines": [
+                  {
+                    "po_line_id": "POL-2026-0001-01",
+                    "quantity_received": 1.0
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_payables",
+      "goal": "Read vendor invoices and received reimbursement batches, including every version and all retained wire or local values, for lookup, aging verification and payment preparation.",
+      "behavior": "Returns vendor_invoices and reimbursement_batches, optionally filtered by invoice_id or reimbursement_batch_id. Invoice results include every version, all match/approval/payment fields, open_amount and a derived current flag. Reimbursement results include every received version with all wire fields, received_at, payment_state and a derived current flag. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional vendor invoice ID filter; all versions of that invoice are returned.",
+          "nullable": true,
+          "name": "invoice_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional reimbursement batch ID filter; all received versions of that batch are returned.",
+          "nullable": true,
+          "name": "reimbursement_batch_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "vendor_invoices": [
+              {
+                "invoice_id": "VINV-2026-0443",
+                "version": 2,
+                "vendor_id": "V-0044",
+                "vendor_invoice_number": "CCS-7781",
+                "invoice_date": "2026-09-20",
+                "due_date": "2026-10-20",
+                "currency": "USD",
+                "total_amount": 1100.0,
+                "match_status": "NO_PO",
+                "approval_status": "PENDING",
+                "payment_status": "UNPAID",
+                "paid_amount": 0.0,
+                "open_amount": 1100.0,
+                "current": true,
+                "lines": [
+                  {
+                    "line_id": "VIL-0002-01",
+                    "po_line_id": null,
+                    "description": "Cloud hosting",
+                    "quantity": 1.0,
+                    "unit_price": 1100.0,
+                    "amount": 1100.0
+                  }
+                ],
+                "received_at": "2026-10-01T13:00:00Z",
+                "approved_at": null,
+                "hold_reason": null,
+                "override_reason": null
+              }
+            ],
+            "reimbursement_batches": [
+              {
+                "batch_id": "RB-2026-0907",
+                "version": 1,
+                "report_id": "ER-2026-0907",
+                "employee_id": "EMP-0142",
+                "reimbursement_total": 525.2,
+                "currency": "USD",
+                "payment_method": "ACH",
+                "pay_date": "2026-10-09",
+                "status": "APPROVED",
+                "received_at": "2026-09-30T16:00:00Z",
+                "payment_state": "UNPAID",
+                "current": true
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_payment_batches",
+      "goal": "Read payment batches and every version with exact wire lines plus local transmission and settlement state.",
+      "behavior": "Returns payment_batches with all versions, optionally filtered by batch_id. Each row includes all wire fields, transmission_state, settlement_state, exported_at, settlement_exception and a derived current flag. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional payment-batch ID filter; all versions of that batch are returned.",
+          "nullable": true,
+          "name": "batch_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "payment_batches": [
+              {
+                "batch_id": "PB-2026-1001",
+                "version": 1,
+                "payment_date": "2026-10-09",
+                "currency": "USD",
+                "total_amount": 18925.2,
+                "payment_count": 2,
+                "funding_account": "BANK-OPER-01",
+                "status": "READY",
+                "lines": [
+                  {
+                    "payment_id": "PAY-2026-1001-01",
+                    "payee_type": "EMPLOYEE",
+                    "payee_id": "EMP-0142",
+                    "amount": 525.2,
+                    "reference_id": "RB-2026-0907"
+                  },
+                  {
+                    "payment_id": "PAY-2026-1001-02",
+                    "payee_type": "VENDOR",
+                    "payee_id": "V-0031",
+                    "amount": 18400.0,
+                    "reference_id": "VINV-2026-0442"
+                  }
+                ],
+                "transmission_state": "UNSENT",
+                "settlement_state": "OPEN",
+                "exported_at": null,
+                "settlement_exception": null,
+                "current": true
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_reference_data",
+      "goal": "Discover the supported vendors, employees and bank account before creating purchase evidence, invoices, reimbursement imports or payment batches.",
+      "behavior": "Returns all read-only reference rows. It never writes.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "vendors": [
+              {
+                "vendor_id": "V-0031",
+                "name": "Piedmont Research Partners",
+                "status": "ACTIVE",
+                "default_currency": "USD"
+              }
+            ],
+            "employees": [
+              {
+                "employee_id": "EMP-0142",
+                "name": "Jordan Ellis",
+                "status": "ACTIVE"
+              }
+            ],
+            "bank_accounts": [
+              {
+                "account_id": "BANK-OPER-01",
+                "currency": "USD",
+                "purpose": "MapleAdvisory operating account"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_purchase_order",
+      "goal": "Record local ordered evidence so a later vendor invoice can be three-way matched against a PO and posted receipts.",
+      "behavior": "Validates an ACTIVE vendor, USD currency, non-empty lines, and positive quantities and unit prices. Creates an OPEN PO with generated po_id and po_line_id values; each line amount is quantity x unit_price rounded half-up to USD 2 decimals. Refuses unknown/inactive vendors, non-USD currency, empty lines, non-positive quantities or unit prices, and invalid arithmetic. This is AP evidence, not procurement approval.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "ACTIVE vendor ID from list_reference_data, e.g. \"V-0031\".",
+          "name": "vendor_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Calendar order date, YYYY-MM-DD.",
+          "name": "po_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be \"USD\".",
+          "name": "currency",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Non-empty list of objects with description (string), quantity (number > 0, at most four decimals) and unit_price (USD number > 0, at most two decimals).",
+          "name": "lines",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "po_id": "PO-2026-0001",
+            "vendor_id": "V-0031",
+            "po_date": "2026-09-10",
+            "currency": "USD",
+            "status": "OPEN",
+            "lines": [
+              {
+                "po_line_id": "POL-2026-0001-01",
+                "description": "Research services",
+                "quantity": 1.0,
+                "unit_price": 18400.0,
+                "amount": 18400.0
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_purchase_receipt",
+      "goal": "Record posted goods or service acceptance so received quantities can support three-way invoice matching.",
+      "behavior": "Requires an existing OPEN PO; each line must name a PO line and have a positive quantity_received. Creates a POSTED receipt with a generated receipt_id. Refuses missing or non-OPEN POs, unknown PO lines, non-positive quantities, and any cumulative POSTED receipt quantity above the ordered quantity. Refusals use the shared error envelope and write nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Existing OPEN purchase-order ID from list_match_evidence.",
+          "name": "po_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Calendar receipt date, YYYY-MM-DD; must not be later than today in America/New_York.",
+          "name": "received_date",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Non-empty list of objects with po_line_id (string on that order) and quantity_received (number > 0, at most four decimals).",
+          "name": "lines",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "receipt_id": "PR-2026-0001",
+            "po_id": "PO-2026-0001",
+            "received_date": "2026-09-15",
+            "status": "POSTED",
+            "lines": [
+              {
+                "po_line_id": "POL-2026-0001-01",
+                "quantity_received": 1.0
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_vendor_invoice",
+      "goal": "Record a vendor invoice, compute its total, run three-way matching and establish its initial approval and payment state.",
+      "behavior": "Validates an ACTIVE vendor, USD currency, due_date not before invoice_date, non-empty positive lines, and unique vendor_invoice_number among current non-void invoices for the same vendor. If po_id is supplied, the PO must exist OPEN and belong to the vendor, every line must name a PO line on that PO, and duplicate PO lines are refused; if po_id is omitted, no line may name a PO line. Computes line and total amounts. PO-backed invoices match line by line at zero price and quantity tolerance against POSTED receipts net of other current invoices: clean match becomes MATCHED/PENDING, no PO becomes NO_PO/PENDING, and a price or receipt variance becomes HELD with a recorded reason rather than being refused. Structural errors are refused. Creates version 1 with paid_amount 0.00 and open_amount total_amount.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "ACTIVE vendor ID from list_reference_data.",
+          "name": "vendor_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Vendor invoice number, unique among current non-void invoices of that vendor.",
+          "name": "vendor_invoice_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Calendar invoice date, YYYY-MM-DD.",
+          "name": "invoice_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Calendar due date, YYYY-MM-DD; must not precede invoice_date.",
+          "name": "due_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be \"USD\".",
+          "name": "currency",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Non-empty list of objects with description, quantity (> 0), unit_price (> 0) and optional po_line_id.",
+          "name": "lines",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Optional OPEN purchase-order ID for three-way matching; omit for a non-PO invoice.",
+          "nullable": true,
+          "name": "po_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "invoice_id": "VINV-2026-0443",
+            "version": 1,
+            "vendor_id": "V-0044",
+            "vendor_invoice_number": "CCS-7781",
+            "invoice_date": "2026-09-20",
+            "due_date": "2026-10-20",
+            "currency": "USD",
+            "total_amount": 1200.0,
+            "match_status": "NO_PO",
+            "approval_status": "PENDING",
+            "payment_status": "UNPAID",
+            "paid_amount": 0.0,
+            "open_amount": 1200.0,
+            "lines": [
+              {
+                "line_id": "VIL-0001-01",
+                "po_line_id": null,
+                "description": "Cloud hosting",
+                "quantity": 1.0,
+                "unit_price": 1200.0,
+                "amount": 1200.0
+              }
+            ],
+            "received_at": "2026-10-01T13:00:00Z",
+            "approved_at": null,
+            "hold_reason": null,
+            "override_reason": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "review_vendor_invoice",
+      "goal": "Approve or hold a current vendor-invoice version so only authorized amounts can enter a payment batch.",
+      "behavior": "Requires the exact current non-void unpaid version. APPROVE on MATCHED or NO_PO sets APPROVED and approved_at and clears hold_reason; APPROVE on VARIANCE or MISSING_RECEIPT requires a non-empty reason, records it as override_reason, and sets APPROVED. Refuses stale or superseded versions, VOID or fully paid invoices, and repeated approval of an already APPROVED invoice. HOLD sets HELD with the supplied reason or OPERATOR_HOLD; if the invoice is in an UNSENT draft, its line is removed and the draft is recalculated or deleted, while an invoice referenced by a SENT READY batch is refused until that batch is cancelled or corrected. Returns the updated invoice.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Vendor invoice ID from list_payables or record_vendor_invoice.",
+          "name": "invoice_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact current invoice version to review.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "\"APPROVE\" or \"HOLD\".",
+          "enum": [
+            "APPROVE",
+            "HOLD"
+          ],
+          "name": "decision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required for HOLD and for APPROVE of a VARIANCE or MISSING_RECEIPT invoice; recorded as override_reason or hold_reason for later readback.",
+          "nullable": true,
+          "name": "reason",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "invoice_id": "VINV-2026-0443",
+            "version": 1,
+            "approval_status": "APPROVED",
+            "match_status": "NO_PO",
+            "payment_status": "UNPAID",
+            "paid_amount": 0.0,
+            "open_amount": 1200.0,
+            "approved_at": "2026-10-01T13:00:00Z",
+            "hold_reason": null,
+            "override_reason": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "revise_vendor_invoice",
+      "goal": "Correct a wrong vendor invoice before payment by creating the next version and re-running matching.",
+      "behavior": "Requires the current version to be unpaid and not referenced by any SENT READY or settled payment batch. If an UNSENT draft references it, that line is removed and the draft is recalculated or deleted. Creates the next version with the same invoice_id and supplied corrected data, resets paid_amount to 0.00 and open_amount to the new total, re-runs matching and sets PENDING or HELD. The prior version remains audit but ceases to supply the current open balance. Refuses VOID, paid, stale, or sent-batch-referenced versions, duplicate vendor invoice numbers, and structural invoice errors.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Existing vendor invoice ID to revise.",
+          "name": "invoice_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected ACTIVE vendor ID from list_reference_data.",
+          "name": "vendor_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected vendor invoice number, unique for that vendor.",
+          "name": "vendor_invoice_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected calendar invoice date, YYYY-MM-DD.",
+          "name": "invoice_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected calendar due date, YYYY-MM-DD; not before invoice_date.",
+          "name": "due_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be \"USD\".",
+          "name": "currency",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Non-empty corrected line objects with description, quantity, unit_price and optional po_line_id.",
+          "name": "lines",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Optional OPEN purchase-order ID; omit for a non-PO invoice.",
+          "nullable": true,
+          "name": "po_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "invoice_id": "VINV-2026-0443",
+            "version": 2,
+            "vendor_id": "V-0044",
+            "vendor_invoice_number": "CCS-7781",
+            "invoice_date": "2026-09-20",
+            "due_date": "2026-10-20",
+            "currency": "USD",
+            "total_amount": 1100.0,
+            "match_status": "NO_PO",
+            "approval_status": "PENDING",
+            "payment_status": "UNPAID",
+            "paid_amount": 0.0,
+            "open_amount": 1100.0,
+            "lines": [
+              {
+                "line_id": "VIL-0002-01",
+                "po_line_id": null,
+                "description": "Cloud hosting",
+                "quantity": 1.0,
+                "unit_price": 1100.0,
+                "amount": 1100.0
+              }
+            ],
+            "received_at": "2026-10-01T13:00:00Z",
+            "approved_at": null,
+            "hold_reason": null,
+            "override_reason": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "save_payment_batch",
+      "goal": "Create or edit an unsent payment-batch draft and validate every line against current invoices, received reimbursements and active reservations.",
+      "behavior": "If batch_id is omitted, creates a new v1 draft; if it is new, creates v1 with that ID; if the highest version is UNSENT READY, edits it in place; if the highest version is SENT READY OPEN, creates the next UNSENT READY correction version; terminal CANCELLED, SETTLED, RETURNED or EXCEPTION batches are refused. Requires USD, funding_account BANK-OPER-01, a payment_date, and non-empty lines with unique payment_id and reference_id, positive USD amounts with at most two decimals, and payee_type EMPLOYEE or VENDOR. Employee lines must reference the current APPROVED UNPAID reimbursement batch, equal its full reimbursement_total, and not be reserved elsewhere. Vendor lines must reference the current APPROVED non-void invoice for that vendor and not exceed its open_amount after other current reservations. Computes total_amount and payment_count, stores UNSENT READY with settlement_state OPEN, and returns the local draft. Refusals use the shared envelope and write nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Calendar scheduled payment date, YYYY-MM-DD.",
+          "name": "payment_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be \"USD\".",
+          "name": "currency",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Bank account from list_reference_data; only \"BANK-OPER-01\".",
+          "name": "funding_account",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Non-empty list of objects with payee_type EMPLOYEE or VENDOR, payee_id, amount (positive USD, two decimals), reference_id and optional payment_id. Employee lines must equal the full reimbursement_total; vendor lines may pay part of open_amount.",
+          "name": "lines",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Optional existing or new payment-batch ID; AP generates PB-2026-NNNN if omitted.",
+          "nullable": true,
+          "name": "batch_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "batch_id": "PB-2026-1002",
+            "version": 1,
+            "payment_date": "2026-10-16",
+            "currency": "USD",
+            "total_amount": 120.0,
+            "payment_count": 1,
+            "funding_account": "BANK-OPER-01",
+            "status": "READY",
+            "lines": [
+              {
+                "payment_id": "PAY-2026-1002-01",
+                "payee_type": "EMPLOYEE",
+                "payee_id": "EMP-0207",
+                "amount": 120.0,
+                "reference_id": "RB-2026-1003"
+              }
+            ],
+            "transmission_state": "UNSENT",
+            "settlement_state": "OPEN",
+            "exported_at": null,
+            "settlement_exception": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_purchase_receipt",
+      "goal": "Retire mistaken posted receipt evidence and re-evaluate any approved invoice whose match depends on it.",
+      "behavior": "Requires a POSTED receipt. Refuses if a current approved unpaid invoice relying on the receipt is referenced by a SENT READY payment batch that is not cancelled, settled or returned; cancel or correct that batch first. Sets the receipt VOID. Re-runs matching for affected current approved or partially paid PO-backed invoices; if an invoice no longer matches at zero price and quantity tolerance, sets it HELD with hold_reason RECEIPT_VOIDED and clears approved_at. Removes its lines from UNSENT payment drafts, recalculating totals or deleting empty drafts. Paid or settled invoices remain unchanged. Returns the VOID receipt.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "POSTED receipt ID from list_match_evidence or record_purchase_receipt.",
+          "name": "receipt_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "receipt_id": "PR-2026-0001",
+            "po_id": "PO-2026-0001",
+            "received_date": "2026-09-15",
+            "status": "VOID",
+            "lines": [
+              {
+                "po_line_id": "POL-2026-0001-01",
+                "quantity_received": 1.0
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_vendor_invoice",
+      "goal": "Terminally void an unpaid, uncommitted vendor invoice without changing its identity.",
+      "behavior": "Requires the current version to be unpaid and not referenced by any payment batch, including an UNSENT draft. Sets approval_status VOID and open_amount 0.00. Refuses paid, already VOID, stale, or batch-referenced invoices; an UNSENT draft line must be removed or the draft discarded first. Returns the VOID invoice.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Current vendor invoice ID to void. Any unsent draft line must be removed or the draft discarded first; paid and batch-referenced invoices are refused.",
+          "name": "invoice_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "invoice_id": "VINV-2026-0443",
+            "version": 2,
+            "approval_status": "VOID",
+            "payment_status": "UNPAID",
+            "paid_amount": 0.0,
+            "open_amount": 0.0
+          }
+        }
+      ]
+    }
+  ]
+}

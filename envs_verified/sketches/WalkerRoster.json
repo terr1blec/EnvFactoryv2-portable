@@ -1,0 +1,1956 @@
+{
+  "name": "WalkerRoster",
+  "description": "The Blue Ridge Walking Club's membership-secretary roster and outing sign-up sheet. It enrols walkers, holds EMAIL/SMS destinations with per-channel consent, records registered, waitlisted and withdrawn places per dated outing, and keeps per-walker notice, delivery-receipt and confirmation evidence against a cited published outing version.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Walker"
+    },
+    {
+      "name": "ContactChannel"
+    },
+    {
+      "name": "ConsentRecord"
+    },
+    {
+      "name": "Outing"
+    },
+    {
+      "name": "Registration"
+    },
+    {
+      "name": "OutingPublication"
+    },
+    {
+      "name": "Notice"
+    },
+    {
+      "name": "Confirmation"
+    },
+    {
+      "name": "ContactabilityRead"
+    }
+  ],
+  "tools": [
+    {
+      "name": "correct_delivery_receipt",
+      "goal": "Fixes a mistaken receipt (wrong provider reference or wrong outcome) while keeping both the original and the correction readable, and restores a notice to the status the corrected evidence supports.",
+      "behavior": "Marks the cited receipt corrected = true, appends a replacement receipt that cites corrects_receipt_reference, and re-derives the notice's delivery_status, failure_code and last_receipt_at from the newest non-corrected receipt, falling back to the attempt's initial status when none remains. A correction may move a terminal status back only through this operation. Refused for an already-corrected receipt, for a receipt belonging to a VOIDED notice, and for an out-of-catalog corrected status or failure code; the corrected status follows the same failure-code requirements as record_delivery_receipt. Refused when corrected_at is earlier than the original receipt_at or later than current_time.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The mistaken receipt to correct, from list_notices.",
+          "name": "receipt_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected outcome: SENT, DELIVERED, DEFERRED, BOUNCED, UNDELIVERED or FAILED.",
+          "name": "receipt_status",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected failure code where the corrected status requires one; omit for SENT and DELIVERED.",
+          "nullable": true,
+          "name": "failure_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected provider reference; defaults to the reference on the original receipt.",
+          "nullable": true,
+          "name": "provider_message_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "UTC instant the correction is recorded, ISO 8601 with Z; defaults to current_time and must not precede the original receipt.",
+          "nullable": true,
+          "name": "corrected_at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notice_reference": "NOT-3002",
+            "corrects_receipt_reference": "RCP-9010",
+            "receipt_reference": "RCP-9011",
+            "attempt_number": 1,
+            "receipt_status": "DELIVERED",
+            "failure_code": null,
+            "receipt_at": "2026-07-20T13:40:00Z",
+            "delivery_status": "DELIVERED",
+            "resend_eligible": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "RECEIPT_ALREADY_CORRECTED",
+              "message": "This receipt has already been corrected; correct the replacement receipt instead.",
+              "field": "receipt_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_outing_publication",
+      "goal": "Repairs a mirrored outing version when the secretary recorded the wrong organizer reference, version number, instant or status, so coverage and sending cite the true published version.",
+      "behavior": "Partial amendment of organizer_publication_reference, outing_version_number, published_at and published_status on one recorded publication. Refused while any ACTIVE notice cites that publication, because a sent notice cannot be re-pointed: void those notices first, then correct. A corrected version number must still be strictly higher than every other recorded version for the outing, so replacement order stays increasing. The previous values are retained on the publication as corrected_fields, and supersession flags are recomputed across all recorded versions.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Local publication to correct, from get_outing_sheet or record_outing_publication.",
+          "name": "publication_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected opaque reference as published; omit to keep the stored value.",
+          "nullable": true,
+          "name": "organizer_publication_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Corrected positive version number; must remain higher than every other version recorded for the outing.",
+          "nullable": true,
+          "name": "outing_version_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected UTC publication instant, ISO 8601 with Z; not later than current_time.",
+          "nullable": true,
+          "name": "published_at",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected status, OPEN or CANCELLED.",
+          "nullable": true,
+          "name": "published_status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "publication_reference": "PUB-0001",
+            "outing_reference": "OUT-2026-07-25",
+            "organizer_publication_reference": "OD-2026-07-25-V1",
+            "outing_version_number": 1,
+            "published_at": "2026-07-20T13:20:00Z",
+            "published_status": "OPEN",
+            "is_superseded": false,
+            "corrected_fields": {
+              "organizer_publication_reference": {
+                "previous": "OD-2026-07-25-1",
+                "current": "OD-2026-07-25-V1"
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NOTICES_CITE_PUBLICATION",
+              "message": "Void the notices sent on this publication before correcting it.",
+              "field": "publication_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_walker_identity",
+      "goal": "Repairs a walker's name, join date or home area after a transcription mistake, without touching destinations, consent rows, registrations or issued notices.",
+      "behavior": "Partial amendment: only the supplied fields change; omitted fields keep their stored values. Never accepts membership_status (refused as an unsupported field) and never touches ContactChannel, ConsentRecord, Registration, Notice or Confirmation rows. Refused when no correctable field is supplied, when a supplied name is blank, or when joined_on is later than the current local date. Returns the corrected walker identity with corrected_fields.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Walker to correct, from search_walkers, enroll_walker or get_outing_sheet.",
+          "name": "walker_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected given name; omit to keep the stored value.",
+          "nullable": true,
+          "name": "first_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected family name; omit to keep the stored value.",
+          "nullable": true,
+          "name": "last_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected display name; omit to keep the stored value.",
+          "nullable": true,
+          "name": "display_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected join date YYYY-MM-DD; not later than the current local date.",
+          "nullable": true,
+          "name": "joined_on",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected home area; omit to keep the stored value.",
+          "nullable": true,
+          "name": "home_area",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "walker_reference": "WLK-1002",
+            "first_name": "Owen",
+            "last_name": "Prescott",
+            "display_name": "Owen Prescott",
+            "joined_on": "2023-09-16",
+            "home_area": "Candler",
+            "membership_status": "ACTIVE",
+            "standing_effective_at": "2025-11-02T17:00:00Z",
+            "corrected_fields": [
+              "home_area"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "UNSUPPORTED_FIELD",
+              "message": "Membership standing is changed with set_membership_standing, not with identity correction.",
+              "field": "membership_status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_outing_sheet",
+      "goal": "Creates the dated sign-up sheet for one outing with its registered-place capacity, which every registration, publication, notice and confirmation then cites.",
+      "behavior": "Creates an Outing with signup_status OPEN, the supplied capacity (whole number 1-99, default 12) and an optional note. Refused when a sheet already exists for that outing_date (one sheet per date), when outing_date is not a valid date, or when capacity is outside 1-99. The sheet holds no route, meeting point, start time or go/no-go status.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Calendar date of the outing, YYYY-MM-DD; one sheet per date.",
+          "name": "outing_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Short label shown on reads, e.g. Saturday outing.",
+          "name": "title",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Whole number of REGISTERED places, 1-99; defaults to 12.",
+          "name": "capacity",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional secretary note about the sheet; never route or meeting-point wording.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "outing_reference": "OUT-2026-08-01",
+            "outing_date": "2026-08-01",
+            "title": "Saturday outing",
+            "signup_status": "OPEN",
+            "capacity": 8,
+            "note": null,
+            "created_at": "2026-07-20T13:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "OUTING_ALREADY_EXISTS",
+              "message": "A sign-up sheet already exists for this date; update that sheet instead.",
+              "field": "outing_date"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "enroll_walker",
+      "goal": "Adds a new person to the club roster and issues the walker_reference that every later consent, registration and notice cites; used when a new member joins and has no reference yet.",
+      "behavior": "Creates a Walker with membership_status ACTIVE and standing_effective_at = current_time; display_name defaults to '<first_name> <last_name>' when omitted. Creates no ContactChannel and no ConsentRecord, so a newly enrolled walker is not contactable until the secretary records a destination and consent. Refused when a required name is blank, when joined_on is later than the current local date, or when first_name and last_name exactly match an existing ACTIVE walker.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Given name; required and non-blank.",
+          "name": "first_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Family name; required and non-blank.",
+          "name": "last_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Calendar date the walker joined, YYYY-MM-DD; not later than the current America/New_York date.",
+          "name": "joined_on",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional name shown on reads; defaults to '<first_name> <last_name>'.",
+          "nullable": true,
+          "name": "display_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional free-text home area, e.g. West Asheville.",
+          "nullable": true,
+          "name": "home_area",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "walker_reference": "WLK-1009",
+            "first_name": "Rosa",
+            "last_name": "Ibarra",
+            "display_name": "Rosa Ibarra",
+            "joined_on": "2026-07-20",
+            "home_area": "West Asheville",
+            "membership_status": "ACTIVE",
+            "standing_effective_at": "2026-07-20T13:00:00Z",
+            "created_at": "2026-07-20T13:00:00Z",
+            "contact_channels": [],
+            "consent_records": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DUPLICATE_WALKER",
+              "message": "An ACTIVE walker with this name already exists; correct that record instead of enrolling a duplicate.",
+              "field": "last_name"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_outing_sheet",
+      "goal": "Reads one sign-up sheet with its registered list, waitlist order, per-walker reachability and blocking codes, recorded publication versions and notification coverage, which is the read the organizer consumes to see whether the outing is fully communicated.",
+      "behavior": "Pure read, no state change. Resolves the sheet by outing_reference or by outing_date (exactly one of the two). Returns the sheet, the registered list in registered_at order, the waitlist in waitlist_position order, recorded publications newest first with is_superseded, live confirmations, and the derived contactability block: registered_count, waitlist_count, capacity, remaining_places, contactable_registered_count, per-walker reachable_channels, preferred_channel, contactable and blocking_reason_codes, plus notified_on_current_version, suppressed_on_current_version, notified_on_older_version and not_yet_notified. Refused when neither or both selectors are supplied, or when no sheet matches.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Sheet reference such as OUT-2026-07-25; supply this or outing_date.",
+          "nullable": true,
+          "name": "outing_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Calendar date YYYY-MM-DD of the sheet, e.g. 2026-07-25.",
+          "nullable": true,
+          "name": "outing_date",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "outing": {
+              "outing_reference": "OUT-2026-07-25",
+              "outing_date": "2026-07-25",
+              "title": "Saturday outing",
+              "signup_status": "OPEN",
+              "capacity": 6,
+              "note": null
+            },
+            "registered": [
+              {
+                "walker_reference": "WLK-1001",
+                "display_name": "Alice Monroe",
+                "registration_reference": "REG-2001",
+                "registered_at": "2026-07-13T14:02:00Z",
+                "reachable_channels": [
+                  "EMAIL"
+                ],
+                "preferred_channel": "EMAIL",
+                "contactable": true,
+                "blocking_reason_codes": []
+              },
+              {
+                "walker_reference": "WLK-1003",
+                "display_name": "Priya Raman",
+                "registration_reference": "REG-2003",
+                "registered_at": "2026-07-14T16:40:00Z",
+                "reachable_channels": [],
+                "preferred_channel": null,
+                "contactable": false,
+                "blocking_reason_codes": [
+                  "NO_CONSENT"
+                ]
+              }
+            ],
+            "waitlist": [
+              {
+                "walker_reference": "WLK-1007",
+                "display_name": "Tom Vega",
+                "registration_reference": "REG-2007",
+                "registered_at": "2026-07-17T18:05:00Z",
+                "waitlist_position": 1,
+                "reachable_channels": [
+                  "SMS"
+                ],
+                "preferred_channel": "SMS",
+                "contactable": true,
+                "blocking_reason_codes": []
+              }
+            ],
+            "contactability": {
+              "registered_count": 6,
+              "waitlist_count": 1,
+              "capacity": 6,
+              "remaining_places": 0,
+              "contactable_registered_count": 4
+            },
+            "publications": [
+              {
+                "publication_reference": "PUB-0001",
+                "outing_version_number": 1,
+                "published_at": "2026-07-20T13:20:00Z",
+                "published_status": "OPEN",
+                "supersedes_publication_reference": null,
+                "is_superseded": false
+              }
+            ],
+            "confirmations": [],
+            "coverage": {
+              "newest_publication_reference": "PUB-0001",
+              "notified_on_current_version": [
+                "WLK-1001",
+                "WLK-1002"
+              ],
+              "suppressed_on_current_version": [
+                "WLK-1003"
+              ],
+              "notified_on_older_version": [],
+              "not_yet_notified": [
+                "WLK-1004",
+                "WLK-1005",
+                "WLK-1006"
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "OUTING_NOT_FOUND",
+              "message": "No sign-up sheet matches the supplied selector.",
+              "field": "outing_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Discovery of every closed catalog and fixed rule the secretary needs before writing: channel values, consent sources and statuses, withdrawal sources and opt-out keywords, membership standings, registration statuses and sources, delivery statuses with the retryable subset, failure codes, blocking reason codes, publication statuses, confirmation standings and the local capacity, consent and time rules.",
+      "behavior": "Pure read, no parameters, no state change. Returns the full catalog set so an operator can supply valid values to the write tools without guessing. Idempotent and always succeeds.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "channels": [
+              "EMAIL",
+              "SMS"
+            ],
+            "consent_sources": [
+              "SIGNUP_FORM",
+              "PAPER_FORM",
+              "VERBAL_RECORDED",
+              "INBOUND_START_KEYWORD",
+              "IMPORTED_LIST"
+            ],
+            "consent_statuses": [
+              "GRANTED",
+              "WITHDRAWN",
+              "RETRACTED"
+            ],
+            "withdrawal_sources": [
+              "WALKER_REQUEST",
+              "STOP_KEYWORD",
+              "EMAIL_UNSUBSCRIBE",
+              "SECRETARY_OPT_OUT"
+            ],
+            "opt_out_keywords": [
+              "STOP",
+              "STOPALL",
+              "UNSUBSCRIBE",
+              "CANCEL",
+              "END",
+              "QUIT",
+              "OPTOUT",
+              "REVOKE",
+              "STOP ALL"
+            ],
+            "membership_statuses": [
+              "ACTIVE",
+              "LAPSED",
+              "RESIGNED"
+            ],
+            "registration_statuses": [
+              "REGISTERED",
+              "WAITLISTED",
+              "WITHDRAWN"
+            ],
+            "registration_sources": [
+              "WALKER_REQUEST",
+              "SECRETARY_ENTRY"
+            ],
+            "delivery_statuses": [
+              "QUEUED",
+              "SENT",
+              "DELIVERED",
+              "DEFERRED",
+              "BOUNCED",
+              "UNDELIVERED",
+              "FAILED",
+              "SUPPRESSED"
+            ],
+            "retryable_delivery_statuses": [
+              "DEFERRED",
+              "UNDELIVERED",
+              "FAILED"
+            ],
+            "retryable_failure_codes": [
+              "PROVIDER_TIMEOUT",
+              "MAILBOX_FULL",
+              "HANDSET_UNREACHABLE",
+              "CARRIER_FILTERED"
+            ],
+            "terminal_failure_codes": [
+              "ADDRESS_REJECTED",
+              "LANDLINE_DESTINATION",
+              "OPTED_OUT_AT_PROVIDER"
+            ],
+            "blocking_reason_codes": [
+              "NO_DESTINATION",
+              "NO_CONSENT",
+              "CONSENT_WITHDRAWN",
+              "CONSENT_RETRACTED",
+              "DESTINATION_MISMATCH",
+              "MEMBERSHIP_INACTIVE",
+              "CHANNEL_RETIRED"
+            ],
+            "publication_statuses": [
+              "OPEN",
+              "CANCELLED"
+            ],
+            "void_reason_codes": [
+              "WRONG_WALKER",
+              "WRONG_VERSION",
+              "WRONG_DESTINATION",
+              "SECRETARY_CORRECTION"
+            ],
+            "withdrawal_reason_codes": [
+              "WALKER_REQUEST",
+              "INJURY",
+              "SCHEDULE_CONFLICT",
+              "DUPLICATE_ENTRY",
+              "SECRETARY_CORRECTION"
+            ],
+            "confirmation_standings": [
+              "CONFIRMED",
+              "DECLINED"
+            ],
+            "rules": {
+              "time_zone": "America/New_York",
+              "storage": "UTC instants, displayed America/New_York",
+              "channel_preference": "SMS is preferred when contactable, otherwise EMAIL",
+              "capacity_policy": "A registration is WAITLISTED only when the registered count equals capacity at registration time; waitlist order is registered_at ascending; promotion requires a free place.",
+              "consent_binding": "Consent binds to one exact destination; changing the destination makes the prior consent unusable until new consent is recorded for the new destination.",
+              "notice_uniqueness": "One ACTIVE notice per walker per publication version; resends increment attempt_count on the same notice."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_walker",
+      "goal": "Full roster read of one walker: identity and standing, every destination with its record status, every consent row with its consented destination and status, registrations, notice history and confirmation history, which is the evidence the secretary shows when a send is blocked.",
+      "behavior": "Pure read. Requires a walker_reference from search_walkers, enroll_walker or get_outing_sheet. Returns every channel row including SUPERSEDED and RETIRED, every consent row including WITHDRAWN and RETRACTED, every registration, every notice with attempt and receipt history and every confirmation, each consent row marked effective true only when GRANTED and matching the CURRENT destination. Unknown reference is refused.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Roster identifier such as WLK-1001.",
+          "name": "walker_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "walker_reference": "WLK-1004",
+            "first_name": "Dana",
+            "last_name": "Whitfield",
+            "display_name": "Dana Whitfield",
+            "joined_on": "2024-03-02",
+            "home_area": "West Asheville",
+            "membership_status": "ACTIVE",
+            "standing_effective_at": "2026-01-05T14:00:00Z",
+            "created_at": "2024-03-02T15:22:00Z",
+            "contact_channels": [
+              {
+                "channel_reference": "CHN-4004",
+                "channel": "EMAIL",
+                "destination": "dana.whitfield@example.com",
+                "recorded_at": "2026-02-11T19:04:00Z",
+                "record_status": "CURRENT",
+                "reason_code": "INITIAL_ENTRY",
+                "supersedes_channel_reference": null
+              }
+            ],
+            "consent_records": [
+              {
+                "consent_record_reference": "CON-4004",
+                "channel": "EMAIL",
+                "consented_destination": "dana.whitfield@example.com",
+                "consent_source": "SIGNUP_FORM",
+                "evidence_reference": "FORM-2026-0211-04",
+                "consented_at": "2026-02-11T19:04:00Z",
+                "record_status": "WITHDRAWN",
+                "withdrawn_at": "2026-07-06T12:31:00Z",
+                "withdrawn_source": "EMAIL_UNSUBSCRIBE",
+                "retracted_at": null,
+                "retraction_reason_code": null,
+                "effective": false
+              }
+            ],
+            "registrations": [
+              {
+                "registration_reference": "REG-2004",
+                "outing_reference": "OUT-2026-07-25",
+                "status": "REGISTERED",
+                "registered_at": "2026-07-14T16:10:00Z",
+                "waitlist_position": null,
+                "promoted_at": null,
+                "withdrawn_at": null,
+                "withdrawal_reason_code": null
+              }
+            ],
+            "notices": [],
+            "confirmations": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "WALKER_NOT_FOUND",
+              "message": "No walker exists with that reference.",
+              "field": "walker_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_notices",
+      "goal": "Lists per-walker notices with full attempt and receipt history so the secretary can show that every registered walker has a delivery record, find a blocked or failed send, and locate the notice or receipt to act on.",
+      "behavior": "Pure read. All filters are optional and combined with AND; returns notices newest first with attempts and receipts arrays, limited by limit. outing_version_number filters to notices carrying that version, which is how older-version coverage is inspected. Refused for unknown enum values or a limit outside 1-100.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Limit to one sign-up sheet, e.g. OUT-2026-07-25.",
+          "nullable": true,
+          "name": "outing_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Limit to one walker's notices.",
+          "nullable": true,
+          "name": "walker_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Limit to notices citing one recorded publication.",
+          "nullable": true,
+          "name": "publication_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Limit to notices carrying this version number.",
+          "nullable": true,
+          "name": "outing_version_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "QUEUED, SENT, DELIVERED, DEFERRED, BOUNCED, UNDELIVERED, FAILED or SUPPRESSED.",
+          "nullable": true,
+          "name": "delivery_status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ACTIVE or VOIDED; omit to include both.",
+          "nullable": true,
+          "name": "notice_status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum notices returned, 1-100; defaults to 50.",
+          "name": "limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notices": [
+              {
+                "notice_reference": "NOT-3001",
+                "outing_reference": "OUT-2026-07-25",
+                "publication_reference": "PUB-0001",
+                "outing_version_number": 1,
+                "walker_reference": "WLK-1001",
+                "registration_reference": "REG-2001",
+                "channel": "EMAIL",
+                "destination_used": "alice.monroe@example.com",
+                "template_code": "OUTING_PUBLICATION",
+                "attempt_count": 1,
+                "sent_at": "2026-07-20T13:25:00Z",
+                "provider_message_reference": "PMR-7F3A21",
+                "delivery_status": "DELIVERED",
+                "failure_code": null,
+                "blocking_reason_codes": [],
+                "suppression_details": [],
+                "attempts": [
+                  {
+                    "attempt_number": 1,
+                    "channel": "EMAIL",
+                    "destination": "alice.monroe@example.com",
+                    "sent_at": "2026-07-20T13:25:00Z",
+                    "provider_message_reference": "PMR-7F3A21",
+                    "initial_status": "QUEUED"
+                  }
+                ],
+                "receipts": [
+                  {
+                    "receipt_reference": "RCP-9001",
+                    "attempt_number": 1,
+                    "receipt_status": "DELIVERED",
+                    "failure_code": null,
+                    "receipt_at": "2026-07-20T13:25:04Z",
+                    "provider_message_reference": "PMR-7F3A21",
+                    "corrected": false,
+                    "corrects_receipt_reference": null
+                  }
+                ],
+                "last_receipt_at": "2026-07-20T13:25:04Z",
+                "notice_status": "ACTIVE",
+                "void_reason_code": null
+              }
+            ],
+            "total": 1,
+            "limit": 50
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_FILTER",
+              "message": "delivery_status must be one of the catalog values.",
+              "field": "delivery_status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "promote_waitlisted_walker",
+      "goal": "Moves a waitlisted walker into a freed registered place so she becomes eligible for the next outing notice.",
+      "behavior": "Requires registered_count < capacity at call time and a live WAITLISTED row. Sets the row to REGISTERED, clears waitlist_position, records promoted_at = current_time and keeps the original registered_at unchanged for waitlist-order history. The promoted walker receives nothing retroactively: she is included only when send_outing_notice or resend_notice runs for a sendable publication. Refused when no place is free, when the row is not WAITLISTED, or when the walker's membership is not ACTIVE (the place stays free for the next waitlisted walker).",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Live WAITLISTED registration to promote, from get_outing_sheet.",
+          "name": "registration_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "registration_reference": "REG-2007",
+            "outing_reference": "OUT-2026-07-25",
+            "walker_reference": "WLK-1007",
+            "status": "REGISTERED",
+            "registered_at": "2026-07-17T18:05:00Z",
+            "waitlist_position": null,
+            "promoted_at": "2026-07-20T13:00:00Z",
+            "registered_count": 6,
+            "capacity": 6,
+            "remaining_places": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NO_FREE_PLACE",
+              "message": "Every registered place is taken; withdraw a registration before promoting.",
+              "field": "registration_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_consent",
+      "goal": "Records GRANTED consent for one channel, bound to the destination currently on file, which is the only evidence that lets a notice be sent to that walker.",
+      "behavior": "Requires a CURRENT ContactChannel row for the channel; consented_destination is copied from that row, never supplied by the caller. Creates a GRANTED ConsentRecord citing the most recent consent row for that channel in supersedes_consent_record. consented_at defaults to current_time and must not be later than current_time or earlier than the walker's created_at. Refused when the walker has no CURRENT destination on that channel, when the destination does not parse, when an effective GRANTED row already exists for that channel and destination, or when consent_source is outside the closed set.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Walker granting consent.",
+          "name": "walker_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "EMAIL or SMS; must have a CURRENT destination on file.",
+          "name": "channel",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SIGNUP_FORM, PAPER_FORM, VERBAL_RECORDED, INBOUND_START_KEYWORD or IMPORTED_LIST.",
+          "name": "consent_source",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Reference to the form, call note, inbound keyword message or imported list that evidences the consent.",
+          "name": "evidence_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "UTC instant consent was given, ISO 8601 with Z; defaults to current_time and must not be later than it or earlier than enrolment.",
+          "nullable": true,
+          "name": "consented_at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "consent_record_reference": "CON-4020",
+            "walker_reference": "WLK-1003",
+            "channel": "EMAIL",
+            "consented_destination": "priya.raman@example.com",
+            "consent_source": "SIGNUP_FORM",
+            "evidence_reference": "FORM-2026-0718-03",
+            "consented_at": "2026-07-20T13:00:00Z",
+            "record_status": "GRANTED",
+            "supersedes_consent_record": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NO_CURRENT_DESTINATION",
+              "message": "Record a current destination on this channel before recording consent.",
+              "field": "channel"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_contact_channel",
+      "goal": "Records or repairs one walker's EMAIL or SMS destination so consent can be bound to the exact destination a notice would use.",
+      "behavior": "Validates the destination (EMAIL addr-spec with a single @ and a dotted domain; SMS E.164 such as +18285550142) and refuses a malformed value. When no CURRENT row exists for that channel it creates one with record_status CURRENT. When a CURRENT row holds a different destination, that row becomes SUPERSEDED and a new CURRENT row cites it in supersedes_channel_reference; consent rows are untouched, so the channel is blocked with DESTINATION_MISMATCH until record_consent binds consent to the new destination. Refused when the same destination is already CURRENT for that channel, for an unknown walker, or for a channel outside EMAIL/SMS.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Walker whose destination is recorded, from search_walkers or get_walker.",
+          "name": "walker_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "EMAIL or SMS.",
+          "name": "channel",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "EMAIL addr-spec (compared lower-cased) or SMS E.164 number such as +18285550142.",
+          "name": "destination",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "INITIAL_ENTRY, DESTINATION_CHANGED or SECRETARY_CORRECTION; defaults to INITIAL_ENTRY when no current row exists, else DESTINATION_CHANGED.",
+          "nullable": true,
+          "name": "reason_code",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "channel_reference": "CHN-4010",
+            "walker_reference": "WLK-1002",
+            "channel": "SMS",
+            "destination": "+18285550188",
+            "recorded_at": "2026-07-20T13:00:00Z",
+            "record_status": "CURRENT",
+            "reason_code": "DESTINATION_CHANGED",
+            "supersedes_channel_reference": "CHN-4002",
+            "consent_requires_rerecording": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_DESTINATION",
+              "message": "SMS destinations must be E.164 numbers such as +18285550142.",
+              "field": "destination"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_delivery_receipt",
+      "goal": "Records a provider receipt against one notice attempt so the secretary's per-walker record shows delivered, deferred, bounced, undelivered or failed rather than a bare send.",
+      "behavior": "Appends a receipt to the cited notice's attempt (attempt_number defaults to the latest attempt) and re-derives delivery_status, failure_code and last_receipt_at. The supplied provider_message_reference must equal that attempt's reference. Allowed receipt_status values are SENT, DELIVERED, DEFERRED, BOUNCED, UNDELIVERED and FAILED; DELIVERED, BOUNCED, SUPPRESSED and VOIDED notices accept no further receipt and must be corrected instead. failure_code is required for DEFERRED, BOUNCED, UNDELIVERED and FAILED and must be omitted for SENT and DELIVERED; DEFERRED requires a code from the retryable set, BOUNCED requires ADDRESS_REJECTED or OPTED_OUT_AT_PROVIDER. An OPTED_OUT_AT_PROVIDER receipt does not itself change consent: the secretary records the opt-out with withdraw_consent. receipt_at defaults to current_time and must not be earlier than the attempt's sent_at or later than current_time. Refused for an unknown notice, a suppressed or voided notice, or an out-of-catalog status or failure code.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Notice the receipt belongs to, from list_notices or send_outing_notice.",
+          "name": "notice_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SENT, DELIVERED, DEFERRED, BOUNCED, UNDELIVERED or FAILED.",
+          "name": "receipt_status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Provider reference reported with the receipt; must match the attempt's reference.",
+          "name": "provider_message_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Required for DEFERRED, BOUNCED, UNDELIVERED and FAILED and must be omitted for SENT and DELIVERED.",
+          "nullable": true,
+          "name": "failure_code",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Attempt the receipt refers to; defaults to the latest attempt.",
+          "nullable": true,
+          "name": "attempt_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "UTC instant the provider reported the receipt, ISO 8601 with Z; defaults to current_time and must not precede the attempt's send.",
+          "nullable": true,
+          "name": "receipt_at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notice_reference": "NOT-3002",
+            "receipt_reference": "RCP-9010",
+            "attempt_number": 1,
+            "receipt_status": "DEFERRED",
+            "failure_code": "MAILBOX_FULL",
+            "receipt_at": "2026-07-20T13:31:00Z",
+            "delivery_status": "DEFERRED",
+            "resend_eligible": true,
+            "last_receipt_at": "2026-07-20T13:31:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "TERMINAL_STATUS",
+              "message": "A delivered or bounced notice accepts no further receipt; use correct_delivery_receipt for a mistaken receipt.",
+              "field": "receipt_status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_outing_publication",
+      "goal": "Mirrors the organizer's published outing version by opaque reference and number so the secretary can send that version to registered walkers and report coverage against it, without copying any route or meeting-point wording.",
+      "behavior": "Creates an OutingPublication for the outing with the supplied opaque publication_reference, outing_version_number, published_at (must not be later than current_time) and published_status (OPEN or CANCELLED, as published). No route, meeting point, start time or decision is stored or validated. A version number strictly higher than the newest recorded version becomes the newest and marks every lower version is_superseded = true; a lower or equal number is refused. Refused for a duplicate version number on the same outing, an unknown published_status, a published_at later than current_time, or an unknown outing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Sheet the published version belongs to, from get_outing_sheet.",
+          "name": "outing_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The organizer's opaque published-version reference, stored verbatim, e.g. OD-2026-07-25-V1.",
+          "name": "publication_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive version number as published; must exceed every version already recorded for this outing.",
+          "name": "outing_version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "UTC instant the organizer published the version, ISO 8601 with Z; not later than current_time.",
+          "name": "published_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "OPEN or CANCELLED exactly as published.",
+          "name": "published_status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "publication_reference": "PUB-0002",
+            "outing_reference": "OUT-2026-07-25",
+            "organizer_publication_reference": "OD-2026-07-25-V2",
+            "outing_version_number": 2,
+            "published_at": "2026-07-22T20:05:00Z",
+            "published_status": "OPEN",
+            "supersedes_publication_reference": "PUB-0001",
+            "is_superseded": false,
+            "recorded_at": "2026-07-22T20:10:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VERSION_NOT_INCREASING",
+              "message": "outing_version_number must be higher than every version already recorded for this outing.",
+              "field": "outing_version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_walker_confirmation",
+      "goal": "Records a walker's CONFIRMED or DECLINED answer for one outing as evidence for the organizer, superseding an earlier answer while keeping the history readable and leaving registration state untouched.",
+      "behavior": "Requires an existing outing and a walker with a live REGISTERED or WAITLISTED place on it. Creates a Confirmation with standing CONFIRMED or DECLINED, source WALKER_REPLY or SECRETARY_ENTRY, recorded_at defaulting to current_time, and supersedes_confirmation_reference pointing at the walker's previous live answer if any; that earlier row stays readable and only the newest row is reported as live in get_outing_sheet and get_walker. A confirmation never changes registration status, notice state or capacity, and there is no way to erase an answer. Refused when the walker has no live place on the outing, for an out-of-catalog standing or source, and when recorded_at is later than current_time.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Sheet the answer refers to, from get_outing_sheet.",
+          "name": "outing_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Walker who answered; must hold a live REGISTERED or WAITLISTED place.",
+          "name": "walker_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CONFIRMED or DECLINED.",
+          "name": "standing",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "WALKER_REPLY or SECRETARY_ENTRY; defaults to WALKER_REPLY.",
+          "name": "source",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "UTC instant the answer was received, ISO 8601 with Z; defaults to current_time and must not be later than it.",
+          "nullable": true,
+          "name": "recorded_at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "confirmation_reference": "CNF-5002",
+            "outing_reference": "OUT-2026-07-25",
+            "walker_reference": "WLK-1001",
+            "standing": "DECLINED",
+            "source": "WALKER_REPLY",
+            "recorded_at": "2026-07-20T14:30:00Z",
+            "supersedes_confirmation_reference": "CNF-5001",
+            "registration_status_unchanged": "REGISTERED"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NO_LIVE_REGISTRATION",
+              "message": "This walker has no live registered or waitlisted place on the outing.",
+              "field": "walker_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "register_walker_for_outing",
+      "goal": "Records one walker's place on a sign-up sheet, assigning REGISTERED when a place is free and otherwise the next WAITLISTED position, so the secretary can answer a sign-up request without overbooking.",
+      "behavior": "Requires an OPEN sheet and an ACTIVE walker. Computes the registered count at call time: when it is below capacity the new row is REGISTERED with waitlist_position null; when the sheet is full the row is WAITLISTED with waitlist_position = highest live waitlist_position + 1. registered_at defaults to current_time and must not be later than current_time. Refused for a duplicate live registration by the same walker on the same outing, for a non-ACTIVE walker, and when signup_status is CLOSED. A withdrawn walker may sign up again: a new row is created while the withdrawn row stays readable.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Sheet to register on, from get_outing_sheet.",
+          "name": "outing_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Walker signing up, from search_walkers; must be ACTIVE.",
+          "name": "walker_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "WALKER_REQUEST or SECRETARY_ENTRY; defaults to SECRETARY_ENTRY.",
+          "name": "source",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "UTC instant the walker signed up, ISO 8601 with Z; defaults to current_time and orders the waitlist.",
+          "nullable": true,
+          "name": "registered_at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "registration_reference": "REG-2009",
+            "outing_reference": "OUT-2026-07-25",
+            "walker_reference": "WLK-1009",
+            "status": "WAITLISTED",
+            "registered_at": "2026-07-20T13:00:00Z",
+            "waitlist_position": 2,
+            "source": "WALKER_REQUEST",
+            "promoted_at": null,
+            "withdrawn_at": null,
+            "withdrawal_reason_code": null,
+            "registered_count": 6,
+            "capacity": 6
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "WALKER_NOT_ACTIVE",
+              "message": "Only an ACTIVE member can be registered; set standing to ACTIVE first.",
+              "field": "walker_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "resend_notice",
+      "goal": "Retries one notice whose provider outcome is retryable, so a deferred or carrier-failed send can still reach a registered walker without minting a second live notice.",
+      "behavior": "Requires an ACTIVE notice whose delivery_status is DEFERRED, UNDELIVERED or FAILED and whose failure_code is retryable (PROVIDER_TIMEOUT, MAILBOX_FULL, HANDSET_UNREACHABLE, CARRIER_FILTERED). Re-checks the send gate at call time: the walker must still be ACTIVE and REGISTERED on the sheet, the notice's publication must still be the newest recorded version, and a CURRENT destination with a matching effective GRANTED consent must exist on the notice's channel; otherwise refused. On success it appends an attempt with attempt_number + 1, sets sent_at = current_time, a new provider_message_reference, delivery_status QUEUED and clears failure_code, incrementing attempt_count on the same notice. Refused for BOUNCED, SUPPRESSED (void it and send the version again), VOIDED notices, a superseded publication, and a non-retryable failure code.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Notice to retry, from list_notices.",
+          "name": "notice_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notice_reference": "NOT-3002",
+            "walker_reference": "WLK-1002",
+            "channel": "EMAIL",
+            "destination_used": "owen.prescott@example.com",
+            "attempt_count": 2,
+            "sent_at": "2026-07-20T14:05:00Z",
+            "provider_message_reference": "PMR-8B41C9",
+            "delivery_status": "QUEUED",
+            "failure_code": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NOT_RETRYABLE",
+              "message": "This notice's outcome is not retryable; void it and send the version again if needed.",
+              "field": "notice_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "retire_contact_channel",
+      "goal": "Retires a walker's current destination on one channel (a phone given up, an email closed) while keeping the row readable and the consent history intact.",
+      "behavior": "Sets the CURRENT row for that channel to record_status RETIRED with the supplied reason_code. Refused when that destination still has an effective GRANTED consent naming it, because retiring it would leave live consent dangling: withdraw that consent first. Refused when the channel has no CURRENT row. The row is never deleted; later sends on that channel report NO_DESTINATION or CHANNEL_RETIRED.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Walker whose channel is retired.",
+          "name": "walker_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "EMAIL or SMS; the CURRENT row for this channel is retired.",
+          "name": "channel",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "WALKER_REQUEST or SECRETARY_CORRECTION; defaults to WALKER_REQUEST.",
+          "nullable": true,
+          "name": "reason_code",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "channel_reference": "CHN-4006",
+            "walker_reference": "WLK-1006",
+            "channel": "SMS",
+            "destination": "+18285550166",
+            "record_status": "RETIRED",
+            "reason_code": "WALKER_REQUEST",
+            "retired_at": "2026-07-20T13:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "LIVE_CONSENT_ON_DESTINATION",
+              "message": "Withdraw the effective consent for this destination before retiring the channel.",
+              "field": "channel"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "retract_consent",
+      "goal": "Retires a GRANTED consent row recorded in clerical error (wrong walker, wrong channel, evidence never given) so it stops gating sends while the row stays readable as RETRACTED.",
+      "behavior": "Sets the cited GRANTED row to RETRACTED with retracted_at (defaults to current_time) and retraction_reason_code. The row is never deleted and no other consent row is created; the channel then reports CONSENT_RETRACTED (or NO_CONSENT when no other GRANTED row remains) and resend_notice refuses. Refused when the row is not GRANTED, when it is already WITHDRAWN (an opt-out must be re-consented, never retracted away), and when retracted_at is later than current_time or earlier than consented_at.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The GRANTED consent row to retract, from get_walker.",
+          "name": "consent_record_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "WRONG_WALKER, WRONG_CHANNEL, EVIDENCE_NEVER_GIVEN or SECRETARY_CORRECTION.",
+          "name": "retraction_reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "UTC instant the retraction takes effect, ISO 8601 with Z; defaults to current_time and must not be later than it or earlier than consented_at.",
+          "nullable": true,
+          "name": "retracted_at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "consent_record_reference": "CON-4003",
+            "walker_reference": "WLK-1003",
+            "channel": "SMS",
+            "consented_destination": "+18285550191",
+            "record_status": "RETRACTED",
+            "retracted_at": "2026-07-20T13:00:00Z",
+            "retraction_reason_code": "WRONG_CHANNEL"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CONSENT_ALREADY_WITHDRAWN",
+              "message": "A withdrawn consent is an opt-out and cannot be retracted; record fresh consent with new evidence instead.",
+              "field": "consent_record_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_walkers",
+      "goal": "Finds roster members by name fragment, standing or their place on a sign-up sheet so the secretary obtains walker_reference and registration_reference before writing or sending.",
+      "behavior": "Pure read. All filters are optional and combined with AND; with no filters it lists the whole roster. name_fragment matches first, last or display name case-insensitively. registration_status requires outing_reference and filters to walkers whose registration on that sheet has that status. Returns a walkers array of compact rows with each walker's current channels, currently contactable channels and, when outing_reference is supplied, that walker's live registration status and waitlist position, plus total and limit echoed. Invalid enum values are refused.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Case-insensitive fragment of first, last or display name.",
+          "nullable": true,
+          "name": "name_fragment",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ACTIVE, LAPSED or RESIGNED; omit for every standing.",
+          "nullable": true,
+          "name": "membership_status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Sign-up sheet reference, e.g. OUT-2026-07-25; when given each row carries that walker's live registration on the sheet.",
+          "nullable": true,
+          "name": "outing_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "REGISTERED, WAITLISTED or WITHDRAWN; requires outing_reference and matches the walker's latest registration there.",
+          "nullable": true,
+          "name": "registration_status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows returned, 1-100; defaults to 25.",
+          "name": "limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "walkers": [
+              {
+                "walker_reference": "WLK-1003",
+                "display_name": "Priya Raman",
+                "membership_status": "ACTIVE",
+                "channels": [
+                  "EMAIL"
+                ],
+                "contactable_channels": [],
+                "registration": {
+                  "registration_reference": "REG-2003",
+                  "outing_reference": "OUT-2026-07-25",
+                  "status": "REGISTERED",
+                  "waitlist_position": null
+                }
+              }
+            ],
+            "total": 1,
+            "limit": 25
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "REGISTRATION_STATUS_REQUIRES_OUTING",
+              "message": "registration_status may only be used together with outing_reference.",
+              "field": "outing_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "send_outing_notice",
+      "goal": "Sends the newest recorded outing version to every REGISTERED walker who is contactable and records a per-walker notice, including a stored SUPPRESSED notice with blocking codes for those who are not, which is the evidence the organizer reads as notification coverage.",
+      "behavior": "Requires a recorded publication for the outing that is not superseded. For each REGISTERED walker with no ACTIVE notice on that publication it creates exactly one ACTIVE notice: where the contactability gate passes, channel is the preferred contactable channel (SMS before EMAIL), destination_used is that CURRENT destination, template_code is OUTING_PUBLICATION, attempt_count 1, sent_at = current_time, delivery_status QUEUED and a provider_message_reference is assigned; where the gate fails, delivery_status is SUPPRESSED with blocking_reason_codes and suppression_details per channel, attempt_count 0 and no provider reference. WAITLISTED and WITHDRAWN walkers get nothing. A walker who already has an ACTIVE notice on this publication is skipped, so repeated calls are safe; a VOIDED notice on the same version does not block a fresh one. published_status CANCELLED is sent like OPEN. Refused when the publication is superseded, unknown or belongs to another outing, and when the outing has no recorded publication.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Sheet whose publication is sent, from get_outing_sheet.",
+          "name": "outing_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Recorded publication to send; must be the newest recorded version for the outing.",
+          "name": "publication_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "outing_reference": "OUT-2026-07-25",
+            "publication_reference": "PUB-0001",
+            "outing_version_number": 1,
+            "notices_created": 6,
+            "sent": 4,
+            "suppressed": 2,
+            "skipped_existing": 0,
+            "notices": [
+              {
+                "notice_reference": "NOT-3001",
+                "walker_reference": "WLK-1001",
+                "channel": "EMAIL",
+                "destination_used": "alice.monroe@example.com",
+                "delivery_status": "QUEUED",
+                "provider_message_reference": "PMR-7F3A21",
+                "attempt_count": 1,
+                "blocking_reason_codes": []
+              },
+              {
+                "notice_reference": "NOT-3003",
+                "walker_reference": "WLK-1003",
+                "channel": null,
+                "destination_used": null,
+                "delivery_status": "SUPPRESSED",
+                "provider_message_reference": null,
+                "attempt_count": 0,
+                "blocking_reason_codes": [
+                  "NO_CONSENT"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "PUBLICATION_SUPERSEDED",
+              "message": "A newer version is recorded for this outing; send the newest version instead.",
+              "field": "publication_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "set_membership_standing",
+      "goal": "Records a walker's standing as ACTIVE, LAPSED or RESIGNED so the send gate can suppress inactive members while their registrations and history stay intact.",
+      "behavior": "Sets membership_status and standing_effective_at to the supplied effective instant (defaults to current_time). Does not touch registrations, contact channels, consent rows, notices or confirmations: a non-ACTIVE walker keeps her place and history but is blocked with MEMBERSHIP_INACTIVE on every later send, and returns to eligibility when set back to ACTIVE. Refused when the status is not in the closed set, when effective_at is later than current_time, or earlier than the walker's created_at.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Walker whose standing changes, from search_walkers or get_walker.",
+          "name": "walker_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACTIVE, LAPSED or RESIGNED.",
+          "name": "membership_status",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "UTC instant the standing takes effect, ISO 8601 with Z; defaults to current_time and must not be later than current_time or earlier than the walker's enrolment.",
+          "nullable": true,
+          "name": "effective_at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "walker_reference": "WLK-1008",
+            "display_name": "Ben Osei",
+            "membership_status": "ACTIVE",
+            "standing_effective_at": "2026-07-20T13:00:00Z",
+            "registrations_unchanged": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_EFFECTIVE_TIME",
+              "message": "effective_at must not be later than the current clock or earlier than the walker's enrolment.",
+              "field": "effective_at"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_outing_sheet",
+      "goal": "Closes or reopens sign-up and adjusts capacity or the note on an existing sheet, so the secretary can stop new sign-ups or correct a mistaken capacity without deleting places.",
+      "behavior": "Partial amendment of signup_status (OPEN or CLOSED), capacity and note; omitted fields keep their stored values. Lowering capacity below the current REGISTERED count is refused, so no registered place is silently dropped. Closing sign-up refuses new registrations but leaves existing registrations, publications and notices untouched; reopening restores registration. Returns the updated sheet with current registered and waitlist counts.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Sheet to amend, from get_outing_sheet or create_outing_sheet.",
+          "name": "outing_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "OPEN or CLOSED; omit to leave unchanged.",
+          "nullable": true,
+          "name": "signup_status",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "New whole-number capacity, 1-99, not below the current registered count.",
+          "nullable": true,
+          "name": "capacity",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement secretary note for the sheet; omit to leave unchanged.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "outing_reference": "OUT-2026-07-25",
+            "outing_date": "2026-07-25",
+            "title": "Saturday outing",
+            "signup_status": "CLOSED",
+            "capacity": 8,
+            "note": "Sign-up closed after the second publication.",
+            "registered_count": 6,
+            "waitlist_count": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CAPACITY_BELOW_REGISTERED",
+              "message": "Capacity cannot be lower than the number of registered places; withdraw registrations first.",
+              "field": "capacity"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_notice",
+      "goal": "Retires a mis-sent or blocked notice (wrong walker, wrong version, wrong destination) so it stops counting toward coverage, and is also the recovery path that lets a walker be notified again on the same version after a suppression cause is repaired.",
+      "behavior": "Sets the cited ACTIVE notice to VOIDED with void_reason_code (WRONG_WALKER, WRONG_VERSION, WRONG_DESTINATION or SECRETARY_CORRECTION) and voided_at = current_time. The notice, its attempts and its receipts stay readable and are never deleted, but it no longer counts in notified_on_current_version or suppressed_on_current_version, and resend_notice refuses it. Because one ACTIVE notice per walker per publication version is enforced, voiding is the required step before correcting a publication that notices cite and before re-notifying a walker whose missing consent or inactive standing was since repaired: send_outing_notice then creates a fresh ACTIVE notice on the same version. Refused when the notice is already VOIDED.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "ACTIVE notice to void, from list_notices.",
+          "name": "notice_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "WRONG_WALKER, WRONG_VERSION, WRONG_DESTINATION or SECRETARY_CORRECTION.",
+          "name": "void_reason_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notice_reference": "NOT-3003",
+            "outing_reference": "OUT-2026-07-25",
+            "publication_reference": "PUB-0001",
+            "outing_version_number": 1,
+            "walker_reference": "WLK-1003",
+            "notice_status": "VOIDED",
+            "void_reason_code": "SECRETARY_CORRECTION",
+            "voided_at": "2026-07-20T14:20:00Z",
+            "counts_toward_coverage": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NOTICE_ALREADY_VOIDED",
+              "message": "This notice is already voided.",
+              "field": "notice_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_consent",
+      "goal": "Records a walker's opt-out on one channel or on all channels, immediately blocking every later send while keeping the GRANTED row and its history readable.",
+      "behavior": "Selects the effective GRANTED rows for the walker (one channel when channel is supplied, every channel otherwise) and sets each to record_status WITHDRAWN with withdrawn_at (defaults to current_time), withdrawn_source and withdrawn_reason_code. Already-issued notices are not rewritten, but future sends report CONSENT_WITHDRAWN and resend_notice refuses. Withdrawal is irreversible by correction: a later send requires a fresh GRANTED row from record_consent with new evidence. Refused when withdrawn_source is outside the closed set, when no GRANTED row exists in scope, or when withdrawn_at is later than current_time or earlier than the row's consented_at.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Walker withdrawing consent.",
+          "name": "walker_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "WALKER_REQUEST, STOP_KEYWORD, EMAIL_UNSUBSCRIBE or SECRETARY_OPT_OUT; a keyword or provider unsubscribe is a withdrawal.",
+          "name": "withdrawn_source",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "EMAIL or SMS to withdraw only that channel; omit to withdraw every GRANTED channel.",
+          "nullable": true,
+          "name": "channel",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Free reason code; defaults to the withdrawn_source value.",
+          "nullable": true,
+          "name": "withdrawn_reason_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "UTC instant the withdrawal took effect, ISO 8601 with Z; defaults to current_time and must not be later than it or earlier than consent.",
+          "nullable": true,
+          "name": "withdrawn_at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "walker_reference": "WLK-1002",
+            "withdrawn": [
+              {
+                "consent_record_reference": "CON-4002",
+                "channel": "SMS",
+                "consented_destination": "+18285550142",
+                "record_status": "WITHDRAWN",
+                "withdrawn_at": "2026-07-20T13:00:00Z",
+                "withdrawn_source": "STOP_KEYWORD",
+                "withdrawn_reason_code": "STOP_KEYWORD"
+              }
+            ],
+            "channels_blocked": [
+              "SMS"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NO_GRANTED_CONSENT",
+              "message": "No GRANTED consent row exists for this walker on the requested channel.",
+              "field": "channel"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_registration",
+      "goal": "Records a walker's withdrawal from one outing's sign-up sheet, freeing her place for a waitlisted walker while keeping the row and any notices already sent readable.",
+      "behavior": "Sets a live REGISTERED or WAITLISTED row to WITHDRAWN with withdrawn_at (defaults to current_time) and withdrawal_reason_code. Does not auto-promote a waitlisted walker, does not void issued notices and does not touch any organizer-side decision. Refused when the row is already WITHDRAWN or when withdrawn_at is earlier than registered_at or later than current_time. Returns the withdrawn row plus the sheet's registered and waitlist counts after the change.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Live registration to withdraw, from get_outing_sheet, search_walkers or register_walker_for_outing.",
+          "name": "registration_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "WALKER_REQUEST, INJURY, SCHEDULE_CONFLICT, DUPLICATE_ENTRY or SECRETARY_CORRECTION.",
+          "name": "withdrawal_reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "UTC instant the withdrawal took effect, ISO 8601 with Z; defaults to current_time and must not be earlier than registered_at.",
+          "nullable": true,
+          "name": "withdrawn_at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "registration_reference": "REG-2005",
+            "outing_reference": "OUT-2026-07-25",
+            "walker_reference": "WLK-1005",
+            "status": "WITHDRAWN",
+            "registered_at": "2026-07-15T11:00:00Z",
+            "withdrawn_at": "2026-07-20T13:00:00Z",
+            "withdrawal_reason_code": "WALKER_REQUEST",
+            "registered_count": 5,
+            "capacity": 6,
+            "waitlist_count": 1,
+            "place_freed": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "REGISTRATION_ALREADY_WITHDRAWN",
+              "message": "This registration is already withdrawn.",
+              "field": "registration_reference"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,1551 @@
+{
+  "name": "StanislausOrchardCoop",
+  "description": "StanislausOrchardCoop is the field-operations console for a Modesto-Ceres almond grower cooperative. It manages member growers and blocks, drafts and versions pollination orders, imports beekeeper placement and county inspection-certificate wires, and records versioned service acceptances for export to the beekeeper.",
+  "domain": "agriculture",
+  "entities": [
+    {
+      "name": "Grower",
+      "role": "Cooperative-owned member grower reference used to validate who an order may serve.",
+      "visibility": "direct",
+      "lifecycle": "Opening reference rows ship with the environment and are read by list_growers. create_order_draft validates grower_id against this entity. Peer imports never create or edit growers.",
+      "fields": [
+        {
+          "name": "grower_id",
+          "type": "string",
+          "description": "Stable cooperative grower business key; opening value GROWER-SC-014."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Cooperative display name; opening value Riverbend Almond Growers."
+        }
+      ]
+    },
+    {
+      "name": "Block",
+      "role": "Cooperative-owned orchard block reference that identifies the orderable unit and its acreage.",
+      "visibility": "direct",
+      "lifecycle": "Opening reference rows ship with the environment and are read by list_blocks. create_order_draft requires block_id to exist and belong to the supplied grower_id. An order stores its own acres snapshot, so later block reference acreage does not rewrite an issued order.",
+      "fields": [
+        {
+          "name": "block_id",
+          "type": "string",
+          "description": "Stable cooperative block business key; opening value BLOCK-SC-221."
+        },
+        {
+          "name": "grower_id",
+          "type": "string",
+          "description": "Owning grower business key; opening value GROWER-SC-014."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Cooperative display name; opening value Riverbend Block 221."
+        },
+        {
+          "name": "acres",
+          "type": "number",
+          "description": "Reference acreage decimal; opening value 38.5. Used by list_blocks and as operator input to order drafting, not silently copied into an existing order."
+        }
+      ]
+    },
+    {
+      "name": "PollinationOrder",
+      "role": "Cooperative-owned versioned pollination demand that authorizes beekeeper placement and records order history.",
+      "visibility": "direct",
+      "lifecycle": "create_order_draft creates an unsent version 1; revise_pollination_order updates a current draft or stages the next version; cancel_pollination_order stages a CANCELLED version; discard_order_draft removes a pending draft; export_pollination_order is the only tool that sends order wires and sets issued_at. Currentness is the highest version for an order_id. Opening state contains ORD-2026-014 v1 exported and SENT with the supplied values; no placement, certificate or acceptance exists.",
+      "fields": [
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Order business key, e.g. ORD-2026-014; assigned for new drafts and retained across revisions and cancellation."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Positive version starting at 1; highest version for the order_id is current."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Immediately prior order version, or null for version 1."
+        },
+        {
+          "name": "grower_id",
+          "type": "string",
+          "description": "Member grower business key; immutable for an order_id."
+        },
+        {
+          "name": "block_id",
+          "type": "string",
+          "description": "Member block business key; immutable for an order_id. A wrong block requires cancellation plus a new order_id."
+        },
+        {
+          "name": "acres",
+          "type": "number",
+          "description": "Ordered acreage decimal snapshot; must be positive."
+        },
+        {
+          "name": "hives_required",
+          "type": "integer",
+          "description": "Derived integer equal to ceil acres times hive_density_per_acre using exact decimal arithmetic; opening 38.5 times 2.0 gives 77."
+        },
+        {
+          "name": "hive_density_per_acre",
+          "type": "number",
+          "description": "Ordered hives per acre decimal; defaults to 2.0 on new drafts and must be positive."
+        },
+        {
+          "name": "placement_window_start",
+          "type": "string",
+          "description": "Local calendar date in America/Los_Angeles; inclusive placement window start."
+        },
+        {
+          "name": "placement_window_end",
+          "type": "string",
+          "description": "Local calendar date in America/Los_Angeles; inclusive placement window end and not before start."
+        },
+        {
+          "name": "pesticide_restriction_start",
+          "type": "string",
+          "description": "Local calendar date in America/Los_Angeles; inclusive contractual no-application period start, not a placement blackout."
+        },
+        {
+          "name": "pesticide_restriction_end",
+          "type": "string",
+          "description": "Local calendar date in America/Los_Angeles; inclusive contractual no-application period end and not before start."
+        },
+        {
+          "name": "order_status",
+          "type": "string",
+          "description": "ISSUED or CANCELLED; a DRAFT carries the status it will publish, which becomes effective with issued_at at export."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp set by export_pollination_order; null while the version is an unsent draft."
+        },
+        {
+          "name": "local_state",
+          "type": "string",
+          "description": "DRAFT or EXPORTED local lifecycle state; DRAFT has no peer wire."
+        },
+        {
+          "name": "handoff_status",
+          "type": "string",
+          "description": "UNSENT for drafts and SENT after export_pollination_order writes the declared order handoff."
+        }
+      ]
+    },
+    {
+      "name": "PlacementConfirmation",
+      "role": "Cooperative-held received copy of Golden Valley Apiaries placement evidence; it is not hive custody and is not the beekeeper local record.",
+      "visibility": "direct",
+      "lifecycle": "import_placement_confirmation stores the exact declared wire and list_placement_confirmations reads all versions. Currentness is the highest version for a placement_id. A placement supports acceptance only when current, ACTIVE and citing the current order version with matching grower and block.",
+      "fields": [
+        {
+          "name": "placement_id",
+          "type": "string",
+          "description": "Beekeeper placement business key preserved verbatim."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Positive received version; highest version for the placement_id is current."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Immediately prior placement version, or null for version 1."
+        },
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Cited order business key preserved verbatim."
+        },
+        {
+          "name": "order_version",
+          "type": "integer",
+          "description": "Exact consumed order version cited by the placement."
+        },
+        {
+          "name": "grower_id",
+          "type": "string",
+          "description": "Cited grower business key; must match the current order for acceptance."
+        },
+        {
+          "name": "block_id",
+          "type": "string",
+          "description": "Cited block business key; must match the current order for acceptance."
+        },
+        {
+          "name": "apiary_registration_id",
+          "type": "string",
+          "description": "County apiary registration business key preserved verbatim, e.g. API-SC-2026-0148."
+        },
+        {
+          "name": "apiary_lot_id",
+          "type": "string",
+          "description": "Beekeeper apiary lot business key preserved verbatim, e.g. LOT-GV-07."
+        },
+        {
+          "name": "hives_placed",
+          "type": "integer",
+          "description": "Integer hives placed; nonnegative and compared with the order hives_required for acceptance completeness."
+        },
+        {
+          "name": "placed_at",
+          "type": "string",
+          "description": "ISO 8601 UTC placement event timestamp preserved verbatim."
+        },
+        {
+          "name": "placement_status",
+          "type": "string",
+          "description": "ACTIVE or WITHDRAWN; only the current ACTIVE version can support acceptance."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Local ISO 8601 UTC receipt timestamp outside the wire, set by import_placement_confirmation."
+        }
+      ]
+    },
+    {
+      "name": "InspectionCertificate",
+      "role": "Cooperative-held received copy of the Stanislaus County apiary office certificate evidence, including a laboratory report pointer only.",
+      "visibility": "direct",
+      "lifecycle": "import_inspection_certificate stores the exact declared wire and list_inspection_certificates reads all versions. Currentness is the highest version for a certificate_id. A certificate may arrive before its placement and remain ineligible; acceptance selects the current version of the most recently issued certificate_id for the current placement and blocks if that version is VOIDED.",
+      "fields": [
+        {
+          "name": "certificate_id",
+          "type": "string",
+          "description": "County certificate business key preserved verbatim."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Positive received version; highest version for the certificate_id is current."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Immediately prior certificate version, or null for version 1."
+        },
+        {
+          "name": "placement_id",
+          "type": "string",
+          "description": "Cited placement business key preserved verbatim."
+        },
+        {
+          "name": "placement_version",
+          "type": "integer",
+          "description": "Exact consumed placement version cited by the certificate."
+        },
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Cited order business key preserved verbatim."
+        },
+        {
+          "name": "order_version",
+          "type": "integer",
+          "description": "Exact consumed order version cited by the certificate."
+        },
+        {
+          "name": "apiary_registration_id",
+          "type": "string",
+          "description": "County apiary registration business key preserved verbatim."
+        },
+        {
+          "name": "apiary_lot_id",
+          "type": "string",
+          "description": "Beekeeper apiary lot business key preserved verbatim."
+        },
+        {
+          "name": "inspection_date",
+          "type": "string",
+          "description": "Local inspection calendar date in America/Los_Angeles preserved verbatim."
+        },
+        {
+          "name": "colony_strength_avg",
+          "type": "number",
+          "description": "Decimal frames of adult bees; non-null on an issued certificate and compared with the local 8.0-frame acceptance minimum."
+        },
+        {
+          "name": "pest_findings",
+          "type": "array",
+          "description": "Array of VARROA_ABOVE_THRESHOLD, NOSEMA_ABOVE_THRESHOLD, PESTICIDE_RESIDUE_DETECTED or AMERICAN_FOULBROOD_SUSPECTED; empty means no finding."
+        },
+        {
+          "name": "certificate_status",
+          "type": "string",
+          "description": "PASS, CONDITIONAL, FAIL or VOIDED; acceptance consumes the county status and does not recompute it from laboratory values."
+        },
+        {
+          "name": "valid_until",
+          "type": "string",
+          "description": "Local certificate validity end date in America/Los_Angeles; acceptance decided_at local date must not be after it."
+        },
+        {
+          "name": "next_action",
+          "type": "string",
+          "description": "NONE, TREAT_AND_REINSPECT, REPLACE_HIVES or REMOVE_HIVES; any non-NONE value contributes to PEST_FINDING_UNRESOLVED."
+        },
+        {
+          "name": "lab_report_id",
+          "type": "string",
+          "description": "Laboratory report pointer string when cited, otherwise null; no local laboratory report is created."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "ISO 8601 UTC certificate issue timestamp preserved verbatim."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Local ISO 8601 UTC receipt timestamp outside the wire, set by import_inspection_certificate."
+        }
+      ]
+    },
+    {
+      "name": "ServiceAcceptance",
+      "role": "Cooperative-owned versioned service decision exported to the beekeeper; it is neither payment nor a transfer of hive custody.",
+      "visibility": "direct",
+      "lifecycle": "draft_service_acceptance creates a new acceptance_id version 1 derived from current order, placement and operative certificate evidence; revise_service_acceptance updates a draft or stages the next version under the same acceptance_id for the same placement identity; void_service_acceptance stages a VOIDED version preserving prior decision and reason; discard_service_acceptance_draft removes a pending draft; export_service_acceptance sends the wire. Currentness is the highest version for an acceptance_id. A current exported FINAL acceptance becomes stale when cited evidence ceases to be current and operative.",
+      "fields": [
+        {
+          "name": "acceptance_id",
+          "type": "string",
+          "description": "Acceptance business key; assigned new for a new decision and retained when revising decision or cited versions."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Positive version starting at 1; highest version for the acceptance_id is current."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Immediately prior acceptance version, or null for version 1."
+        },
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Cited order business key; a wrong order requires a VOIDED old acceptance and a new acceptance_id."
+        },
+        {
+          "name": "order_version",
+          "type": "integer",
+          "description": "Exact consumed order version cited by the acceptance."
+        },
+        {
+          "name": "placement_id",
+          "type": "string",
+          "description": "Cited placement business key; a wrong placement requires a VOIDED old acceptance and a new acceptance_id."
+        },
+        {
+          "name": "placement_version",
+          "type": "integer",
+          "description": "Exact consumed placement version cited by the acceptance."
+        },
+        {
+          "name": "certificate_id",
+          "type": "string",
+          "description": "Cited operative certificate business key."
+        },
+        {
+          "name": "certificate_version",
+          "type": "integer",
+          "description": "Exact consumed certificate version cited by the acceptance."
+        },
+        {
+          "name": "decision",
+          "type": "string",
+          "description": "ACCEPTED, ACCEPTED_WITH_CONDITIONS or REJECTED."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "Null for ACCEPTED; otherwise COLONY_STRENGTH_BELOW_MINIMUM, PEST_FINDING_UNRESOLVED, PLACEMENT_INCOMPLETE or PESTICIDE_RESTRICTION_BREACH."
+        },
+        {
+          "name": "reinspection_required_by",
+          "type": "string",
+          "description": "Local calendar date in America/Los_Angeles only for ACCEPTED_WITH_CONDITIONS; otherwise null."
+        },
+        {
+          "name": "acceptance_status",
+          "type": "string",
+          "description": "FINAL or VOIDED; a VOIDED version preserves prior decision and reason but authorizes nothing."
+        },
+        {
+          "name": "decided_at",
+          "type": "string",
+          "description": "ISO 8601 UTC decision timestamp; must not precede cited placement placed_at, certificate issued_at or the opening instant."
+        },
+        {
+          "name": "local_state",
+          "type": "string",
+          "description": "DRAFT or EXPORTED local lifecycle state; DRAFT has no peer wire."
+        },
+        {
+          "name": "handoff_status",
+          "type": "string",
+          "description": "UNSENT for drafts and SENT after export_service_acceptance writes the declared acceptance handoff."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "cancel_pollination_order",
+      "goal": "Stage a CANCELLED next version of a current ISSUED order so export_pollination_order can withdraw the demand; the order_id remains readable in history.",
+      "behavior": "Requires an order_id whose highest version is EXPORTED and ISSUED and has no pending draft. Creates the next version as a DRAFT with order_status CANCELLED, supersedes_version equal to the prior version, copied terms, issued_at null, local_state DRAFT and handoff_status UNSENT. Does not send until export_pollination_order. Refuses unknown orders, current CANCELLED orders and orders with a pending draft. A later order needs a new order_id; cancellation makes existing placements and FINAL acceptances stale.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Current issued order business key from list_pollination_orders.",
+          "name": "order_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "order_id": "ORD-2026-014",
+            "version": 2,
+            "supersedes_version": 1,
+            "grower_id": "GROWER-SC-014",
+            "block_id": "BLOCK-SC-221",
+            "acres": 38.5,
+            "hives_required": 77,
+            "hive_density_per_acre": 2.0,
+            "placement_window_start": "2026-02-20",
+            "placement_window_end": "2026-02-26",
+            "pesticide_restriction_start": "2026-02-19",
+            "pesticide_restriction_end": "2026-03-15",
+            "order_status": "CANCELLED",
+            "issued_at": null,
+            "local_state": "DRAFT",
+            "handoff_status": "UNSENT"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "string",
+              "message": "string",
+              "field": "string|null"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_order_draft",
+      "goal": "Create an unsent version-1 pollination order draft for a cooperative member block; export_pollination_order later publishes it to Golden Valley Apiaries.",
+      "behavior": "Validates grower_id exists, block_id exists and belongs to grower_id, acres > 0, hive_density_per_acre > 0, and each window end is not before its start. Assigns a new ORD-2026-#### order_id, version 1, supersedes_version null, order_status ISSUED as the intended wire status, issued_at null, local_state DRAFT, handoff_status UNSENT. Computes hives_required = ceil(acres times hive_density_per_acre) using exact decimal arithmetic; opening 38.5 times 2.0 gives 77. Placement and pesticide dates are inclusive local calendar dates in America/Los_Angeles. No wire is sent. Returns the full draft record; invalid inputs leave state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Cooperative member grower business key from list_growers, e.g. GROWER-SC-014.",
+          "name": "grower_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Cooperative block business key belonging to grower_id, from list_blocks.",
+          "name": "block_id",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Positive ordered acreage decimal snapshot.",
+          "name": "acres",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inclusive placement window start, America/Los_Angeles date YYYY-MM-DD.",
+          "name": "placement_window_start",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inclusive placement window end, not before the start.",
+          "name": "placement_window_end",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inclusive no-application period start date.",
+          "name": "pesticide_restriction_start",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inclusive no-application period end date, not before the start.",
+          "name": "pesticide_restriction_end",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Positive hives per acre decimal; defaults to 2.0.",
+          "name": "hive_density_per_acre",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "order_id": "ORD-2026-015",
+            "version": 1,
+            "supersedes_version": null,
+            "grower_id": "GROWER-SC-014",
+            "block_id": "BLOCK-SC-221",
+            "acres": 38.5,
+            "hives_required": 77,
+            "hive_density_per_acre": 2.0,
+            "placement_window_start": "2026-02-20",
+            "placement_window_end": "2026-02-26",
+            "pesticide_restriction_start": "2026-02-19",
+            "pesticide_restriction_end": "2026-03-15",
+            "order_status": "ISSUED",
+            "issued_at": null,
+            "local_state": "DRAFT",
+            "handoff_status": "UNSENT"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "string",
+              "message": "string",
+              "field": "string|null"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_order_draft",
+      "goal": "Delete an unsent order draft without sending a wire, so a mistaken draft can be recreated before any peer sees it.",
+      "behavior": "Requires an order_id whose highest version is local_state DRAFT. Removes that draft. If it was version 1 and no exported version exists, the order disappears; otherwise the prior exported version becomes current again. Refuses when no draft exists. Returns {order_id, discarded_version, resulting_current_version|null}. No wire and no peer awareness.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Order business key whose highest version is an unsent draft.",
+          "name": "order_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "order_id": "ORD-2026-014",
+            "discarded_version": 2,
+            "resulting_current_version": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "string",
+              "message": "string",
+              "field": "string|null"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_service_acceptance_draft",
+      "goal": "Delete an unsent acceptance draft without sending a wire, so a mistaken or unwanted draft can be abandoned before any peer sees it.",
+      "behavior": "Requires an acceptance_id whose highest version is local_state DRAFT. Removes that draft. If it was version 1 and no exported version exists, the acceptance disappears; otherwise the prior exported version becomes current again. Refuses when no draft exists. Returns {acceptance_id, discarded_version, resulting_current_version|null}. No wire and no peer awareness.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Acceptance business key whose highest version is an unsent draft.",
+          "name": "acceptance_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "acceptance_id": "ACC-2026-0019",
+            "discarded_version": 2,
+            "resulting_current_version": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "string",
+              "message": "string",
+              "field": "string|null"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "draft_service_acceptance",
+      "goal": "Create a new unsent service-acceptance draft for a current issued order by deriving the decision from the current active placement and operative inspection certificate; export_service_acceptance later sends it.",
+      "behavior": "Requires an order_id whose highest version is EXPORTED and ISSUED, with no pending acceptance draft and no current exported FINAL non-voided acceptance for the same order and placement. Selects the single current ACTIVE placement whose order_id and order_version equal the current order and whose grower_id and block_id match; no such placement, more than one, or a mismatch is refused. Requires current_time not before placed_at. Selects the operative certificate as the current version of the most recently issued certificate_id for that current placement version and order version, ordered by issued_at descending then certificate_id descending; if none exists, if that current version is VOIDED, or if it has different placement or order identity, acceptance is refused. Requires current_time not before issued_at and the decided_at local date in America/Los_Angeles not after valid_until. Decision inputs use stored unrounded values and inclusive date endpoints. If the placed_at local date is outside the inclusive placement window or hives_placed is less than hives_required, decision is REJECTED with PLACEMENT_INCOMPLETE. Otherwise PASS requires pest_findings empty, next_action NONE and colony_strength_avg at least 8.0; a contradictory PASS is refused. CONDITIONAL or FAIL derives the first permitted reason: PESTICIDE_RESIDUE_DETECTED gives PESTICIDE_RESTRICTION_BREACH, colony_strength_avg below 8.0 gives COLONY_STRENGTH_BELOW_MINIMUM, any other pest finding or non-NONE next_action gives PEST_FINDING_UNRESOLVED; no derivable reason is refused. CONDITIONAL maps to ACCEPTED_WITH_CONDITIONS and FAIL maps to REJECTED. ACCEPTED has reason_code null; ACCEPTED_WITH_CONDITIONS and REJECTED carry the derived reason. ACCEPTED_WITH_CONDITIONS requires reinspection_required_by on or after the decided_at local date and on or before valid_until; otherwise it must be omitted or the call is refused. Assigns a new ACC-2026-#### acceptance_id, version 1, supersedes_version null, acceptance_status FINAL, decided_at current_time, local_state DRAFT and handoff_status UNSENT. Returns the full draft; refusals write nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Current issued order business key from list_pollination_orders.",
+          "name": "order_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required only for ACCEPTED_WITH_CONDITIONS; local date YYYY-MM-DD on or after the decision date and on or before the certificate valid_until. Omit otherwise.",
+          "nullable": true,
+          "name": "reinspection_required_by",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "acceptance_id": "ACC-2026-0019",
+            "version": 1,
+            "supersedes_version": null,
+            "order_id": "ORD-2026-014",
+            "order_version": 1,
+            "placement_id": "PLC-2026-0031",
+            "placement_version": 1,
+            "certificate_id": "CERT-2026-0074",
+            "certificate_version": 1,
+            "decision": "ACCEPTED_WITH_CONDITIONS",
+            "reason_code": "PEST_FINDING_UNRESOLVED",
+            "reinspection_required_by": "2026-03-05",
+            "acceptance_status": "FINAL",
+            "decided_at": "2026-02-28T18:20:00Z",
+            "local_state": "DRAFT",
+            "handoff_status": "UNSENT"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "string",
+              "message": "string",
+              "field": "string|null"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_pollination_order",
+      "goal": "Publish the current pending pollination-order version to Golden Valley Apiaries through the declared order handoff; this is the only tool that sends order wires, including revisions and cancellations.",
+      "behavior": "Requires an order_id whose highest version is local_state DRAFT. Sets issued_at to current_time in ISO 8601 UTC, local_state EXPORTED and handoff_status SENT; does not assume the recipient processed it. Returns exactly the 14-key order wire. Refuses when there is no pending draft. Normal drafts send order_status ISSUED; cancellation drafts send order_status CANCELLED.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Order business key whose highest version is an unsent draft.",
+          "name": "order_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "order_id": "ORD-2026-014",
+            "version": 2,
+            "supersedes_version": 1,
+            "grower_id": "GROWER-SC-014",
+            "block_id": "BLOCK-SC-221",
+            "acres": 40.0,
+            "hives_required": 80,
+            "hive_density_per_acre": 2.0,
+            "placement_window_start": "2026-02-20",
+            "placement_window_end": "2026-02-26",
+            "pesticide_restriction_start": "2026-02-19",
+            "pesticide_restriction_end": "2026-03-15",
+            "order_status": "ISSUED",
+            "issued_at": "2026-02-19T17:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "string",
+              "message": "string",
+              "field": "string|null"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_service_acceptance",
+      "goal": "Publish the current pending service-acceptance version to Golden Valley Apiaries through the declared acceptance handoff; this is the only tool that sends acceptance wires, including revisions and VOIDED versions.",
+      "behavior": "Requires an acceptance_id whose highest version is local_state DRAFT. For acceptance_status FINAL, revalidates that the cited order_version is the current EXPORTED ISSUED order, the cited placement is the current ACTIVE placement with the same placement_id and order version, and the cited certificate is the operative current certificate for that placement and order with decided_at local date not after valid_until; stale evidence returns STALE_EVIDENCE and writes nothing. For acceptance_status VOIDED, skips evidence revalidation and sends the preserved withdrawal. Sets local_state EXPORTED and handoff_status SENT; does not assume receipt. Returns exactly the 14-key acceptance wire; refusals write nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Acceptance business key whose highest version is an unsent draft.",
+          "name": "acceptance_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "acceptance_id": "ACC-2026-0019",
+            "version": 1,
+            "supersedes_version": null,
+            "order_id": "ORD-2026-014",
+            "order_version": 1,
+            "placement_id": "PLC-2026-0031",
+            "placement_version": 1,
+            "certificate_id": "CERT-2026-0074",
+            "certificate_version": 1,
+            "decision": "ACCEPTED_WITH_CONDITIONS",
+            "reason_code": "PEST_FINDING_UNRESOLVED",
+            "reinspection_required_by": "2026-03-05",
+            "acceptance_status": "FINAL",
+            "decided_at": "2026-02-28T18:20:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "string",
+              "message": "string",
+              "field": "string|null"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_inspection_certificate",
+      "goal": "Receive and store the Stanislaus County apiary office flat inspection-certificate wire verbatim, including the lab_report_id pointer only; it never imports or recomputes a laboratory report.",
+      "behavior": "Validates version policy, positive placement_version and order_version, inspection_date and valid_until dates, issued_at ISO 8601 UTC, colony_strength_avg decimal, pest_findings as a subset of allowed codes with empty allowed, certificate_status PASS or CONDITIONAL or FAIL or VOIDED, and next_action NONE or TREAT_AND_REINSPECT or REPLACE_HIVES or REMOVE_HIVES. Exact duplicate certificate_id and version with identical values returns DUPLICATE_IMPORT and writes nothing; same certificate_id and version with different values returns VERSION_COLLISION and writes nothing. Otherwise stores all wire keys unchanged, sets received_at to current_time, and makes the highest version current while lower versions remain history. A certificate may cite an absent or superseded placement and is still stored; acceptance treats it as ineligible until current. lab_report_id is preserved as string or null and creates no local laboratory record. Returns the stored record with wire keys, received_at and current.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "County certificate business key, e.g. CERT-2026-0074.",
+          "name": "certificate_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive certificate wire version starting at 1.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Null exactly for version 1, otherwise version minus 1.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Cited placement business key.",
+          "name": "placement_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact consumed placement version, positive integer.",
+          "name": "placement_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Cited order business key.",
+          "name": "order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact consumed order version, positive integer.",
+          "name": "order_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "County apiary registration business key, e.g. API-SC-2026-0148.",
+          "name": "apiary_registration_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Beekeeper apiary lot business key, e.g. LOT-GV-07.",
+          "name": "apiary_lot_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inspection local calendar date YYYY-MM-DD in America/Los_Angeles.",
+          "name": "inspection_date",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Decimal frames of adult bees; required on an issued certificate.",
+          "name": "colony_strength_avg",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "List of codes from VARROA_ABOVE_THRESHOLD, NOSEMA_ABOVE_THRESHOLD, PESTICIDE_RESIDUE_DETECTED, AMERICAN_FOULBROOD_SUSPECTED; an empty list means no finding.",
+          "items": {
+            "type": "string"
+          },
+          "name": "pest_findings",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PASS, CONDITIONAL, FAIL or VOIDED.",
+          "name": "certificate_status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inclusive validity end local calendar date YYYY-MM-DD.",
+          "name": "valid_until",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "NONE, TREAT_AND_REINSPECT, REPLACE_HIVES or REMOVE_HIVES.",
+          "name": "next_action",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Cited laboratory report business key, or null when none is cited.",
+          "nullable": true,
+          "name": "lab_report_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Certificate issue timestamp, ISO 8601 UTC.",
+          "name": "issued_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "certificate_id": "CERT-2026-0074",
+            "version": 1,
+            "supersedes_version": null,
+            "placement_id": "PLC-2026-0031",
+            "placement_version": 1,
+            "order_id": "ORD-2026-014",
+            "order_version": 1,
+            "apiary_registration_id": "API-SC-2026-0148",
+            "apiary_lot_id": "LOT-GV-07",
+            "inspection_date": "2026-02-24",
+            "colony_strength_avg": 8.5,
+            "pest_findings": [
+              "VARROA_ABOVE_THRESHOLD"
+            ],
+            "certificate_status": "CONDITIONAL",
+            "valid_until": "2026-03-15",
+            "next_action": "TREAT_AND_REINSPECT",
+            "lab_report_id": "LBR-2026-0217",
+            "issued_at": "2026-02-28T17:00:00Z",
+            "received_at": "2026-02-28T17:05:00Z",
+            "current": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "string",
+              "message": "string",
+              "field": "string|null"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_placement_confirmation",
+      "goal": "Receive and store Golden Valley Apiaries flat placement-confirmation wire verbatim; receipt is evidence, not custody, and does not create a placement on the beekeepers behalf.",
+      "behavior": "Validates version >= 1, supersedes_version null exactly when version is 1 and otherwise equal to version minus 1, hives_placed integer >= 0, placed_at ISO 8601 UTC, placement_status ACTIVE or WITHDRAWN, and required string fields. An exact duplicate placement_id and version with identical values returns DUPLICATE_IMPORT and writes nothing; same placement_id and version with different values returns VERSION_COLLISION and writes nothing. Otherwise stores all wire keys unchanged, sets received_at to current_time, and makes the highest version current while preserving lower versions as history. Does not reject a placement because its order, grower, block or order version is absent or superseded; acceptance evaluates that later. Returns the stored record with wire keys, received_at and current.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Beekeeper placement business key, e.g. PLC-2026-0031.",
+          "name": "placement_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive placement wire version starting at 1.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Null exactly for version 1, otherwise version minus 1.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Cited order business key preserved verbatim.",
+          "name": "order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact consumed order version, positive integer.",
+          "name": "order_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Cited grower business key, e.g. GROWER-SC-014.",
+          "name": "grower_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Cited block business key, e.g. BLOCK-SC-221.",
+          "name": "block_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "County apiary registration business key, e.g. API-SC-2026-0148.",
+          "name": "apiary_registration_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Beekeeper apiary lot business key, e.g. LOT-GV-07.",
+          "name": "apiary_lot_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer hives placed, zero or more.",
+          "name": "hives_placed",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Placement event timestamp, ISO 8601 UTC such as 2026-02-20T17:45:00Z.",
+          "name": "placed_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACTIVE or WITHDRAWN.",
+          "name": "placement_status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "placement_id": "PLC-2026-0031",
+            "version": 1,
+            "supersedes_version": null,
+            "order_id": "ORD-2026-014",
+            "order_version": 1,
+            "grower_id": "GROWER-SC-014",
+            "block_id": "BLOCK-SC-221",
+            "apiary_registration_id": "API-SC-2026-0148",
+            "apiary_lot_id": "LOT-GV-07",
+            "hives_placed": 80,
+            "placed_at": "2026-02-20T17:45:00Z",
+            "placement_status": "ACTIVE",
+            "received_at": "2026-02-21T16:10:00Z",
+            "current": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "DUPLICATE_IMPORT",
+              "message": "An identical placement confirmation version already exists.",
+              "field": "version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_blocks",
+      "goal": "List cooperative blocks with owning grower and acreage so an operator can choose block_id and grower_id for create_order_draft.",
+      "behavior": "Pure read. When grower_id is supplied, returns only blocks with that exact grower; an unknown grower returns an empty list. Each row is {block_id, grower_id, display_name, acres}; acres is a decimal reference value and does not rewrite issued order snapshots. Response {blocks:[...], total}.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional cooperative grower business key used as an exact filter; omit to list every block. Obtain values from list_growers.",
+          "nullable": true,
+          "name": "grower_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "blocks": [
+              {
+                "block_id": "BLOCK-SC-221",
+                "grower_id": "GROWER-SC-014",
+                "display_name": "Riverbend Block 221",
+                "acres": 38.5
+              }
+            ],
+            "total": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "string",
+              "message": "string",
+              "field": "string|null"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_growers",
+      "goal": "List cooperative member growers so an operator can obtain grower_id values for order drafts; create_order_draft validates the returned IDs.",
+      "behavior": "Pure read. Returns every cooperative-owned grower as {growers:[{grower_id, display_name}], total}. No parameters; peer imports never create or edit growers.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "growers": [
+              {
+                "grower_id": "GROWER-SC-014",
+                "display_name": "Riverbend Almond Growers"
+              }
+            ],
+            "total": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "string",
+              "message": "string",
+              "field": "string|null"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_inspection_certificates",
+      "goal": "Read received inspection-certificate versions by certificate_id and version, retaining every wire field for acceptance review.",
+      "behavior": "Pure read. Optional certificate_id and positive version filters, and optional current_only. Returns all matching versions with every wire key, received_at and current; response {certificates:[...], total}. A version filter <= 0 is refused. Unknown filters return empty. No laboratory, county or hive state is changed.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact certificate business key filter; omit to list all certificates.",
+          "nullable": true,
+          "name": "certificate_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional positive version filter; a value below 1 is refused.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, returns only the highest received version of each certificate_id.",
+          "name": "current_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "certificates": [
+              {
+                "certificate_id": "CERT-2026-0074",
+                "version": 1,
+                "supersedes_version": null,
+                "placement_id": "PLC-2026-0031",
+                "placement_version": 1,
+                "order_id": "ORD-2026-014",
+                "order_version": 1,
+                "apiary_registration_id": "API-SC-2026-0148",
+                "apiary_lot_id": "LOT-GV-07",
+                "inspection_date": "2026-02-24",
+                "colony_strength_avg": 8.5,
+                "pest_findings": [
+                  "VARROA_ABOVE_THRESHOLD"
+                ],
+                "certificate_status": "CONDITIONAL",
+                "valid_until": "2026-03-15",
+                "next_action": "TREAT_AND_REINSPECT",
+                "lab_report_id": "LBR-2026-0217",
+                "issued_at": "2026-02-28T17:00:00Z",
+                "received_at": "2026-02-28T17:05:00Z",
+                "current": true
+              }
+            ],
+            "total": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "string",
+              "message": "string",
+              "field": "string|null"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_placement_confirmations",
+      "goal": "Read received placement-confirmation versions by placement_id and version, retaining every wire field for acceptance review.",
+      "behavior": "Pure read. Optional placement_id and positive version filters, and optional current_only. Returns all matching versions with every wire key, received_at and current; response {placements:[...], total}. A version filter <= 0 is refused. Unknown filters return empty. No peer or hive state is changed.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact placement business key filter; omit to list all placements.",
+          "nullable": true,
+          "name": "placement_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional positive version filter; a value below 1 is refused.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, returns only the highest received version of each placement_id.",
+          "name": "current_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "placements": [
+              {
+                "placement_id": "PLC-2026-0031",
+                "version": 1,
+                "supersedes_version": null,
+                "order_id": "ORD-2026-014",
+                "order_version": 1,
+                "grower_id": "GROWER-SC-014",
+                "block_id": "BLOCK-SC-221",
+                "apiary_registration_id": "API-SC-2026-0148",
+                "apiary_lot_id": "LOT-GV-07",
+                "hives_placed": 80,
+                "placed_at": "2026-02-20T17:45:00Z",
+                "placement_status": "ACTIVE",
+                "received_at": "2026-02-21T16:10:00Z",
+                "current": true
+              }
+            ],
+            "total": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "string",
+              "message": "string",
+              "field": "string|null"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_pollination_orders",
+      "goal": "Read cooperative order versions, including drafts, currentness and handoff state, by order_id or across all orders.",
+      "behavior": "Pure read. Filters by optional order_id and optional current_only. Returns all matching versions with every wire field plus local_state, handoff_status and current=true only for the highest version of that order_id; response {orders:[...], total}. Unknown order_id returns empty. The opening ORD-2026-014 v1 appears exported and SENT with the supplied values.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact order business key filter; omit to list every order.",
+          "nullable": true,
+          "name": "order_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, returns only the highest version of each order_id; defaults to false.",
+          "name": "current_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "orders": [
+              {
+                "order_id": "ORD-2026-014",
+                "version": 1,
+                "supersedes_version": null,
+                "grower_id": "GROWER-SC-014",
+                "block_id": "BLOCK-SC-221",
+                "acres": 38.5,
+                "hives_required": 77,
+                "hive_density_per_acre": 2.0,
+                "placement_window_start": "2026-02-20",
+                "placement_window_end": "2026-02-26",
+                "pesticide_restriction_start": "2026-02-19",
+                "pesticide_restriction_end": "2026-03-15",
+                "order_status": "ISSUED",
+                "issued_at": "2026-02-18T15:30:00Z",
+                "local_state": "EXPORTED",
+                "handoff_status": "SENT",
+                "current": true
+              }
+            ],
+            "total": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "string",
+              "message": "string",
+              "field": "string|null"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_service_acceptances",
+      "goal": "Read cooperative service-acceptance versions by acceptance_id or across all, including drafts, currentness and derived staleness for current FINAL records.",
+      "behavior": "Pure read. Optional acceptance_id and optional current_only. Returns all matching versions with every wire field plus local_state, handoff_status, current and stale; response {acceptances:[...], total}. stale is true only for a current, exported FINAL acceptance whose cited order_version is no longer current and ISSUED, whose placement is no longer current and ACTIVE for that order, or whose cited certificate is no longer the operative current certificate for the placement; otherwise false. Drafts and VOIDED versions are not stale. Unknown acceptance_id returns empty. No evidence or acceptance is changed.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact acceptance business key filter; omit to list all acceptances.",
+          "nullable": true,
+          "name": "acceptance_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, returns only the highest version of each acceptance_id; defaults to false.",
+          "name": "current_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "acceptances": [
+              {
+                "acceptance_id": "ACC-2026-0019",
+                "version": 1,
+                "supersedes_version": null,
+                "order_id": "ORD-2026-014",
+                "order_version": 1,
+                "placement_id": "PLC-2026-0031",
+                "placement_version": 1,
+                "certificate_id": "CERT-2026-0074",
+                "certificate_version": 1,
+                "decision": "ACCEPTED_WITH_CONDITIONS",
+                "reason_code": "PEST_FINDING_UNRESOLVED",
+                "reinspection_required_by": "2026-03-05",
+                "acceptance_status": "FINAL",
+                "decided_at": "2026-02-28T18:20:00Z",
+                "local_state": "EXPORTED",
+                "handoff_status": "SENT",
+                "current": true,
+                "stale": false
+              }
+            ],
+            "total": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "string",
+              "message": "string",
+              "field": "string|null"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "revise_pollination_order",
+      "goal": "Correct order terms before export or stage the next version after export while preserving order_id; wrong grower or block identity requires cancellation plus a new order_id.",
+      "behavior": "Requires order_id. If the highest version is a DRAFT with order_status ISSUED, updates that draft in place. If the highest version is EXPORTED ISSUED, creates the next DRAFT version with supersedes_version equal to the prior version and copies omitted terms. A current CANCELLED order or a pending CANCELLED draft is refused. grower_id and block_id are immutable for an order_id; to move an order to a different block or grower, export a CANCELLED version and create a new order_id. At least one optional term must be supplied; omitted terms retain prior values. Recomputes hives_required after acreage or density changes and revalidates both windows. Returns the updated or staged full record; refusals write nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Order business key from create_order_draft or list_pollination_orders.",
+          "name": "order_id",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Optional replacement positive acreage decimal.",
+          "nullable": true,
+          "name": "acres",
+          "required": false
+        },
+        {
+          "type": "number",
+          "description": "Optional replacement positive hives per acre decimal.",
+          "nullable": true,
+          "name": "hive_density_per_acre",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional replacement placement window start date YYYY-MM-DD.",
+          "nullable": true,
+          "name": "placement_window_start",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional replacement placement window end date YYYY-MM-DD.",
+          "nullable": true,
+          "name": "placement_window_end",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional replacement restriction start date YYYY-MM-DD.",
+          "nullable": true,
+          "name": "pesticide_restriction_start",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional replacement restriction end date YYYY-MM-DD.",
+          "nullable": true,
+          "name": "pesticide_restriction_end",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "order_id": "ORD-2026-014",
+            "version": 2,
+            "supersedes_version": 1,
+            "grower_id": "GROWER-SC-014",
+            "block_id": "BLOCK-SC-221",
+            "acres": 40.0,
+            "hives_required": 80,
+            "hive_density_per_acre": 2.0,
+            "placement_window_start": "2026-02-20",
+            "placement_window_end": "2026-02-26",
+            "pesticide_restriction_start": "2026-02-19",
+            "pesticide_restriction_end": "2026-03-15",
+            "order_status": "ISSUED",
+            "issued_at": null,
+            "local_state": "DRAFT",
+            "handoff_status": "UNSENT"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "string",
+              "message": "string",
+              "field": "string|null"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "revise_service_acceptance",
+      "goal": "Re-derive an acceptance draft or stage the next version under the same acceptance_id when the decision or cited current certificate, order or placement version changes; a different placement_id requires void plus a new acceptance_id.",
+      "behavior": "Requires an acceptance_id whose highest version is either an unsent DRAFT or an exported FINAL and not VOIDED. If the highest version is DRAFT, updates it in place; if exported FINAL, creates the next DRAFT version with supersedes_version equal to the prior version. The acceptance order_id must still have a current EXPORTED ISSUED order and exactly one current ACTIVE placement with the same placement_id as the acceptance; a different active placement_id, no active placement, or a cancelled or draft order is refused and requires void_service_acceptance plus a new acceptance_id where the order or placement identity is wrong. Recomputes the operative certificate and decision exactly as draft_service_acceptance, citing the current order_version, current placement_version and current certificate_id and version; same placement_id and order_id are retained. Sets decided_at to current_time and acceptance_status FINAL. Requires reinspection_required_by only when the new decision is ACCEPTED_WITH_CONDITIONS and refuses it for any other decision. Returns the updated or staged full draft; refusals write nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Acceptance business key from draft_service_acceptance or list_service_acceptances.",
+          "name": "acceptance_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required only when the new decision is ACCEPTED_WITH_CONDITIONS; local date YYYY-MM-DD between the decision date and the certificate valid_until. Omit otherwise.",
+          "nullable": true,
+          "name": "reinspection_required_by",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "acceptance_id": "ACC-2026-0019",
+            "version": 2,
+            "supersedes_version": 1,
+            "order_id": "ORD-2026-014",
+            "order_version": 1,
+            "placement_id": "PLC-2026-0031",
+            "placement_version": 1,
+            "certificate_id": "CERT-2026-0074",
+            "certificate_version": 2,
+            "decision": "ACCEPTED",
+            "reason_code": null,
+            "reinspection_required_by": null,
+            "acceptance_status": "FINAL",
+            "decided_at": "2026-03-01T18:00:00Z",
+            "local_state": "DRAFT",
+            "handoff_status": "UNSENT"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "string",
+              "message": "string",
+              "field": "string|null"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_service_acceptance",
+      "goal": "Stage a VOIDED next version of an exported FINAL acceptance, preserving its prior decision and reason, so the old acceptance can be retired before a corrected new acceptance_id is drafted.",
+      "behavior": "Requires an acceptance_id whose highest version is EXPORTED FINAL and not already VOIDED; a pending DRAFT is refused in favor of discard_service_acceptance_draft. Creates the next DRAFT version with supersedes_version equal to the prior version, acceptance_status VOIDED, and copies prior order, placement and certificate ids and versions, decision, reason_code and reinspection_required_by. Sets decided_at to current_time, local_state DRAFT and handoff_status UNSENT. Does not revalidate current order, placement or certificate evidence, so withdrawal remains possible after order cancellation, placement withdrawal, certificate voiding or expiry. Returns the full void draft; export_service_acceptance must send it. Refusals write nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exported FINAL acceptance business key to retire.",
+          "name": "acceptance_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "acceptance_id": "ACC-2026-0019",
+            "version": 2,
+            "supersedes_version": 1,
+            "order_id": "ORD-2026-014",
+            "order_version": 1,
+            "placement_id": "PLC-2026-0031",
+            "placement_version": 1,
+            "certificate_id": "CERT-2026-0074",
+            "certificate_version": 1,
+            "decision": "ACCEPTED_WITH_CONDITIONS",
+            "reason_code": "PEST_FINDING_UNRESOLVED",
+            "reinspection_required_by": "2026-03-05",
+            "acceptance_status": "VOIDED",
+            "decided_at": "2026-03-02T18:00:00Z",
+            "local_state": "DRAFT",
+            "handoff_status": "UNSENT"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "string",
+              "message": "string",
+              "field": "string|null"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,2694 @@
+{
+  "name": "WebStore",
+  "description": "The Larkspur College Bookshop's customer-facing online shop, run by the e-commerce coordinator: public-safe browsing of mirrored FA26 edition and variant offers with USD prices, shopper carts with coupon arithmetic, simulated payment capture into paid pickup orders, and the signed-in shopper's order, pickup and refund-status read.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "ShopperAccount",
+      "role": "The storefront customer identity that owns carts and paid orders and supplies the name and contact destination the front counter notifies.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_shopper_account; contact changed by correct_shopper_contact, which appends to contact_corrections. Read by open_cart, checkout_cart, read_shopper_orders. No tool closes an account; CLOSED exists only as the refusal guard.",
+      "fields": [
+        {
+          "name": "shopper_reference",
+          "type": "string",
+          "description": "WebStore-minted stable account key, e.g. SHP-1001; used by open_cart, checkout_cart and read_shopper_orders."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Customer name captured onto orders and handovers as customer_name."
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Email address, unique among ACTIVE accounts; compared case-insensitively at registration."
+        },
+        {
+          "name": "contact_channel",
+          "type": "string",
+          "description": "Preferred notification channel: EMAIL or SMS; the default captured at checkout."
+        },
+        {
+          "name": "destination",
+          "type": "string",
+          "description": "Address for the current contact_channel: an email address for EMAIL, a phone number for SMS."
+        },
+        {
+          "name": "phone",
+          "type": "string",
+          "description": "Optional phone number; null when not supplied."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE or CLOSED; only ACTIVE accounts can open carts or check out."
+        },
+        {
+          "name": "contact_corrections",
+          "type": "array",
+          "description": "Append-only list of {corrected_at, reason_code, prior_contact_channel, prior_destination, new_contact_channel, new_destination}, written only by correct_shopper_contact."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Instant the account was registered, from the current clock."
+        }
+      ]
+    },
+    {
+      "name": "CourseOffer",
+      "role": "WebStore's mirror of one CourseShelf sellable combination; the only basis for what the public catalogue may show and what a cart may contain, holding no stock figure.",
+      "visibility": "direct",
+      "lifecycle": "Minted by mirror_course_offer at standing CURRENT; a later adoption version supersedes the prior offer for a re-mirrored variant, withdraws variants dropped from the payload, and points superseded_by_offer_reference at the replacement. Read publicly by search_offers (CURRENT only) and by list_offer_catalogue (all standings). Consumed by add_cart_line and priced live by get_cart and checkout_cart.",
+      "fields": [
+        {
+          "name": "offer_reference",
+          "type": "string",
+          "description": "WebStore-minted offer key, e.g. OFR-1001; stable across supersession."
+        },
+        {
+          "name": "adoption_line_reference",
+          "type": "string",
+          "description": "CourseShelf adoption line this offer mirrors, e.g. ADP-FA26-BIOL201."
+        },
+        {
+          "name": "adoption_version_number",
+          "type": "integer",
+          "description": "CourseShelf adoption version the offer mirrors; strictly increasing per adoption line."
+        },
+        {
+          "name": "term_code",
+          "type": "string",
+          "description": "Term of the adoption, e.g. FA26."
+        },
+        {
+          "name": "course_code",
+          "type": "string",
+          "description": "Course the edition is adopted for, e.g. BIOL 201."
+        },
+        {
+          "name": "course_title",
+          "type": "string",
+          "description": "Public course title, e.g. Cell Biology."
+        },
+        {
+          "name": "edition_id",
+          "type": "string",
+          "description": "Edition identifier of the adopted edition, e.g. ED-BIOL201-4."
+        },
+        {
+          "name": "edition_number",
+          "type": "integer",
+          "description": "Printed edition number of the adopted edition."
+        },
+        {
+          "name": "isbn13",
+          "type": "string",
+          "description": "Printed ISBN-13 of the adopted edition, 13 digits."
+        },
+        {
+          "name": "work_title",
+          "type": "string",
+          "description": "Work title, e.g. Cell Biology: Form and Function."
+        },
+        {
+          "name": "variant_code",
+          "type": "string",
+          "description": "Sellable variant: NEW, USED or RENTAL."
+        },
+        {
+          "name": "price_usd",
+          "type": "string",
+          "description": "Published USD price as a decimal string, e.g. 89.95; taken from the adoption version, never set by a caller's own amount."
+        },
+        {
+          "name": "price_effective_from",
+          "type": "string",
+          "description": "Instant the mirrored version was recorded upstream, copied as peer_recorded_at."
+        },
+        {
+          "name": "peer_recorded_at",
+          "type": "string",
+          "description": "Instant CourseShelf recorded the mirrored adoption version."
+        },
+        {
+          "name": "standing",
+          "type": "string",
+          "description": "CURRENT (browsable and buyable), SUPERSEDED (replaced by a newer version for the same variant) or WITHDRAWN (variant dropped from the current version)."
+        },
+        {
+          "name": "superseded_by_offer_reference",
+          "type": "string",
+          "description": "Offer that replaced this one, set when standing becomes SUPERSEDED; null otherwise."
+        }
+      ]
+    },
+    {
+      "name": "DiscountCode",
+      "role": "A storefront coupon with its rule set and redemption count, evaluated by the cart and consumed once at capture.",
+      "visibility": "direct",
+      "lifecycle": "Created ACTIVE by create_discount_code; retired by retire_discount_code; times_redeemed increments exactly once per successful checkout_cart that captures it. Read by list_discount_codes and evaluated by set_cart_discount_codes and checkout_cart.",
+      "fields": [
+        {
+          "name": "code",
+          "type": "string",
+          "description": "Coupon string stored uppercase and matched case-insensitively; unique."
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "PERCENT or AMOUNT."
+        },
+        {
+          "name": "percent_off",
+          "type": "number",
+          "description": "Percentage off for PERCENT codes, greater than 0 and at most 100; null for AMOUNT."
+        },
+        {
+          "name": "amount_off_usd",
+          "type": "string",
+          "description": "Fixed discount for AMOUNT codes as a decimal USD string; null for PERCENT."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Always USD."
+        },
+        {
+          "name": "scope",
+          "type": "object",
+          "description": "{term_codes, course_codes, variant_codes, isbn13s}; an absent or empty array leaves that dimension unrestricted."
+        },
+        {
+          "name": "minimum_subtotal_usd",
+          "type": "string",
+          "description": "Minimum cart subtotal for the code to apply; null when unset."
+        },
+        {
+          "name": "redeem_by",
+          "type": "string",
+          "description": "Instant after which the code stops applying; null when open-ended."
+        },
+        {
+          "name": "max_redemptions",
+          "type": "integer",
+          "description": "Cap on successful capturing checkouts; null when uncapped."
+        },
+        {
+          "name": "times_redeemed",
+          "type": "integer",
+          "description": "Successful captures of this code, starting at 0."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE or RETIRED; a RETIRED code never applies but its counts stay readable."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Instant the code was published."
+        }
+      ]
+    },
+    {
+      "name": "Cart",
+      "role": "One shopper's working basket, invisible to every other desk, whose amounts stay live against current published prices until capture.",
+      "visibility": "direct",
+      "lifecycle": "Created OPEN by open_cart; lines added, changed and removed by add_cart_line, update_cart_line and remove_cart_line; codes replaced by set_cart_discount_codes; read by get_cart; ended as CHECKED_OUT by checkout_cart or DISCARDED by discard_cart. Only an OPEN cart can be edited; a CHECKED_OUT cart is superseded by its frozen PaidOrder.",
+      "fields": [
+        {
+          "name": "cart_reference",
+          "type": "string",
+          "description": "WebStore-minted cart key, e.g. CRT-5001."
+        },
+        {
+          "name": "shopper_reference",
+          "type": "string",
+          "description": "Owner account; at most one OPEN cart per shopper."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "OPEN, CHECKED_OUT or DISCARDED."
+        },
+        {
+          "name": "lines",
+          "type": "array",
+          "description": "Each {line_number, offer_reference, edition_id, isbn13, edition_number, work_title, variant_code, variant_label, quantity}; line numbers are not renumbered when a line is removed."
+        },
+        {
+          "name": "applied_codes",
+          "type": "array",
+          "description": "Each {code, applicable, reason, discount_usd}; reason is UNKNOWN_CODE, RETIRED, EXPIRED, EXHAUSTED, MINIMUM_NOT_MET, OUT_OF_SCOPE or STACKING_NOT_SUPPORTED; at most one code is applicable."
+        },
+        {
+          "name": "subtotal_usd",
+          "type": "string",
+          "description": "Live sum of quantity times each offer's current published price."
+        },
+        {
+          "name": "discount_usd",
+          "type": "string",
+          "description": "Allocation of the single applicable code, capped at the subtotal."
+        },
+        {
+          "name": "total_usd",
+          "type": "string",
+          "description": "subtotal_usd minus discount_usd, never below zero."
+        },
+        {
+          "name": "opened_at",
+          "type": "string",
+          "description": "Instant the cart was opened."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Instant of the last accepted cart mutation."
+        }
+      ]
+    },
+    {
+      "name": "PaidOrder",
+      "role": "The frozen commercial record of a captured online purchase, carrying the captured payment, the captured contact and the shopper-safe pickup and refund projection.",
+      "visibility": "direct",
+      "lifecycle": "Created only by checkout_cart with financial_status PAID; contact changed only by correct_order_contact; never edited, cancelled or voided. Read by get_order, list_orders and read_shopper_orders; its pickup projection is recomputed at read time from the current HoldMirror and its refund standing from current RefundMirror rows.",
+      "fields": [
+        {
+          "name": "order_reference",
+          "type": "string",
+          "description": "WebStore-minted order key, e.g. ORD-1042, shared with the counter and returns desks."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Shopper-facing order label, e.g. #1042."
+        },
+        {
+          "name": "shopper_reference",
+          "type": "string",
+          "description": "Owner account; immutable after capture."
+        },
+        {
+          "name": "placed_at",
+          "type": "string",
+          "description": "Capture instant; immutable."
+        },
+        {
+          "name": "lines",
+          "type": "array",
+          "description": "Frozen {line_number, offer_reference, edition_id, isbn13, edition_number, work_title, variant_code, quantity, unit_price_usd, line_total_usd}."
+        },
+        {
+          "name": "subtotal_usd",
+          "type": "string",
+          "description": "Frozen pre-discount total in USD."
+        },
+        {
+          "name": "discount_usd",
+          "type": "string",
+          "description": "Frozen coupon discount in USD."
+        },
+        {
+          "name": "total_usd",
+          "type": "string",
+          "description": "Frozen captured total in USD."
+        },
+        {
+          "name": "applied_code",
+          "type": "object",
+          "description": "Frozen {code, discount_usd}, or null when no coupon was captured."
+        },
+        {
+          "name": "contact",
+          "type": "object",
+          "description": "{customer_name, contact_channel, destination} as currently corrected; the captured values remain in contact_corrections."
+        },
+        {
+          "name": "fulfilment_method",
+          "type": "string",
+          "description": "Always PICKUP at the shop counter."
+        },
+        {
+          "name": "payment",
+          "type": "object",
+          "description": "{payment_reference, amount_usd, status = PAID, captured_at, method_label} from the simulated storefront gateway."
+        },
+        {
+          "name": "financial_status",
+          "type": "string",
+          "description": "Always PAID: the captured payment fact, which refund mirrors never alter."
+        },
+        {
+          "name": "contact_corrections",
+          "type": "array",
+          "description": "Append-only {corrected_at, reason_code, prior_contact_channel, prior_destination, new_contact_channel, new_destination}."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Instant the order record was created."
+        }
+      ]
+    },
+    {
+      "name": "OrderLineHandover",
+      "role": "The outbound read the front counter mirrors, one row per paid order line, so both desks identify the same case by order_reference plus line_number.",
+      "visibility": "indirect",
+      "lifecycle": "Created only by checkout_cart, one row per line; its contact fields and correction_marker change only through correct_order_contact. Read by read_order_handovers ordered by placed_at; an open or discarded cart produces no row.",
+      "fields": [
+        {
+          "name": "order_reference",
+          "type": "string",
+          "description": "Paid order the line belongs to."
+        },
+        {
+          "name": "line_number",
+          "type": "integer",
+          "description": "Line within that order."
+        },
+        {
+          "name": "term_code",
+          "type": "string",
+          "description": "Term of the line's offer, e.g. FA26."
+        },
+        {
+          "name": "course_code",
+          "type": "string",
+          "description": "Course of the line's offer, e.g. BIOL 201."
+        },
+        {
+          "name": "edition_id",
+          "type": "string",
+          "description": "Ordered edition identifier."
+        },
+        {
+          "name": "isbn13",
+          "type": "string",
+          "description": "Ordered edition ISBN-13."
+        },
+        {
+          "name": "variant_code",
+          "type": "string",
+          "description": "Ordered variant: NEW, USED or RENTAL."
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "Copies ordered on the line."
+        },
+        {
+          "name": "captured_amount_usd",
+          "type": "string",
+          "description": "Captured USD amount for the line after its share of the coupon; the counter never recomputes it."
+        },
+        {
+          "name": "customer_name",
+          "type": "string",
+          "description": "Shopper display name from the order contact."
+        },
+        {
+          "name": "contact_channel",
+          "type": "string",
+          "description": "Current channel, EMAIL or SMS."
+        },
+        {
+          "name": "destination",
+          "type": "string",
+          "description": "Current destination for that channel."
+        },
+        {
+          "name": "placed_at",
+          "type": "string",
+          "description": "Capture instant, used for oldest-first ordering."
+        },
+        {
+          "name": "available_since",
+          "type": "string",
+          "description": "Instant the row became available to the counter (the capture instant)."
+        },
+        {
+          "name": "correction_marker",
+          "type": "integer",
+          "description": "Rises by one each time correct_order_contact touches this row, so the counter can spot a corrected contact."
+        }
+      ]
+    },
+    {
+      "name": "HoldMirror",
+      "role": "WebStore's copy of one ServiceCounter hold; the only record that can make an order read ready for pickup, and never a stock or reservation decision of its own.",
+      "visibility": "indirect",
+      "lifecycle": "Recorded by record_hold_mirror from the counter's facts; a repeat hold_reference supersedes the current row only when counter_event_at is strictly newer. Read by get_order, list_orders, read_shopper_orders and list_status_mirrors to compute the pickup projection.",
+      "fields": [
+        {
+          "name": "hold_reference",
+          "type": "string",
+          "description": "The counter's hold key, e.g. HLD-2001, shared across desks."
+        },
+        {
+          "name": "order_reference",
+          "type": "string",
+          "description": "Paid order the hold covers."
+        },
+        {
+          "name": "line_number",
+          "type": "integer",
+          "description": "Paid order line the hold covers."
+        },
+        {
+          "name": "edition_id",
+          "type": "string",
+          "description": "Edition actually held; differs from the ordered edition when an approved alternate is held."
+        },
+        {
+          "name": "isbn13",
+          "type": "string",
+          "description": "ISBN-13 of the edition actually held."
+        },
+        {
+          "name": "variant_code",
+          "type": "string",
+          "description": "Variant actually held: NEW, USED or RENTAL."
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "Whole copies held, 1 or more."
+        },
+        {
+          "name": "stock_position_version_number",
+          "type": "integer",
+          "description": "Stock position version the counter cited as evidence; stored and displayed as cited, never interpreted."
+        },
+        {
+          "name": "pickup_window_start_local",
+          "type": "string",
+          "description": "America/New_York local date the window opens, YYYY-MM-DD."
+        },
+        {
+          "name": "pickup_window_end_local",
+          "type": "string",
+          "description": "America/New_York local date the window closes, YYYY-MM-DD; 2026-07-27 for the opening workflow's holds."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Counter-decided status: ISSUED, COLLECTED, EXPIRED, RELEASED or CANCELLED."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "Why this mirror version was recorded or corrected, e.g. HOLD_ISSUED, HOLD_CORRECTED, HOLD_CLOSED."
+        },
+        {
+          "name": "counter_event_at",
+          "type": "string",
+          "description": "Instant the counter recorded or decided this hold version; ordering key, must strictly increase per hold_reference."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Instant WebStore stored this row."
+        },
+        {
+          "name": "superseded_at",
+          "type": "string",
+          "description": "Instant a strictly newer row replaced this one; null while current."
+        },
+        {
+          "name": "corrections",
+          "type": "array",
+          "description": "Retained prior values of superseded versions, readable through list_status_mirrors with include_superseded."
+        }
+      ]
+    },
+    {
+      "name": "RefundMirror",
+      "role": "WebStore's copy of one ReturnsWindow refund decision on one paid order line, displayed beside the untouched captured payment and never decided or confirmed by the storefront.",
+      "visibility": "indirect",
+      "lifecycle": "Recorded by record_refund_mirror with the upstream status code passed through; a repeat refund_reference supersedes the current row only when decided_at is strictly newer, so an equal or older redelivery of a withdrawn or superseded decision is refused and cannot revive it. Read by get_order, read_shopper_orders and list_status_mirrors.",
+      "fields": [
+        {
+          "name": "refund_reference",
+          "type": "string",
+          "description": "ReturnsWindow's refund key, e.g. REF-3001, shared across desks."
+        },
+        {
+          "name": "order_reference",
+          "type": "string",
+          "description": "Paid order the decision concerns."
+        },
+        {
+          "name": "line_number",
+          "type": "integer",
+          "description": "Paid order line the decision concerns."
+        },
+        {
+          "name": "amount_usd",
+          "type": "string",
+          "description": "Refund amount as decided upstream, decimal USD string."
+        },
+        {
+          "name": "upstream_status_code",
+          "type": "string",
+          "description": "ReturnsWindow's decided status code, stored verbatim and never rewritten by WebStore."
+        },
+        {
+          "name": "public_label",
+          "type": "string",
+          "description": "WebStore's shopper-facing label: from its own label table, Refund status: <code> when unmapped, and Refund decision withdrawn when the row is withdrawn."
+        },
+        {
+          "name": "decided_at",
+          "type": "string",
+          "description": "Instant ReturnsWindow decided the refund; ordering key, must strictly increase per refund_reference."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Instant WebStore stored this row."
+        },
+        {
+          "name": "withdrawn",
+          "type": "boolean",
+          "description": "True when upstream withdrew this decision; the row stays readable and its shopper label reads Refund decision withdrawn."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "Why this mirror version was recorded or corrected, e.g. DECISION_MIRRORED, DECISION_CORRECTED, DECISION_WITHDRAWN."
+        },
+        {
+          "name": "superseded_at",
+          "type": "string",
+          "description": "Instant a strictly newer decision instant replaced this row; null while current."
+        },
+        {
+          "name": "corrections",
+          "type": "array",
+          "description": "Retained prior values of superseded versions, readable through list_status_mirrors with include_superseded."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "add_cart_line",
+      "goal": "Put a sellable offer into the cart at the shopper's chosen quantity, refusing editions or variants the adoption does not make sellable.",
+      "behavior": "Adds a line to an OPEN cart. The offer must be CURRENT; a SUPERSEDED or WITHDRAWN offer is refused because that edition/variant is no longer sellable for the course. When the cart already holds a line for the same offer, its quantity is increased by quantity and the same line_number is kept. New lines take max(line_number)+1. Line fields are copied from the offer and the cart's totals are recomputed live. Refuses when the cart is not OPEN, the offer is unknown or not CURRENT, or quantity is below 1. Returns the updated cart.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "OPEN cart key, e.g. CRT-5001.",
+          "name": "cart_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CURRENT offer key from search_offers, e.g. OFR-1001.",
+          "name": "offer_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Whole copies to add, 1 or more.",
+          "name": "quantity",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "cart_reference": "CRT-5001",
+            "status": "OPEN",
+            "lines": [
+              {
+                "line_number": 1,
+                "offer_reference": "OFR-1001",
+                "edition_id": "ED-BIOL201-4",
+                "isbn13": "9781319492716",
+                "edition_number": 4,
+                "work_title": "Cell Biology: Form and Function",
+                "variant_code": "NEW",
+                "variant_label": "New",
+                "quantity": 1,
+                "unit_price_usd": "89.95",
+                "line_total_usd": "89.95"
+              }
+            ],
+            "applied_codes": [],
+            "subtotal_usd": "89.95",
+            "discount_usd": "0.00",
+            "total_usd": "89.95",
+            "updated_at": "2026-07-20T14:02:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "OFFER_NOT_SELLABLE",
+              "message": "This offer is no longer current for its course and cannot be sold.",
+              "field": "offer_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "checkout_cart",
+      "goal": "Capture the shopper's payment and mint the frozen paid order plus its counter handover rows, which is the only way an online line becomes visible to the front counter.",
+      "behavior": "Revalidates the whole cart at the payment instant and captures payment through a storefront-local simulated gateway that approves every capture and stores no card data; there is no external processor and no decline branch. On success: freezes lines, quantities, unit prices, coupon and totals into a PaidOrder with payment.status PAID and financial_status PAID, increments the captured code's times_redeemed, sets the cart CHECKED_OUT, and creates one OrderLineHandover row per line carrying the order_reference plus line_number the counter mirrors. The order's pickup projection starts AWAITING_STOCK because no HoldMirror exists yet. Refuses, leaving the cart OPEN and nothing captured, when: the cart is not OPEN; the cart has no lines; the account is not ACTIVE; contact_channel is EMAIL or SMS but destination is missing; any line's offer is no longer CURRENT (adoption revised or variant withdrawn since the line was added, and it is never silently repriced); or an applied code that was applicable is no longer applicable at the current clock. For the stale-code case the refusal message states the recalculated total in USD so the shopper can resubmit and accept it. Returns the created order.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "OPEN cart key to capture.",
+          "name": "cart_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "EMAIL or SMS captured on the order; defaults to the account's current channel.",
+          "enum": [
+            "EMAIL",
+            "SMS",
+            null
+          ],
+          "nullable": true,
+          "name": "contact_channel",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Destination captured for the resolved channel; defaults to the account's current destination.",
+          "nullable": true,
+          "name": "destination",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Shopper-visible simulated method label; defaults to Counter pay on pickup prepayment.",
+          "nullable": true,
+          "name": "payment_method_label",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "order_reference": "ORD-1042",
+            "display_name": "#1042",
+            "shopper_reference": "SHP-1001",
+            "placed_at": "2026-07-20T14:10:00+00:00",
+            "lines": [
+              {
+                "line_number": 1,
+                "offer_reference": "OFR-1001",
+                "edition_id": "ED-BIOL201-4",
+                "isbn13": "9781319492716",
+                "edition_number": 4,
+                "work_title": "Cell Biology: Form and Function",
+                "variant_code": "NEW",
+                "quantity": 1,
+                "unit_price_usd": "89.95",
+                "line_total_usd": "89.95"
+              }
+            ],
+            "subtotal_usd": "89.95",
+            "discount_usd": "8.99",
+            "total_usd": "80.96",
+            "applied_code": {
+              "code": "FALL10",
+              "discount_usd": "8.99"
+            },
+            "contact": {
+              "customer_name": "Marisol Quintero",
+              "contact_channel": "EMAIL",
+              "destination": "marisol.quintero@larkspur.edu"
+            },
+            "fulfilment_method": "PICKUP",
+            "payment": {
+              "payment_reference": "PAY-7001",
+              "amount_usd": "80.96",
+              "status": "PAID",
+              "captured_at": "2026-07-20T14:10:00+00:00",
+              "method_label": "Student card ending 4412"
+            },
+            "financial_status": "PAID",
+            "pickup_projection": {
+              "status": "AWAITING_STOCK",
+              "hold_reference": null,
+              "pickup_window_start_local": null,
+              "pickup_window_end_local": null
+            },
+            "refund_standing": [],
+            "contact_corrections": [],
+            "created_at": "2026-07-20T14:10:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "OFFER_NOT_SELLABLE",
+              "message": "Line 1 points at an offer that is no longer current for its course; nothing was charged and the cart stays open.",
+              "field": "cart_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_order_contact",
+      "goal": "Fix a wrong contact channel or destination on a paid order so the front counter notifies the right place, keeping the captured value on record.",
+      "behavior": "Appends a contact_corrections entry with the prior channel and destination, sets the order's current contact to the supplied values, and updates the contact fields and correction_marker on every OrderLineHandover row for that order so the counter reads the corrected value. Amounts, lines, quantities, shopper and payment are untouched. Refuses when the order is unknown, when the channel is not EMAIL/SMS, when destination is blank, or when neither channel nor destination is supplied. Returns the updated order.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Paid order key, e.g. ORD-1030.",
+          "name": "order_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the correction was made, e.g. MISKEYED_EMAIL or NEW_PHONE.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected channel EMAIL or SMS; omit to keep the current one.",
+          "enum": [
+            "EMAIL",
+            "SMS",
+            null
+          ],
+          "nullable": true,
+          "name": "contact_channel",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected address for the resolved channel; omit to keep the current one.",
+          "nullable": true,
+          "name": "destination",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "order_reference": "ORD-1042",
+            "display_name": "#1042",
+            "contact": {
+              "customer_name": "Marisol Quintero",
+              "contact_channel": "SMS",
+              "destination": "+18025550147"
+            },
+            "contact_corrections": [
+              {
+                "corrected_at": "2026-07-20T14:12:00+00:00",
+                "reason_code": "NEW_PHONE",
+                "prior_contact_channel": "EMAIL",
+                "prior_destination": "marisol.quintero@larkspur.edu",
+                "new_contact_channel": "SMS",
+                "new_destination": "+18025550147"
+              }
+            ],
+            "financial_status": "PAID",
+            "total_usd": "80.96"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "MISSING_DESTINATION",
+              "message": "A destination is required for the selected contact channel.",
+              "field": "destination"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_shopper_contact",
+      "goal": "Fix a mis-keyed contact channel or destination on the account so future orders and counter notifications reach the right place.",
+      "behavior": "Applies to an ACTIVE account only. Appends a contact_corrections entry holding the prior channel and destination, then sets contact_channel/destination to the supplied values; corrections already applied to a paid order are untouched (use correct_order_contact for those). Refuses when the account is CLOSED, when the channel is not EMAIL/SMS, when destination is blank, or when neither channel nor destination is supplied. Returns the updated account with the full correction history.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Account key, e.g. SHP-1001.",
+          "name": "shopper_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the fix was made, e.g. MISKEYED_EMAIL or NEW_PHONE.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New channel EMAIL or SMS; omit to keep the current one.",
+          "enum": [
+            "EMAIL",
+            "SMS",
+            null
+          ],
+          "nullable": true,
+          "name": "contact_channel",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New address for the resolved channel; omit to keep the current one.",
+          "nullable": true,
+          "name": "destination",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "shopper_reference": "SHP-1001",
+            "display_name": "Marisol Quintero",
+            "contact_channel": "SMS",
+            "destination": "+18025550147",
+            "status": "ACTIVE",
+            "contact_corrections": [
+              {
+                "corrected_at": "2026-07-20T14:05:00+00:00",
+                "reason_code": "NEW_PHONE",
+                "prior_contact_channel": "EMAIL",
+                "prior_destination": "marisol.quintero@larkspur.edu",
+                "new_contact_channel": "SMS",
+                "new_destination": "+18025550147"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ACCOUNT_CLOSED",
+              "message": "A closed account's contact cannot be corrected.",
+              "field": "shopper_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_discount_code",
+      "goal": "Publish a storefront coupon with its rule set so a shopper can apply it in a cart and the coordinator can track redemptions.",
+      "behavior": "Stores the code uppercase with times_redeemed 0 and status ACTIVE. kind PERCENT requires percent_off greater than 0 and at most 100 with amount_off_usd omitted; kind AMOUNT requires amount_off_usd greater than 0 with percent_off omitted. scope defaults to unrestricted when omitted. Refuses, writing nothing, on a duplicate code string (case-insensitive), on a malformed percent/amount pair, on a redeem_by that is not after the current clock, or on max_redemptions below 1. Returns the created DiscountCode.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Coupon code; stored uppercase and compared case-insensitively.",
+          "name": "code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PERCENT or AMOUNT.",
+          "enum": [
+            "PERCENT",
+            "AMOUNT"
+          ],
+          "name": "kind",
+          "required": true
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Percentage off for PERCENT codes, greater than 0 and at most 100.",
+          "nullable": true,
+          "name": "percent_off",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Fixed discount for AMOUNT codes as decimal USD, e.g. \"10.00\".",
+          "nullable": true,
+          "name": "amount_off_usd",
+          "required": false
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Optional selectors {term_codes, course_codes, variant_codes, isbn13s}; an absent or empty array leaves that dimension unrestricted.",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "nullable": true,
+          "name": "scope",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional minimum cart subtotal in USD.",
+          "nullable": true,
+          "name": "minimum_subtotal_usd",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional ISO 8601 instant after which the code stops applying; must be after the current clock.",
+          "nullable": true,
+          "name": "redeem_by",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Optional cap on successful checkouts that capture the code.",
+          "nullable": true,
+          "name": "max_redemptions",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "code": "FALL10",
+            "kind": "PERCENT",
+            "percent_off": 10,
+            "amount_off_usd": null,
+            "currency": "USD",
+            "scope": {
+              "term_codes": [
+                "FA26"
+              ],
+              "course_codes": [],
+              "variant_codes": [],
+              "isbn13s": []
+            },
+            "minimum_subtotal_usd": null,
+            "redeem_by": "2026-08-31T04:00:00+00:00",
+            "max_redemptions": 500,
+            "times_redeemed": 0,
+            "status": "ACTIVE",
+            "created_at": "2026-07-20T14:00:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CODE_ALREADY_EXISTS",
+              "message": "A discount code with this string already exists.",
+              "field": "code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_shopper_account",
+      "goal": "Register the signed-in customer identity that will own a cart and paid orders, so the front counter has a name and contact destination to notify.",
+      "behavior": "Creates a ShopperAccount with status ACTIVE and created_at at the current clock. Refuses (no account written) when email is already used by an ACTIVE account, when contact_channel is not EMAIL/SMS, or when destination is blank. Returns the full account record including shopper_reference, which open_cart and checkout_cart then use.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Customer name, shown as customer_name on the counter handover.",
+          "name": "display_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Email address, unique among ACTIVE accounts.",
+          "name": "email",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "EMAIL or SMS.",
+          "enum": [
+            "EMAIL",
+            "SMS"
+          ],
+          "name": "contact_channel",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Address for the channel (an email address or a phone number).",
+          "name": "destination",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional phone number; omitted or null stores null.",
+          "nullable": true,
+          "name": "phone",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "shopper_reference": "SHP-1030",
+            "display_name": "Marisol Quintero",
+            "email": "marisol.quintero@larkspur.edu",
+            "contact_channel": "EMAIL",
+            "destination": "marisol.quintero@larkspur.edu",
+            "phone": null,
+            "status": "ACTIVE",
+            "contact_corrections": [],
+            "created_at": "2026-07-20T14:00:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "EMAIL_IN_USE",
+              "message": "An active account already uses this email address.",
+              "field": "email"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_cart",
+      "goal": "Abandon a working basket so the shopper can start over; nothing reaches the counter and no reference is consumed.",
+      "behavior": "Sets an OPEN cart to DISCARDED at the current clock. No order, handover row, payment or redemption is produced, and the shopper may open a new cart afterwards. Refuses when the cart is not OPEN (a CHECKED_OUT cart is already a paid order) or unknown. Returns the discarded cart with status DISCARDED.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "OPEN cart key.",
+          "name": "cart_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "cart_reference": "CRT-5001",
+            "shopper_reference": "SHP-1001",
+            "status": "DISCARDED",
+            "lines": [
+              {
+                "line_number": 1,
+                "offer_reference": "OFR-1001",
+                "quantity": 1
+              }
+            ],
+            "subtotal_usd": "89.95",
+            "discount_usd": "8.99",
+            "total_usd": "80.96",
+            "updated_at": "2026-07-20T14:07:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CART_NOT_OPEN",
+              "message": "Only an open cart can be discarded.",
+              "field": "cart_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_cart",
+      "goal": "Read the working cart with live per-line amounts, subtotal, discount, total and each coupon's applicability, so the shopper can see exactly what payment will capture.",
+      "behavior": "Returns the cart for any status with lines priced at each offer's current published price at read time, so a mirrored price change is reflected before checkout. Each line carries unit_price_usd and line_total_usd; each applied code carries applicable, reason and discount_usd; the cart carries subtotal_usd, discount_usd and total_usd. A CHECKED_OUT cart reports its status and its frozen order is read through get_order. Refuses only when the cart_reference is unknown. Persists nothing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Cart key, e.g. CRT-5001.",
+          "name": "cart_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "cart_reference": "CRT-5001",
+            "shopper_reference": "SHP-1001",
+            "status": "OPEN",
+            "lines": [
+              {
+                "line_number": 1,
+                "offer_reference": "OFR-1001",
+                "variant_code": "NEW",
+                "variant_label": "New",
+                "quantity": 1,
+                "unit_price_usd": "89.95",
+                "line_total_usd": "89.95"
+              }
+            ],
+            "applied_codes": [
+              {
+                "code": "FALL10",
+                "applicable": true,
+                "reason": null,
+                "discount_usd": "8.99"
+              }
+            ],
+            "subtotal_usd": "89.95",
+            "discount_usd": "8.99",
+            "total_usd": "80.96",
+            "updated_at": "2026-07-20T14:06:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CART_NOT_FOUND",
+              "message": "No cart with that reference.",
+              "field": "cart_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_order",
+      "goal": "Read one paid order with its frozen commercial facts, captured payment, current pickup projection, mirrored holds and refund standing, and correction trail.",
+      "behavior": "Returns the PaidOrder for any order_reference on file. pickup_projection is derived at read time only from the current HoldMirror: no hold means AWAITING_STOCK; status ISSUED with the window end date on or after the current America/New_York local date means READY_FOR_PICKUP; ISSUED with the window end date already past means EXPIRED (computed in the response, never persisted); COLLECTED means PICKED_UP; EXPIRED means EXPIRED; RELEASED means RELEASED; CANCELLED means WITHDRAWN. No stock position, receipt, purchase order or expected delivery date is returned. financial_status stays PAID and refund_standing lists this order's current RefundMirror rows separately, each with its public_label (a withdrawn row reads Refund decision withdrawn). Refuses only when the order_reference is unknown.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Paid order key, e.g. ORD-1030.",
+          "name": "order_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "order_reference": "ORD-1042",
+            "display_name": "#1042",
+            "shopper_reference": "SHP-1001",
+            "placed_at": "2026-07-17T22:22:11+00:00",
+            "lines": [
+              {
+                "line_number": 1,
+                "edition_id": "ED-BIOL201-4",
+                "isbn13": "9781319492716",
+                "variant_code": "NEW",
+                "quantity": 1,
+                "unit_price_usd": "89.95",
+                "line_total_usd": "89.95"
+              }
+            ],
+            "subtotal_usd": "89.95",
+            "discount_usd": "8.99",
+            "total_usd": "80.96",
+            "applied_code": {
+              "code": "FALL10",
+              "discount_usd": "8.99"
+            },
+            "contact": {
+              "customer_name": "Marisol Quintero",
+              "contact_channel": "EMAIL",
+              "destination": "marisol.quintero@larkspur.edu"
+            },
+            "fulfilment_method": "PICKUP",
+            "payment": {
+              "payment_reference": "PAY-7001",
+              "amount_usd": "80.96",
+              "status": "PAID",
+              "captured_at": "2026-07-17T22:22:11+00:00",
+              "method_label": "Student card ending 4412"
+            },
+            "financial_status": "PAID",
+            "pickup_projection": {
+              "status": "READY_FOR_PICKUP",
+              "hold_reference": "HLD-2001",
+              "pickup_window_start_local": "2026-07-20",
+              "pickup_window_end_local": "2026-07-27",
+              "held_edition_id": "ED-BIOL201-4",
+              "held_variant_code": "NEW",
+              "held_quantity": 1
+            },
+            "refund_standing": [],
+            "contact_corrections": [],
+            "created_at": "2026-07-17T22:22:11+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ORDER_NOT_FOUND",
+              "message": "No paid order with that reference.",
+              "field": "order_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_storefront_reference_data",
+      "goal": "Read the closed sets, time zone and current instant the storefront evaluates coupons and pickup windows against, so the coordinator and any caller can interpret a status or label.",
+      "behavior": "Returns the storefront's shared vocabularies: variant codes with public labels, contact channels, discount kinds, pickup statuses with public labels, the refund label table it uses to translate passed-through upstream codes (plus the withdrawn label), term and course codes in use, currency USD, shop time zone America/New_York, current_time and counter_hours. Persists nothing.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "currency": "USD",
+            "time_zone": "America/New_York",
+            "current_time": "2026-07-20T14:00:00+00:00",
+            "counter_hours": "09:00-17:00 local, Monday-Friday",
+            "variant_codes": [
+              {
+                "code": "NEW",
+                "public_label": "New"
+              },
+              {
+                "code": "USED",
+                "public_label": "Used"
+              },
+              {
+                "code": "RENTAL",
+                "public_label": "Rent-a-copy"
+              }
+            ],
+            "contact_channels": [
+              "EMAIL",
+              "SMS"
+            ],
+            "discount_kinds": [
+              "PERCENT",
+              "AMOUNT"
+            ],
+            "pickup_statuses": [
+              "AWAITING_STOCK",
+              "READY_FOR_PICKUP",
+              "PICKED_UP",
+              "EXPIRED",
+              "RELEASED",
+              "WITHDRAWN"
+            ],
+            "terms": [
+              {
+                "term_code": "FA26",
+                "classes_begin": "2026-08-31",
+                "course_codes": [
+                  "BIOL 201"
+                ]
+              }
+            ],
+            "refund_labels": {
+              "REFUND_ISSUED": "Refund issued",
+              "REFUND_DECLINED": "Refund not approved",
+              "REFUND_PENDING": "Refund being reviewed",
+              "WITHDRAWN": "Refund decision withdrawn"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NO_REFERENCE_DATA",
+              "message": "Reference data is unavailable.",
+              "field": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_discount_codes",
+      "goal": "Read every coupon with its redemption count and remaining redemptions so the coordinator can audit what shoppers can still use.",
+      "behavior": "Returns codes ordered by created_at then code, optionally filtered by status or a code fragment, each row carrying times_redeemed and redemptions_remaining (max_redemptions minus times_redeemed, null when uncapped). Paginated by limit and offset.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to ACTIVE or RETIRED.",
+          "enum": [
+            "ACTIVE",
+            "RETIRED",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Case-insensitive fragment of the code string.",
+          "nullable": true,
+          "name": "query",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size 1-100; defaults to 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "codes": [
+              {
+                "code": "FALL10",
+                "kind": "PERCENT",
+                "percent_off": 10,
+                "amount_off_usd": null,
+                "status": "ACTIVE",
+                "times_redeemed": 1,
+                "max_redemptions": 500,
+                "redemptions_remaining": 499,
+                "redeem_by": "2026-08-31T04:00:00+00:00",
+                "minimum_subtotal_usd": null
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_STATUS",
+              "message": "status must be ACTIVE or RETIRED.",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_offer_catalogue",
+      "goal": "Staff read for the e-commerce coordinator to see every mirrored offer with its standing, so superseded and withdrawn offers are visible rather than silently gone.",
+      "behavior": "Returns offers of every standing (CURRENT, SUPERSEDED, WITHDRAWN) ordered by adoption_line_reference then variant, optionally filtered by adoption_line_reference or standing. Each row carries standing, adoption_version_number, price and superseded_by_offer_reference; no stock figure is returned. Paginated by limit and offset.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one adoption line.",
+          "nullable": true,
+          "name": "adoption_line_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "CURRENT, SUPERSEDED or WITHDRAWN.",
+          "enum": [
+            "CURRENT",
+            "SUPERSEDED",
+            "WITHDRAWN",
+            null
+          ],
+          "nullable": true,
+          "name": "standing",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size 1-100; defaults to 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "offers": [
+              {
+                "offer_reference": "OFR-1001",
+                "adoption_line_reference": "ADP-FA26-BIOL201",
+                "adoption_version_number": 1,
+                "edition_id": "ED-BIOL201-4",
+                "isbn13": "9781319492716",
+                "variant_code": "NEW",
+                "price_usd": "89.95",
+                "standing": "CURRENT",
+                "superseded_by_offer_reference": null
+              }
+            ],
+            "total": 3,
+            "limit": 50,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_STANDING",
+              "message": "standing must be CURRENT, SUPERSEDED or WITHDRAWN.",
+              "field": "standing"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_orders",
+      "goal": "Find paid orders by shopper, placed-date window, pickup projection, term, course or ISBN so the coordinator can locate a case the counter or returns clerk names.",
+      "behavior": "Returns paid orders matching every supplied filter, ordered by placed_at then order_reference, each row carrying order_reference, display_name, shopper_reference, customer_name, placed_at, total_usd, the line summary (line_number, edition_id, isbn13, variant_code, quantity) and the pickup projection computed at the current clock by the same hold rule as get_order. Refuses when placed_from is later than placed_to or the projection filter is not one of the documented labels. Paginated by limit and offset.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one shopper account.",
+          "nullable": true,
+          "name": "shopper_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive lower bound instant on placed_at, ISO 8601.",
+          "nullable": true,
+          "name": "placed_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive upper bound instant on placed_at, ISO 8601.",
+          "nullable": true,
+          "name": "placed_to",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "AWAITING_STOCK, READY_FOR_PICKUP, PICKED_UP, EXPIRED, RELEASED or WITHDRAWN, computed at the current clock by the hold rule.",
+          "enum": [
+            "AWAITING_STOCK",
+            "READY_FOR_PICKUP",
+            "PICKED_UP",
+            "EXPIRED",
+            "RELEASED",
+            "WITHDRAWN",
+            null
+          ],
+          "nullable": true,
+          "name": "pickup_status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to orders holding a line from this term, e.g. FA26.",
+          "nullable": true,
+          "name": "term_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to orders holding a line bound to this course.",
+          "nullable": true,
+          "name": "course_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to orders holding a line for this ISBN-13.",
+          "nullable": true,
+          "name": "isbn13",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size 1-100; defaults to 20.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "orders": [
+              {
+                "order_reference": "ORD-1042",
+                "display_name": "#1042",
+                "shopper_reference": "SHP-1001",
+                "customer_name": "Marisol Quintero",
+                "placed_at": "2026-07-17T22:22:11+00:00",
+                "total_usd": "80.96",
+                "lines": [
+                  {
+                    "line_number": 1,
+                    "edition_id": "ED-BIOL201-4",
+                    "isbn13": "9781319492716",
+                    "variant_code": "NEW",
+                    "quantity": 1
+                  }
+                ],
+                "pickup_projection": {
+                  "status": "AWAITING_STOCK",
+                  "hold_reference": null
+                }
+              }
+            ],
+            "total": 29,
+            "limit": 20,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_DATE_WINDOW",
+              "message": "placed_from must not be later than placed_to.",
+              "field": "placed_from"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_status_mirrors",
+      "goal": "Find the hold and refund mirrors on file, current and superseded, so the coordinator can locate an inbound counter hold or returns decision by its shared reference and confirm what the storefront currently shows.",
+      "behavior": "Returns mirror rows of one kind, or both when kind is omitted, ordered by recorded_at then reference. kind HOLD returns hold mirrors with hold_reference, order_reference, line_number, edition_id, isbn13, variant_code, quantity, stock_position_version_number, pickup window dates, status, counter_event_at, reason_code, recorded_at and superseded_at; kind REFUND returns refund mirrors with refund_reference, order_reference, line_number, amount_usd, upstream_status_code, public_label, decided_at, recorded_at, withdrawn, reason_code and superseded_at. Filtering by order_reference, hold_reference or refund_reference and by include_superseded (default false, which returns only current mirrors) is supported. Each hold row also carries the order's pickup projection. Paginated by limit and offset.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "HOLD or REFUND; omit to return both kinds.",
+          "enum": [
+            "HOLD",
+            "REFUND",
+            null
+          ],
+          "nullable": true,
+          "name": "kind",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one paid order.",
+          "nullable": true,
+          "name": "order_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one counter hold key.",
+          "nullable": true,
+          "name": "hold_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one returns refund key.",
+          "nullable": true,
+          "name": "refund_reference",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "Include superseded versions with their superseded_at values. Defaults to false, which returns only current mirrors.",
+          "name": "include_superseded",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size 1-100; defaults to 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "mirrors": [
+              {
+                "kind": "HOLD",
+                "hold_reference": "HLD-2001",
+                "order_reference": "ORD-1042",
+                "line_number": 1,
+                "edition_id": "ED-BIOL201-4",
+                "isbn13": "9781319492716",
+                "variant_code": "NEW",
+                "quantity": 1,
+                "stock_position_version_number": 2,
+                "pickup_window_start_local": "2026-07-20",
+                "pickup_window_end_local": "2026-07-27",
+                "status": "ISSUED",
+                "counter_event_at": "2026-07-20T15:18:00+00:00",
+                "recorded_at": "2026-07-20T15:20:00+00:00",
+                "superseded_at": null,
+                "pickup_projection": {
+                  "status": "READY_FOR_PICKUP"
+                }
+              },
+              {
+                "kind": "REFUND",
+                "refund_reference": "REF-3001",
+                "order_reference": "ORD-1031",
+                "line_number": 1,
+                "amount_usd": "67.50",
+                "upstream_status_code": "REFUND_DECLINED",
+                "public_label": "Refund decision withdrawn",
+                "decided_at": "2026-07-18T15:04:00+00:00",
+                "recorded_at": "2026-07-20T15:25:00+00:00",
+                "withdrawn": true,
+                "superseded_at": null
+              }
+            ],
+            "total": 2,
+            "limit": 50,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_KIND",
+              "message": "kind must be HOLD or REFUND.",
+              "field": "kind"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "mirror_course_offer",
+      "goal": "Mirror one CourseShelf FA26 adoption version with its adopted edition and variant prices into the storefront catalogue, which is the only basis for what shoppers may see and buy.",
+      "behavior": "For every variant in the payload, mints a CourseOffer at standing CURRENT carrying the adoption line reference, the supplied version number, edition, ISBN-13, work/course titles and the supplied price. Any CURRENT offer on the same adoption_line_reference whose variant is not in the payload becomes WITHDRAWN; any CURRENT offer on the same adoption line with a lower version number that is not re-minted becomes SUPERSEDED with superseded_by_offer_reference pointing at the new offer for the same variant. Refuses, writing nothing, when adoption_version_number is not greater than the highest version already mirrored for that adoption line (equal versions from a later delivery cannot revive or overwrite an old offer), when a price is not a positive USD amount, or when variant_code is outside NEW/USED/RENTAL. Returns every offer touched by the mirror.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "CourseShelf adoption line, e.g. ADP-FA26-BIOL201.",
+          "name": "adoption_line_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version of that line; must exceed every mirrored one.",
+          "name": "adoption_version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Term code, e.g. FA26.",
+          "name": "term_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Course code, e.g. BIOL 201.",
+          "name": "course_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Course title, e.g. Cell Biology.",
+          "name": "course_title",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Adopted edition identifier, e.g. ED-BIOL201-4.",
+          "name": "edition_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Printed edition number of the adopted edition.",
+          "name": "edition_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Printed ISBN-13 of the adopted edition, 13 digits.",
+          "name": "isbn13",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Work title, e.g. Cell Biology: Form and Function.",
+          "name": "work_title",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Whether this version approves an alternate edition.",
+          "name": "alternate_edition_approved",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Sellable combinations, each {variant_code: NEW|USED|RENTAL,",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "name": "variants",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 instant CourseShelf recorded the version; stored as the price effective instant and peer_recorded_at.",
+          "name": "peer_recorded_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "offers": [
+              {
+                "offer_reference": "OFR-1001",
+                "term_code": "FA26",
+                "course_code": "BIOL 201",
+                "edition_id": "ED-BIOL201-4",
+                "isbn13": "9781319492716",
+                "variant_code": "NEW",
+                "price_usd": "89.95",
+                "adoption_version_number": 1,
+                "standing": "CURRENT",
+                "superseded_by_offer_reference": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "STALE_ADOPTION_VERSION",
+              "message": "Version 1 is not newer than the version already mirrored for this adoption line.",
+              "field": "adoption_version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "open_cart",
+      "goal": "Start the signed-in shopper's working basket so lines and coupons can be collected before payment.",
+      "behavior": "Creates a Cart with status OPEN at the current clock for an ACTIVE ShopperAccount. Refuses, writing nothing, when the shopper already has an OPEN cart (that cart's cart_reference is returned in the refusal detail so it can be reused) or when the account is CLOSED or unknown. Returns the cart with empty lines, subtotal_usd 0.00, discount_usd 0.00 and total_usd 0.00.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Owner account key, e.g. SHP-1001.",
+          "name": "shopper_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "cart_reference": "CRT-5001",
+            "shopper_reference": "SHP-1001",
+            "status": "OPEN",
+            "lines": [],
+            "applied_codes": [],
+            "subtotal_usd": "0.00",
+            "discount_usd": "0.00",
+            "total_usd": "0.00",
+            "opened_at": "2026-07-20T14:00:00+00:00",
+            "updated_at": "2026-07-20T14:00:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CART_ALREADY_OPEN",
+              "message": "This shopper already has an open cart; reuse or discard it.",
+              "field": "shopper_reference",
+              "detail": {
+                "open_cart_reference": "CRT-5001"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_order_handovers",
+      "goal": "Serve the counter's paid-order line handover rows so the front counter can mirror the same case by order_reference plus line_number and place a hold against it.",
+      "behavior": "Returns OrderLineHandover rows for every line of paid orders, ordered by placed_at ascending then order_reference then line_number so the counter can take the oldest unfilled line first. Filters: order_reference, term_code, course_code, isbn13, variant_code. Each row carries the line identity, captured amount, current contact fields, placed_at, available_since and correction_marker. An open or discarded cart produces no row. Paginated by limit and offset.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one paid order.",
+          "nullable": true,
+          "name": "order_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to a term, e.g. FA26.",
+          "nullable": true,
+          "name": "term_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to a course, e.g. BIOL 201.",
+          "nullable": true,
+          "name": "course_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to an ISBN-13.",
+          "nullable": true,
+          "name": "isbn13",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to NEW, USED or RENTAL.",
+          "enum": [
+            "NEW",
+            "USED",
+            "RENTAL",
+            null
+          ],
+          "nullable": true,
+          "name": "variant_code",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size 1-100; defaults to 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "handovers": [
+              {
+                "order_reference": "ORD-1042",
+                "line_number": 1,
+                "term_code": "FA26",
+                "course_code": "BIOL 201",
+                "edition_id": "ED-BIOL201-4",
+                "isbn13": "9781319492716",
+                "variant_code": "NEW",
+                "quantity": 1,
+                "captured_amount_usd": "80.96",
+                "customer_name": "Marisol Quintero",
+                "contact_channel": "EMAIL",
+                "destination": "marisol.quintero@larkspur.edu",
+                "placed_at": "2026-07-17T22:22:11+00:00",
+                "available_since": "2026-07-17T22:22:11+00:00",
+                "correction_marker": 0
+              }
+            ],
+            "total": 41,
+            "limit": 50,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_VARIANT",
+              "message": "variant_code must be NEW, USED or RENTAL.",
+              "field": "variant_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_shopper_orders",
+      "goal": "Serve one signed-in shopper's own orders in storefront labels: what was bought at what USD price, the coupon applied, the pickup status with hold reference and local pickup date, and the refund standing of any returned line.",
+      "behavior": "Returns only orders owned by the given shopper_reference, newest first, projected for shopper display: display_name, placed_on (the placed_at instant rendered in America/New_York), lines with edition_number, work_title, variant_label, quantity and unit_price_usd, subtotal_usd, discount_usd, total_usd, applied_coupon, fulfilment_method PICKUP, payment_status PAID, pickup_status with pickup_label, hold_reference and pickup_window_start/pickup_window_end as America/New_York local dates, and refund_standing with public_label only (a withdrawn decision reads Refund decision withdrawn). Never returns on-hand or available counts, queue position, stock position versions, cost or supplier facts, upstream status codes, or other shoppers' records. pickup_status is computed at the current clock by the same hold rule as get_order, so an order reads awaiting stock until a hold exists and ready for pickup only from an ISSUED hold whose window has not ended. Paginated by limit and offset.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Signed-in shopper's account key, e.g. SHP-1001.",
+          "name": "shopper_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Page size 1-100; defaults to 20.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Orders to skip; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "shopper_reference": "SHP-1001",
+            "orders": [
+              {
+                "order_reference": "ORD-1042",
+                "display_name": "#1042",
+                "placed_on": "2026-07-17",
+                "lines": [
+                  {
+                    "edition_number": 4,
+                    "work_title": "Cell Biology: Form and Function",
+                    "variant_label": "New",
+                    "quantity": 1,
+                    "unit_price_usd": "89.95"
+                  }
+                ],
+                "subtotal_usd": "89.95",
+                "discount_usd": "8.99",
+                "total_usd": "80.96",
+                "applied_coupon": "FALL10",
+                "fulfilment_method": "PICKUP",
+                "payment_status": "PAID",
+                "pickup_status": "READY_FOR_PICKUP",
+                "pickup_label": "Ready for pickup",
+                "hold_reference": "HLD-2001",
+                "pickup_window_start": "2026-07-20",
+                "pickup_window_end": "2026-07-27",
+                "refund_standing": [
+                  {
+                    "line_number": 1,
+                    "amount_usd": "67.50",
+                    "public_label": "Refund decision withdrawn",
+                    "decided_on": "2026-07-18"
+                  }
+                ]
+              }
+            ],
+            "total": 2,
+            "limit": 20,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SHOPPER_NOT_FOUND",
+              "message": "No shopper account with that reference.",
+              "field": "shopper_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_hold_mirror",
+      "goal": "Mirror the front counter's hold so the shopper's order can read ready for pickup with a local pickup window, and supersede it when the counter corrects or closes the hold.",
+      "behavior": "Accepts the counter's hold facts as given: WebStore never invents a hold, never checks stock, and never sets a status of its own. Requires a paid order line on file for order_reference plus line_number. A repeat hold_reference supersedes the current mirror only when counter_event_at is strictly newer than the current mirror's counter_event_at; an equal or older instant is refused with STALE_HOLD_VERSION and nothing is written, so a redelivered superseded version cannot revive. Window dates are America/New_York local dates (YYYY-MM-DD) and window_end_local must not be earlier than window_start_local; a future window is stored as given and never processed early. status is one of ISSUED, COLLECTED, EXPIRED, RELEASED, CANCELLED. Refuses, writing nothing, when order_reference plus line_number is not a paid WebStore order line, when the status is outside the closed set, when the window is inverted, when quantity is below 1, or when counter_event_at is not strictly newer than the current mirror's. Returns the stored mirror and the order's resulting pickup projection.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The counter's hold key, e.g. HLD-2001; repeats supersede.",
+          "name": "hold_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Paid order the hold covers, e.g. ORD-1030.",
+          "name": "order_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Paid order line the hold covers.",
+          "name": "line_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Edition actually held; may differ from the ordered edition.",
+          "name": "edition_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISBN-13 of the edition actually held.",
+          "name": "isbn13",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Variant actually held: NEW, USED or RENTAL.",
+          "enum": [
+            "NEW",
+            "USED",
+            "RENTAL"
+          ],
+          "name": "variant_code",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Whole copies held, 1 or more.",
+          "name": "quantity",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Stock position version the counter cited as evidence; stored and displayed as cited, never interpreted.",
+          "name": "stock_position_version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/New_York local date the window opens, YYYY-MM-DD.",
+          "name": "pickup_window_start_local",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/New_York local date the window closes, YYYY-MM-DD; 2026-07-27 for the opening workflow's holds.",
+          "name": "pickup_window_end_local",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Counter-decided status: ISSUED, COLLECTED, EXPIRED, RELEASED or CANCELLED.",
+          "enum": [
+            "ISSUED",
+            "COLLECTED",
+            "EXPIRED",
+            "RELEASED",
+            "CANCELLED"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why this version was recorded or corrected, e.g. HOLD_ISSUED.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Instant the counter recorded or decided this hold version, ISO 8601; it must not be later than the current clock nor earlier than the order's capture instant, and a repeat must be strictly newer than the current mirror's counter_event_at or it is refused.",
+          "name": "counter_event_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "hold_reference": "HLD-2001",
+            "order_reference": "ORD-1042",
+            "line_number": 1,
+            "edition_id": "ED-BIOL201-4",
+            "isbn13": "9781319492716",
+            "variant_code": "NEW",
+            "quantity": 1,
+            "stock_position_version_number": 2,
+            "pickup_window_start_local": "2026-07-20",
+            "pickup_window_end_local": "2026-07-27",
+            "status": "ISSUED",
+            "counter_event_at": "2026-07-20T15:18:00+00:00",
+            "reason_code": "HOLD_ISSUED",
+            "recorded_at": "2026-07-20T15:20:00+00:00",
+            "superseded_at": null,
+            "corrections": [],
+            "order_pickup_projection": {
+              "status": "READY_FOR_PICKUP",
+              "hold_reference": "HLD-2001",
+              "pickup_window_start_local": "2026-07-20",
+              "pickup_window_end_local": "2026-07-27"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "STALE_HOLD_VERSION",
+              "message": "counter_event_at is not strictly newer than the version already mirrored for this hold.",
+              "field": "counter_event_at"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_refund_mirror",
+      "goal": "Mirror the returns clerk's refund decision on one paid order line so the shopper sees refund standing beside the untouched captured payment.",
+      "behavior": "Stores the upstream status code verbatim, attaches WebStore's shopper-facing public_label from its own label table (an unmapped code is labelled Refund status: <code>), and never substitutes an approving, confirming or issuing value of its own. A repeat refund_reference supersedes the current mirror with the prior values retained, but only when the incoming decided_at is strictly newer than the current mirror's decided_at; an equal or older instant is refused with STALE_REFUND_DECISION and nothing is written, so a withdrawn or superseded approval cannot revive however often it is redelivered. withdrawn true records an upstream withdrawal while keeping the row readable, and a withdrawn row's shopper-facing label reads Refund decision withdrawn. financial_status on the order is never changed. Refuses, writing nothing, when order_reference plus line_number is not a paid WebStore order line, when amount_usd is not a positive decimal USD string, when upstream_status_code is blank, or when decided_at is not strictly newer than the current mirror's decided_at for that refund_reference. Contrast: REF-3001 withdrawn at decided_at 2026-07-18 is redelivered as REFUND_ISSUED with the same 2026-07-18 instant — refused with STALE_REFUND_DECISION, nothing stored, and read_shopper_orders still shows Refund decision withdrawn; the same status with decided_at 2026-07-19 supersedes it and reads Refund issued.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "ReturnsWindow's refund key, e.g. REF-3002; repeats supersede.",
+          "name": "refund_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Paid order the decision concerns.",
+          "name": "order_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Paid order line the decision concerns.",
+          "name": "line_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Refund amount as decided upstream, decimal USD string.",
+          "name": "amount_usd",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ReturnsWindow's decided status code, stored verbatim.",
+          "name": "upstream_status_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 instant ReturnsWindow decided the refund; it must not be later than the current clock nor earlier than the order's capture instant, and a repeat must be strictly newer than the current mirror's decided_at for that refund_reference.",
+          "name": "decided_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why this version was recorded or corrected, e.g. DECISION_MIRRORED or DECISION_WITHDRAWN.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "True when upstream withdrew the decision; the row stays readable. Defaults to false.",
+          "name": "withdrawn",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "refund_reference": "REF-3001",
+            "order_reference": "ORD-1031",
+            "line_number": 1,
+            "amount_usd": "67.50",
+            "upstream_status_code": "REFUND_ISSUED",
+            "public_label": "Refund issued",
+            "decided_at": "2026-07-16T15:04:00+00:00",
+            "recorded_at": "2026-07-20T15:25:00+00:00",
+            "withdrawn": false,
+            "reason_code": "DECISION_MIRRORED",
+            "superseded_at": null,
+            "order_financial_status": "PAID",
+            "refund_standing": [
+              {
+                "refund_reference": "REF-3001",
+                "line_number": 1,
+                "amount_usd": "67.50",
+                "upstream_status_code": "REFUND_ISSUED",
+                "public_label": "Refund issued",
+                "withdrawn": false
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "STALE_REFUND_DECISION",
+              "message": "decided_at is not strictly newer than the decision already mirrored for this refund; nothing was stored.",
+              "field": "decided_at"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "remove_cart_line",
+      "goal": "Drop a line from the cart without placing an order.",
+      "behavior": "On an OPEN cart, deletes the given line_number and recomputes totals; remaining line numbers are not renumbered. Refuses when the cart is not OPEN or the line does not exist. Returns the updated cart.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "OPEN cart key.",
+          "name": "cart_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Line to delete.",
+          "name": "line_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "cart_reference": "CRT-5001",
+            "status": "OPEN",
+            "lines": [],
+            "subtotal_usd": "0.00",
+            "discount_usd": "0.00",
+            "total_usd": "0.00",
+            "updated_at": "2026-07-20T14:04:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CART_NOT_OPEN",
+              "message": "Only an open cart can be changed.",
+              "field": "cart_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "retire_discount_code",
+      "goal": "Stop a coupon from applying to carts and checkouts while its past redemptions stay readable.",
+      "behavior": "Sets status RETIRED on an ACTIVE code; a RETIRED code can no longer be the winning code on any cart and is refused at checkout, but its times_redeemed and history stay readable through list_discount_codes. Re-retiring an already RETIRED code is a no-op that returns the record unchanged. Refuses when the code does not exist. Returns the DiscountCode.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Code string to retire, compared case-insensitively.",
+          "name": "code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "code": "FALL10",
+            "kind": "PERCENT",
+            "percent_off": 10,
+            "times_redeemed": 12,
+            "status": "RETIRED",
+            "redeem_by": "2026-08-31T04:00:00+00:00",
+            "max_redemptions": 500
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CODE_NOT_FOUND",
+              "message": "No discount code with this string.",
+              "field": "code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_offers",
+      "goal": "Public-safe catalogue browse: let a shopper or the coordinator find the sellable edition and variant for a course and read its USD price, with no availability information.",
+      "behavior": "Returns only CURRENT offers, matching any supplied filter (term_code, course_code, query against work_title, course_title, edition_id or ISBN-13) and returning all CURRENT offers when no filter is supplied. Each row carries price, course binding and the public variant label; no on-hand, available, reserved, stock or promised-date field is ever returned. Paginated by limit and offset over a stable offer_reference order.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to a term, e.g. FA26.",
+          "nullable": true,
+          "name": "term_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to a course, e.g. BIOL 201.",
+          "nullable": true,
+          "name": "course_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Fragment matched against work_title, course_title, edition_id or ISBN-13.",
+          "nullable": true,
+          "name": "query",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size 1-100; defaults to 20.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "offers": [
+              {
+                "offer_reference": "OFR-1001",
+                "term_code": "FA26",
+                "course_code": "BIOL 201",
+                "course_title": "Cell Biology",
+                "work_title": "Cell Biology: Form and Function",
+                "edition_number": 4,
+                "isbn13": "9781319492716",
+                "variant_code": "NEW",
+                "variant_label": "New",
+                "price_usd": "89.95"
+              }
+            ],
+            "total": 3,
+            "limit": 20,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_PAGE",
+              "message": "limit must be between 1 and 100.",
+              "field": "limit"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "set_cart_discount_codes",
+      "goal": "Replace the cart's whole set of coupon codes and read each one's applicability and the resulting discount, so the shopper sees the storefront's verdict rather than their own guess.",
+      "behavior": "On an OPEN cart, replaces applied_codes wholesale with the supplied list (an empty list clears them). Each code is evaluated at the current clock: ACTIVE, not past redeem_by, times_redeemed below max_redemptions when capped, subtotal at least minimum_subtotal_usd when set, and every cart line inside scope; a code that fails carries applicable false plus a reason of UNKNOWN_CODE, RETIRED, EXPIRED, EXHAUSTED, MINIMUM_NOT_MET or OUT_OF_SCOPE. Only one code can be applied: if several are applicable, the first in the supplied order wins and the rest are recorded applicable false with reason STACKING_NOT_SUPPORTED. Percentage discounts round to the nearest cent half-up; the discount is capped at the subtotal and total_usd never falls below zero. Refuses when the cart is not OPEN. Returns the cart with per-code verdicts and recomputed totals.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "OPEN cart key.",
+          "name": "cart_reference",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Code strings that replace the set, most preferred first; case insensitive, an empty list clears all.",
+          "items": {
+            "type": "string"
+          },
+          "name": "codes",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "cart_reference": "CRT-5001",
+            "status": "OPEN",
+            "applied_codes": [
+              {
+                "code": "FALL10",
+                "applicable": true,
+                "reason": null,
+                "discount_usd": "8.99"
+              },
+              {
+                "code": "SUMMER20",
+                "applicable": false,
+                "reason": "STACKING_NOT_SUPPORTED",
+                "discount_usd": "0.00"
+              },
+              {
+                "code": "GONE99",
+                "applicable": false,
+                "reason": "UNKNOWN_CODE",
+                "discount_usd": "0.00"
+              }
+            ],
+            "subtotal_usd": "89.95",
+            "discount_usd": "8.99",
+            "total_usd": "80.96",
+            "updated_at": "2026-07-20T14:06:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CART_NOT_OPEN",
+              "message": "Only an open cart can be changed.",
+              "field": "cart_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_cart_line",
+      "goal": "Change the number of copies on an existing cart line, or remove it by setting zero.",
+      "behavior": "On an OPEN cart, sets the quantity of the given line_number to the supplied whole-copy count; quantity 0 removes the line and leaves later line numbers unchanged. Recomputes subtotal, discount and total live against current offer prices. Refuses when the cart is not OPEN or the line_number does not exist on that cart. Returns the updated cart.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "OPEN cart key.",
+          "name": "cart_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Line to change, as shown by get_cart.",
+          "name": "line_number",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "New whole-copy quantity; 0 removes the line.",
+          "name": "quantity",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "cart_reference": "CRT-5001",
+            "status": "OPEN",
+            "lines": [
+              {
+                "line_number": 1,
+                "offer_reference": "OFR-1001",
+                "variant_code": "NEW",
+                "quantity": 2,
+                "unit_price_usd": "89.95",
+                "line_total_usd": "179.90"
+              }
+            ],
+            "subtotal_usd": "179.90",
+            "discount_usd": "17.99",
+            "total_usd": "161.91",
+            "updated_at": "2026-07-20T14:03:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "LINE_NOT_FOUND",
+              "message": "This cart has no line with that number.",
+              "field": "line_number"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

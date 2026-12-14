@@ -18,42 +18,33 @@ from slime.utils.http_utils import post
 from slime.observability.trace_utils import build_sglang_meta_trace_attrs, trace_span
 from slime.utils.types import Sample
 
-from src.tools.tool_manager import get_tool_manager
+from src.tools.tool_manager import get_snapshot_tool_manager
 from src.tools.tool_parser import get_tool_parser
+from src.utils.chat_template import (
+    _map_tokens_to_ids, _render_messages,
+    _render_new_messages, _strip_reasoning_in_history, _truncate,
+)
 from src.utils.parser import to_JSON
+from src.rollout.slime.format_mask import locate_malformed_token_spans, locate_tool_call_token_spans
+from src.rollout.slime.local_feedback import feedback_enabled
+from src.rollout.slime.repetition import RepetitionTracker, state_digest
 
 logger = logging.getLogger(__name__)
 logger.setLevel(os.getenv("LOGGING_LEVEL", "INFO"))
 
 DEFAULT_TOOL_FORMAT = "qwen3_coder"
 DEFAULT_MAX_INTERACTION_TURNS = 16
-DEFAULT_MAX_TOOL_RESPONSE_LENGTH = 2048
+DEFAULT_MAX_TOOL_RESPONSE_LENGTH = 0
 DEFAULT_TRUNCATE_SIDE = "middle"
 DEFAULT_TOOL_MANAGER_IN_THREAD = True
 DEFAULT_TOOL_MAX_WORKERS = 64
 DEFAULT_STOP_ON_MALFORMED_TOOL_CALLS = True
-DEFAULT_REWARD = {"score": 0.0, "success": 0.0, "penalty": 0.0, "graded": 0.0}
-DEFAULT_STRIP_REASONING = None
+DEFAULT_REWARD = {"score": 0.0, "task_score": 0.0, "success": 0.0, "penalty": 0.0,
+                  "penalty_length": 0.0, "penalty_format": 0.0, "penalty_repetition": 0.0,
+                  "graded": 0.0, "grader_error": 0.0}
 TOOL_PARSE_ERROR = "Your previous messages look like a tool call but failed to parse. Please use the exact tool-calling format from your system prompt."
 
-_REASON_PROBE = "\x00reasoning\x00"
-
 _BLOCKING_EXECUTOR: ThreadPoolExecutor | None = None
-
-_TEMPLATE_PREFIX: str | None = None
-_TURN_SEPARATOR: str = ""
-
-REFINE_SYSTEM_NOTE = (
-    "\n\n# Reference Attempt\n"
-    "A previous attempt at the upcoming task follows as a reference. It may or may not be "
-    "correct -- verify it against the environment instead of trusting it."
-)
-
-REFINE_USER_INSTRUCTION = (
-    "The conversation above is a previous attempt at this task, shown as a reference. The "
-    "environment has been reset -- none of its actions have taken effect. Now please solve "
-    "the task from scratch: reuse what is right, and fix what is wrong."
-)
 
 
 def _cfg(args, name: str, default: Any = None) -> Any:
@@ -75,101 +66,27 @@ async def _offload(in_thread: bool, max_workers: int, fn, *fn_args):
     if not in_thread:
         return fn(*fn_args)
     loop = asyncio.get_running_loop()
-    return await loop.run_in_executor(_blocking_executor(max_workers), functools.partial(fn, *fn_args))
-
-
-def _truncate(text: str | None, max_length: int, side: str) -> str | None:
-    """Truncate text based on max length and side."""
-    if not text or len(text) <= max_length:
-        return text
-    if side == "left":
-        return "(truncated)..." + text[-max_length:]
-    if side == "right":
-        return text[:max_length] + "...(truncated)"
-    half = max_length // 2
-    return text[:half] + "...(truncated)..." + text[-half:]
-
-
-def _strip_reasoning_in_history(tokenizer, content: str) -> str:
-    """Strip the reasoning content based on the chat template. Qwen3 drops the reasoning block, Qwen3.5 keeps it."""
-    if "</think>" not in content:
-        return content
-
-    global DEFAULT_STRIP_REASONING
-    if DEFAULT_STRIP_REASONING is None:
-        probe_messages = [
-            {"role": "user", "content": "_"},
-            {"role": "assistant", "content": f"{_REASON_PROBE}\n</think>\n\n_"},
-            {"role": "tool", "content": "_"},
-        ]
+    operation = loop.run_in_executor(_blocking_executor(max_workers), functools.partial(fn, *fn_args))
+    cancelled = None
+    # Executor work keeps running after task cancellation. Wait for it before
+    # cleanup can close a manager whose tool call is still mutating its world.
+    while not operation.done():
         try:
-            DEFAULT_STRIP_REASONING = _REASON_PROBE not in _render_messages(tokenizer, probe_messages, [], False)
+            await asyncio.shield(operation)
+        except asyncio.CancelledError as exc:
+            cancelled = exc
         except Exception:
-            DEFAULT_STRIP_REASONING = True
-
-    if DEFAULT_STRIP_REASONING:
-        return content.split("</think>")[-1].lstrip("\n")
-    return content
-
-
-def _map_tokens_to_ids(tokenizer, tokens: list[str] | str | None) -> list[int]:
-    """Map special tokens to ids, dropping any the tokenizer does not know as a real token."""
-    if not tokens:
-        return []
-    if isinstance(tokens, str):
-        tokens = [tokens]
-    unk_id = getattr(tokenizer, "unk_token_id", None)
-    ids = []
-    for token in tokens:
-        token_id = tokenizer.convert_tokens_to_ids(token)
-        if token_id is None or (unk_id is not None and token_id == unk_id):
-            logger.warning(f"⚠️ Token {token!r} is not in the tokenizer vocabulary; skip it.")
-            continue
-        ids.append(token_id)
-    return sorted(set(ids))
+            break
+    if cancelled is not None:
+        if not operation.cancelled():
+            operation.exception()  # Retrieve a failure from the finished thread.
+        raise cancelled
+    return operation.result()
 
 
-def _render_messages(tokenizer, messages: list[dict], tools: list[dict], add_generation_prompt: bool) -> str:
-    """Render a conversation with the tokenizer's chat template."""
-    return tokenizer.apply_chat_template(
-        messages, tools=tools or None, tokenize=False, add_generation_prompt=add_generation_prompt
-    )
-
-
-def _render_delta(
-    tokenizer, messages: list[dict], new_messages: list[dict], tools: list[dict], eos: str,
-) -> str | None:
-    """Render the new messages by comparing the delta between full and history."""
-    before = _render_messages(tokenizer, messages, tools, False)
-    cut = before.rfind(eos)
-    if cut < 0:
-        return None
-    cut += len(eos)
-    after = _render_messages(tokenizer, messages + new_messages, tools, True)
-    if after[:cut] != before[:cut]:
-        return None
-    return after[cut:]
-
-
-def _render_new(tokenizer, new_messages: list[dict], eos: str) -> str:
-    """Directly render the new messages."""
-    global _TEMPLATE_PREFIX, _TURN_SEPARATOR
-    if _TEMPLATE_PREFIX is None:
-        probe = [{"role": "user", "content": ""}]
-        one = _render_messages(tokenizer, probe, [], False)
-        two = _render_messages(tokenizer, probe * 2, [], False)
-        _TEMPLATE_PREFIX = one[: len(one) - (len(two) - len(one))]
-        _TURN_SEPARATOR = one[one.rfind(eos) + len(eos) :]
-
-    text = _render_messages(tokenizer, new_messages, [], True)
-    return _TURN_SEPARATOR + text.removeprefix(_TEMPLATE_PREFIX)
-
-
-def _render_new_messages(
-    tokenizer, messages: list[dict], new_messages: list[dict], tools: list[dict], eos: str,
-) -> str:
-    """Render only the newly added messages, preferring the delta against the full history."""
-    return _render_delta(tokenizer, messages, new_messages, tools, eos) or _render_new(tokenizer, new_messages, eos)
+def _final_reply(content: str) -> str:
+    visible = content.rsplit("</think>", 1)[-1]
+    return visible.split("<think>", 1)[0].strip()
 
 
 async def _append_messages(
@@ -215,7 +132,7 @@ async def _inject_user_turn(
 
 
 def _mark_failed(sample: Sample, reason: str) -> Sample:
-    """Drop a sample out of training without with specific reason."""
+    """Exclude infrastructure failures while keeping Slime's tensor fields aligned."""
     logger.warning(f"⚠️ Sample {sample.index} failed: {reason}")
     sample.status = Sample.Status.FAILED
     sample.remove_sample = True
@@ -225,8 +142,11 @@ def _mark_failed(sample: Sample, reason: str) -> Sample:
         sample.tokens = [0, 0]
         sample.response = ""
         sample.response_length = 1
-        sample.loss_mask = [0]
-        sample.rollout_log_probs = [0.0]
+    sample.loss_mask = [0] * sample.response_length
+    sample.rollout_log_probs = [0.0] * sample.response_length
+    # Slime validates top-p replay on every row, including masked placeholders.
+    sample.rollout_top_p_token_ids = []
+    sample.rollout_top_p_token_offsets = [0] * (sample.response_length + 1)
     if isinstance(sample.metadata, dict):
         sample.metadata["failure_reason"] = reason
     return sample
@@ -239,77 +159,85 @@ def call_tools(
     client_ids: dict[str, str],
     initial_state: dict,
     session_id: str,
+    repetition_tracker=None,
 ) -> list[str]:
     """Execute tool calls sequentially."""
     results = []
-    for tool_call in tool_calls:
+    if repetition_tracker is not None:
+        repetition_tracker.start_batch()
+    for index, tool_call in enumerate(tool_calls):
         name = tool_call.name
         if name not in tools:
+            if repetition_tracker is not None:
+                repetition_tracker.reset()
             results.append(f"Unknown function '{name}'. Available tools: {sorted(tools)}")
             continue
         try:
             arguments = json.loads(tool_call.arguments)
         except (json.JSONDecodeError, TypeError) as e:
+            if repetition_tracker is not None:
+                repetition_tracker.reset()
             results.append(f"Invalid JSON in arguments for '{name}': {e}")
             continue
-        try:
-            env = tool_manager.resolve_server(name)
-            client_id = client_ids.get(env)
-            if client_id is None:
-                client_id = f"{env}-{session_id}"
-                tool_manager.get_or_create_client(client_id, initial_state.get(env, {}))
-                client_ids[env] = client_id
-            results.append(tool_manager.call_tool(client_id, name, arguments))
-        except Exception as e:
-            logger.warning(f"⚠️ Error when executing tool {name}: {e}")
-            results.append(f"Error when executing tool: {e}")
+        # ToolManager returns policy-caused invocation errors as observations.
+        # Host/configuration failures must reach generate's masked-failure path.
+        env = tool_manager.resolve_server(name)
+        client_id = client_ids.get(env)
+        if client_id is None:
+            client_id = f"{env}-{session_id}"
+            tool_manager.get_or_create_client(client_id, initial_state.get(env, {}))
+            client_ids[env] = client_id
+        before = state_digest(tool_manager.get_config(client_id)) if repetition_tracker is not None else None
+        result = tool_manager.call_tool(client_id, name, arguments)
+        results.append(result)
+        if repetition_tracker is not None:
+            after = state_digest(tool_manager.get_config(client_id))
+            repetition_tracker.observe(index, name, arguments, result, before, after)
     return results
-
-
-def build_refine_messages(original_messages: list[dict], reference_messages: list[dict]) -> list[dict]:
-    """Build self-refine messages."""
-    messages = copy.deepcopy(list(original_messages))
-    if messages and messages[0].get("role") == "system":
-        messages[0]["content"] = (messages[0].get("content") or "") + REFINE_SYSTEM_NOTE
-    else:
-        messages.insert(0, {"role": "system", "content": REFINE_SYSTEM_NOTE.strip()})
-    messages.extend(copy.deepcopy(reference_messages))
-    messages.append({"role": "user", "content": REFINE_USER_INSTRUCTION})
-    return messages
 
 
 async def generate(args, sample: Sample, sampling_params: dict, evaluation: bool = False) -> Sample:
     """Run one multi-turn tool-agent rollout and return the trainable sample."""
+    sample.train_metadata = {"malformed_tool_call_spans": [], "repetition_tool_call_spans": []}
+    eval_manager = None
     try:
-        if not _cfg(args, "enable_refine", False) or evaluation:
-            return await _generate(args, sample, sampling_params, evaluation)
-        return await _refine(args, sample, sampling_params, evaluation)
+        if evaluation:
+            from src.eval.backend import create_eval_manager
+            sample.metadata = to_JSON(sample.metadata, force_return_dict=True)
+
+            def initialize_eval_manager():
+                # Capture ownership inside the factory: cancellation can arrive
+                # before the executor result is delivered back to this task.
+                nonlocal eval_manager
+                eval_manager = create_eval_manager(args, sample.metadata)
+
+            await _offload(
+                bool(_cfg(args, "tool_manager_in_thread", DEFAULT_TOOL_MANAGER_IN_THREAD)),
+                int(_cfg(args, "tool_max_workers", DEFAULT_TOOL_MAX_WORKERS)),
+                initialize_eval_manager,
+            )
+        return await _generate(args, sample, sampling_params, evaluation, eval_manager)
     except (AssertionError, NotImplementedError):
         raise
     except Exception as e:
         logger.exception(f"⚠️ Unexpected error in tool-agent rollout for sample {sample.index}: {e}.")
+        if evaluation and isinstance(sample.metadata, dict):
+            sample.metadata["eval_error"] = f"{type(e).__name__}: {e}"
         return _mark_failed(sample, f"{type(e).__name__}: {e}")
+    finally:
+        if eval_manager is not None:
+            try:
+                sample.metadata["rollout_state"] = await _offload(
+                    bool(_cfg(args, "tool_manager_in_thread", DEFAULT_TOOL_MANAGER_IN_THREAD)),
+                    int(_cfg(args, "tool_max_workers", DEFAULT_TOOL_MAX_WORKERS)),
+                    eval_manager.close_all,
+                )
+            except Exception as e:
+                sample.metadata["eval_error"] = f"Environment close failed: {type(e).__name__}: {e}"
+                _mark_failed(sample, sample.metadata["eval_error"])
 
 
-async def _refine(args, sample: Sample, sampling_params: dict, evaluation: bool) -> Sample:
-    """The router for generation and self-refinement rollout."""
-    metadata = to_JSON(sample.metadata, force_return_dict=True)
-    sample.metadata = metadata
-
-    # No previous reference messages, run the normal rollout.
-    reference_messages = metadata.pop("refine_reference", None)
-    if not reference_messages:
-        return await _generate(args, sample, sampling_params, evaluation)
-
-    # Refine based on reference messages.
-    messages = to_JSON(sample.prompt)
-    messages = list(messages) if isinstance(messages, list) else [{"role": "user", "content": sample.prompt}]
-    sample.prompt = build_refine_messages(messages, reference_messages)
-    metadata["routing_key"] = f"refine-{sample.group_index}"
-    return await _generate(args, sample, sampling_params, evaluation)
-
-
-async def _generate(args, sample: Sample, sampling_params: dict, evaluation: bool) -> Sample:
+async def _generate(args, sample: Sample, sampling_params: dict, evaluation: bool, eval_manager=None) -> Sample:
     assert not args.partial_rollout, "Partial rollout cannot resume a stateful tool environment."
     assert not _cfg(args, "use_rollout_routing_replay", False), (
         "Rollout routing replay is not supported by the tool-agent rollout since routed experts cannot be stitched across turns."
@@ -322,50 +250,66 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
     sample.response = ""
     sample.response_length = 0
     sample.loss_mask = []
+    sample.status = Sample.Status.PENDING
+    sample.remove_sample = False
+    sample.reward = None
 
     # Validate the sample and normalise every field the rollout reads
     metadata = to_JSON(sample.metadata, force_return_dict=True)
     sample.metadata = metadata
+    # Only the host appends executed calls and their real, untruncated results.
+    # Never reconstruct reward evidence from assistant-written tool markup.
+    metadata["executed_trajectory"] = []
+    for name in ("failure_reason", "reward_error", "eval_error", "format_alignment_error",
+                 "repetition_alignment_error", "termination_reason"):
+        metadata.pop(name, None)
+    tool_manager_in_thread = bool(_cfg(args, "tool_manager_in_thread", DEFAULT_TOOL_MANAGER_IN_THREAD))
+    tool_max_workers = int(_cfg(args, "tool_max_workers", DEFAULT_TOOL_MAX_WORKERS))
+
+    from src.tools.tool_schema import validate_schema_exporter_version
+    exporter_version = validate_schema_exporter_version(metadata.get("schema_exporter_version", 1))
+
+    # Training rows declare exactly the frozen environments exposed to this task.
+    initial_state = copy.deepcopy(to_JSON(metadata.get("initial_state"), force_return_dict=True))
+    envs = (metadata.get("envs") or []) if evaluation else metadata.get("envs")
+    if not evaluation:
+        assert isinstance(envs, dict) and envs, (
+            f"Sample {sample.index} requires metadata.envs mapping environment names to frozen path/sha256 snapshots; re-export the dataset."
+        )
+        missing_state = [env for env in envs if env not in initial_state]
+        assert not missing_state, f"The initial_state is missing states for envs: {missing_state}."
 
     # Get eval manager or tool manager
-    eval_manager = None
     tool_manager = None
     if evaluation:
-        from src.eval.backend import create_eval_manager
-        eval_manager = create_eval_manager(args, metadata)
+        assert eval_manager is not None, "Evaluation requires an environment manager."
     else:
-        environment_config_path = _cfg(args, "environment_config_path") or metadata.get("environment_config_path")
-        assert environment_config_path, "The `environment_config_path` must be set for tool-agent rollout."
-        tool_manager = get_tool_manager(environment_config_path)
-
-    # Validate the envs and states
-    initial_state = copy.deepcopy(to_JSON(metadata.get("initial_state"), force_return_dict=True))
-    envs = to_JSON(metadata.get("envs", []))
-    assert isinstance(envs, list), f"❌ The envs of sample {sample.index} must be a list, got {type(envs).__name__}."
-    if tool_manager is not None:
-        missing_state = [env for env in envs if env not in initial_state]
-        assert not missing_state, f"❌ The initial_state is missing states for envs: {missing_state}."
+        tool_manager = await _offload(
+            tool_manager_in_thread, tool_max_workers, get_snapshot_tool_manager, envs,
+        )
+        envs = list(envs)
 
     # Validate the messages; copy so the rollout's turn appends never mutate the sample's prompt.
     parsed_prompt = to_JSON(sample.prompt)
     if isinstance(parsed_prompt, list):
-        messages = list(parsed_prompt)
+        messages = copy.deepcopy(parsed_prompt)
     else:
         assert isinstance(sample.prompt, str), "❌ The input messages must be a list or string."
         messages = [{"role": "user", "content": sample.prompt}]
 
     # Validate the user turns
-    metadata["user_turns"] = to_JSON(metadata.get("user_turns", []))
-    assert isinstance(metadata["user_turns"], list), "❌ The user turns must be a list."
+    # Keep scripted turns replayable when Slime restarts an aborted rollout.
+    turn_metadata = {**metadata, "user_turns": copy.deepcopy(to_JSON(metadata.get("user_turns", [])))}
+    assert isinstance(turn_metadata["user_turns"], list), "❌ The user turns must be a list."
 
     # Inject the first user turn
     if messages[-1]["role"] == "user":
-        first_turn = metadata["user_turns"][0] if metadata["user_turns"] else None
+        first_turn = turn_metadata["user_turns"][0] if turn_metadata["user_turns"] else None
         if isinstance(first_turn, list) and first_turn and first_turn[-1] == messages[-1]:
-            metadata["user_turns"].pop(0)
+            turn_metadata["user_turns"].pop(0)
     else:
-        assert metadata["user_turns"], "❌ The user_turns must not be empty when messages do not end with a user message."
-        messages.extend(metadata["user_turns"].pop(0))
+        assert turn_metadata["user_turns"], "❌ The user_turns must not be empty when messages do not end with a user message."
+        messages.extend(turn_metadata["user_turns"].pop(0))
 
     # Set session id
     sample.session_id = sample.session_id or str(uuid.uuid4())
@@ -377,12 +321,19 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
     eos = tokenizer.eos_token
     assert eos, "❌ The tokenizer must define an EOS token."
     tool_parser = get_tool_parser(_cfg(args, "tool_format", DEFAULT_TOOL_FORMAT))
+    repetition_tracker = (
+        RepetitionTracker(_cfg(args, "reward_repetition_min_repeats", 3))
+        if not evaluation and feedback_enabled(args, "repetition") else None
+    )
 
     max_turns = int(_cfg(args, "max_interaction_turns", DEFAULT_MAX_INTERACTION_TURNS))
     max_tool_response_length = int(_cfg(args, "max_tool_response_length", DEFAULT_MAX_TOOL_RESPONSE_LENGTH))
+    if evaluation:
+        max_turns = int(_cfg(args, "eval_max_interaction_turns", max_turns))
+        max_tool_response_length = int(_cfg(args, "eval_max_tool_response_length", max_tool_response_length))
+    if max_turns < 1 or max_tool_response_length < 0:
+        raise ValueError("Interaction turns must be positive and tool response limit nonnegative (0 means unlimited).")
     truncate_side = _cfg(args, "truncate_side", DEFAULT_TRUNCATE_SIDE)
-    tool_manager_in_thread = bool(_cfg(args, "tool_manager_in_thread", DEFAULT_TOOL_MANAGER_IN_THREAD))
-    tool_max_workers = int(_cfg(args, "tool_max_workers", DEFAULT_TOOL_MAX_WORKERS))
     stop_on_malformed_tool_calls = bool(_cfg(args, "stop_on_malformed_tool_calls", DEFAULT_STOP_ON_MALFORMED_TOOL_CALLS))
 
     # Set up context and response length based on rollout or eval
@@ -396,7 +347,7 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
         tool_schemas = eval_manager.tool_schemas
         tools = eval_manager.tools
     else:
-        tool_schemas = tool_manager.filter_tools(envs) if envs else []
+        tool_schemas = tool_manager.filter_tools(envs, exporter_version=exporter_version) if envs else []
         tools = {s["function"]["name"] for s in tool_schemas}
         if envs:
             assert tool_schemas, f"❌ Envs {envs} are registered but expose no tools."
@@ -405,12 +356,13 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
     url = f"http://{args.sglang_router_ip}:{args.sglang_router_port}/generate"
     headers = None
     if getattr(args, "router_policy", None) == "consistent_hashing":
-        headers = {"X-SMG-Routing-Key": metadata.get("routing_key") or session_id}
+        headers = {"X-SMG-Routing-Key": session_id}
 
     client_ids: dict[str, str] = {}
     rollout_state: dict[str, Any] = {env: initial_state.get(env, {}) for env in envs}
     # Parsed calls per assistant message (== per round); saved on every sample so the reward can grade them.
     all_tool_calls: list[list[dict]] = []
+    attempted_tool_calls: list[list[dict]] = []
 
     # Apply the chat template and tokenize the prompt
     prompt_text = await _offload(
@@ -433,11 +385,17 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
     # Per-trajectory statistics for the reward function and wandb.
     stats = {
         "num_turns": 0,
+        "num_generated_tokens": 0,
         "num_tool_calls": 0,
         "num_parse_failures": 0,
         "num_content_after_tool_call": 0,
         "num_hallucinated_tool_responses": 0,
+        "num_repetition_single_calls": 0,
+        "num_repetition_cycle_calls": 0,
     }
+    # A benchmark may cap executed steps per user turn; exceeding it ends the rollout (BFCL's force_quit).
+    step_limit = getattr(eval_manager, "max_steps_per_user_turn", None)
+    user_turn_steps = 0
 
     # Start the multi-turn tool-agent rollout
     try:
@@ -450,8 +408,10 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
 
             # Check the remaining context and response budgets.
             remaining_context = max_context_len - len(sample.tokens)
-            remaining_response = max_response_len - sample.effective_response_length # effective_response_length counts only trainable tokens and ignores tool responses
+            # Benchmarks bound each model call; training shares a generated-token budget across the trajectory.
+            remaining_response = max_response_len if evaluation else max_response_len - sample.effective_response_length
             if remaining_context <= 0 or remaining_response <= 0:
+                metadata["termination_reason"] = "response_budget" if remaining_response <= 0 else "context_budget"
                 sample.status = Sample.Status.TRUNCATED
                 break
 
@@ -479,19 +439,24 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
             # Abort before appending the rollout to the sample due to SGLang
             if meta_info["finish_reason"]["type"] == "abort":
                 logger.warning(f"⚠️ Abort sample {sample.index} turn {turn}: SGLang request aborted, finish_reason={meta_info.get('finish_reason')}.")
+                if not state.aborted:
+                    return _mark_failed(sample, "SGLang aborted the request before producing a valid response.")
                 sample.status = Sample.Status.ABORTED
                 return sample
 
             # Abort if the rollout and training tensors desync without logprobs
             if "output_token_logprobs" not in meta_info:
                 logger.warning(f"⚠️ Abort sample {sample.index} turn {turn}: missing `output_token_logprobs`, finish_reason={meta_info.get('finish_reason')}.")
-                sample.status = Sample.Status.ABORTED
-                return sample
+                if state.aborted:
+                    sample.status = Sample.Status.ABORTED
+                    return sample
+                return _mark_failed(sample, "SGLang omitted output_token_logprobs; the response cannot be trained.")
 
             # Append the engine's own token ids as trainable, never re-tokenized text
             gen_ids = [item[1] for item in meta_info["output_token_logprobs"]]
             gen_log_probs = [item[0] for item in meta_info["output_token_logprobs"]]
             gen_text = output["text"]
+            response_start = sample.response_length
 
             sample.append_response_tokens(
                 args,
@@ -502,8 +467,31 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
                 text=gen_text,
             )
             stats["num_turns"] += 1
+            stats["num_generated_tokens"] += len(gen_ids)
+
+            # Local policy supervision never changes benchmark parsing/grading.
+            # Completed bad calls retain feedback even when later text hits a
+            # budget; an unfinished call at the cut is not a format violation.
+            if not evaluation and feedback_enabled(args, "format"):
+                try:
+                    bad_spans = locate_malformed_token_spans(
+                        tool_parser, tokenizer, gen_ids, gen_text, tool_schemas,
+                        validate_schema=bool(_cfg(args, "reward_validate_tool_schema", False)),
+                        truncated=meta_info["finish_reason"]["type"] == "length",
+                    )
+                except ValueError as error:
+                    metadata["format_alignment_error"] = str(error)
+                    raise
+                sample.train_metadata["malformed_tool_call_spans"].extend(
+                    (response_start + start, response_start + end) for start, end in bad_spans
+                )
 
             if meta_info["finish_reason"]["type"] == "length":
+                metadata["termination_reason"] = (
+                    "response_budget" if turn_sampling_params["max_new_tokens"] == remaining_response
+                    else "context_budget" if turn_sampling_params["max_new_tokens"] == remaining_context
+                    else "generation_limit"
+                )
                 sample.status = Sample.Status.TRUNCATED
                 break
 
@@ -512,7 +500,8 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
             tool_calls = tool_parser.extract_tool_calls(content, tool_schemas)
             messages.append({"role": "assistant", "content": _strip_reasoning_in_history(tokenizer, content)})
             # One bucket per assistant message (== one per round), so the reward can align calls to turns.
-            all_tool_calls.append([{"name": tc.name, "arguments": tc.arguments} for tc in tool_calls])
+            attempted_tool_calls.append([{"name": tc.name, "arguments": tc.arguments} for tc in tool_calls])
+            all_tool_calls.append([])
 
             stats["num_tool_calls"] += len(tool_calls)
             if tool_calls and content.split(tool_parser.tool_call_end_token)[-1].strip():
@@ -527,23 +516,36 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
                 stats["num_parse_failures"] += 1
             if not tool_calls and (not malformed or stop_on_malformed_tool_calls):
                 if await _inject_user_turn(
-                    args, sample, metadata, messages, eval_manager, tool_schemas,
+                    args, sample, turn_metadata, messages, eval_manager, tool_schemas,
                     tokenizer, eos, tool_manager_in_thread, tool_max_workers, max_context_len,
                 ):
-                    if turn == max_turns - 1:
+                    if repetition_tracker is not None:
+                        repetition_tracker.reset()
+                    user_turn_steps = 0
+                    if len(sample.tokens) >= max_context_len or turn == max_turns - 1:
+                        metadata["termination_reason"] = (
+                            "context_budget" if len(sample.tokens) >= max_context_len else "turn_budget"
+                        )
                         sample.status = Sample.Status.TRUNCATED
                         break
                     continue
                 sample.status = Sample.Status.COMPLETED
+                metadata["termination_reason"] = "completed"
+                if eval_manager is None and not malformed and (reply := _final_reply(content)):
+                    metadata["executed_trajectory"].append({"role": "assistant", "content": reply})
                 break
 
-            # Skip the tool calls if this is the last turn, marking the sample as truncated.
+            # Match StatefulToolEnv's model-round budget: the final assistant
+            # response is recorded, but its tool batch is not executed.
             if turn == max_turns - 1:
+                metadata["termination_reason"] = "turn_budget"
                 sample.status = Sample.Status.TRUNCATED
                 break
 
             # Execute tool calls
             if malformed:
+                if repetition_tracker is not None:
+                    repetition_tracker.reset()
                 results = [TOOL_PARSE_ERROR]
             else:
                 tool_call_start = time.perf_counter()
@@ -558,8 +560,33 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
                         call_tools,
                         tool_manager, tool_calls, tools,
                         client_ids, initial_state, session_id,
+                        repetition_tracker,
                     )
                 sample.non_generation_time += time.perf_counter() - tool_call_start
+                all_tool_calls[-1] = attempted_tool_calls[-1]
+                if eval_manager is None:
+                    metadata["executed_trajectory"].extend([
+                        {"role": "assistant", "tools": copy.deepcopy(attempted_tool_calls[-1])},
+                        {"role": "tool", "tools": [
+                            {"name": call.name, "result": result}
+                            for call, result in zip(tool_calls, results, strict=True)
+                        ]},
+                    ])
+                if repetition_tracker is not None:
+                    selected = repetition_tracker.finish_batch()
+                    try:
+                        repeat_spans = locate_tool_call_token_spans(
+                            tool_parser, tokenizer, gen_ids, gen_text, tool_schemas, tool_calls, selected,
+                        )
+                    except ValueError as error:
+                        metadata["repetition_alignment_error"] = str(error)
+                        raise
+                    sample.train_metadata["repetition_tool_call_spans"].extend(
+                        (response_start + start, response_start + end) for start, end in repeat_spans
+                    )
+                    for kind in selected.values():
+                        stats[f"num_repetition_{kind}_calls"] += 1
+                user_turn_steps += 1
             results = [_truncate(r, max_tool_response_length, truncate_side) or "" for r in results]
 
             # Render, commit, and append the observation as non-trainable: the model did not write it.
@@ -569,13 +596,17 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
                 eos, tool_manager_in_thread, tool_max_workers, max_context_len,
             )
             if truncated_by_observation:
+                metadata["termination_reason"] = "context_budget"
+                sample.status = Sample.Status.TRUNCATED
+                break
+            if step_limit is not None and user_turn_steps > step_limit:
+                metadata["termination_reason"] = "step_budget"
                 sample.status = Sample.Status.TRUNCATED
                 break
     finally:
         # Close every env client, keeping the final state the reward grades.
-        if eval_manager is not None:
-            rollout_state = eval_manager.close_all()
-        else:
+        close_errors = []
+        if eval_manager is None:
             for env, client_id in client_ids.items():
                 try:
                     rollout_state[env] = await _offload(
@@ -583,11 +614,15 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
                     )
                 except Exception as e:
                     logger.warning(f"⚠️ Error closing client {client_id}: {e}.")
+                    close_errors.append(f"{env}: {type(e).__name__}: {e}")
 
         metadata["rollout_state"] = rollout_state
         metadata["rollout_stats"] = stats
         metadata["messages"] = messages
         metadata["tool_calls"] = all_tool_calls
+        metadata["attempted_tool_calls"] = attempted_tool_calls
+        if close_errors:
+            _mark_failed(sample, "Environment close failed: " + "; ".join(close_errors))
 
     if sample.status is Sample.Status.PENDING:
         sample.status = Sample.Status.COMPLETED

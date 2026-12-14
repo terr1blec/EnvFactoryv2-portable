@@ -1,0 +1,2102 @@
+{
+  "name": "PowerCalc",
+  "description": "PowerCalc is the energy quantitative-analyst console for the GridFlex Sunbelt CleanGrid & Compute Park campus. It holds cited interval series, derate evidence, program terms and versioned calculations for BESS dispatch, load statistics, unit conversion and DR settlement, turning DR-2026-0720-PEAK into projected MWh and USD outcomes without granting permits, staging schedules or allocating quotas.",
+  "domain": "energy",
+  "entities": [
+    {
+      "name": "DrCaseReference",
+      "role": "Read-only cited demand-response case basis mirrored from GridOpsHub; anchors every PowerCalc input and result to the same event, campus, feeder and 15:00-19:00 local window.",
+      "visibility": "direct",
+      "lifecycle": "Seeded reference data at 2026-07-20T14:00:00Z; read by get_case_basis and consumed by compute_bess_dispatch and calculate_dr_settlement. PowerCalc cannot open, close or reopen the event.",
+      "fields": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "DR event identifier; seeded as DR-2026-0720-PEAK."
+        },
+        {
+          "name": "campus_id",
+          "type": "string",
+          "description": "Campus scope; seeded as CAMPUS-ATX-01."
+        },
+        {
+          "name": "feeder_id",
+          "type": "string",
+          "description": "Primary feeder; seeded as FDR-ATX-12KV-02."
+        },
+        {
+          "name": "grid_zone",
+          "type": "string",
+          "description": "Grid settlement zone; seeded as ERCOT-SOUTH-AUSTIN."
+        },
+        {
+          "name": "window_start_local",
+          "type": "string",
+          "description": "America/Chicago local window start with -05:00 offset; 2026-07-20T15:00:00-05:00."
+        },
+        {
+          "name": "window_end_local",
+          "type": "string",
+          "description": "America/Chicago local window end with -05:00 offset; 2026-07-20T19:00:00-05:00."
+        },
+        {
+          "name": "window_start_utc",
+          "type": "string",
+          "description": "UTC window start; 2026-07-20T20:00:00Z."
+        },
+        {
+          "name": "window_end_utc",
+          "type": "string",
+          "description": "UTC window end; 2026-07-21T00:00:00Z."
+        },
+        {
+          "name": "duration_hours",
+          "type": "string",
+          "description": "Decimal-string duration in hours; 4.0."
+        },
+        {
+          "name": "baseline_load_mw",
+          "type": "string",
+          "description": "Baseline campus load in MW as a decimal string; 18.20."
+        },
+        {
+          "name": "target_curtailment_mw",
+          "type": "string",
+          "description": "Committed curtailment in MW as a decimal string; 4.50."
+        },
+        {
+          "name": "target_energy_mwh",
+          "type": "string",
+          "description": "Committed energy reduction in MWh as a decimal string; 18.00."
+        },
+        {
+          "name": "source_owner",
+          "type": "string",
+          "description": "Owning member of the event record; GridOpsHub."
+        },
+        {
+          "name": "citation_note",
+          "type": "string",
+          "description": "Short note identifying the cited event schedule and campus scope."
+        }
+      ]
+    },
+    {
+      "name": "IntervalSeries",
+      "role": "Append-only cited interval measurement or input series used by load statistics, BESS SoC modelling and measured settlement evidence.",
+      "visibility": "direct",
+      "lifecycle": "Seeded fixture series exist for the campus prior day and the 2026-07-20 morning; record_telemetry_read appends a new immutable revision or creates a new series; search_interval_series and get_interval_series read metadata and intervals; compute tools cite series_id plus revision. No seeded series covers 20:00Z-00:00Z at opening.",
+      "fields": [
+        {
+          "name": "series_id",
+          "type": "string",
+          "description": "Stable series identifier, e.g. SERIES-BESS-ATX-01-SOC-20260720-AM."
+        },
+        {
+          "name": "revision",
+          "type": "integer",
+          "description": "Monotonic revision number starting at 1; each telemetry read creates a new immutable revision."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Human-readable series name assigned at creation."
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "One of load_mw, solar_mw, bess_soc_pct, bess_power_mw, flex_load_mw, curtailment_mw."
+        },
+        {
+          "name": "subject_id",
+          "type": "string",
+          "description": "Asset or point measured, such as CAMPUS-ATX-01, BESS-ATX-01, GPU-POOL-B or DEPOT-EV-01."
+        },
+        {
+          "name": "unit",
+          "type": "string",
+          "description": "Unit code compatible with kind: W, kW, MW for power kinds; percent for bess_soc_pct."
+        },
+        {
+          "name": "interval_minutes",
+          "type": "integer",
+          "description": "Interval width in minutes; 1, 5 or 15. The event settlement interval is 15."
+        },
+        {
+          "name": "start_utc",
+          "type": "string",
+          "description": "Inclusive UTC start instant of the first interval."
+        },
+        {
+          "name": "end_utc",
+          "type": "string",
+          "description": "Exclusive UTC end instant after the last interval."
+        },
+        {
+          "name": "interval_count",
+          "type": "integer",
+          "description": "Number of interval entries stored, including explicit missing entries."
+        },
+        {
+          "name": "expected_interval_count",
+          "type": "integer",
+          "description": "Number of interval slots from start_utc to end_utc at interval_minutes."
+        },
+        {
+          "name": "gap_count",
+          "type": "integer",
+          "description": "Count of intervals whose quality is missing."
+        },
+        {
+          "name": "coverage_complete",
+          "type": "boolean",
+          "description": "True when gap_count is zero; derated values still count as coverage."
+        },
+        {
+          "name": "intervals",
+          "type": "array",
+          "description": "Array of interval objects {ts_utc: string, value: decimal string or null, quality: good|estimated|missing|derated}; missing entries must have value null."
+        },
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Cited DR event when the series belongs to the event, otherwise null."
+        },
+        {
+          "name": "source",
+          "type": "string",
+          "description": "fixture for seeded series or telemetry_read for series created by record_telemetry_read."
+        },
+        {
+          "name": "source_path",
+          "type": "string",
+          "description": "Cited ScadaBox path under /telemetry/2026-07-20/CAMPUS-ATX-01/ for telemetry-derived series."
+        },
+        {
+          "name": "source_read_at",
+          "type": "string",
+          "description": "UTC instant the cited source file was read."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "UTC instant this immutable revision was recorded."
+        }
+      ]
+    },
+    {
+      "name": "AssetParameters",
+      "role": "Reference asset limits and flexible capacity mirrors used to seed calculations; quota authority remains with FlexBroker.",
+      "visibility": "indirect",
+      "lifecycle": "Seeded reference rows; read inside get_case_basis and consumed by compute_bess_dispatch. record_asset_derate adds restrictive evidence but never edits these rows.",
+      "fields": [
+        {
+          "name": "asset_id",
+          "type": "string",
+          "description": "Asset identifier: BESS-ATX-01, GPU-POOL-B, DEPOT-EV-01 or HVAC-ZONE-WEST."
+        },
+        {
+          "name": "asset_kind",
+          "type": "string",
+          "description": "bess or curtailable_load."
+        },
+        {
+          "name": "nameplate_energy_mwh",
+          "type": "string",
+          "description": "BESS nameplate energy in MWh; BESS-ATX-01 is 8.00."
+        },
+        {
+          "name": "opening_soc_pct",
+          "type": "string",
+          "description": "Seeded opening state of charge in percent; BESS-ATX-01 is 78.0."
+        },
+        {
+          "name": "opening_energy_mwh",
+          "type": "string",
+          "description": "Seeded opening energy in MWh; BESS-ATX-01 is 6.24."
+        },
+        {
+          "name": "reserve_soc_pct",
+          "type": "string",
+          "description": "Minimum reserve state of charge in percent; BESS-ATX-01 is 20.0."
+        },
+        {
+          "name": "reserve_energy_mwh",
+          "type": "string",
+          "description": "Reserve energy floor in MWh; BESS-ATX-01 is 1.60."
+        },
+        {
+          "name": "max_discharge_mw",
+          "type": "string",
+          "description": "Maximum continuous discharge in MW; BESS-ATX-01 is 2.00."
+        },
+        {
+          "name": "delivered_efficiency_pct",
+          "type": "string",
+          "description": "Delivered-discharge efficiency in percent; BESS-ATX-01 is 95.0."
+        },
+        {
+          "name": "curtailable_mw",
+          "type": "string",
+          "description": "Curtailable load capacity in MW: GPU-POOL-B 1.80, DEPOT-EV-01 1.10, HVAC-ZONE-WEST 0.50."
+        },
+        {
+          "name": "quota_owner",
+          "type": "string",
+          "description": "Owner of allocation authority for curtailable capacity; FlexBroker."
+        },
+        {
+          "name": "availability",
+          "type": "string",
+          "description": "available, derated or offline; compute_bess_dispatch refuses an offline BESS."
+        },
+        {
+          "name": "effective_window_utc",
+          "type": "string",
+          "description": "UTC window in which these limits apply for the cited event."
+        },
+        {
+          "name": "source_ref",
+          "type": "string",
+          "description": "Program reference note identifying the seeded campus asset basis."
+        }
+      ]
+    },
+    {
+      "name": "AssetDerate",
+      "role": "Restrictive evidence on a BESS or curtailable load; future computations apply active overlapping derates and saved versions retain their ids.",
+      "visibility": "direct",
+      "lifecycle": "record_asset_derate creates an active record; withdraw_asset_derate changes status to withdrawn with a reason; get_case_basis reads active and withdrawn records; compute_bess_dispatch applies only active overlapping BESS derates, taking the most restrictive value per attribute.",
+      "fields": [
+        {
+          "name": "derate_id",
+          "type": "string",
+          "description": "Identifier for the restrictive evidence record."
+        },
+        {
+          "name": "asset_id",
+          "type": "string",
+          "description": "Asset restricted by this record."
+        },
+        {
+          "name": "observed_at",
+          "type": "string",
+          "description": "UTC instant the underlying evidence was observed; cannot be later than current_time."
+        },
+        {
+          "name": "effective_start_utc",
+          "type": "string",
+          "description": "Inclusive UTC start of the restriction."
+        },
+        {
+          "name": "effective_end_utc",
+          "type": "string",
+          "description": "Exclusive UTC end of the restriction; null means open-ended."
+        },
+        {
+          "name": "restricted_max_discharge_mw",
+          "type": "string",
+          "description": "BESS maximum discharge cap in MW, or null when not restricted."
+        },
+        {
+          "name": "restricted_delivered_efficiency_pct",
+          "type": "string",
+          "description": "BESS delivered-efficiency cap in percent, or null when not restricted."
+        },
+        {
+          "name": "restricted_available_mwh",
+          "type": "string",
+          "description": "BESS delivered-energy cap in MWh, or null when not restricted."
+        },
+        {
+          "name": "restricted_curtailable_mw",
+          "type": "string",
+          "description": "Curtailable-load capacity cap in MW, or null when not restricted."
+        },
+        {
+          "name": "evidence_source",
+          "type": "string",
+          "description": "Source member for the evidence; ScadaBox."
+        },
+        {
+          "name": "evidence_path",
+          "type": "string",
+          "description": "Cited source path under /telemetry/2026-07-20/CAMPUS-ATX-01/."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "active or withdrawn."
+        },
+        {
+          "name": "withdrawn_reason",
+          "type": "string",
+          "description": "Reason recorded when withdraw_asset_derate retires the restriction; null while active."
+        }
+      ]
+    },
+    {
+      "name": "ProgramTerms",
+      "role": "Versioned campus settlement terms used for projected or measured DR valuation.",
+      "visibility": "indirect",
+      "lifecycle": "Seeded version 1 effective 2026-07-01; read by get_case_basis and pinned by calculate_dr_settlement and saved calculation versions. No mutation tool exists.",
+      "fields": [
+        {
+          "name": "terms_id",
+          "type": "string",
+          "description": "Program-terms identifier; seeded as PT-ERCOT-SOUTH-AUSTIN-2026-07."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Terms version; seeded as 1."
+        },
+        {
+          "name": "effective_from",
+          "type": "string",
+          "description": "Date from which these terms apply; 2026-07-01."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Settlement currency; USD."
+        },
+        {
+          "name": "grid_zone",
+          "type": "string",
+          "description": "Applicable grid zone; ERCOT-SOUTH-AUSTIN."
+        },
+        {
+          "name": "peak_retail_usd_per_mwh",
+          "type": "string",
+          "description": "Peak retail tariff in USD/MWh; 240.00."
+        },
+        {
+          "name": "dr_incentive_usd_per_mwh",
+          "type": "string",
+          "description": "DR performance incentive in USD/MWh; 180.00."
+        },
+        {
+          "name": "shortfall_penalty_usd_per_mwh",
+          "type": "string",
+          "description": "Shortfall penalty in USD/MWh; 95.00."
+        },
+        {
+          "name": "committed_energy_mwh",
+          "type": "string",
+          "description": "Committed event energy in MWh; 18.00."
+        },
+        {
+          "name": "settlement_interval_minutes",
+          "type": "integer",
+          "description": "Settlement interval width; 15."
+        },
+        {
+          "name": "source_note",
+          "type": "string",
+          "description": "States that these are campus program fixtures, not ERCOT-published prices."
+        }
+      ]
+    },
+    {
+      "name": "EnergyCalculation",
+      "role": "Logical head of a versioned calculation; status and current_version let operators discover and correct the active quantitative position.",
+      "visibility": "direct",
+      "lifecycle": "save_energy_calculation creates version 1 active; supersede_energy_calculation advances to n+1 and marks n superseded; void_energy_calculation marks the current version voided and the head terminal; list_energy_calculations and get_energy_calculation read heads and chains. At opening zero calculations exist.",
+      "fields": [
+        {
+          "name": "calculation_id",
+          "type": "string",
+          "description": "Stable calculation identifier, e.g. CALC-000001."
+        },
+        {
+          "name": "calculation_kind",
+          "type": "string",
+          "description": "formula, load_statistics, bess_dispatch, unit_conversion or dr_settlement."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Operator-supplied non-empty title."
+        },
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Cited DR event; required for bess_dispatch and dr_settlement, optional otherwise."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "active, superseded or voided, derived from the current version."
+        },
+        {
+          "name": "current_version",
+          "type": "integer",
+          "description": "Version number of the active or terminal current version."
+        },
+        {
+          "name": "version_count",
+          "type": "integer",
+          "description": "Number of immutable versions in the chain."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "UTC instant version 1 was saved."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "UTC instant the head last changed through supersession or void."
+        },
+        {
+          "name": "created_by",
+          "type": "string",
+          "description": "Display name of the single signed-in energy analyst."
+        }
+      ]
+    },
+    {
+      "name": "CalculationVersion",
+      "role": "Immutable version body holding cited inputs, results, evidence, content hash and supersession or void links.",
+      "visibility": "direct",
+      "lifecycle": "Created by save_energy_calculation as version 1 or by supersede_energy_calculation as version n+1; never edited. Superseded versions keep byte-identical content; voided versions are terminal; get_energy_calculation returns the full chain.",
+      "fields": [
+        {
+          "name": "calculation_id",
+          "type": "string",
+          "description": "Parent calculation head identifier."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Version number within the chain."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "active, superseded or voided."
+        },
+        {
+          "name": "inputs",
+          "type": "object",
+          "description": "Kind-specific cited inputs: series_id and revision, scalar parameters with units as decimal strings, terms_version and derate_ids."
+        },
+        {
+          "name": "results",
+          "type": "object",
+          "description": "Kind-specific results from the saved derivation; every quantity is {value: decimal string, unit: string}; money is quantized to 0.01 USD."
+        },
+        {
+          "name": "basis",
+          "type": "string",
+          "description": "projected for planning estimates or measured for settled measured evidence."
+        },
+        {
+          "name": "evidence",
+          "type": "array",
+          "description": "Array of {evidence_kind: event_reference|telemetry_file|derate_log|program_terms|calculation, ref: string, cited_at: UTC string}."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Prior version replaced by this one, or null for version 1."
+        },
+        {
+          "name": "superseded_by_version",
+          "type": "integer",
+          "description": "Later version that replaced this one, or null if current or voided."
+        },
+        {
+          "name": "change_reason",
+          "type": "string",
+          "description": "Reason required when this version supersedes another; null for version 1."
+        },
+        {
+          "name": "void_reason",
+          "type": "string",
+          "description": "Reason required when this version is voided; null otherwise."
+        },
+        {
+          "name": "content_hash",
+          "type": "string",
+          "description": "Hash over the immutable inputs, results and evidence; used to detect no-op supersessions."
+        },
+        {
+          "name": "derivation_id",
+          "type": "string",
+          "description": "Opaque handle returned by the compute tool that produced this version."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "UTC instant this version was saved."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "calculate_dr_settlement",
+      "goal": "Compute the projected or measured DR settlement position in USD from the cited event and pinned program terms.",
+      "behavior": "Requires a known event and non-negative delivered_mwh. Uses the requested pinned terms version or the current version. Settled energy is min(delivered, committed); incentive and avoided peak cost apply to settled energy; shortfall is committed minus delivered when positive and is penalized at the stated rate; over-delivery is reported uncompensated. Returns committed, delivered, settled, uncompensated over-delivery, shortfall, incentive, avoided peak cost, penalty, net USD, performance percent and all_terms_met. A measured basis requires measured_series_id of kind curtailment_mw with complete 15-minute coverage spanning 20:00Z-00:00Z to within 0.01 MWh. Refuses negative delivered, unknown event or terms version, and insufficient measured evidence.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Cited DR event; DR-2026-0720-PEAK.",
+          "name": "event_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Delivered or planned curtailment energy in MWh as a decimal string.",
+          "name": "delivered_mwh",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "projected for a planning estimate or measured for settled measured evidence.",
+          "enum": [
+            "projected",
+            "measured"
+          ],
+          "name": "basis",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Optional program-terms version; defaults to the current pinned version.",
+          "nullable": true,
+          "name": "terms_version",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional BESS dispatch derivation cited as supporting evidence.",
+          "nullable": true,
+          "name": "bess_derivation_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Required for a measured basis; a curtailment_mw series covering 20:00Z-00:00Z.",
+          "nullable": true,
+          "name": "measured_series_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "event_id": "DR-2026-0720-PEAK",
+            "terms_version": 1,
+            "basis": "projected",
+            "committed_energy_mwh": "18.00",
+            "delivered_mwh": "18.008",
+            "settled_mwh": "18.00",
+            "uncompensated_overdelivery_mwh": "0.008",
+            "shortfall_mwh": "0.00",
+            "incentive_usd": "3240.00",
+            "avoided_peak_cost_usd": "4320.00",
+            "shortfall_penalty_usd": "0.00",
+            "net_usd": "7560.00",
+            "performance_pct": "100.0444444444444444444444444",
+            "all_terms_met": true,
+            "derivation_id": "der-0006"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "invalid_argument",
+              "message": "Measured basis requires a complete curtailment_mw series over the event window",
+              "field": "measured_series_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "compute_bess_dispatch",
+      "goal": "Model a BESS dispatch trajectory down to its reserve floor, applying active derates and producing delivered MWh and residual event position.",
+      "behavior": "Uses the cited event duration by default and requires a supplied duration_hours to equal the event duration when event_id is present. Opening energy comes from explicit opening_energy_mwh, explicit opening_soc_pct, the last non-missing value of a cited bess_soc_pct series, or the asset seed in that order; an explicit opening that contradicts the cited series by more than 0.1 percentage point is refused. Active BESS derates overlapping the event window apply the most restrictive maximum discharge, efficiency and available-energy cap. Delivered energy is min(available delivered cap, requested_dispatch_mw times duration); SoC depletion equals delivered energy divided by effective efficiency; ending energy must stay at or above reserve. Returns opening, reserve, depletion, delivered, average MW, ending SoC and energy, limiting_factor, effective maximum discharge, reserve-floor flag, applied derate ids, and residual energy and average to the 18.00 MWh target when event_id is present. Refuses offline BESS, opening SoC at or below reserve, invalid efficiency, non-positive duration, requested dispatch above effective maximum, and no usable opening evidence.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "BESS asset to model; BESS-ATX-01 for the cited event.",
+          "name": "asset_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional cited DR event; supplying DR-2026-0720-PEAK enables residual outputs.",
+          "nullable": true,
+          "name": "event_id",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Dispatch duration in hours; default 4.0 and must equal the cited event duration.",
+          "nullable": true,
+          "name": "duration_hours",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional opening state of charge in percent; cited series evidence governs.",
+          "nullable": true,
+          "name": "opening_soc_pct",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional opening energy in MWh; must agree with opening_soc_pct when both are given.",
+          "nullable": true,
+          "name": "opening_energy_mwh",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional bess_soc_pct series whose last non-missing value supplies opening evidence.",
+          "nullable": true,
+          "name": "series_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional requested delivered discharge in MW, at most the effective maximum.",
+          "nullable": true,
+          "name": "requested_dispatch_mw",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "asset_id": "BESS-ATX-01",
+            "event_id": "DR-2026-0720-PEAK",
+            "duration_hours": "4.0",
+            "opening_energy_mwh": "6.24",
+            "reserve_energy_mwh": "1.60",
+            "soc_depletion_mwh": "4.64",
+            "delivered_mwh": "4.408",
+            "average_mw": "1.102",
+            "ending_soc_pct": "20.0",
+            "ending_energy_mwh": "1.60",
+            "limiting_factor": "energy_limited",
+            "max_discharge_mw_effective": "2.00",
+            "reserve_floor_respected": true,
+            "applied_derate_ids": [],
+            "residual_energy_to_target_mwh": "13.592",
+            "residual_average_mw": "3.398",
+            "derivation_id": "der-0004"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "invalid_argument",
+              "message": "requested_dispatch_mw exceeds the effective maximum discharge",
+              "field": "requested_dispatch_mw"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "compute_load_statistics",
+      "goal": "Compute interval load statistics from a cited series or inline intervals for planning and settlement support.",
+      "behavior": "Requires exactly one of series_id or inline intervals with unit and interval_minutes. Converts power values to MW before computing. Percentile method is fixed to Hyndman-Fan type 7 linear interpolation. Returns interval_count, coverage_complete, gap_count, mean_mw, peak_mw and peak_ts_utc, min_mw, p95_mw, load_factor as mean divided by peak, total_energy_mwh and quality_warnings. gap_policy refuse refuses missing intervals; report computes over non-missing values and reports gaps. Refuses empty series, duplicate timestamps, mixed units, non-power units, gaps under refuse, peak zero and invalid slices; negative load intervals are reported as quality warnings.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Existing power series to summarize; mutually exclusive with intervals.",
+          "nullable": true,
+          "name": "series_id",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Inline objects {ts_utc, value, quality}; requires unit and interval_minutes.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "nullable": true
+            }
+          },
+          "nullable": true,
+          "name": "intervals",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inline power unit W, kW or MW; required with intervals.",
+          "enum": [
+            "W",
+            "kW",
+            "MW",
+            null
+          ],
+          "nullable": true,
+          "name": "unit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Inline interval width 1, 5 or 15; required with intervals.",
+          "enum": [
+            1,
+            5,
+            15,
+            null
+          ],
+          "nullable": true,
+          "name": "interval_minutes",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional inclusive UTC slice start.",
+          "nullable": true,
+          "name": "from_utc",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exclusive UTC slice end.",
+          "nullable": true,
+          "name": "to_utc",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "refuse or report missing intervals; default refuse.",
+          "enum": [
+            "refuse",
+            "report"
+          ],
+          "name": "gap_policy",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "series_id": null,
+            "source": "inline",
+            "interval_count": 4,
+            "coverage_complete": true,
+            "gap_count": 0,
+            "mean_mw": "18.0",
+            "peak_mw": "18.20",
+            "peak_ts_utc": "2026-07-20T20:00:00Z",
+            "min_mw": "17.80",
+            "p95_mw": "18.17",
+            "load_factor": "0.9890109890109890109890109890",
+            "total_energy_mwh": "18.0",
+            "quality_warnings": [],
+            "derivation_id": "der-0003"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "invalid_argument",
+              "message": "Series contains gaps and gap_policy is refuse",
+              "field": "gap_policy"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "convert_energy_units",
+      "goal": "Convert power, energy or temperature values exactly with explicit source and target units for unit-safe calculations and review.",
+      "behavior": "Supports power W/kW/MW/GW at 1000-step factors, energy Wh/kWh/MWh/GWh at 1000-step factors and BTU with 1 kWh = 3412.141633 BTU_IT, and temperature C/F/K with absolute or delta semantics. Temperature conversion requires temperature_kind; absolute applies the offset and delta applies only the scale. Returns value, from_unit, to_unit, factor and derivation_id. Refuses cross-dimension requests such as power to energy, unknown or mixed unit codes, and temperature conversion without temperature_kind.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Decimal string quantity to convert.",
+          "name": "value",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "W, kW, MW, GW, Wh, kWh, MWh, GWh, BTU, C, F or K.",
+          "name": "from_unit",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Target unit of the same dimension.",
+          "name": "to_unit",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "absolute or delta; required for temperature units and rejected for power or energy.",
+          "enum": [
+            "absolute",
+            "delta",
+            null
+          ],
+          "nullable": true,
+          "name": "temperature_kind",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "value": "3412.141633",
+            "from_unit": "kWh",
+            "to_unit": "BTU",
+            "factor": "3412.141633",
+            "temperature_kind": null,
+            "derivation_id": "der-0005"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "invalid_argument",
+              "message": "Cannot convert power to energy; multiply by duration first",
+              "field": "to_unit"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "evaluate_energy_formula",
+      "goal": "Evaluate a caller-supplied Decimal safe-AST arithmetic expression with optional units and return an auditable derivation handle for later saving.",
+      "behavior": "Parses a Decimal-only expression of literals, variables, parentheses, unary minus, + - * / ** and the whitelisted functions abs, min, max, sqrt and round. Variables are supplied as decimal strings and unknown names are refused. Refuses attribute access, subscripts, comprehensions, lambdas, comparisons, nan, inf, hex, exponent literals, float inputs, division by zero, non-integer or absolute exponent above 12, nesting above 32, and dimension-inconsistent addition or subtraction when variable_units are declared. Infers units for multiplication and division; if output_unit is supplied it must be dimension-compatible and the result is converted. Returns value, unit, variables_used and derivation_id; no calculation is persisted.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Arithmetic expression of at most 512 characters using decimal literals, variables, parentheses, unary minus, + - * / ** and abs, min, max, sqrt, round.",
+          "name": "expression",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Map of every variable name used to its decimal string value.",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "name": "variables",
+          "required": true
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Optional map of variable name to unit code for dimension checking and inference.",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "variable_units",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional result unit; must be dimension-compatible with the inferred unit.",
+          "nullable": true,
+          "name": "output_unit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Decimal context precision in significant digits; default 28, valid 1-50.",
+          "nullable": true,
+          "name": "precision",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "value": "4.408",
+            "unit": "MWh",
+            "variables_used": [
+              "opening_mwh",
+              "reserve_mwh",
+              "eff"
+            ],
+            "derivation_id": "der-0002"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "undefined_variable",
+              "message": "Expression uses undefined variables: opening_mwh",
+              "field": "variables"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_case_basis",
+      "goal": "Entry point for the analyst to identify the same DR case; returns the cited event basis, pinned program terms, asset limits, derate evidence and existing series revisions.",
+      "behavior": "Looks up the requested seeded event and returns event, program_terms, all asset_parameters for the event campus and feeder, all asset_derate records intersecting the event window including withdrawn records with status, and series metadata for the event newest revision first. Refuses an unknown event_id. Does not create a calculation or alter any record.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "DR event identifier to inspect; defaults to DR-2026-0720-PEAK.",
+          "nullable": true,
+          "name": "event_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "event": {
+              "event_id": "DR-2026-0720-PEAK",
+              "campus_id": "CAMPUS-ATX-01",
+              "feeder_id": "FDR-ATX-12KV-02",
+              "grid_zone": "ERCOT-SOUTH-AUSTIN",
+              "window_start_local": "2026-07-20T15:00:00-05:00",
+              "window_end_local": "2026-07-20T19:00:00-05:00",
+              "window_start_utc": "2026-07-20T20:00:00Z",
+              "window_end_utc": "2026-07-21T00:00:00Z",
+              "duration_hours": "4.0",
+              "baseline_load_mw": "18.20",
+              "target_curtailment_mw": "4.50",
+              "target_energy_mwh": "18.00",
+              "source_owner": "GridOpsHub"
+            },
+            "program_terms": {
+              "terms_id": "PT-ERCOT-SOUTH-AUSTIN-2026-07",
+              "version": 1,
+              "effective_from": "2026-07-01",
+              "currency": "USD",
+              "grid_zone": "ERCOT-SOUTH-AUSTIN",
+              "peak_retail_usd_per_mwh": "240.00",
+              "dr_incentive_usd_per_mwh": "180.00",
+              "shortfall_penalty_usd_per_mwh": "95.00",
+              "committed_energy_mwh": "18.00",
+              "settlement_interval_minutes": 15
+            },
+            "assets": [
+              {
+                "asset_id": "BESS-ATX-01",
+                "asset_kind": "bess",
+                "nameplate_energy_mwh": "8.00",
+                "opening_soc_pct": "78.0",
+                "opening_energy_mwh": "6.24",
+                "reserve_soc_pct": "20.0",
+                "reserve_energy_mwh": "1.60",
+                "max_discharge_mw": "2.00",
+                "delivered_efficiency_pct": "95.0",
+                "availability": "available"
+              },
+              {
+                "asset_id": "GPU-POOL-B",
+                "asset_kind": "curtailable_load",
+                "curtailable_mw": "1.80",
+                "quota_owner": "FlexBroker",
+                "availability": "available"
+              },
+              {
+                "asset_id": "DEPOT-EV-01",
+                "asset_kind": "curtailable_load",
+                "curtailable_mw": "1.10",
+                "quota_owner": "FlexBroker",
+                "availability": "available"
+              },
+              {
+                "asset_id": "HVAC-ZONE-WEST",
+                "asset_kind": "curtailable_load",
+                "curtailable_mw": "0.50",
+                "quota_owner": "FlexBroker",
+                "availability": "available"
+              }
+            ],
+            "asset_derates": [],
+            "series": [
+              {
+                "series_id": "SERIES-BESS-ATX-01-SOC-20260720-AM",
+                "revision": 1,
+                "kind": "bess_soc_pct",
+                "subject_id": "BESS-ATX-01",
+                "unit": "percent",
+                "coverage_complete": true,
+                "event_id": "DR-2026-0720-PEAK"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "not_found",
+              "message": "Unknown event_id",
+              "field": "event_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_energy_calculation",
+      "goal": "Read the full immutable version chain of a saved calculation, including prior and revised positions after an alternate-path correction.",
+      "behavior": "Returns the calculation head and all versions in ascending version order, each with inputs, results, evidence, status, supersession links, change or void reason, content_hash and derivation_id. Refuses an unknown calculation_id. Does not mutate any record.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Calculation head identifier from list_energy_calculations or save_energy_calculation.",
+          "name": "calculation_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "calculation_id": "CALC-000001",
+            "calculation_kind": "bess_dispatch",
+            "title": "BESS-ATX-01 4-hour sustainable discharge",
+            "event_id": "DR-2026-0720-PEAK",
+            "status": "active",
+            "current_version": 1,
+            "version_count": 1,
+            "versions": [
+              {
+                "version": 1,
+                "status": "active",
+                "basis": "projected",
+                "inputs": {
+                  "asset_id": "BESS-ATX-01",
+                  "duration_hours": "4.0",
+                  "opening_soc_pct": "78.0",
+                  "series_id": null,
+                  "derate_ids": [],
+                  "terms_version": null
+                },
+                "results": {
+                  "delivered_mwh": "4.408",
+                  "average_mw": "1.102",
+                  "ending_soc_pct": "20.0",
+                  "limiting_factor": "energy_limited"
+                },
+                "evidence": [
+                  {
+                    "evidence_kind": "event_reference",
+                    "ref": "DR-2026-0720-PEAK",
+                    "cited_at": "2026-07-20T14:00:00Z"
+                  }
+                ],
+                "supersedes_version": null,
+                "superseded_by_version": null,
+                "change_reason": null,
+                "void_reason": null,
+                "content_hash": "sha256:abc123",
+                "derivation_id": "der-0001",
+                "created_at": "2026-07-20T14:00:00Z"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "not_found",
+              "message": "Unknown calculation_id",
+              "field": "calculation_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_interval_series",
+      "goal": "Read a cited interval series revision verbatim, including gap and coverage flags, for statistics, BESS modelling or measured settlement evidence.",
+      "behavior": "Returns the requested series revision, defaulting to the latest revision when revision is omitted. An explicitly requested older revision is returned verbatim even when newer revisions exist. Optional from_utc and to_utc slice the returned intervals by inclusive start and exclusive end; metadata still describes the full series. Refuses unknown series or revision, invalid slice bounds, or non-positive limit. Does not mutate any record.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Series identifier from search_interval_series or get_case_basis.",
+          "name": "series_id",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Optional exact revision; defaults to the latest revision.",
+          "nullable": true,
+          "name": "revision",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional inclusive UTC interval slice start.",
+          "nullable": true,
+          "name": "from_utc",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exclusive UTC interval slice end.",
+          "nullable": true,
+          "name": "to_utc",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Maximum interval rows returned after slicing; default 1000, must be positive.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "series_id": "SERIES-BESS-ATX-01-SOC-20260720-AM",
+            "revision": 1,
+            "name": "BESS-ATX-01 SoC morning",
+            "kind": "bess_soc_pct",
+            "subject_id": "BESS-ATX-01",
+            "unit": "percent",
+            "interval_minutes": 15,
+            "start_utc": "2026-07-20T13:45:00Z",
+            "end_utc": "2026-07-20T14:00:00Z",
+            "interval_count": 1,
+            "expected_interval_count": 1,
+            "gap_count": 0,
+            "coverage_complete": true,
+            "duplicate_timestamp": false,
+            "event_id": "DR-2026-0720-PEAK",
+            "source": "fixture",
+            "source_path": "/telemetry/2026-07-20/CAMPUS-ATX-01/bess/BESS-ATX-01-soc.jsonl",
+            "source_read_at": "2026-07-20T14:00:00Z",
+            "recorded_at": "2026-07-20T14:00:00Z",
+            "intervals": [
+              {
+                "ts_utc": "2026-07-20T13:45:00Z",
+                "value": "78.0",
+                "quality": "good"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "not_found",
+              "message": "Unknown series revision",
+              "field": "revision"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_energy_calculations",
+      "goal": "Discover saved calculation heads by event, kind or status before reading or correcting a version chain.",
+      "behavior": "Returns calculation heads, not version bodies, newest updated_at first. Filters by event_id, calculation_kind and status. Each item carries current_version and version_count. Refuses unknown calculation_kind or status and invalid pagination.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional DR event filter.",
+          "nullable": true,
+          "name": "event_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional kind filter.",
+          "enum": [
+            "formula",
+            "load_statistics",
+            "bess_dispatch",
+            "unit_conversion",
+            "dr_settlement",
+            null
+          ],
+          "nullable": true,
+          "name": "calculation_kind",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional head status filter, active, superseded or voided.",
+          "enum": [
+            "active",
+            "superseded",
+            "voided",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Maximum heads returned; default 50, must be positive.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Zero-based row offset; default 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 1,
+            "limit": 50,
+            "offset": 0,
+            "items": [
+              {
+                "calculation_id": "CALC-000001",
+                "calculation_kind": "bess_dispatch",
+                "title": "BESS-ATX-01 4-hour sustainable discharge",
+                "event_id": "DR-2026-0720-PEAK",
+                "status": "active",
+                "current_version": 1,
+                "version_count": 1
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "invalid_argument",
+              "message": "Unknown status filter",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_asset_derate",
+      "goal": "Record restrictive inverter or manifest evidence against an asset so later computations apply the evidence and saved versions cite the derate id.",
+      "behavior": "Requires an existing non-offline asset, at least one restricted attribute with a positive value and efficiency at most 100. The effective window must intersect the DR event window. observed_at cannot be later than current_time and effective_start_utc cannot be later than effective_end_utc. BESS assets accept restricted_max_discharge_mw, restricted_delivered_efficiency_pct and restricted_available_mwh; curtailable_load assets accept restricted_curtailable_mw. evidence_path must be under the telemetry root. Creates an active record, sets evidence_source ScadaBox and returns binding plus warnings when the restriction does not reduce the current asset basis.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Existing asset: BESS-ATX-01, GPU-POOL-B, DEPOT-EV-01 or HVAC-ZONE-WEST.",
+          "name": "asset_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "UTC instant the evidence was observed; must not be after current time.",
+          "name": "observed_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inclusive UTC start of the restriction.",
+          "name": "effective_start_utc",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ScadaBox evidence path under /telemetry/2026-07-20/CAMPUS-ATX-01/.",
+          "name": "evidence_path",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exclusive UTC end; null means open-ended.",
+          "nullable": true,
+          "name": "effective_end_utc",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "BESS discharge cap in MW, positive decimal string.",
+          "nullable": true,
+          "name": "restricted_max_discharge_mw",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "BESS efficiency cap in percent, greater than 0 and at most 100.",
+          "nullable": true,
+          "name": "restricted_delivered_efficiency_pct",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "BESS delivered-energy cap in MWh, positive decimal string.",
+          "nullable": true,
+          "name": "restricted_available_mwh",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Curtailable-load capacity cap in MW, positive decimal string.",
+          "nullable": true,
+          "name": "restricted_curtailable_mw",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional short excerpt of the cited evidence.",
+          "nullable": true,
+          "name": "evidence_excerpt",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "derate_id": "DERATE-000001",
+            "asset_id": "BESS-ATX-01",
+            "observed_at": "2026-07-20T15:30:00Z",
+            "effective_start_utc": "2026-07-20T20:00:00Z",
+            "effective_end_utc": "2026-07-21T00:00:00Z",
+            "restricted_max_discharge_mw": "0.90",
+            "restricted_delivered_efficiency_pct": null,
+            "restricted_available_mwh": null,
+            "restricted_curtailable_mw": null,
+            "evidence_source": "ScadaBox",
+            "evidence_path": "/telemetry/2026-07-20/CAMPUS-ATX-01/inverters/BESS-ATX-01-thermal.log",
+            "status": "active",
+            "withdrawn_reason": null,
+            "binding": true,
+            "warnings": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "invalid_argument",
+              "message": "At least one restricted attribute is required",
+              "field": "restricted_max_discharge_mw"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_telemetry_read",
+      "goal": "Intake a cited ScadaBox telemetry read as a new immutable interval-series revision so calculations can cite exact evidence.",
+      "behavior": "Validates kind, subject, unit compatibility, interval grid, ascending unique timestamps and source path under /telemetry/2026-07-20/CAMPUS-ATX-01/. If event_id is supplied it must be a known event and intervals must fall on the event local date. If series_id is supplied, kind, subject_id, unit and interval_minutes must match the existing series and a new revision is appended; otherwise a new series is created at revision 1. Every slot from first to last timestamp must be present; mark absent values as quality missing with null value. Sets source telemetry_read, expected_interval_count to the slot count, gap_count to missing entries and coverage_complete to gap_count zero. Refuses malformed input and does not silently interpolate.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Series kind, such as load_mw, bess_soc_pct or flex_load_mw.",
+          "enum": [
+            "load_mw",
+            "solar_mw",
+            "bess_soc_pct",
+            "bess_power_mw",
+            "flex_load_mw",
+            "curtailment_mw"
+          ],
+          "name": "kind",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Measured point: CAMPUS-ATX-01, BESS-ATX-01, GPU-POOL-B, DEPOT-EV-01 or HVAC-ZONE-WEST.",
+          "name": "subject_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "W, kW or MW for power kinds; percent for bess_soc_pct.",
+          "enum": [
+            "W",
+            "kW",
+            "MW",
+            "Wh",
+            "kWh",
+            "MWh",
+            "percent"
+          ],
+          "name": "unit",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Interval width in minutes; 1, 5 or 15.",
+          "enum": [
+            1,
+            5,
+            15
+          ],
+          "name": "interval_minutes",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inclusive UTC instant that must equal the first interval timestamp.",
+          "name": "start_utc",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Objects {ts_utc, value, quality}; a missing quality requires a null value and every slot between the first and last timestamp must be present.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "nullable": true
+            }
+          },
+          "name": "intervals",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Cited ScadaBox path under /telemetry/2026-07-20/CAMPUS-ATX-01/.",
+          "name": "source_path",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "UTC instant the source file was read; must not be after current time.",
+          "name": "source_read_at",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional existing series to append a revision to; omit to create a new series.",
+          "nullable": true,
+          "name": "series_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional cited DR event attaching the series to the case.",
+          "nullable": true,
+          "name": "event_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "series_id": "SERIES-BESS-ATX-01-SOC-20260720-AM",
+            "revision": 2,
+            "kind": "bess_soc_pct",
+            "subject_id": "BESS-ATX-01",
+            "unit": "percent",
+            "interval_minutes": 15,
+            "start_utc": "2026-07-20T13:45:00Z",
+            "end_utc": "2026-07-20T14:00:00Z",
+            "interval_count": 1,
+            "expected_interval_count": 1,
+            "gap_count": 0,
+            "coverage_complete": true,
+            "event_id": "DR-2026-0720-PEAK",
+            "source": "telemetry_read",
+            "source_path": "/telemetry/2026-07-20/CAMPUS-ATX-01/bess/BESS-ATX-01-soc.jsonl",
+            "source_read_at": "2026-07-20T14:00:00Z",
+            "recorded_at": "2026-07-20T14:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "invalid_argument",
+              "message": "source_path must be under /telemetry/2026-07-20/CAMPUS-ATX-01/",
+              "field": "source_path"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "save_energy_calculation",
+      "goal": "Persist a computed derivation as version 1 of a new versioned energy calculation, preserving cited inputs and results.",
+      "behavior": "Accepts only a derivation_id produced by a compute tool in this environment. The supplied calculation_kind must match the derivation kind. title must be non-empty; event_id is required for bess_dispatch and dr_settlement and must match the derivation event. basis must be projected or measured. Creates an active calculation head and immutable version 1 with inputs, results, evidence, content_hash, derivation_id and created_by set to the single signed-in analyst. Refuses unknown derivation, kind mismatch, missing event citation, empty title or invalid basis.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Handle returned by evaluate_energy_formula, compute_load_statistics, compute_bess_dispatch, convert_energy_units or calculate_dr_settlement in this environment.",
+          "name": "derivation_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must match the derivation: formula, load_statistics, bess_dispatch, unit_conversion or dr_settlement.",
+          "enum": [
+            "formula",
+            "load_statistics",
+            "bess_dispatch",
+            "unit_conversion",
+            "dr_settlement"
+          ],
+          "name": "calculation_kind",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty human-readable calculation title.",
+          "name": "title",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "projected for a planning estimate or measured for settled measured evidence.",
+          "enum": [
+            "projected",
+            "measured"
+          ],
+          "name": "basis",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Cited DR event; required for bess_dispatch and dr_settlement and must match the derivation.",
+          "nullable": true,
+          "name": "event_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "calculation_id": "CALC-000001",
+            "calculation_kind": "dr_settlement",
+            "title": "Projected DR settlement, main path",
+            "event_id": "DR-2026-0720-PEAK",
+            "status": "active",
+            "current_version": 1,
+            "version_count": 1,
+            "version": {
+              "version": 1,
+              "status": "active",
+              "basis": "projected",
+              "inputs": {
+                "event_id": "DR-2026-0720-PEAK",
+                "delivered_mwh": "18.008",
+                "terms_version": 1,
+                "bess_derivation_id": "der-0004",
+                "measured_series_id": null
+              },
+              "results": {
+                "settled_mwh": "18.00",
+                "incentive_usd": "3240.00",
+                "avoided_peak_cost_usd": "4320.00",
+                "shortfall_penalty_usd": "0.00",
+                "net_usd": "7560.00"
+              },
+              "evidence": [
+                {
+                  "evidence_kind": "event_reference",
+                  "ref": "DR-2026-0720-PEAK",
+                  "cited_at": "2026-07-20T14:00:00Z"
+                },
+                {
+                  "evidence_kind": "program_terms",
+                  "ref": "PT-ERCOT-SOUTH-AUSTIN-2026-07:1",
+                  "cited_at": "2026-07-20T14:00:00Z"
+                }
+              ],
+              "content_hash": "sha256:def456",
+              "derivation_id": "der-0006",
+              "created_at": "2026-07-20T14:00:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "invalid_argument",
+              "message": "calculation_kind does not match the derivation",
+              "field": "calculation_kind"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_interval_series",
+      "goal": "Discover cited interval series by kind, subject, event, source and window overlap before a computation or settlement citation.",
+      "behavior": "Filters series metadata without interval bodies. If either window_start_utc or window_end_utc is supplied, both must be supplied and the series interval must overlap the half-open query window. Sorts by recorded_at newest first, then series_id, then descending revision. Returns total, limit, offset and items. Refuses malformed windows or negative limit or offset.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional series kind filter.",
+          "enum": [
+            "load_mw",
+            "solar_mw",
+            "bess_soc_pct",
+            "bess_power_mw",
+            "flex_load_mw",
+            "curtailment_mw",
+            null
+          ],
+          "nullable": true,
+          "name": "kind",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional asset or point identifier filter.",
+          "nullable": true,
+          "name": "subject_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional cited DR event filter.",
+          "nullable": true,
+          "name": "event_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional origin filter, fixture or telemetry_read.",
+          "enum": [
+            "fixture",
+            "telemetry_read",
+            null
+          ],
+          "nullable": true,
+          "name": "source",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional inclusive UTC query start; requires window_end_utc.",
+          "nullable": true,
+          "name": "window_start_utc",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exclusive UTC query end; requires window_start_utc.",
+          "nullable": true,
+          "name": "window_end_utc",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Maximum rows returned; default 50, must be positive.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Zero-based row offset; default 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 2,
+            "limit": 50,
+            "offset": 0,
+            "items": [
+              {
+                "series_id": "SERIES-CAMPUS-LOAD-20260719",
+                "revision": 1,
+                "kind": "load_mw",
+                "subject_id": "CAMPUS-ATX-01",
+                "unit": "MW",
+                "interval_minutes": 15,
+                "start_utc": "2026-07-19T05:00:00Z",
+                "end_utc": "2026-07-20T05:00:00Z",
+                "interval_count": 96,
+                "gap_count": 0,
+                "coverage_complete": true,
+                "source": "fixture",
+                "event_id": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "invalid_argument",
+              "message": "window_start_utc and window_end_utc must be supplied together",
+              "field": "window_end_utc"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "supersede_energy_calculation",
+      "goal": "Correct a saved calculation by appending a new immutable version while preserving the prior version and its cited evidence.",
+      "behavior": "Requires an existing active calculation, expected_version equal to current_version, a known derivation of the same kind and event, a change_reason of at least 10 characters, and content different from the current version. Creates version n+1 active, marks version n superseded with superseded_by_version n+1 and leaves its content and content_hash unchanged; updates the head current_version. Inherits the head title and event and the current basis. Refuses stale expected_version, voided calculation, no-op content, missing reason or mismatched derivation.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Active calculation head to correct.",
+          "name": "calculation_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version the caller expects to replace; a stale value is refused.",
+          "name": "expected_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Handle from a new compute run with the corrected inputs and evidence.",
+          "name": "derivation_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Substantive reason for the correction; at least 10 characters.",
+          "name": "change_reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "calculation_id": "CALC-000001",
+            "status": "active",
+            "current_version": 2,
+            "version_count": 2,
+            "version": {
+              "version": 2,
+              "status": "active",
+              "basis": "projected",
+              "supersedes_version": 1,
+              "superseded_by_version": null,
+              "change_reason": "Inverter thermal derate restricts BESS-ATX-01 to 0.90 MW",
+              "results": {
+                "delivered_mwh": "3.60",
+                "average_mw": "0.90",
+                "ending_soc_pct": "30.63157894736842105263157895",
+                "limiting_factor": "power_limited"
+              },
+              "content_hash": "sha256:ghi789",
+              "derivation_id": "der-0007",
+              "created_at": "2026-07-20T15:35:00Z"
+            },
+            "superseded_version": {
+              "version": 1,
+              "status": "superseded",
+              "superseded_by_version": 2,
+              "content_hash": "sha256:def456"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "conflict",
+              "message": "expected_version does not match current_version",
+              "field": "expected_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_energy_calculation",
+      "goal": "Terminally void the current version of a calculation when its evidence or use is invalid, without pretending downstream artifacts were retracted.",
+      "behavior": "Requires an existing active calculation, expected_version equal to current_version and a void_reason of at least 10 characters. Marks the current version voided, sets the head status voided and current_version unchanged; no further supersede or void is allowed. Returns the voided head, the voided version and a downstream_citations_notice listing any locally known downstream citations; PowerCalc cannot retract permits, staged schedules or quotas. Recovery is by saving a new calculation that cites the surviving evidence. Refuses stale expected_version, already voided calculation or missing reason.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Active calculation head to void.",
+          "name": "calculation_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version the caller expects to void; a stale value is refused.",
+          "name": "expected_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Reason for terminal voiding; at least 10 characters.",
+          "name": "void_reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "calculation_id": "CALC-000001",
+            "status": "voided",
+            "current_version": 2,
+            "version_count": 2,
+            "voided_version": {
+              "version": 2,
+              "status": "voided",
+              "void_reason": "Evidence invalidated; a replacement calculation is required"
+            },
+            "downstream_citations_notice": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "conflict",
+              "message": "Calculation is already voided",
+              "field": "calculation_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_asset_derate",
+      "goal": "Retire a restrictive derate record with a reason when later evidence clears it, while preserving the original record and its citations.",
+      "behavior": "Requires an existing active derate and a withdraw_reason of at least 10 characters. Sets status withdrawn and records the reason; the original restricted values and evidence remain readable through get_case_basis. Future computations ignore the withdrawn derate, while previously saved calculation versions keep citing its derate_id. Refuses an unknown or already withdrawn derate.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Derate record from record_asset_derate or get_case_basis.",
+          "name": "derate_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Reason the restriction no longer applies; at least 10 characters.",
+          "name": "withdraw_reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "derate_id": "DERATE-000001",
+            "asset_id": "BESS-ATX-01",
+            "status": "withdrawn",
+            "withdrawn_reason": "Thermal log cleared by follow-up inspection",
+            "restricted_max_discharge_mw": "0.90",
+            "evidence_path": "/telemetry/2026-07-20/CAMPUS-ATX-01/inverters/BESS-ATX-01-thermal.log"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "conflict",
+              "message": "Derate is already withdrawn",
+              "field": "derate_id"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

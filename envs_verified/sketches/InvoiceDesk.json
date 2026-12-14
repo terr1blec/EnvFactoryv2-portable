@@ -1,0 +1,2325 @@
+{
+  "name": "InvoiceDesk",
+  "description": "Northlight Studio's deposit-invoicing desk in Providence: the bookkeeper mirrors signed acceptances and proposal revision standings, checks that signing is complete for the current revision, issues the 50% USD deposit invoice due Net 15, records and reverses payments, and voids and re-issues when a scope change supersedes the billed revision.",
+  "domain": "finance",
+  "entities": [
+    {
+      "name": "AcceptanceBasis",
+      "role": "The bookkeeper's local mirror of one SignoffDesk signed acceptance; it is the only authority that lets a proposal revision be billed, and it supplies the accepted fee, signer identity and signing time the invoice and StudioFloor read.",
+      "visibility": "direct",
+      "lifecycle": "Created and re-recorded only by record_acceptance, which stores an already-obtained SignoffDesk acceptance payload idempotently by acceptance_reference: identical re-records change nothing, a differing payload increments mirror_version and appends an AuditEvent holding the before/after values so the prior mirror is never erased. Read by list_acceptances, get_acceptance (which derives signing_status, revision_status and billing_eligibility) and preview_deposit; consumed by create_deposit_invoice, issue_deposit_invoice and reissue_deposit_invoice. The peer-supplied state is never overwritten by local judgment: staleness and eligibility are derived against the recorded revision standings, so re-recording a corrected peer state is the only way to clear a blocking peer state.",
+      "fields": [
+        {
+          "name": "acceptance_reference",
+          "type": "string",
+          "description": "SignoffDesk acceptance identity, e.g. ACC-2001; unique key of the mirror and the identifier create_deposit_invoice and preview_deposit take."
+        },
+        {
+          "name": "envelope_reference",
+          "type": "string",
+          "description": "SignoffDesk signature envelope the acceptance came from, e.g. ENV-3001; copied onto the deposit invoice for traceability."
+        },
+        {
+          "name": "proposal_reference",
+          "type": "string",
+          "description": "ProposalDesk proposal the acceptance covers, e.g. PROP-1001; groups the acceptance with its revision standings and with any live invoice."
+        },
+        {
+          "name": "revision_number",
+          "type": "integer",
+          "description": "Proposal revision the client accepted (1, 2, ...). Must equal the highest recorded ProposalRevisionStanding revision for the proposal to be billable; it is a proposal revision, never an asset revision."
+        },
+        {
+          "name": "asset_reference",
+          "type": "string",
+          "description": "DesignLibrary editable asset the accepted revision cites, e.g. AST-1001; read back so StudioFloor knows which asset the acceptance covers."
+        },
+        {
+          "name": "asset_revision",
+          "type": "integer",
+          "description": "DesignLibrary asset revision number covered by the acceptance; read back separately from the proposal revision number."
+        },
+        {
+          "name": "export_reference",
+          "type": "string",
+          "description": "Completed DesignLibrary export cited by the accepted proposal, e.g. EXP-4001; read back with its format."
+        },
+        {
+          "name": "export_format",
+          "type": "string",
+          "description": "Export file format as delivered: PDF or PNG."
+        },
+        {
+          "name": "accepted_fee_total_usd",
+          "type": "number",
+          "description": "Accepted fee total in USD with 2 decimals, taken verbatim from the SignoffDesk acceptance; the sole basis for the 50% deposit, never recomputed from fee lines."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Currency of the accepted fee; billing requires USD."
+        },
+        {
+          "name": "signer_name",
+          "type": "string",
+          "description": "Name of the client signatory who accepted the revision; read back with signer_role for the billing and scheduling record."
+        },
+        {
+          "name": "signer_role",
+          "type": "string",
+          "description": "Role the signer held on the envelope, e.g. client signatory."
+        },
+        {
+          "name": "signed_at",
+          "type": "string",
+          "description": "Client signing instant in studio local time (America/New_York, ISO 8601 with offset), e.g. 2026-07-20T11:12:00-04:00; must not precede the covered revision's issued_at."
+        },
+        {
+          "name": "studio_signer_name",
+          "type": "string",
+          "description": "Name of the studio signatory who countersigned the envelope."
+        },
+        {
+          "name": "studio_signed_at",
+          "type": "string",
+          "description": "Countersigning instant in studio local time, ISO 8601 with offset."
+        },
+        {
+          "name": "completed_at",
+          "type": "string",
+          "description": "Instant the envelope reached completed status, studio local time with offset."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "Peer-supplied envelope outcome: valid, void, expired or superseded. Only valid is billable; a caller assertion cannot override it."
+        },
+        {
+          "name": "state_reason",
+          "type": "string",
+          "description": "Peer-supplied explanation when state is void, expired or superseded; null when valid. Read back by get_acceptance and list_acceptances."
+        },
+        {
+          "name": "superseded_by_revision",
+          "type": "integer",
+          "description": "Proposal revision that replaced this acceptance, when SignoffDesk superseded the envelope; null otherwise."
+        },
+        {
+          "name": "mirror_version",
+          "type": "integer",
+          "description": "Starts at 1 and increments each time record_acceptance stores a differing payload for the same acceptance_reference, so a correction is visible without destroying the earlier copy."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "UTC instant the current mirror version was recorded, e.g. 2026-07-20T14:05:00Z."
+        },
+        {
+          "name": "recorded_by",
+          "type": "string",
+          "description": "Operator who recorded the mirror; always the signed-in bookkeeper."
+        }
+      ]
+    },
+    {
+      "name": "ProposalRevisionStanding",
+      "role": "The bookkeeper's local mirror of the ProposalDesk revision facts needed to judge whether an acceptance still names the current revision, and to cross-check the accepted fee against the revision the client signed.",
+      "visibility": "direct",
+      "lifecycle": "Created and re-recorded by record_revision_standing, keyed on the pair (proposal_reference, revision_number); a differing payload increments mirror_version and appends an AuditEvent with before/after values. Read by list_revision_standings, get_acceptance and preview_deposit; consumed by create_deposit_invoice and issue_deposit_invoice to decide revision currency and fee agreement. The highest recorded revision_number for a proposal is the current revision, and recording a higher one is what makes earlier acceptances non-billable and flags live invoices for the earlier revision as superseded - no acceptance or invoice record is rewritten by that recording.",
+      "fields": [
+        {
+          "name": "proposal_reference",
+          "type": "string",
+          "description": "ProposalDesk proposal reference, e.g. PROP-1001; with revision_number it forms the identity of the standing record."
+        },
+        {
+          "name": "revision_number",
+          "type": "integer",
+          "description": "Proposal revision number; the highest value recorded for a proposal is the current revision that a billable acceptance must name."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "Peer-supplied revision state: awaiting_approval, accepted or superseded. A current revision that is itself marked superseded blocks billing until the newer revision is recorded."
+        },
+        {
+          "name": "fee_total_usd",
+          "type": "number",
+          "description": "Revision fee total in USD with 2 decimals as issued by ProposalDesk; must agree with the acceptance's accepted_fee_total_usd for the acceptance to be billable."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Currency of the revision fee; must be USD to bill."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "Instant ProposalDesk issued the revision, studio local time with offset; an acceptance signed before this instant is contradictory evidence and blocks billing."
+        },
+        {
+          "name": "supersedes_revision",
+          "type": "integer",
+          "description": "Earlier revision this revision replaces, e.g. 1 when recording revision 2; null for revision 1."
+        },
+        {
+          "name": "superseded_by_revision",
+          "type": "integer",
+          "description": "Later revision that replaced this one, when the peer reports it; null while current."
+        },
+        {
+          "name": "mirror_version",
+          "type": "integer",
+          "description": "Starts at 1 and increments when record_revision_standing stores a differing payload for the same proposal and revision."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "UTC instant the current mirror version was recorded."
+        }
+      ]
+    },
+    {
+      "name": "DepositInvoice",
+      "role": "The invoice of record for one acceptance and one proposal revision: the 50% USD deposit with its Net 15 due date, payment state and void/replacement chain, and the object StudioFloor reads to confirm a settled deposit.",
+      "visibility": "direct",
+      "lifecycle": "Created as DRAFT by create_deposit_invoice (or reissue_deposit_invoice from a voided invoice), corrected by update_deposit_invoice, discarded by discard_deposit_invoice, numbered and moved to ISSUED by issue_deposit_invoice, settled by record_payment and unsettled by reverse_payment, retired by void_deposit_invoice. DRAFT -> ISSUED -> PAID; DRAFT -> DISCARDED; ISSUED -> VOIDED only while amount_paid_usd is 0; PAID returns to ISSUED only through reverse_payment. VOIDED and DISCARDED are terminal and immutable; every terminal record, its lines, payments and audit events stay readable through get_invoice and list_invoices. Xero status mapping: ISSUED corresponds to AUTHORISED, DISCARDED to DELETED.",
+      "fields": [
+        {
+          "name": "invoice_reference",
+          "type": "string",
+          "description": "Local invoice identity allocated at draft creation, e.g. DINV-0001, immutable and never reissued; the identifier StudioFloor and every invoice tool take."
+        },
+        {
+          "name": "invoice_number",
+          "type": "string",
+          "description": "Studio-visible sequential number, e.g. INV-0001, allocated only when the invoice is issued; null while DRAFT and never reused once issued, including after a void."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "DRAFT, ISSUED, PAID, VOIDED or DISCARDED; set only by the lifecycle tools, never by a caller parameter."
+        },
+        {
+          "name": "proposal_reference",
+          "type": "string",
+          "description": "Proposal the invoice bills, copied from the acceptance."
+        },
+        {
+          "name": "revision_number",
+          "type": "integer",
+          "description": "Proposal revision billed, copied from the acceptance; compared with the highest recorded revision standing to derive supersession_state."
+        },
+        {
+          "name": "acceptance_reference",
+          "type": "string",
+          "description": "Acceptance that authorises the invoice, copied from the acceptance mirror."
+        },
+        {
+          "name": "envelope_reference",
+          "type": "string",
+          "description": "Signature envelope behind the acceptance, copied for traceability."
+        },
+        {
+          "name": "bill_to_name",
+          "type": "string",
+          "description": "Client business billed; operator-supplied at draft creation and audited-correctable afterwards, since the acceptance record carries no billing party."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Always USD; fixed by the desk."
+        },
+        {
+          "name": "issue_date",
+          "type": "string",
+          "description": "Invoice date (YYYY-MM-DD) chosen at draft creation, defaulting to the current studio local date and never later than it; preserved unchanged through issue and correctable only while DRAFT."
+        },
+        {
+          "name": "due_date",
+          "type": "string",
+          "description": "issue_date + 15 calendar days under NET_15, e.g. 2026-07-20 -> 2026-08-04; recomputed only when a draft's issue_date is corrected."
+        },
+        {
+          "name": "payment_terms_code",
+          "type": "string",
+          "description": "Always NET_15; the only term this desk issues."
+        },
+        {
+          "name": "deposit_percentage",
+          "type": "number",
+          "description": "Always 50, the shared deposit share of the accepted fee."
+        },
+        {
+          "name": "accepted_fee_total_usd",
+          "type": "number",
+          "description": "Accepted fee copied from the acceptance at draft creation; not editable, because a changed amount requires void and re-issue."
+        },
+        {
+          "name": "subtotal_usd",
+          "type": "number",
+          "description": "Sum of line amounts in USD, 2 decimals; equals the deposit amount."
+        },
+        {
+          "name": "total_usd",
+          "type": "number",
+          "description": "subtotal plus zero tax, in USD, 2 decimals."
+        },
+        {
+          "name": "amount_paid_usd",
+          "type": "number",
+          "description": "Sum of applied PaymentRecords, in USD, 2 decimals; recomputed on every payment and reversal."
+        },
+        {
+          "name": "amount_due_usd",
+          "type": "number",
+          "description": "total_usd - amount_paid_usd while ISSUED or PAID; 0 once VOIDED or DISCARDED."
+        },
+        {
+          "name": "payment_state",
+          "type": "string",
+          "description": "UNPAID, PARTIALLY_PAID or PAID, derived from amounts; the value StudioFloor mirrors as paid status."
+        },
+        {
+          "name": "reference",
+          "type": "string",
+          "description": "Free-text invoice reference, e.g. Deposit 50% PROP-1001 rev 2; operator-supplied and audited-correctable."
+        },
+        {
+          "name": "memo",
+          "type": "string",
+          "description": "Optional memo shown on the invoice; operator-supplied and audited-correctable."
+        },
+        {
+          "name": "replaces_invoice_reference",
+          "type": "string",
+          "description": "Voided invoice this one replaces, set by reissue_deposit_invoice; null for a first issue."
+        },
+        {
+          "name": "replaced_by_invoice_reference",
+          "type": "string",
+          "description": "Replacement invoice set on a voided invoice when its replacement draft is created; null until then."
+        },
+        {
+          "name": "void_reason_code",
+          "type": "string",
+          "description": "ReferenceCatalog void reason recorded by void_deposit_invoice; null unless VOIDED."
+        },
+        {
+          "name": "voided_at",
+          "type": "string",
+          "description": "Studio local instant of the void, ISO 8601 with offset; null unless VOIDED."
+        },
+        {
+          "name": "discard_reason_code",
+          "type": "string",
+          "description": "ReferenceCatalog discard reason recorded by discard_deposit_invoice; null unless DISCARDED."
+        },
+        {
+          "name": "paid_on_date",
+          "type": "string",
+          "description": "Studio local date the invoice became fully paid; set on full settlement and cleared by a payment reversal."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "UTC instant the draft was created."
+        },
+        {
+          "name": "created_by",
+          "type": "string",
+          "description": "Operator who created the draft; always the signed-in bookkeeper."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "UTC instant of the most recent change to the invoice."
+        }
+      ]
+    },
+    {
+      "name": "InvoiceLine",
+      "role": "The ordered cost line of a deposit invoice; the single 50% deposit line whose amount is always re-derived from the accepted fee and never hand-typed.",
+      "visibility": "direct",
+      "lifecycle": "Created with the invoice draft by create_deposit_invoice or reissue_deposit_invoice, re-derived by update_deposit_invoice only while the invoice is DRAFT, and read back inside get_invoice and list_invoices. Lines are never edited on an ISSUED, PAID, VOIDED or DISCARDED invoice; a wrong amount after issue requires void and re-issue. Lines survive void and discard so the retired record stays inspectable.",
+      "fields": [
+        {
+          "name": "line_number",
+          "type": "integer",
+          "description": "1-based position of the line on the invoice; a deposit invoice has exactly one line numbered 1."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Line text, e.g. Deposit (50% of accepted fee); carries the proposal reference and revision for readability."
+        },
+        {
+          "name": "quantity",
+          "type": "number",
+          "description": "Always 1 for the deposit line."
+        },
+        {
+          "name": "unit_amount_usd",
+          "type": "number",
+          "description": "Deposit amount in USD, 2 decimals, derived as accepted_fee_total_usd x 50% rounded half-up; identical to line_amount_usd."
+        },
+        {
+          "name": "line_amount_usd",
+          "type": "number",
+          "description": "quantity x unit_amount_usd, 2 decimals; sums into the invoice subtotal."
+        },
+        {
+          "name": "account_code",
+          "type": "string",
+          "description": "Revenue account code from the reference catalogue, always 200 (Sales) for the deposit line."
+        },
+        {
+          "name": "tax_type",
+          "type": "string",
+          "description": "Tax treatment from the reference catalogue, always NONE, so the invoice total equals the deposit."
+        }
+      ]
+    },
+    {
+      "name": "PaymentRecord",
+      "role": "A payment the bookkeeper observes against one invoice; the applied records sum to amount_paid_usd and drive payment_state, and a reversed record is the prerequisite for voiding a paid invoice.",
+      "visibility": "direct",
+      "lifecycle": "Appended by record_payment against an ISSUED or partially paid invoice, and marked reversed by reverse_payment with a reason code. Applied records can never be edited or deleted; a reversal keeps the original amount, timestamp and bank reference readable while removing its contribution from amount_paid_usd. Reversed records remain in the invoice's payments array for audit.",
+      "fields": [
+        {
+          "name": "payment_reference",
+          "type": "string",
+          "description": "Local payment identity allocated by record_payment, e.g. PAY-0001; used by reverse_payment."
+        },
+        {
+          "name": "invoice_reference",
+          "type": "string",
+          "description": "Invoice the payment was applied to."
+        },
+        {
+          "name": "amount_usd",
+          "type": "number",
+          "description": "Amount received in USD, 2 decimals, greater than zero and never more than the invoice amount_due_usd at the time it is recorded."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Instant the funds were received, studio local time with offset, not earlier than the invoice issue_date and not later than the current time."
+        },
+        {
+          "name": "method_code",
+          "type": "string",
+          "description": "How the money arrived: BANK_TRANSFER, CHEQUE, CARD or CASH."
+        },
+        {
+          "name": "bank_reference",
+          "type": "string",
+          "description": "Bank or cheque reference supplied by the bookkeeper; must be unique among applied payments on the same invoice."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "applied while contributing to amount_paid_usd; reversed once reverse_payment has retired its contribution."
+        },
+        {
+          "name": "reversed_at",
+          "type": "string",
+          "description": "Studio local instant of the reversal, with offset; null while applied."
+        },
+        {
+          "name": "reversal_reason_code",
+          "type": "string",
+          "description": "ReferenceCatalog reversal reason: APPLIED_TO_WRONG_INVOICE, FUNDS_RETURNED or DUPLICATE_PAYMENT; null while applied."
+        }
+      ]
+    },
+    {
+      "name": "AuditEvent",
+      "role": "Append-only trail of every write to the desk's records, so a correction, void, re-issue or payment reversal can be verified after the fact without any prior value being erased.",
+      "visibility": "indirect",
+      "lifecycle": "Appended automatically by every mutating tool with actor, event type, occurred_at and before/after values, and read by list_audit_events. Events are never updated or deleted; they are the only place a superseded mirror payload, a corrected bill_to_name or an old due date remains visible.",
+      "fields": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Monotonic local identity, e.g. EVT-0001, allocated in append order."
+        },
+        {
+          "name": "occurred_at",
+          "type": "string",
+          "description": "UTC instant of the write, taken from the environment clock."
+        },
+        {
+          "name": "actor",
+          "type": "string",
+          "description": "Operator who performed the write; always the signed-in bookkeeper."
+        },
+        {
+          "name": "event_type",
+          "type": "string",
+          "description": "One of ACCEPTANCE_MIRRORED, ACCEPTANCE_MIRROR_CORRECTED, REVISION_STANDING_MIRRORED, REVISION_STANDING_MIRROR_CORRECTED, INVOICE_DRAFT_CREATED, INVOICE_CORRECTED, INVOICE_DISCARDED, INVOICE_ISSUED, PAYMENT_RECORDED, PAYMENT_REVERSED, INVOICE_VOIDED, INVOICE_REISSUED."
+        },
+        {
+          "name": "subject_type",
+          "type": "string",
+          "description": "Record class the event concerns: acceptance, revision_standing, invoice or payment."
+        },
+        {
+          "name": "subject_reference",
+          "type": "string",
+          "description": "Identity of the affected record, e.g. DINV-0001, ACC-2001, PAY-0001, or PROP-1001 rev 2 for a revision standing."
+        },
+        {
+          "name": "before",
+          "type": "object",
+          "description": "The changed fields and their prior values; empty object for a creation."
+        },
+        {
+          "name": "after",
+          "type": "object",
+          "description": "The same fields and their new values; empty object for a retirement that sets no new value."
+        }
+      ]
+    },
+    {
+      "name": "ReferenceCatalog",
+      "role": "The closed vocabularies and fixed terms every write validates against and every readback cites: statuses, payment states, reason codes, payment methods, account code, tax type, deposit share, term and currency.",
+      "visibility": "indirect",
+      "lifecycle": "Seeded read-only with the environment and returned by get_reference_data; no tool mutates it, and no tool accepts a code outside it. It is the discovery route for every closed-set parameter value.",
+      "fields": [
+        {
+          "name": "invoice_statuses",
+          "type": "array",
+          "description": "DRAFT, ISSUED, PAID, VOIDED, DISCARDED."
+        },
+        {
+          "name": "payment_states",
+          "type": "array",
+          "description": "UNPAID, PARTIALLY_PAID, PAID."
+        },
+        {
+          "name": "void_reason_codes",
+          "type": "array",
+          "description": "SCOPE_CHANGE_SUPERSEDED_REVISION, WRONG_REVISION_KEYED, WRONG_AMOUNT_KEYED, ACCEPTANCE_INVALIDATED, DUPLICATE_INVOICE, CLIENT_WITHDREW."
+        },
+        {
+          "name": "discard_reason_codes",
+          "type": "array",
+          "description": "DRAFT_IN_ERROR, SUPERSEDED_BEFORE_ISSUE."
+        },
+        {
+          "name": "payment_method_codes",
+          "type": "array",
+          "description": "BANK_TRANSFER, CHEQUE, CARD, CASH."
+        },
+        {
+          "name": "payment_reversal_reason_codes",
+          "type": "array",
+          "description": "APPLIED_TO_WRONG_INVOICE, FUNDS_RETURNED, DUPLICATE_PAYMENT."
+        },
+        {
+          "name": "payment_terms",
+          "type": "array",
+          "description": "One entry: NET_15 with net_days 15, counted in calendar days from issue_date."
+        },
+        {
+          "name": "deposit_percentage",
+          "type": "number",
+          "description": "50, the fixed share of the accepted fee billed as the deposit."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "USD, the only currency this desk issues."
+        },
+        {
+          "name": "account_codes",
+          "type": "array",
+          "description": "One entry: 200, Sales - the default deposit income account used on the invoice line."
+        },
+        {
+          "name": "tax_types",
+          "type": "array",
+          "description": "One entry: NONE - no tax applied to the deposit line."
+        },
+        {
+          "name": "timezone",
+          "type": "string",
+          "description": "America/New_York, the studio local zone used for issue dates, due dates and payment timestamps."
+        },
+        {
+          "name": "amount_decimals",
+          "type": "integer",
+          "description": "2, the stored precision for every USD amount, with HALF_UP rounding applied to the deposit computation."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "create_deposit_invoice",
+      "goal": "Open the deposit invoice draft for a signed acceptance, computing the 50% USD deposit and the Net 15 due date, so the bookkeeper can review the money before consuming an invoice number.",
+      "behavior": "Applies all billing gates and refuses unless every one holds: the acceptance is mirrored (else ACCEPTANCE_NOT_FOUND); a revision standing exists for its proposal (REVISION_STANDING_MISSING); the acceptance state is valid (ACCEPTANCE_NOT_VALID, naming the state); its revision_number equals the highest recorded revision for the proposal (STALE_REVISION, naming the current revision); accepted_fee_total_usd > 0 and currency USD (FEE_NOT_BILLABLE); the accepted fee equals that revision's fee_total_usd (FEE_DISAGREES_WITH_REVISION); no live invoice in DRAFT, ISSUED or PAID exists for the same proposal and revision (LIVE_INVOICE_EXISTS, naming the existing invoice_reference); and the acceptance is not already invoiced by a non-voided, non-discarded invoice (ACCEPTANCE_ALREADY_INVOICED). A caller cannot assert eligibility past these gates. issue_date defaults to the current studio local date and may not be later than it; due_date is issue_date + 15 calendar days. On success it allocates invoice_reference (DINV-nnnn), copies proposal, revision, acceptance, envelope and accepted fee from the acceptance, stores the single line at quantity 1, unit amount = accepted fee x 50% rounded half-up to 2 decimals with account_code 200 and tax_type NONE, sets subtotal = total = deposit, amount_paid 0, amount_due = total, payment_state UNPAID, status DRAFT, invoice_number null, and appends an INVOICE_DRAFT_CREATED AuditEvent. No invoice number is consumed until issue.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Signed acceptance that authorises the deposit, e.g. ACC-2001.",
+          "name": "acceptance_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Client business billed, e.g. Meridian Coffee Roasters.",
+          "name": "bill_to_name",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Free-text reference; defaults to 'Deposit 50% <proposal> rev <revision>'.",
+          "nullable": true,
+          "name": "reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional memo printed on the invoice.",
+          "nullable": true,
+          "name": "memo",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Invoice date as YYYY-MM-DD, not later than the current studio local date; defaults to today in America/New_York.",
+          "nullable": true,
+          "name": "issue_date",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "invoice": {
+              "invoice_reference": "DINV-0001",
+              "invoice_number": null,
+              "status": "DRAFT",
+              "proposal_reference": "PROP-1001",
+              "revision_number": 1,
+              "acceptance_reference": "ACC-2001",
+              "envelope_reference": "ENV-3001",
+              "bill_to_name": "Meridian Coffee Roasters",
+              "currency": "USD",
+              "issue_date": "2026-07-20",
+              "due_date": "2026-08-04",
+              "payment_terms_code": "NET_15",
+              "deposit_percentage": 50,
+              "accepted_fee_total_usd": 4800.0,
+              "subtotal_usd": 2400.0,
+              "total_usd": 2400.0,
+              "amount_paid_usd": 0.0,
+              "amount_due_usd": 2400.0,
+              "payment_state": "UNPAID",
+              "reference": "Deposit 50% PROP-1001 rev 1",
+              "memo": null,
+              "replaces_invoice_reference": null,
+              "replaced_by_invoice_reference": null,
+              "void_reason_code": null,
+              "voided_at": null,
+              "discard_reason_code": null,
+              "paid_on_date": null,
+              "created_at": "2026-07-20T14:10:00Z",
+              "created_by": "bookkeeper",
+              "updated_at": "2026-07-20T14:10:00Z",
+              "lines": [
+                {
+                  "line_number": 1,
+                  "description": "Deposit (50% of accepted fee) - PROP-1001 rev 1",
+                  "quantity": 1,
+                  "unit_amount_usd": 2400.0,
+                  "line_amount_usd": 2400.0,
+                  "account_code": "200",
+                  "tax_type": "NONE"
+                }
+              ],
+              "payments": []
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "STALE_REVISION",
+              "message": "Acceptance ACC-2001 covers revision 1 but revision 2 is the current revision of PROP-1001; bill the current revision.",
+              "field": "acceptance_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_deposit_invoice",
+      "goal": "Retire a never-issued draft that was created in error, freeing its acceptance for a fresh draft while keeping the discarded record readable.",
+      "behavior": "Preconditions: invoice_reference exists (INVOICE_NOT_FOUND); status is DRAFT (ISSUED, PAID, VOIDED and DISCARDED are refused with INVOICE_NOT_DRAFT); discard_reason_code is one of DRAFT_IN_ERROR or SUPERSEDED_BEFORE_ISSUE (INVALID_DISCARD_REASON). Sets status DISCARDED, discard_reason_code and amount_due_usd 0, stamps updated_at, and appends an INVOICE_DISCARDED AuditEvent. No invoice number is consumed or released because a draft never held one. The acceptance is released: it is no longer counted as invoiced, so create_deposit_invoice can open a fresh draft for the same proposal and revision. Lines and payments stay readable through get_invoice; the record is terminal and cannot be edited, issued or paid afterwards.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft to discard, e.g. DINV-0001.",
+          "name": "invoice_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "DRAFT_IN_ERROR or SUPERSEDED_BEFORE_ISSUE, from get_reference_data.",
+          "enum": [
+            "DRAFT_IN_ERROR",
+            "SUPERSEDED_BEFORE_ISSUE"
+          ],
+          "name": "discard_reason_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "invoice": {
+              "invoice_reference": "DINV-0001",
+              "invoice_number": null,
+              "status": "DISCARDED",
+              "proposal_reference": "PROP-1001",
+              "revision_number": 1,
+              "acceptance_reference": "ACC-2001",
+              "bill_to_name": "Meridian Coffee Roasters",
+              "currency": "USD",
+              "issue_date": "2026-07-20",
+              "due_date": "2026-08-04",
+              "total_usd": 2400.0,
+              "amount_paid_usd": 0.0,
+              "amount_due_usd": 0.0,
+              "payment_state": "UNPAID",
+              "discard_reason_code": "DRAFT_IN_ERROR",
+              "replaces_invoice_reference": null,
+              "replaced_by_invoice_reference": null,
+              "created_at": "2026-07-20T14:10:00Z",
+              "updated_at": "2026-07-20T14:30:00Z",
+              "lines": [
+                {
+                  "line_number": 1,
+                  "description": "Deposit (50% of accepted fee) - PROP-1001 rev 1",
+                  "quantity": 1,
+                  "unit_amount_usd": 2400.0,
+                  "line_amount_usd": 2400.0,
+                  "account_code": "200",
+                  "tax_type": "NONE"
+                }
+              ],
+              "payments": []
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVOICE_NOT_DRAFT",
+              "message": "DINV-0001 is ISSUED; an issued invoice is voided, not discarded.",
+              "field": "invoice_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_acceptance",
+      "goal": "Perform the direct signing check the brief requires for one acceptance: report its mirrored facts, the signing-status verdict and the current proposal revision, so the bookkeeper knows whether a voided, expired or superseded envelope blocks billing.",
+      "behavior": "Looks the acceptance up by acceptance_reference and returns the full mirror, a signing_status verdict (completed and billable, or the blocking reason), the current_revision_number from the recorded standings, the revision_agreement check between the accepted fee and the current revision's fee, and the list of invoices already created against this acceptance with their statuses. Nothing is persisted and no expiry is stamped; all verdicts are computed from stored records and the environment clock. An unknown reference is refused and stores nothing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Acceptance to inspect, e.g. ACC-2001, from list_acceptances.",
+          "name": "acceptance_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "acceptance": {
+              "acceptance_reference": "ACC-2001",
+              "envelope_reference": "ENV-3001",
+              "proposal_reference": "PROP-1001",
+              "revision_number": 1,
+              "accepted_fee_total_usd": 4800.0,
+              "currency": "USD",
+              "signer_name": "Dana Whitfield",
+              "signer_role": "client signatory",
+              "signed_at": "2026-07-20T11:12:00-04:00",
+              "completed_at": "2026-07-20T11:30:00-04:00",
+              "state": "valid",
+              "state_reason": null,
+              "superseded_by_revision": null,
+              "mirror_version": 1,
+              "recorded_at": "2026-07-20T14:05:00Z"
+            },
+            "signing_status": {
+              "status": "COMPLETED",
+              "billable": true,
+              "blocking_code": null,
+              "message": null
+            },
+            "current_revision_number": 1,
+            "revision_agreement": {
+              "agrees": true,
+              "standing_fee_total_usd": 4800.0,
+              "message": null
+            },
+            "invoices": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ACCEPTANCE_NOT_FOUND",
+              "message": "No acceptance mirrored for ACC-9999.",
+              "field": "acceptance_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_invoice",
+      "goal": "Read one deposit invoice end to end - binding, amounts, dates, lines, payments, void chain and the current-vs-superseded verdict - so the bookkeeper can confirm a settled deposit or decide that a void is required.",
+      "behavior": "Looks up by invoice_reference and returns the full record with its ordered lines and all payments, including reversed ones. Computed fields are derived on read and never persisted: revision_current against the highest recorded revision standing, supersession_state current or superseded, is_overdue from payment_state and the current studio local date, and blocking_code naming why the invoice can no longer stand (SUPERSEDED_REVISION, ACCEPTANCE_NOT_VALID) or null. A VOIDED or DISCARDED invoice is returned normally with its reason code, timestamp and replacement link, because terminal records stay readable. An unknown reference is refused and stores nothing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Invoice to read, e.g. DINV-0001, from list_invoices or a create or reissue call.",
+          "name": "invoice_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "invoice": {
+              "invoice_reference": "DINV-0001",
+              "invoice_number": "INV-0001",
+              "status": "ISSUED",
+              "proposal_reference": "PROP-1001",
+              "revision_number": 1,
+              "acceptance_reference": "ACC-2001",
+              "envelope_reference": "ENV-3001",
+              "bill_to_name": "Meridian Coffee Roasters",
+              "currency": "USD",
+              "issue_date": "2026-07-20",
+              "due_date": "2026-08-04",
+              "payment_terms_code": "NET_15",
+              "deposit_percentage": 50,
+              "accepted_fee_total_usd": 4800.0,
+              "subtotal_usd": 2400.0,
+              "total_usd": 2400.0,
+              "amount_paid_usd": 0.0,
+              "amount_due_usd": 2400.0,
+              "payment_state": "UNPAID",
+              "reference": "Deposit 50% PROP-1001 rev 1",
+              "memo": null,
+              "replaces_invoice_reference": null,
+              "replaced_by_invoice_reference": null,
+              "void_reason_code": null,
+              "voided_at": null,
+              "discard_reason_code": null,
+              "paid_on_date": null,
+              "created_at": "2026-07-20T14:10:00Z",
+              "created_by": "bookkeeper",
+              "updated_at": "2026-07-20T14:35:00Z",
+              "lines": [
+                {
+                  "line_number": 1,
+                  "description": "Deposit (50% of accepted fee) - PROP-1001 rev 1",
+                  "quantity": 1,
+                  "unit_amount_usd": 2400.0,
+                  "line_amount_usd": 2400.0,
+                  "account_code": "200",
+                  "tax_type": "NONE"
+                }
+              ],
+              "payments": []
+            },
+            "verdict": {
+              "revision_current": true,
+              "current_revision_number": 1,
+              "supersession_state": "current",
+              "is_overdue": false,
+              "blocking_code": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVOICE_NOT_FOUND",
+              "message": "No invoice for DINV-9999.",
+              "field": "invoice_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Discover every closed-set value and fixed term before any write, so the bookkeeper's reason codes, payment methods and status vocabulary are known rather than guessed.",
+      "behavior": "Returns the whole read-only ReferenceCatalog in one object. No parameters; never mutates state. Every closed-set parameter elsewhere on this desk accepts only values listed here, and no tool may invent a code.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "invoice_statuses": [
+              "DRAFT",
+              "ISSUED",
+              "PAID",
+              "VOIDED",
+              "DISCARDED"
+            ],
+            "payment_states": [
+              "UNPAID",
+              "PARTIALLY_PAID",
+              "PAID"
+            ],
+            "void_reason_codes": [
+              "SCOPE_CHANGE_SUPERSEDED_REVISION",
+              "WRONG_REVISION_KEYED",
+              "WRONG_AMOUNT_KEYED",
+              "ACCEPTANCE_INVALIDATED",
+              "DUPLICATE_INVOICE",
+              "CLIENT_WITHDREW"
+            ],
+            "discard_reason_codes": [
+              "DRAFT_IN_ERROR",
+              "SUPERSEDED_BEFORE_ISSUE"
+            ],
+            "payment_method_codes": [
+              "BANK_TRANSFER",
+              "CHEQUE",
+              "CARD",
+              "CASH"
+            ],
+            "payment_reversal_reason_codes": [
+              "APPLIED_TO_WRONG_INVOICE",
+              "FUNDS_RETURNED",
+              "DUPLICATE_PAYMENT"
+            ],
+            "payment_terms": [
+              {
+                "code": "NET_15",
+                "net_days": 15,
+                "day_basis": "calendar"
+              }
+            ],
+            "deposit_percentage": 50,
+            "currency": "USD",
+            "account_codes": [
+              {
+                "code": "200",
+                "name": "Sales"
+              }
+            ],
+            "tax_types": [
+              "NONE"
+            ],
+            "timezone": "America/New_York",
+            "amount_decimals": 2,
+            "rounding": "HALF_UP"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INTERNAL_ERROR",
+              "message": "Reference data could not be read.",
+              "field": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "issue_deposit_invoice",
+      "goal": "Turn a reviewed draft into the invoice of record: re-check that the acceptance is still valid and still names the current revision, consume the next invoice number and make the deposit payable Net 15.",
+      "behavior": "Preconditions: invoice_reference exists (INVOICE_NOT_FOUND); status is DRAFT (INVOICE_NOT_DRAFT). All billing gates are re-applied at issue against current stored records and refused if any now fails: the acceptance is still mirrored and its state is valid (ACCEPTANCE_NOT_VALID), its revision_number still equals the highest recorded revision standing for the proposal (STALE_REVISION, naming the current revision), its accepted fee still equals the revision fee and is USD > 0 (FEE_DISAGREES_WITH_REVISION), and no other live invoice exists for the same proposal and revision (LIVE_INVOICE_EXISTS). On success it allocates the next sequential invoice_number (INV-nnnn, unique, never reused, including after a later void), sets status ISSUED, stamps issue_date from the stored draft date and due_date = issue_date + 15 calendar days, sets amount_due_usd = total_usd - amount_paid_usd and payment_state from the amounts, stamps updated_at, and appends an INVOICE_ISSUED AuditEvent. Issue is the only transition that consumes a number; a discarded draft never does. The issued invoice is the record StudioFloor reads, exposing invoice_number, total_usd, issue_date, due_date, payment_state, proposal_reference and revision_number.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft to issue, e.g. DINV-0001, from create_deposit_invoice or list_invoices.",
+          "name": "invoice_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "invoice": {
+              "invoice_reference": "DINV-0001",
+              "invoice_number": "INV-0001",
+              "status": "ISSUED",
+              "proposal_reference": "PROP-1001",
+              "revision_number": 1,
+              "acceptance_reference": "ACC-2001",
+              "envelope_reference": "ENV-3001",
+              "bill_to_name": "Meridian Coffee Roasters",
+              "currency": "USD",
+              "issue_date": "2026-07-20",
+              "due_date": "2026-08-04",
+              "payment_terms_code": "NET_15",
+              "deposit_percentage": 50,
+              "accepted_fee_total_usd": 4800.0,
+              "subtotal_usd": 2400.0,
+              "total_usd": 2400.0,
+              "amount_paid_usd": 0.0,
+              "amount_due_usd": 2400.0,
+              "payment_state": "UNPAID",
+              "reference": "Deposit 50% PROP-1001 rev 1",
+              "memo": null,
+              "replaces_invoice_reference": null,
+              "replaced_by_invoice_reference": null,
+              "paid_on_date": null,
+              "created_at": "2026-07-20T14:10:00Z",
+              "updated_at": "2026-07-20T14:35:00Z",
+              "lines": [
+                {
+                  "line_number": 1,
+                  "description": "Deposit (50% of accepted fee) - PROP-1001 rev 1",
+                  "quantity": 1,
+                  "unit_amount_usd": 2400.0,
+                  "line_amount_usd": 2400.0,
+                  "account_code": "200",
+                  "tax_type": "NONE"
+                }
+              ],
+              "payments": []
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "STALE_REVISION",
+              "message": "Acceptance ACC-2001 covers revision 1 but revision 2 is now the current revision of PROP-1001; discard this draft and bill the current revision.",
+              "field": "invoice_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_acceptances",
+      "goal": "Find mirrored acceptances and see, per acceptance, whether it can be billed and which invoice already covers it, so the bookkeeper can pick the right basis without guessing references.",
+      "behavior": "Returns mirrored acceptances newest-recorded first, filtered by any combination of proposal_reference, revision_number, state and an inclusive completed_at window, with limit/offset paging. Each row carries the acceptance's derived billing_eligibility (eligible, blocking_code, current_revision_number, live_invoice_reference) computed against the revision standings and invoices stored now, plus the invoice_reference already issued for it if any. An unmatched filter yields an empty array, not an error.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one proposal, e.g. PROP-1001.",
+          "nullable": true,
+          "name": "proposal_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Restrict to one proposal revision number.",
+          "nullable": true,
+          "name": "revision_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one peer envelope state: valid, void, expired or superseded.",
+          "enum": [
+            "valid",
+            "void",
+            "expired",
+            "superseded",
+            null
+          ],
+          "nullable": true,
+          "name": "state",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive lower bound on completed_at, ISO 8601 instant with offset.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "completed_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive upper bound on completed_at, ISO 8601 instant with offset.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "completed_to",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, 1-100; default 25.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip before returning results; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "acceptances": [
+              {
+                "acceptance_reference": "ACC-2001",
+                "envelope_reference": "ENV-3001",
+                "proposal_reference": "PROP-1001",
+                "revision_number": 1,
+                "asset_reference": "AST-1001",
+                "asset_revision": 2,
+                "export_reference": "EXP-4001",
+                "export_format": "PDF",
+                "accepted_fee_total_usd": 4800.0,
+                "currency": "USD",
+                "signer_name": "Dana Whitfield",
+                "signer_role": "client signatory",
+                "signed_at": "2026-07-20T11:12:00-04:00",
+                "state": "valid",
+                "state_reason": null,
+                "superseded_by_revision": null,
+                "mirror_version": 1,
+                "recorded_at": "2026-07-20T14:05:00Z",
+                "billing_eligibility": {
+                  "eligible": true,
+                  "blocking_code": null,
+                  "message": null,
+                  "current_revision_number": 1,
+                  "live_invoice_reference": null
+                },
+                "invoice_reference": null
+              }
+            ],
+            "total": 1,
+            "limit": 25,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_PAGE_WINDOW",
+              "message": "completed_to must not precede completed_from.",
+              "field": "completed_to"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_audit_events",
+      "goal": "Verify a correction, void, re-issue or payment reversal after the fact by reading the append-only trail with the before and after values of every write.",
+      "behavior": "Returns audit events in append order, filtered by subject_type (acceptance, revision_standing, invoice, payment), subject_reference and event_type, with limit/offset paging. Each event carries occurred_at, actor, event_type, subject_type, subject_reference and before/after objects holding only the changed fields. Events are never updated or deleted; a superseded acceptance mirror, a corrected bill_to_name or a replaced due date remains visible here. An unmatched filter returns an empty array.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one record class: acceptance, revision_standing, invoice or payment.",
+          "enum": [
+            "acceptance",
+            "revision_standing",
+            "invoice",
+            "payment",
+            null
+          ],
+          "nullable": true,
+          "name": "subject_type",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one record identity, e.g. DINV-0001, ACC-2001, PAY-0001.",
+          "nullable": true,
+          "name": "subject_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one event type, e.g. INVOICE_VOIDED or PAYMENT_REVERSED.",
+          "nullable": true,
+          "name": "event_type",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, 1-100; default 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "events": [
+              {
+                "event_id": "EVT-0007",
+                "occurred_at": "2026-07-27T14:25:00Z",
+                "actor": "bookkeeper",
+                "event_type": "INVOICE_VOIDED",
+                "subject_type": "invoice",
+                "subject_reference": "DINV-0001",
+                "before": {
+                  "status": "ISSUED",
+                  "amount_due_usd": 2400.0
+                },
+                "after": {
+                  "status": "VOIDED",
+                  "void_reason_code": "SCOPE_CHANGE_SUPERSEDED_REVISION",
+                  "voided_at": "2026-07-27T10:25:00-04:00",
+                  "amount_due_usd": 0.0
+                }
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_SUBJECT_TYPE",
+              "message": "subject_type must be acceptance, revision_standing, invoice or payment.",
+              "field": "subject_type"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_invoices",
+      "goal": "The bookkeeper's and StudioFloor's readback across deposit invoices: find the invoice for a proposal revision, see its number, amount, due date and payment state, and spot invoices that a superseding revision has stranded.",
+      "behavior": "Returns invoices newest-created first, filtered by proposal_reference, revision_number, status and payment_state, with limit/offset paging. Every row is derived against current stored records and the environment clock, not persisted: revision_current is true only when revision_number equals the highest recorded revision standing for the proposal, supersession_state is current or superseded, and is_overdue is true only when payment_state is not PAID and the current studio local date is later than due_date (overdue is derived, never a status). Terminal records - VOIDED and DISCARDED - are included unless filtered out, so the void chain stays visible. An unmatched filter returns an empty array.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one proposal, e.g. PROP-1001.",
+          "nullable": true,
+          "name": "proposal_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Restrict to one proposal revision number.",
+          "nullable": true,
+          "name": "revision_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one status: DRAFT, ISSUED, PAID, VOIDED or DISCARDED.",
+          "enum": [
+            "DRAFT",
+            "ISSUED",
+            "PAID",
+            "VOIDED",
+            "DISCARDED",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one payment state: UNPAID, PARTIALLY_PAID or PAID.",
+          "enum": [
+            "UNPAID",
+            "PARTIALLY_PAID",
+            "PAID",
+            null
+          ],
+          "nullable": true,
+          "name": "payment_state",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, 1-100; default 25.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "invoices": [
+              {
+                "invoice_reference": "DINV-0001",
+                "invoice_number": "INV-0001",
+                "status": "ISSUED",
+                "proposal_reference": "PROP-1001",
+                "revision_number": 1,
+                "acceptance_reference": "ACC-2001",
+                "bill_to_name": "Meridian Coffee Roasters",
+                "currency": "USD",
+                "issue_date": "2026-07-20",
+                "due_date": "2026-08-04",
+                "total_usd": 2400.0,
+                "amount_paid_usd": 0.0,
+                "amount_due_usd": 2400.0,
+                "payment_state": "UNPAID",
+                "replaces_invoice_reference": null,
+                "replaced_by_invoice_reference": null,
+                "revision_current": true,
+                "supersession_state": "current",
+                "is_overdue": false
+              }
+            ],
+            "total": 1,
+            "limit": 25,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_FILTER",
+              "message": "status must be one of DRAFT, ISSUED, PAID, VOIDED, DISCARDED.",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_revision_standings",
+      "goal": "Show the recorded ProposalDesk revisions for a proposal so the bookkeeper can see which revision is current and which earlier revisions are superseded before billing or voiding.",
+      "behavior": "Returns the recorded revision standings for one proposal, ordered by revision_number ascending, each flagged current true only for the highest recorded number. Includes a state_summary with current_revision_number and the set of live invoice references attached to non-current revisions. An unknown proposal returns an empty array. Pure read; no expiry is written.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Proposal whose revision standings to list, e.g. PROP-1001.",
+          "name": "proposal_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "revisions": [
+              {
+                "proposal_reference": "PROP-1001",
+                "revision_number": 1,
+                "state": "superseded",
+                "fee_total_usd": 4800.0,
+                "currency": "USD",
+                "issued_at": "2026-07-20T10:40:00-04:00",
+                "supersedes_revision": null,
+                "superseded_by_revision": 2,
+                "mirror_version": 1,
+                "recorded_at": "2026-07-20T14:04:00Z",
+                "current": false
+              },
+              {
+                "proposal_reference": "PROP-1001",
+                "revision_number": 2,
+                "state": "awaiting_approval",
+                "fee_total_usd": 5350.0,
+                "currency": "USD",
+                "issued_at": "2026-07-27T10:15:00-04:00",
+                "supersedes_revision": 1,
+                "superseded_by_revision": null,
+                "mirror_version": 1,
+                "recorded_at": "2026-07-27T14:20:00Z",
+                "current": true
+              }
+            ],
+            "state_summary": {
+              "current_revision_number": 2,
+              "live_invoice_references_on_non_current_revisions": [
+                "DINV-0001"
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "PROPOSAL_REFERENCE_REQUIRED",
+              "message": "proposal_reference must be supplied.",
+              "field": "proposal_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "preview_deposit",
+      "goal": "Let the bookkeeper see the computed money - accepted fee, 50% deposit, issue date and Net 15 due date - before creating anything, and see the coded refusal when the acceptance cannot be billed.",
+      "behavior": "Dry run; writes nothing. Applies the same four eligibility gates as create_deposit_invoice to the named acceptance and returns either the computed amounts or a coded refusal inside a 200 response. issue_date is the studio local date of the current clock unless a draft issue_date is supplied, and due_date is always issue_date + 15 calendar days. Deposit is accepted_fee_total_usd x 50% rounded half-up to 2 decimals; amounts never come from a caller. Existing live invoices for the same proposal and revision are reported in existing_invoice_reference.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Acceptance to price, e.g. ACC-2001.",
+          "name": "acceptance_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional proposed invoice date (YYYY-MM-DD), not later than the current studio local date; defaults to that date.",
+          "nullable": true,
+          "name": "issue_date",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "eligible": true,
+            "acceptance_reference": "ACC-2001",
+            "proposal_reference": "PROP-1001",
+            "revision_number": 1,
+            "accepted_fee_total_usd": 4800.0,
+            "deposit_percentage": 50,
+            "deposit_amount_usd": 2400.0,
+            "currency": "USD",
+            "issue_date": "2026-07-20",
+            "due_date": "2026-08-04",
+            "payment_terms_code": "NET_15",
+            "existing_invoice_reference": null
+          }
+        },
+        {
+          "label": "success",
+          "return": {
+            "eligible": false,
+            "blocking_code": "STALE_REVISION",
+            "message": "Acceptance ACC-2001 covers revision 1 but revision 2 is the current revision of PROP-1001.",
+            "acceptance_reference": "ACC-2001",
+            "proposal_reference": "PROP-1001",
+            "revision_number": 1,
+            "current_revision_number": 2,
+            "existing_invoice_reference": "DINV-0001"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ACCEPTANCE_NOT_FOUND",
+              "message": "No acceptance mirrored for ACC-9999.",
+              "field": "acceptance_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_acceptance",
+      "goal": "Mirror a SignoffDesk signed acceptance into the desk so it can be judged and billed; this is the only route by which an acceptance becomes admissible authority for a deposit invoice.",
+      "behavior": "Preconditions: acceptance_reference is non-empty; revision_number >= 1; accepted_fee_total_usd > 0 with at most 2 decimals; currency is USD; state is one of valid, void, expired, superseded; signed_at is an ISO 8601 instant with offset, not later than the current time, and not earlier than the issued_at of the revision standing already recorded for the same proposal and revision (contradictory evidence is refused, not stored). On first receipt a new AcceptanceBasis is stored with mirror_version 1 and an ACCEPTANCE_MIRRORED AuditEvent. Re-recording the identical payload changes nothing and returns the unchanged mirror with recorded: false. Re-recording a differing payload for the same acceptance_reference is a peer correction: the mirror is updated in place, mirror_version increments, and an ACCEPTANCE_MIRROR_CORRECTED AuditEvent holds the before/after values, so an earlier local copy is never silently lost. No invoice, revision standing or payment is created or changed by this call, and an already issued invoice resting on this acceptance is not withdrawn here - it becomes visibly stale through get_invoice's eligibility and must be voided by void_deposit_invoice. Returns the stored acceptance plus its freshly derived billing_eligibility.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "SignoffDesk acceptance identity, e.g. ACC-2001.",
+          "name": "acceptance_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Signature envelope the acceptance came from, e.g. ENV-3001.",
+          "name": "envelope_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Proposal the acceptance covers, e.g. PROP-1001.",
+          "name": "proposal_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Proposal revision accepted (1, 2, ...); not an asset revision.",
+          "name": "revision_number",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Accepted fee total in USD with at most 2 decimals.",
+          "name": "accepted_fee_total_usd",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Currency of the accepted fee; must be USD to bill.",
+          "name": "currency",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Name of the client signatory.",
+          "name": "signer_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Role the signer held on the envelope, e.g. client signatory.",
+          "name": "signer_role",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Client signing instant in studio local time with offset.",
+          "format": "date-time",
+          "name": "signed_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Peer-supplied envelope outcome: valid, void, expired or superseded.",
+          "enum": [
+            "valid",
+            "void",
+            "expired",
+            "superseded"
+          ],
+          "name": "state",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "DesignLibrary asset the revision cites, e.g. AST-1001.",
+          "nullable": true,
+          "name": "asset_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "DesignLibrary asset revision number covered.",
+          "nullable": true,
+          "name": "asset_revision",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Completed DesignLibrary export cited, e.g. EXP-4001.",
+          "nullable": true,
+          "name": "export_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Export format as delivered: PDF or PNG.",
+          "enum": [
+            "PDF",
+            "PNG",
+            null
+          ],
+          "nullable": true,
+          "name": "export_format",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Name of the studio signatory who countersigned.",
+          "nullable": true,
+          "name": "studio_signer_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Countersigning instant in studio local time with offset.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "studio_signed_at",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Instant the envelope reached completed status, local time with offset.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "completed_at",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Peer-supplied explanation required when state is not valid.",
+          "nullable": true,
+          "name": "state_reason",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Proposal revision that replaced this acceptance.",
+          "nullable": true,
+          "name": "superseded_by_revision",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "recorded": true,
+            "acceptance": {
+              "acceptance_reference": "ACC-2001",
+              "envelope_reference": "ENV-3001",
+              "proposal_reference": "PROP-1001",
+              "revision_number": 1,
+              "asset_reference": "AST-1001",
+              "asset_revision": 2,
+              "export_reference": "EXP-4001",
+              "export_format": "PDF",
+              "accepted_fee_total_usd": 4800.0,
+              "currency": "USD",
+              "signer_name": "Dana Whitfield",
+              "signer_role": "client signatory",
+              "signed_at": "2026-07-20T11:12:00-04:00",
+              "studio_signer_name": "Priya Raman",
+              "studio_signed_at": "2026-07-20T11:30:00-04:00",
+              "completed_at": "2026-07-20T11:30:00-04:00",
+              "state": "valid",
+              "state_reason": null,
+              "superseded_by_revision": null,
+              "mirror_version": 1,
+              "recorded_at": "2026-07-20T14:05:00Z",
+              "recorded_by": "bookkeeper"
+            },
+            "billing_eligibility": {
+              "eligible": true,
+              "blocking_code": null,
+              "message": null,
+              "current_revision_number": 1,
+              "live_invoice_reference": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SIGNED_BEFORE_REVISION_ISSUED",
+              "message": "signed_at 2026-07-19T16:00:00-04:00 precedes the recorded issued_at of PROP-1001 revision 1.",
+              "field": "signed_at"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_payment",
+      "goal": "Record money actually received against an issued deposit invoice so the invoice's amount paid, amount due and payment state reflect the bank, and StudioFloor can see the deposit settled.",
+      "behavior": "Preconditions: invoice_reference exists (INVOICE_NOT_FOUND); status is ISSUED or PAID with a partial balance (VOIDED or DISCARDED is refused with INVOICE_TERMINAL, DRAFT with INVOICE_NOT_ISSUED); amount_usd > 0 with at most 2 decimals and not exceeding amount_due_usd (AMOUNT_EXCEEDS_BALANCE); method_code is BANK_TRANSFER, CHEQUE, CARD or CASH (INVALID_PAYMENT_METHOD); received_at is an ISO 8601 instant with offset, not earlier than the invoice issue_date and not later than the current time (RECEIVED_AT_IN_FUTURE or RECEIVED_BEFORE_ISSUE); bank_reference is unique among applied payments on this invoice (DUPLICATE_BANK_REFERENCE). Appends a PaymentRecord with status applied and recomputes amount_paid_usd as the sum of applied payments and amount_due_usd = total_usd - amount_paid_usd. Full settlement sets payment_state PAID, status PAID and paid_on_date to the studio local date of received_at; a partial payment leaves status ISSUED with payment_state PARTIALLY_PAID - there is no separate partial status, matching Xero's AmountDue/AmountPaid split. A reversed payment never counts toward the balance. Returns the updated invoice including its payments array.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Issued invoice receiving the money, e.g. DINV-0001.",
+          "name": "invoice_reference",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Amount received in USD with at most 2 decimals, greater than 0 and no more than the current amount due.",
+          "name": "amount_usd",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Instant the funds were received, studio local time with offset, e.g. 2026-07-24T09:40:00-04:00.",
+          "format": "date-time",
+          "name": "received_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "BANK_TRANSFER, CHEQUE, CARD or CASH, from get_reference_data.",
+          "enum": [
+            "BANK_TRANSFER",
+            "CHEQUE",
+            "CARD",
+            "CASH"
+          ],
+          "name": "method_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Bank or cheque reference, unique among applied payments on this invoice, e.g. ACH-88213.",
+          "name": "bank_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "invoice": {
+              "invoice_reference": "DINV-0001",
+              "invoice_number": "INV-0001",
+              "status": "PAID",
+              "proposal_reference": "PROP-1001",
+              "revision_number": 1,
+              "acceptance_reference": "ACC-2001",
+              "bill_to_name": "Meridian Coffee Roasters",
+              "currency": "USD",
+              "issue_date": "2026-07-20",
+              "due_date": "2026-08-04",
+              "total_usd": 2400.0,
+              "amount_paid_usd": 2400.0,
+              "amount_due_usd": 0.0,
+              "payment_state": "PAID",
+              "paid_on_date": "2026-07-24",
+              "updated_at": "2026-07-24T13:45:00Z",
+              "lines": [
+                {
+                  "line_number": 1,
+                  "description": "Deposit (50% of accepted fee) - PROP-1001 rev 1",
+                  "quantity": 1,
+                  "unit_amount_usd": 2400.0,
+                  "line_amount_usd": 2400.0,
+                  "account_code": "200",
+                  "tax_type": "NONE"
+                }
+              ],
+              "payments": [
+                {
+                  "payment_reference": "PAY-0001",
+                  "invoice_reference": "DINV-0001",
+                  "amount_usd": 2400.0,
+                  "received_at": "2026-07-24T09:40:00-04:00",
+                  "method_code": "BANK_TRANSFER",
+                  "bank_reference": "ACH-88213",
+                  "status": "applied",
+                  "reversed_at": null,
+                  "reversal_reason_code": null
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "AMOUNT_EXCEEDS_BALANCE",
+              "message": "amount_usd 2500.00 exceeds the amount due 2400.00 on INV-0001.",
+              "field": "amount_usd"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_revision_standing",
+      "goal": "Mirror the ProposalDesk revision facts the staleness check needs; recording a higher revision is what makes an earlier acceptance non-billable and an earlier live invoice superseded.",
+      "behavior": "Preconditions: proposal_reference non-empty; revision_number >= 1; state is awaiting_approval, accepted or superseded; fee_total_usd >= 0 with at most 2 decimals and currency USD; issued_at is an ISO 8601 instant with offset not later than the current time; supersedes_revision, when supplied, must be lower than revision_number. Stores the standing keyed on (proposal_reference, revision_number) with mirror_version 1 on first receipt, or updates it in place with mirror_version + 1 and a REVISION_STANDING_MIRROR_CORRECTED AuditEvent carrying before/after when a differing payload arrives. This call never rewrites an acceptance or an invoice: earlier acceptances stay readable with their peer state, and live invoices for an earlier revision keep their status while get_acceptance and get_invoice begin reporting them as stale/superseded so the bookkeeper can void them. Returns the standing plus the proposal's current_revision_number and a list of live invoice references now flagged for retirement.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "ProposalDesk proposal reference, e.g. PROP-1001.",
+          "name": "proposal_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Proposal revision number being recorded.",
+          "name": "revision_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Peer-supplied revision state: awaiting_approval, accepted or superseded.",
+          "enum": [
+            "awaiting_approval",
+            "accepted",
+            "superseded"
+          ],
+          "name": "state",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Revision fee total in USD with at most 2 decimals.",
+          "name": "fee_total_usd",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Currency of the revision fee; must be USD to bill.",
+          "name": "currency",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Instant ProposalDesk issued the revision, studio local time with offset.",
+          "format": "date-time",
+          "name": "issued_at",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Earlier revision this one replaces, lower than revision_number.",
+          "nullable": true,
+          "name": "supersedes_revision",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Later revision that replaced this one, when the peer reports it.",
+          "nullable": true,
+          "name": "superseded_by_revision",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "recorded": true,
+            "revision_standing": {
+              "proposal_reference": "PROP-1001",
+              "revision_number": 2,
+              "state": "awaiting_approval",
+              "fee_total_usd": 5350.0,
+              "currency": "USD",
+              "issued_at": "2026-07-27T10:15:00-04:00",
+              "supersedes_revision": 1,
+              "superseded_by_revision": null,
+              "mirror_version": 1,
+              "recorded_at": "2026-07-27T14:20:00Z"
+            },
+            "current_revision_number": 2,
+            "invoices_flagged_for_retirement": [
+              {
+                "invoice_reference": "DINV-0001",
+                "revision_number": 1,
+                "status": "ISSUED",
+                "required_action": "VOID"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ISSUED_AT_IN_FUTURE",
+              "message": "issued_at 2026-07-28T10:15:00-04:00 is later than the current time.",
+              "field": "issued_at"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "reissue_deposit_invoice",
+      "goal": "Open a replacement draft against a named acceptance after a void, linking the retired and replacement records so the chain stays auditable and the new revision can be billed.",
+      "behavior": "Preconditions: voided_invoice_reference exists (INVOICE_NOT_FOUND) and its status is VOIDED (INVOICE_NOT_VOIDED); it has no replacement yet (ALREADY_REPLACED, naming the replacement); the named acceptance passes every billing gate exactly as create_deposit_invoice requires (same refusal codes). Creates a new DRAFT with the next invoice_reference, copies proposal, revision, acceptance, envelope and accepted fee from the named acceptance (which may be a newer revision's acceptance or the same acceptance after a corrective void), derives the single 50% line and the Net 15 due date, sets replaces_invoice_reference to the voided invoice, sets replaced_by_invoice_reference on the voided invoice, and appends INVOICE_REISSUED and INVOICE_DRAFT_CREATED AuditEvents. The voided record keeps its number, lines and reason; the replacement holds no invoice_number until issue_deposit_invoice is called. issue_date defaults to the current studio local date.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "VOIDED invoice being replaced, e.g. DINV-0001.",
+          "name": "voided_invoice_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Acceptance that authorises the replacement, e.g. ACC-2002.",
+          "name": "acceptance_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Client business billed on the replacement.",
+          "name": "bill_to_name",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Free-text reference; defaults to 'Deposit 50% <proposal> rev <revision>'.",
+          "nullable": true,
+          "name": "reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional memo printed on the replacement.",
+          "nullable": true,
+          "name": "memo",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Invoice date as YYYY-MM-DD, not later than the current studio local date; defaults to today in America/New_York.",
+          "nullable": true,
+          "name": "issue_date",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "invoice": {
+              "invoice_reference": "DINV-0002",
+              "invoice_number": null,
+              "status": "DRAFT",
+              "proposal_reference": "PROP-1001",
+              "revision_number": 2,
+              "acceptance_reference": "ACC-2002",
+              "bill_to_name": "Meridian Coffee Roasters",
+              "currency": "USD",
+              "issue_date": "2026-07-28",
+              "due_date": "2026-08-12",
+              "payment_terms_code": "NET_15",
+              "accepted_fee_total_usd": 5350.0,
+              "subtotal_usd": 2675.0,
+              "total_usd": 2675.0,
+              "amount_paid_usd": 0.0,
+              "amount_due_usd": 2675.0,
+              "payment_state": "UNPAID",
+              "replaces_invoice_reference": "DINV-0001",
+              "replaced_by_invoice_reference": null,
+              "created_at": "2026-07-28T14:05:00Z",
+              "lines": [
+                {
+                  "line_number": 1,
+                  "description": "Deposit (50% of accepted fee) - PROP-1001 rev 2",
+                  "quantity": 1,
+                  "unit_amount_usd": 2675.0,
+                  "line_amount_usd": 2675.0,
+                  "account_code": "200",
+                  "tax_type": "NONE"
+                }
+              ],
+              "payments": []
+            },
+            "replaced_invoice": {
+              "invoice_reference": "DINV-0001",
+              "status": "VOIDED",
+              "replaced_by_invoice_reference": "DINV-0002"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVOICE_NOT_VOIDED",
+              "message": "DINV-0001 is ISSUED; only a voided invoice can be reissued.",
+              "field": "voided_invoice_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "reverse_payment",
+      "goal": "Retire a payment applied in error or returned by the bank, restoring the invoice's balance so a wrongly paid invoice can then be voided and replaced.",
+      "behavior": "Preconditions: invoice_reference exists (INVOICE_NOT_FOUND); payment_reference exists on that invoice (PAYMENT_NOT_FOUND); the payment's status is applied (PAYMENT_ALREADY_REVERSED); reversal_reason_code is APPLIED_TO_WRONG_INVOICE, FUNDS_RETURNED or DUPLICATE_PAYMENT (INVALID_REVERSAL_REASON). Sets the payment's status reversed, reversed_at at the current studio local instant and reversal_reason_code, keeping its amount, received_at and bank_reference readable. Recomputes amount_paid_usd from the remaining applied payments and amount_due_usd = total_usd - amount_paid_usd; a fully paid invoice returns from PAID to ISSUED with payment_state UNPAID and paid_on_date cleared, a partially paid invoice stays ISSUED with PARTIALLY_PAID or UNPAID. An invoice that was VOIDED stays VOIDED with amount_due_usd 0 while the reversal is still recorded. Appends a PAYMENT_REVERSED AuditEvent. Returns the updated invoice with its payments array.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Invoice the payment sits on, e.g. DINV-0001.",
+          "name": "invoice_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Applied payment to reverse, e.g. PAY-0001, from get_invoice.",
+          "name": "payment_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "APPLIED_TO_WRONG_INVOICE, FUNDS_RETURNED or DUPLICATE_PAYMENT, from get_reference_data.",
+          "enum": [
+            "APPLIED_TO_WRONG_INVOICE",
+            "FUNDS_RETURNED",
+            "DUPLICATE_PAYMENT"
+          ],
+          "name": "reversal_reason_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "invoice": {
+              "invoice_reference": "DINV-0001",
+              "invoice_number": "INV-0001",
+              "status": "ISSUED",
+              "proposal_reference": "PROP-1001",
+              "revision_number": 1,
+              "total_usd": 2400.0,
+              "amount_paid_usd": 0.0,
+              "amount_due_usd": 2400.0,
+              "payment_state": "UNPAID",
+              "paid_on_date": null,
+              "updated_at": "2026-07-27T14:40:00Z",
+              "payments": [
+                {
+                  "payment_reference": "PAY-0001",
+                  "invoice_reference": "DINV-0001",
+                  "amount_usd": 2400.0,
+                  "received_at": "2026-07-24T09:40:00-04:00",
+                  "method_code": "BANK_TRANSFER",
+                  "bank_reference": "ACH-88213",
+                  "status": "reversed",
+                  "reversed_at": "2026-07-27T10:40:00-04:00",
+                  "reversal_reason_code": "APPLIED_TO_WRONG_INVOICE"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "PAYMENT_ALREADY_REVERSED",
+              "message": "PAY-0001 is already reversed.",
+              "field": "payment_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_deposit_invoice",
+      "goal": "Correct a mistaken bill-to party, reference, memo or draft issue date on a deposit invoice, with the prior values kept in the audit trail, so a fix never requires issuing known-wrong values first.",
+      "behavior": "Preconditions: invoice_reference exists (else INVOICE_NOT_FOUND); the invoice is DRAFT, ISSUED or PAID (VOIDED and DISCARDED are terminal and refused with INVOICE_TERMINAL). On DRAFT, bill_to_name, reference, memo and issue_date may change; correcting issue_date recomputes due_date as the new issue_date + 15 calendar days and the new issue_date may not be later than the current studio local date. On ISSUED or PAID only bill_to_name, reference and memo may change, and any attempt to change issue_date, amounts or lines is refused with AMOUNTS_IMMUTABLE_AFTER_ISSUE, because a money change is a void plus re-issue. Amounts are never accepted as parameters: the deposit line is always re-derived from accepted_fee_total_usd. Each supplied field that differs from the stored value is applied and one INVOICE_CORRECTED AuditEvent records the changed fields with before and after values; unchanged fields are ignored and no event is written when nothing changes. Returns the full updated invoice.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Invoice to correct, e.g. DINV-0001.",
+          "name": "invoice_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected client business name.",
+          "nullable": true,
+          "name": "bill_to_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected free-text invoice reference.",
+          "nullable": true,
+          "name": "reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected memo.",
+          "nullable": true,
+          "name": "memo",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected invoice date as YYYY-MM-DD, draft only; due_date is recomputed as issue_date plus 15 calendar days.",
+          "nullable": true,
+          "name": "issue_date",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "invoice": {
+              "invoice_reference": "DINV-0001",
+              "invoice_number": null,
+              "status": "DRAFT",
+              "proposal_reference": "PROP-1001",
+              "revision_number": 1,
+              "acceptance_reference": "ACC-2001",
+              "bill_to_name": "Meridian Coffee Roasters LLC",
+              "currency": "USD",
+              "issue_date": "2026-07-20",
+              "due_date": "2026-08-04",
+              "payment_terms_code": "NET_15",
+              "deposit_percentage": 50,
+              "accepted_fee_total_usd": 4800.0,
+              "subtotal_usd": 2400.0,
+              "total_usd": 2400.0,
+              "amount_paid_usd": 0.0,
+              "amount_due_usd": 2400.0,
+              "payment_state": "UNPAID",
+              "reference": "Deposit 50% PROP-1001 rev 1",
+              "memo": "Kickoff invoice",
+              "replaces_invoice_reference": null,
+              "replaced_by_invoice_reference": null,
+              "created_at": "2026-07-20T14:10:00Z",
+              "created_by": "bookkeeper",
+              "updated_at": "2026-07-20T14:22:00Z",
+              "lines": [
+                {
+                  "line_number": 1,
+                  "description": "Deposit (50% of accepted fee) - PROP-1001 rev 1",
+                  "quantity": 1,
+                  "unit_amount_usd": 2400.0,
+                  "line_amount_usd": 2400.0,
+                  "account_code": "200",
+                  "tax_type": "NONE"
+                }
+              ],
+              "payments": []
+            },
+            "changed_fields": [
+              "bill_to_name",
+              "memo"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "AMOUNTS_IMMUTABLE_AFTER_ISSUE",
+              "message": "issue_date cannot be changed once the invoice is issued; void and re-issue instead.",
+              "field": "issue_date"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_deposit_invoice",
+      "goal": "Retire an issued deposit invoice that must no longer stand - typically because a scope change superseded its revision - while keeping the numbered record, its line and its audit trail readable.",
+      "behavior": "Preconditions: invoice_reference exists (INVOICE_NOT_FOUND); status is ISSUED (VOIDED is refused with INVOICE_ALREADY_VOIDED, DRAFT with INVOICE_NOT_ISSUED_DISCARD_INSTEAD, DISCARDED with INVOICE_TERMINAL); amount_paid_usd is 0, because an invoice with applied money cannot be voided and must have its payments reversed first (PAYMENT_APPLIED_REVERSAL_REQUIRED, naming the applied payments) - this holds even when status is PAID; void_reason_code is one of the catalogue codes (INVALID_VOID_REASON). Sets status VOIDED, void_reason_code, voided_at at the current studio local instant, amount_due_usd 0, stamps updated_at, and appends an INVOICE_VOIDED AuditEvent. The consumed invoice_number is never reused and the voided record stays readable with its lines, payments and reason. A superseding revision standing is not required to void: the bookkeeper may void for any listed reason, including a corrective wrong-revision or wrong-amount keying.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Issued invoice to void, e.g. DINV-0001.",
+          "name": "invoice_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SCOPE_CHANGE_SUPERSEDED_REVISION, WRONG_REVISION_KEYED, WRONG_AMOUNT_KEYED, ACCEPTANCE_INVALIDATED, DUPLICATE_INVOICE or CLIENT_WITHDREW, from get_reference_data.",
+          "enum": [
+            "SCOPE_CHANGE_SUPERSEDED_REVISION",
+            "WRONG_REVISION_KEYED",
+            "WRONG_AMOUNT_KEYED",
+            "ACCEPTANCE_INVALIDATED",
+            "DUPLICATE_INVOICE",
+            "CLIENT_WITHDREW"
+          ],
+          "name": "void_reason_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "invoice": {
+              "invoice_reference": "DINV-0001",
+              "invoice_number": "INV-0001",
+              "status": "VOIDED",
+              "proposal_reference": "PROP-1001",
+              "revision_number": 1,
+              "acceptance_reference": "ACC-2001",
+              "bill_to_name": "Meridian Coffee Roasters",
+              "currency": "USD",
+              "issue_date": "2026-07-20",
+              "due_date": "2026-08-04",
+              "total_usd": 2400.0,
+              "amount_paid_usd": 0.0,
+              "amount_due_usd": 0.0,
+              "payment_state": "UNPAID",
+              "void_reason_code": "SCOPE_CHANGE_SUPERSEDED_REVISION",
+              "voided_at": "2026-07-27T10:25:00-04:00",
+              "replaces_invoice_reference": null,
+              "replaced_by_invoice_reference": null,
+              "lines": [
+                {
+                  "line_number": 1,
+                  "description": "Deposit (50% of accepted fee) - PROP-1001 rev 1",
+                  "quantity": 1,
+                  "unit_amount_usd": 2400.0,
+                  "line_amount_usd": 2400.0,
+                  "account_code": "200",
+                  "tax_type": "NONE"
+                }
+              ],
+              "payments": [],
+              "updated_at": "2026-07-27T14:25:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "PAYMENT_APPLIED_REVERSAL_REQUIRED",
+              "message": "INV-0001 has applied payments PAY-0001; reverse them before voiding.",
+              "field": "invoice_reference"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

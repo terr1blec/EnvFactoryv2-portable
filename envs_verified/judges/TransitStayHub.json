@@ -1,0 +1,1977 @@
+{
+  "env_name": "TransitStayHub",
+  "registered": true,
+  "run_id": "20261213_211704_e2c64a5b",
+  "outcome": "admitted",
+  "reason": "",
+  "iterations": 2,
+  "judge_rounds": 1,
+  "member_cases_used": 2,
+  "incomplete": false,
+  "code_sha256": "b055b61b9426d2df2613dade6c43bba13b7365a618f7fd9707eb7f548df46f24",
+  "finished_at": "2026-12-13T13:36:15Z",
+  "operation_id": "389f8f96078343b0b6349e298d3e2db1",
+  "artifact": "ecosystem_pilot/envs/judges/TransitStayHub.json",
+  "static_grade": {
+    "status": "unassessed",
+    "reason": "not_run"
+  },
+  "history": {
+    "version": 1,
+    "events": [
+      {
+        "sequence": 1,
+        "kind": "judge",
+        "judge_round": 1,
+        "iteration": 1,
+        "code_sha256": "b055b61b9426d2df2613dade6c43bba13b7365a618f7fd9707eb7f548df46f24",
+        "sketch_sha256": "1c214066e5a230b418b93d91b5e1e73ac0030b119300dfd90725162041de869a",
+        "default_state_sha256": "4c5b60064eb0cdf1c67ecd3411f260ba780aa54557cfc31381bbd3bd1261c86b",
+        "status": "complete",
+        "incomplete": false,
+        "reason": "",
+        "decision": true,
+        "checklist": [
+          {
+            "id": "S1",
+            "decision": true
+          },
+          {
+            "id": "L1",
+            "decision": true
+          },
+          {
+            "id": "L2",
+            "decision": true
+          },
+          {
+            "id": "L3",
+            "decision": true
+          },
+          {
+            "id": "L4",
+            "decision": true
+          },
+          {
+            "id": "L5",
+            "decision": true
+          },
+          {
+            "id": "L6",
+            "decision": true
+          },
+          {
+            "id": "G1",
+            "decision": true
+          },
+          {
+            "id": "G2",
+            "decision": true
+          },
+          {
+            "id": "G3",
+            "decision": true
+          },
+          {
+            "id": "G4",
+            "decision": true
+          }
+        ],
+        "resolutions": [],
+        "detail": {
+          "decision": true,
+          "feedback": "",
+          "checklist_items": [
+            {
+              "id": "S1",
+              "decision": true,
+              "evidence": "Eight tools form one coherent desk: search_rail_and_flights/search_hotels_and_venues feed check_transfer_feasibility and hold[TRUNCATED]"
+            },
+            {
+              "id": "L1",
+              "decision": true,
+              "evidence": "All 8 tools succeeded live: search rail+flight (G7301/G7307/G7315, empty flight_offers), search hotels (HTL-WESTLAKE-12 match[TRUNCATED]"
+            },
+            {
+              "id": "L2",
+              "decision": true,
+              "evidence": "Lifecycles verified from source and live: held leaves via confirm (TSB-2026-0001 → confirmed), cancel, or the advance hook at[TRUNCATED]"
+            },
+            {
+              "truncated_items": 8
+            }
+          ],
+          "truncated_fields": 8,
+          "truncated": true
+        },
+        "truncated": true
+      }
+    ]
+  },
+  "guidelines": [
+    "Inventory is conserved across the two-phase lifecycle: hold decrements seats_remaining or rooms_remaining, confirmation keeps the unit committed, and exactly one of cancel-before-start, hold expiry at hold_expires_at (60 minutes after creation), or rebook-away restores it, so confirming is idempotent and oversell is impossible; cancelled and expired bookings stay readable and are recovered only by a fresh hold.",
+    "The station-arrival bound is authoritative: search only annotates it, while hold_travel_inventory and rebook_travel_segment refuse any rail segment whose arrival_at exceeds the stored or supplied required_arrival_by (12:22 for the case from 13:30 minus 68 minutes), accepting G7307 at 11:36 and rejecting G7315 at 12:40.",
+    "A confirmed booking changes only through rebook_travel_segment, which reserves the replacement before releasing the old segment atomically, increments version, records replaces, replaced_by, change_reason and price_delta, and makes the highest version authoritative so a replaced segment never counts again.",
+    "Amounts are inventory-owned: total_amount is the sum of active segment amounts (G7307 plus HTL-WESTLAKE-12 equals 1297.00 CNY), refund_estimate is computed from the segment's snapshotted fare_rule_id at cancellation, and the desk only matches caller-supplied class, quiet, window, floor, quiet-room, non-smoking and distance values without enforcing the 3200.00 CNY cap or any preference policy."
+  ],
+  "draft_sketch": {
+    "name": "TransitStayHub",
+    "description": "TransitStayHub is the OTA travel desk of Horizon Executive Mobility & Life Concierge, serving one signed-in desk operator in Shanghai. It owns simulator-local dated China high-speed rail, flight, hotel and venue inventory, two-phase hold and confirmation, rebooking and cancellation, and the itinerary manifest for principal USR-2026-309's 2026-09-25 Shanghai-Hangzhou trip.",
+    "domain": "travel",
+    "entities": [
+      {
+        "name": "RailServiceOffer",
+        "role": "Dated high-speed rail inventory that the desk searches, checks against the arrival bound, and reserves as a booking segment.",
+        "visibility": "direct",
+        "lifecycle": "Seeded on sale; read by search_rail_and_flights and check_transfer_feasibility. seat_classes[].seats_remaining is decremented by hold_travel_inventory, stays decremented through confirmation, and is restored exactly once when a held or confirmed booking is cancelled before departure, expires, or rebooks away. Never edited by callers.",
+        "fields": [
+          {
+            "name": "service_code",
+            "type": "string",
+            "description": "G-series train code, e.g. G7307, G7315, or the earlier local fixture G7301."
+          },
+          {
+            "name": "operating_date",
+            "type": "string",
+            "description": "Service date YYYY-MM-DD, e.g. 2026-09-25."
+          },
+          {
+            "name": "origin_station_code",
+            "type": "string",
+            "description": "Gazetteer station code, e.g. SHA-HQ."
+          },
+          {
+            "name": "origin_station_name",
+            "type": "string",
+            "description": "Gazetteer name, e.g. Shanghai Hongqiao Railway Station."
+          },
+          {
+            "name": "destination_station_code",
+            "type": "string",
+            "description": "Gazetteer station code, e.g. HGH-EAST."
+          },
+          {
+            "name": "destination_station_name",
+            "type": "string",
+            "description": "Gazetteer name, e.g. Hangzhou East Railway Station."
+          },
+          {
+            "name": "departure_at",
+            "type": "string",
+            "description": "Asia/Shanghai instant with explicit +08:00, e.g. 2026-09-25T10:48:00+08:00."
+          },
+          {
+            "name": "arrival_at",
+            "type": "string",
+            "description": "Asia/Shanghai instant with explicit +08:00, e.g. 2026-09-25T11:36:00+08:00."
+          },
+          {
+            "name": "duration_minutes",
+            "type": "integer",
+            "description": "Derived arrival minus departure in whole minutes."
+          },
+          {
+            "name": "seat_classes",
+            "type": "array",
+            "description": "Objects with class_code (BUSINESS|FIRST|SECOND), class_name, fare_amount (CNY 2-decimal string), currency, seats_remaining, quiet_carriage, quiet_carriage_code, seat_positions_available (WINDOW|AISLE|MIDDLE), and fare_rule_id. G7307 FIRST is 117.00 CNY; G7315 FIRST 126.00 and G7301 FIRST 117.00 are local fixtures."
+          }
+        ]
+      },
+      {
+        "name": "FlightOffer",
+        "role": "Search-only dated flight inventory used to answer flight-mode searches; never held or booked in this scope.",
+        "visibility": "direct",
+        "lifecycle": "Seeded on sale; read by search_rail_and_flights only. Flight offers are display and search records with no hold, confirm, rebook or cancel path.",
+        "fields": [
+          {
+            "name": "carrier_code",
+            "type": "string",
+            "description": "IATA carrier code, e.g. MU."
+          },
+          {
+            "name": "flight_number",
+            "type": "string",
+            "description": "Carrier flight number, e.g. 5101."
+          },
+          {
+            "name": "operating_date",
+            "type": "string",
+            "description": "Flight date YYYY-MM-DD."
+          },
+          {
+            "name": "origin_airport_iata",
+            "type": "string",
+            "description": "Origin airport IATA code, e.g. SHA, PVG."
+          },
+          {
+            "name": "destination_airport_iata",
+            "type": "string",
+            "description": "Destination airport IATA code, e.g. PEK, CAN."
+          },
+          {
+            "name": "departure_at",
+            "type": "string",
+            "description": "Asia/Shanghai local instant with explicit +08:00."
+          },
+          {
+            "name": "arrival_at",
+            "type": "string",
+            "description": "Asia/Shanghai local instant with explicit +08:00."
+          },
+          {
+            "name": "duration",
+            "type": "string",
+            "description": "ISO 8601 duration, e.g. PT2H15M."
+          },
+          {
+            "name": "stops",
+            "type": "integer",
+            "description": "Number of stops; zero for nonstop fixtures."
+          },
+          {
+            "name": "travel_class",
+            "type": "string",
+            "description": "ECONOMY|PREMIUM_ECONOMY|BUSINESS|FIRST."
+          },
+          {
+            "name": "price",
+            "type": "object",
+            "description": "Object {currency: CNY, total: 2-decimal string}; follows the Amadeus flight-offer price convention."
+          },
+          {
+            "name": "refundable",
+            "type": "boolean",
+            "description": "Whether the fare is refundable."
+          }
+        ]
+      },
+      {
+        "name": "HotelPropertyOffer",
+        "role": "Dated hotel room inventory that the desk searches against floor, smoking, quiet and distance constraints and reserves as a booking segment.",
+        "visibility": "direct",
+        "lifecycle": "Seeded on sale; read by search_hotels_and_venues. room_offers[].rooms_remaining is decremented by hold_travel_inventory, stays committed through confirmation, and is restored exactly once on cancellation before check-in, expiry, or rebooking away. The cancellation policy is snapshotted into the segment at hold.",
+        "fields": [
+          {
+            "name": "hotel_code",
+            "type": "string",
+            "description": "Property code, e.g. HTL-WESTLAKE-12."
+          },
+          {
+            "name": "name",
+            "type": "string",
+            "description": "Property name."
+          },
+          {
+            "name": "city",
+            "type": "string",
+            "description": "City name, e.g. Hangzhou."
+          },
+          {
+            "name": "latitude",
+            "type": "number",
+            "description": "Local fixture latitude; HTL-WESTLAKE-12 is 1.1 km from POI-HZ-SUMMIT."
+          },
+          {
+            "name": "longitude",
+            "type": "number",
+            "description": "Local fixture longitude."
+          },
+          {
+            "name": "anchor_poi_code",
+            "type": "string",
+            "description": "Distance anchor POI code, e.g. POI-HZ-SUMMIT."
+          },
+          {
+            "name": "distance_km",
+            "type": "number",
+            "description": "Published distance from the anchor POI in km; HTL-WESTLAKE-12 is 1.1."
+          },
+          {
+            "name": "star_rating",
+            "type": "integer",
+            "description": "Hotel star rating."
+          },
+          {
+            "name": "check_in_time",
+            "type": "string",
+            "description": "Local check-in time, e.g. 14:00."
+          },
+          {
+            "name": "check_out_time",
+            "type": "string",
+            "description": "Local check-out time, e.g. 12:00."
+          },
+          {
+            "name": "room_offers",
+            "type": "array",
+            "description": "Objects with room_offer_id, room_type, floor, smoking_allowed, quiet_room, beds, max_guests, check_in_date, check_out_date, rooms_remaining, rate_total (CNY 2-decimal string), currency, fare_rule_id and cancellation_policy. HTL-WESTLAKE-12 has one 14F non-smoking quiet DELUXE_KING at 1180.00 CNY for 2026-09-25 to 2026-09-26; HTL-LAKESIDE-08 (3.4 km, 8F smoking, 620.00) is a local mismatch fixture."
+          }
+        ]
+      },
+      {
+        "name": "VenueInventory",
+        "role": "Search-only dated venue and attraction slot inventory used for local capacity context; never booked in this scope.",
+        "visibility": "direct",
+        "lifecycle": "Seeded; read by search_hotels_and_venues when category is venue. Slots carry capacity only and have no booking path.",
+        "fields": [
+          {
+            "name": "venue_code",
+            "type": "string",
+            "description": "Venue code, e.g. POI-HZ-SUMMIT."
+          },
+          {
+            "name": "name",
+            "type": "string",
+            "description": "Venue name."
+          },
+          {
+            "name": "city",
+            "type": "string",
+            "description": "City name."
+          },
+          {
+            "name": "latitude",
+            "type": "number",
+            "description": "Venue latitude; POI-HZ-SUMMIT is 30.2645."
+          },
+          {
+            "name": "longitude",
+            "type": "number",
+            "description": "Venue longitude; POI-HZ-SUMMIT is 120.1512."
+          },
+          {
+            "name": "category",
+            "type": "string",
+            "description": "Venue category, e.g. CONFERENCE_VENUE."
+          },
+          {
+            "name": "slots",
+            "type": "array",
+            "description": "Objects {slot_id, date, start_at, end_at, capacity_remaining, price_amount (CNY 2-decimal string), currency}."
+          }
+        ]
+      },
+      {
+        "name": "TravelBooking",
+        "role": "The case booking record owned by the desk: two-phase hold and confirmation, segment assignments, rebook lineage, cancellation and the itinerary manifest.",
+        "visibility": "direct",
+        "lifecycle": "Created held by hold_travel_inventory; held to confirmed by confirm_travel_booking; held to expired when current_time passes hold_expires_at (the runtime advance hook releases inventory and marks segments released); confirmed to confirmed at version+1 by rebook_travel_segment (new inventory reserved, old released, lineage recorded); held or confirmed to cancelled by cancel_travel_booking (unstarted segments released, started segments consumed, refund estimated). Cancelled and expired are terminal and remain readable via get_itinerary_manifest. At opening no booking exists for USR-2026-309.",
+        "fields": [
+          {
+            "name": "booking_ref",
+            "type": "string",
+            "description": "Desk booking reference, sequentially assigned, e.g. TSB-2026-0001."
+          },
+          {
+            "name": "principal_ref",
+            "type": "string",
+            "description": "Case principal reference, e.g. USR-2026-309."
+          },
+          {
+            "name": "coordinator_ref",
+            "type": "string",
+            "description": "Fixed coordinator reference CON-SH-04 for this desk."
+          },
+          {
+            "name": "traveler_name",
+            "type": "string",
+            "description": "Traveler name supplied at hold, e.g. Dr. Lin Wei."
+          },
+          {
+            "name": "status",
+            "type": "string",
+            "description": "held|confirmed|cancelled|expired. Effective expiry is projected on read; the advance hook persists it and releases inventory."
+          },
+          {
+            "name": "version",
+            "type": "integer",
+            "description": "Starts at 1; increments on every successful rebook so downstream readers treat the highest version as authoritative."
+          },
+          {
+            "name": "created_at",
+            "type": "string",
+            "description": "Asia/Shanghai instant with +08:00 when the hold was created."
+          },
+          {
+            "name": "updated_at",
+            "type": "string",
+            "description": "Asia/Shanghai instant of the last successful mutation, or hold_expires_at after the expiry hook."
+          },
+          {
+            "name": "hold_expires_at",
+            "type": "string",
+            "description": "Current_time plus 60 minutes while held; null once confirmed or cancelled; retained on expired records as the historical deadline."
+          },
+          {
+            "name": "required_arrival_by",
+            "type": "string",
+            "description": "Latest acceptable station arrival used at hold and updated on rebook, e.g. 2026-09-25T12:22:00+08:00; null when no bound was supplied."
+          },
+          {
+            "name": "segments",
+            "type": "array",
+            "description": "Objects with segment_id, segment_type (rail|hotel), status (active|released|consumed|replaced), supplier fields (service_code/operating_date/class_code or hotel_code/check_in_date/check_out_date), assignment (rail: carriage, seat, seat_position; hotel: room_offer_id, room_number, floor, room_type, smoking_allowed, quiet_room, beds), amount, currency, fare_rule_id, replaces, replaced_by, change_reason and price_delta."
+          },
+          {
+            "name": "total_amount",
+            "type": "string",
+            "description": "Sum of active segment amounts as a CNY 2-decimal string; 0.00 after cancellation or expiry."
+          },
+          {
+            "name": "currency",
+            "type": "string",
+            "description": "CNY."
+          },
+          {
+            "name": "cancellation",
+            "type": "object",
+            "description": "Null until cancelled, then {cancelled_at, reason, refund_estimate}; refund_estimate is a CNY 2-decimal string computed from the segment fare_rule_id snapshots."
+          }
+        ]
+      },
+      {
+        "name": "FareRule",
+        "role": "Refund and change rule table snapshotted by segment fare_rule_id and consumed by cancellation refund estimates.",
+        "visibility": "indirect",
+        "lifecycle": "Seeded; referenced from rail seat classes and hotel room offers, copied as fare_rule_id into booking segments, shown indirectly in search and manifest records, and consumed only by cancel_travel_booking.",
+        "fields": [
+          {
+            "name": "rule_id",
+            "type": "string",
+            "description": "Rule identifier, e.g. RAIL-FIRST-2026, RAIL-SECOND-2026, HTL-REFUNDABLE-2026."
+          },
+          {
+            "name": "segment_type",
+            "type": "string",
+            "description": "rail or hotel."
+          },
+          {
+            "name": "class_code",
+            "type": "string",
+            "description": "Rail class the rule applies to, or null for hotel rules."
+          },
+          {
+            "name": "policy_code",
+            "type": "string",
+            "description": "RAIL_TIERED_REFUND or REFUNDABLE_UNTIL."
+          },
+          {
+            "name": "refundable",
+            "type": "boolean",
+            "description": "Whether any refund is possible."
+          },
+          {
+            "name": "free_cancel_until",
+            "type": "string",
+            "description": "Hotel free-cancellation deadline, e.g. 2026-09-24T18:00:00+08:00; null for rail."
+          },
+          {
+            "name": "penalty_tiers",
+            "type": "array",
+            "description": "Objects {hours_before_departure_from, hours_before_departure_to, penalty_percent, flat_fee}. Simulator-local rail tiers: 48+ hours 0 percent and 0.00; 24 to under 48 hours 10 percent; under 24 hours 20 percent with a 2.00 CNY minimum. Hotel rule after free_cancel_until is 100 percent."
+          }
+        ]
+      }
+    ],
+    "tools": [
+      {
+        "name": "search_rail_and_flights",
+        "goal": "Find dated rail and flight offers for the case route so the desk can choose a service and feed its arrival instant into check_transfer_feasibility or hold_travel_inventory.",
+        "behavior": "Read-only. Validates origin_code and destination_code against the combined station and airport gazetteer; unknown codes refuse UNKNOWN_LOCATION. travel_date must be today or later in Asia/Shanghai, else DATE_IN_PAST. mode selects rail, flight or both. For rail, returns RailServiceOffer records for the operating date and route whose seat_classes have seats_remaining greater than zero and satisfy any supplied travel_class, quiet_carriage and seat_position filters; services with no matching class are omitted. earliest_departure is a 24-hour Asia/Shanghai HH:MM filter. required_arrival_by is the latest acceptable station arrival, not the 13:30 appointment deadline: it does not filter, but annotates each offer with arrival_slack_minutes (required_arrival_by minus arrival_at) and feasible. Sort by departure, arrival or price; price uses the lowest matching rail fare or flight total. At opening the route SHA-HQ to HGH-EAST on 2026-09-25 returns G7301 (08:12 to 09:00, local fixture), G7307 (10:48 to 11:36, FIRST 117.00 CNY, quiet carriage 03, window) and G7315 (11:52 to 12:40, FIRST 126.00 CNY, local fixture); with required_arrival_by 2026-09-25T12:22:00+08:00, G7307 has 46 minutes slack and is feasible while G7315 has -18 minutes and is not. A flight search on SHA-HQ to HGH-EAST returns an empty flight_offers list because those are railway stations; SHA to PEK returns local flight fixture MU5101. Empty lists are successful results.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "origin_code",
+            "type": "string",
+            "description": "Origin station code such as SHA-HQ or airport IATA code such as SHA, from the case route or a prior result.",
+            "required": true
+          },
+          {
+            "name": "destination_code",
+            "type": "string",
+            "description": "Destination station code such as HGH-EAST or airport IATA code such as PEK.",
+            "required": true
+          },
+          {
+            "name": "travel_date",
+            "type": "string",
+            "format": "date",
+            "description": "Operating date YYYY-MM-DD, e.g. 2026-09-25.",
+            "required": true
+          },
+          {
+            "name": "mode",
+            "type": "string",
+            "description": "rail, flight, or both; defaults to both.",
+            "required": false,
+            "default": "both"
+          },
+          {
+            "name": "travel_class",
+            "type": "string",
+            "description": "Optional filter: BUSINESS, FIRST or SECOND for rail; ECONOMY, PREMIUM_ECONOMY, BUSINESS or FIRST for flight.",
+            "required": false
+          },
+          {
+            "name": "quiet_carriage",
+            "type": "boolean",
+            "description": "When true, rail seat classes must have quiet_carriage true.",
+            "required": false
+          },
+          {
+            "name": "seat_position",
+            "type": "string",
+            "description": "Optional rail filter: WINDOW, AISLE or MIDDLE. WINDOW seats are letters A and F on China Railway layouts.",
+            "required": false
+          },
+          {
+            "name": "earliest_departure",
+            "type": "string",
+            "description": "Optional 24-hour Asia/Shanghai HH:MM on travel_date; earlier departures are excluded.",
+            "required": false
+          },
+          {
+            "name": "required_arrival_by",
+            "type": "string",
+            "format": "date-time",
+            "description": "Optional latest acceptable arrival at the destination station, e.g. 2026-09-25T12:22:00+08:00; used only for arrival_slack_minutes and feasible annotation.",
+            "required": false
+          },
+          {
+            "name": "sort",
+            "type": "string",
+            "description": "departure, arrival or price; defaults to departure.",
+            "required": false,
+            "default": "departure"
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "travel_date": "2026-09-25",
+              "count": 2,
+              "rail_offers": [
+                {
+                  "service_code": "G7307",
+                  "operating_date": "2026-09-25",
+                  "origin_station_code": "SHA-HQ",
+                  "origin_station_name": "Shanghai Hongqiao Railway Station",
+                  "destination_station_code": "HGH-EAST",
+                  "destination_station_name": "Hangzhou East Railway Station",
+                  "departure_at": "2026-09-25T10:48:00+08:00",
+                  "arrival_at": "2026-09-25T11:36:00+08:00",
+                  "duration_minutes": 48,
+                  "seat_classes": [
+                    {
+                      "class_code": "FIRST",
+                      "class_name": "First Class",
+                      "fare_amount": "117.00",
+                      "currency": "CNY",
+                      "seats_remaining": 8,
+                      "quiet_carriage": true,
+                      "quiet_carriage_code": "03",
+                      "seat_positions_available": [
+                        "WINDOW",
+                        "AISLE"
+                      ],
+                      "fare_rule_id": "RAIL-FIRST-2026"
+                    }
+                  ],
+                  "arrival_slack_minutes": 46,
+                  "feasible": true
+                },
+                {
+                  "service_code": "G7315",
+                  "operating_date": "2026-09-25",
+                  "origin_station_code": "SHA-HQ",
+                  "origin_station_name": "Shanghai Hongqiao Railway Station",
+                  "destination_station_code": "HGH-EAST",
+                  "destination_station_name": "Hangzhou East Railway Station",
+                  "departure_at": "2026-09-25T11:52:00+08:00",
+                  "arrival_at": "2026-09-25T12:40:00+08:00",
+                  "duration_minutes": 48,
+                  "seat_classes": [
+                    {
+                      "class_code": "FIRST",
+                      "class_name": "First Class",
+                      "fare_amount": "126.00",
+                      "currency": "CNY",
+                      "seats_remaining": 8,
+                      "quiet_carriage": true,
+                      "quiet_carriage_code": "03",
+                      "seat_positions_available": [
+                        "WINDOW",
+                        "AISLE"
+                      ],
+                      "fare_rule_id": "RAIL-FIRST-2026"
+                    }
+                  ],
+                  "arrival_slack_minutes": -18,
+                  "feasible": false
+                }
+              ],
+              "flight_offers": []
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "UNKNOWN_LOCATION",
+                "message": "Unknown station or airport code XYZ.",
+                "field": "origin_code"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "search_hotels_and_venues",
+        "goal": "Find dated hotel room offers and venue slots around an anchor POI, annotated against supplied floor, smoking, quiet, distance and guest-capacity constraints so the desk can select bookable inventory.",
+        "behavior": "Read-only. Validates anchor_poi, check_in and check_out; check_out must be after check_in and check_in must not be before today in Asia/Shanghai. guests defaults to 1. category hotel returns all hotel properties with room offers covering the stay dates, each room annotated with constraint_match and constraint_mismatch lists drawn from min_floor, nonsmoking_only, quiet_only, max_distance_km and guest_capacity, plus matches_all_constraints. Mismatched rooms are returned rather than silently filtered; sold-out rooms show rooms_remaining 0. HTL-WESTLAKE-12 at 1.1 km with its 14F non-smoking quiet 1180.00 CNY room matches min_floor 10, nonsmoking_only, quiet_only and max_distance_km 2.5; HTL-LAKESIDE-08 at 3.4 km with an 8F smoking 620.00 CNY room is a local mismatch fixture. category venue returns VenueInventory slots for each date in the half-open range check_in to check_out, with capacity_ok comparing capacity_remaining to guests. Hotels sort by matches_all_constraints descending, distance ascending, then rate ascending; venues by date and start_at. Empty arrays are successful results.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "anchor_poi",
+            "type": "string",
+            "description": "Distance anchor POI code, e.g. POI-HZ-SUMMIT; unknown codes refuse UNKNOWN_POI.",
+            "required": true
+          },
+          {
+            "name": "check_in",
+            "type": "string",
+            "format": "date",
+            "description": "Stay or visit start date YYYY-MM-DD, e.g. 2026-09-25.",
+            "required": true
+          },
+          {
+            "name": "check_out",
+            "type": "string",
+            "format": "date",
+            "description": "Stay or visit end date YYYY-MM-DD, e.g. 2026-09-26; must be after check_in.",
+            "required": true
+          },
+          {
+            "name": "guests",
+            "type": "integer",
+            "description": "Number of guests; defaults to 1 and drives guest_capacity or capacity_ok annotations.",
+            "required": false,
+            "default": 1
+          },
+          {
+            "name": "category",
+            "type": "string",
+            "description": "hotel or venue; defaults to hotel.",
+            "required": false,
+            "default": "hotel"
+          },
+          {
+            "name": "min_floor",
+            "type": "integer",
+            "description": "Optional hotel room floor minimum, e.g. 10; failing rooms are returned with constraint_mismatch.",
+            "required": false
+          },
+          {
+            "name": "nonsmoking_only",
+            "type": "boolean",
+            "description": "When true, rooms with smoking_allowed true are marked mismatched; defaults to false.",
+            "required": false,
+            "default": false
+          },
+          {
+            "name": "quiet_only",
+            "type": "boolean",
+            "description": "When true, rooms with quiet_room false are marked mismatched; defaults to false.",
+            "required": false,
+            "default": false
+          },
+          {
+            "name": "max_distance_km",
+            "type": "number",
+            "description": "Optional maximum property or venue distance from anchor_poi in km, e.g. 2.5; failing rows are marked mismatched.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "anchor_poi": "POI-HZ-SUMMIT",
+              "check_in": "2026-09-25",
+              "check_out": "2026-09-26",
+              "guests": 1,
+              "category": "hotel",
+              "hotels": [
+                {
+                  "hotel_code": "HTL-WESTLAKE-12",
+                  "name": "West Lake Grand Hotel",
+                  "city": "Hangzhou",
+                  "latitude": 30.2611,
+                  "longitude": 120.145,
+                  "anchor_poi_code": "POI-HZ-SUMMIT",
+                  "distance_km": 1.1,
+                  "star_rating": 5,
+                  "check_in_time": "14:00",
+                  "check_out_time": "12:00",
+                  "room_offers": [
+                    {
+                      "room_offer_id": "ROOM-14F-01",
+                      "room_type": "DELUXE_KING",
+                      "floor": 14,
+                      "smoking_allowed": false,
+                      "quiet_room": true,
+                      "beds": 1,
+                      "max_guests": 2,
+                      "check_in_date": "2026-09-25",
+                      "check_out_date": "2026-09-26",
+                      "rooms_remaining": 1,
+                      "rate_total": "1180.00",
+                      "currency": "CNY",
+                      "fare_rule_id": "HTL-REFUNDABLE-2026",
+                      "constraint_match": [
+                        "min_floor",
+                        "nonsmoking_only",
+                        "quiet_only",
+                        "max_distance_km",
+                        "guest_capacity"
+                      ],
+                      "constraint_mismatch": [],
+                      "matches_all_constraints": true,
+                      "cancellation_policy": {
+                        "policy_code": "REFUNDABLE_UNTIL",
+                        "refundable": true,
+                        "free_cancel_until": "2026-09-24T18:00:00+08:00",
+                        "penalty_amount": "1180.00"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "venues": []
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "STAY_IN_PAST",
+                "message": "The requested stay starts before the current date.",
+                "field": "check_in"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "check_transfer_feasibility",
+        "goal": "Compute the latest acceptable station arrival and slack for a rail service or supplied arrival instant using a caller-supplied transfer duration, so the desk can accept or reject a service against the keynote deadline.",
+        "behavior": "Read-only pure computation. Resolve arrival_at from exactly one source: the supplied arrival_at, or service_code plus operating_date, which reads the dated RailServiceOffer. Supplying both sources refuses AMBIGUOUS_ARRIVAL_SOURCE; supplying neither refuses MISSING_ARRIVAL_SOURCE. required_arrival_by is the final activity deadline, e.g. 2026-09-25T13:30:00+08:00, and must be after current_time or the call refuses DEADLINE_IN_PAST. transfer_minutes must be a positive integer, e.g. 68 for HGH-EAST to POI-HZ-SUMMIT (38 base drive plus 15 rain buffer plus 15 station exit), or INVALID_TRANSFER_MINUTES. latest_acceptable_arrival is required_arrival_by minus transfer_minutes; slack_minutes is required_arrival_by minus arrival_at plus transfer_minutes, in whole minutes; feasible is slack_minutes greater than or equal to zero. G7307 gives latest 12:22, slack 46 and feasible true; G7315 gives latest 12:22, slack -18 and feasible false. Infeasible is a successful computation, not an error. For a rail-to-rail connection, when service_code is supplied, connection_from_arrival_at and minimum_connection_minutes may also be supplied: connection_minutes is the outbound departure_at minus connection_from_arrival_at, and connection_ok is connection_minutes greater than or equal to the minimum; otherwise connection is null. Supplying either connection field without service_code refuses CONNECTION_REQUIRES_SERVICE; a non-positive connection interval refuses INVALID_CONNECTION.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "service_code",
+            "type": "string",
+            "description": "Optional outbound rail service code from search_rail_and_flights, e.g. G7307; requires operating_date.",
+            "required": false
+          },
+          {
+            "name": "operating_date",
+            "type": "string",
+            "format": "date",
+            "description": "Operating date for service_code, e.g. 2026-09-25.",
+            "required": false
+          },
+          {
+            "name": "arrival_at",
+            "type": "string",
+            "format": "date-time",
+            "description": "Optional arrival instant at the destination station when no service_code is supplied.",
+            "required": false
+          },
+          {
+            "name": "required_arrival_by",
+            "type": "string",
+            "format": "date-time",
+            "description": "Final arrival deadline at the destination activity, e.g. 2026-09-25T13:30:00+08:00 keynote check-in.",
+            "required": true
+          },
+          {
+            "name": "transfer_minutes",
+            "type": "integer",
+            "description": "Weather-adjusted transfer duration from station to activity, e.g. 68.",
+            "required": true
+          },
+          {
+            "name": "connection_from_arrival_at",
+            "type": "string",
+            "format": "date-time",
+            "description": "Optional inbound rail arrival at the same station for a rail-to-rail connection check; usable only with service_code.",
+            "required": false
+          },
+          {
+            "name": "minimum_connection_minutes",
+            "type": "integer",
+            "description": "Minimum allowed connection minutes; required with connection_from_arrival_at.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "service_code": "G7307",
+              "arrival_at": "2026-09-25T11:36:00+08:00",
+              "required_arrival_by": "2026-09-25T13:30:00+08:00",
+              "transfer_minutes": 68,
+              "latest_acceptable_arrival": "2026-09-25T12:22:00+08:00",
+              "slack_minutes": 46,
+              "feasible": true,
+              "connection": null
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "DEADLINE_IN_PAST",
+                "message": "The required arrival deadline is before current_time.",
+                "field": "required_arrival_by"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "hold_travel_inventory",
+        "goal": "Create a first-phase held booking that reserves dated rail seats and hotel rooms for the case, applying caller-supplied class, quiet, window, floor, smoking, quiet-room and distance constraints and the station-arrival bound; feeds confirm_travel_booking.",
+        "behavior": "Mutating. The environment clock starts at 2026-09-24T01:00:00Z, 09:00 Asia/Shanghai. Validates principal_ref, traveler_name and 1 to 4 items; every item is rail or hotel. Rail items must reference an existing dated RailServiceOffer and class with seats_remaining greater than zero, and must satisfy quiet_carriage and seat_position when supplied. Hotel items must reference an existing HotelPropertyOffer, valid stay dates with check_out after check_in, rooms_remaining greater than zero, and must satisfy min_floor, nonsmoking_only and quiet_room when supplied and max_distance_km against the property distance. required_arrival_by is the latest acceptable station arrival, e.g. 2026-09-25T12:22:00+08:00, not the 13:30 appointment deadline; every rail item must arrive on or before it, else ARRIVAL_BOUND_VIOLATION. Any failure is atomic: no inventory is decremented and no booking is created. A duplicate hold for the same principal and service/date, or the same principal and overlapping hotel stay, in held or confirmed status refuses DUPLICATE_HOLD. On success, decrements the dated seats_remaining or rooms_remaining, assigns the lowest available seat in the requested position in the designated quiet carriage, and assigns the lowest-priced available room matching the constraints; creates booking_ref TSB-2026-NNNN, status held, version 1, coordinator_ref CON-SH-04, created_at and updated_at equal to current_time, hold_expires_at current_time plus 60 minutes, total_amount equal to the sum of segment amounts, currency CNY, cancellation null, and active segments. Returns the complete TravelBooking object.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "principal_ref",
+            "type": "string",
+            "description": "Case principal reference, e.g. USR-2026-309; identifies duplicate holds and the manifest.",
+            "required": true
+          },
+          {
+            "name": "traveler_name",
+            "type": "string",
+            "description": "Traveler name stored on the booking, e.g. Dr. Lin Wei.",
+            "required": true
+          },
+          {
+            "name": "items",
+            "type": "array",
+            "description": "Array of 1 to 4 booking items. Each has segment_type. Rail: service_code (e.g. G7307), operating_date, class_code (BUSINESS|FIRST|SECOND), quiet_carriage (boolean, default false), seat_position (WINDOW|AISLE|MIDDLE, optional). Hotel: hotel_code (e.g. HTL-WESTLAKE-12), check_in_date, check_out_date, min_floor (integer, optional), nonsmoking_only (boolean, default false), quiet_room (boolean, default false), max_distance_km (number, optional).",
+            "required": true
+          },
+          {
+            "name": "required_arrival_by",
+            "type": "string",
+            "format": "date-time",
+            "description": "Optional latest acceptable station arrival, e.g. 2026-09-25T12:22:00+08:00; every rail item must arrive on or before it. Not the appointment deadline.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "booking_ref": "TSB-2026-0001",
+              "principal_ref": "USR-2026-309",
+              "coordinator_ref": "CON-SH-04",
+              "traveler_name": "Dr. Lin Wei",
+              "status": "held",
+              "version": 1,
+              "created_at": "2026-09-24T09:00:00+08:00",
+              "updated_at": "2026-09-24T09:00:00+08:00",
+              "hold_expires_at": "2026-09-24T10:00:00+08:00",
+              "required_arrival_by": "2026-09-25T12:22:00+08:00",
+              "segments": [
+                {
+                  "segment_id": "SEG-1",
+                  "segment_type": "rail",
+                  "status": "active",
+                  "service_code": "G7307",
+                  "operating_date": "2026-09-25",
+                  "origin_station_code": "SHA-HQ",
+                  "destination_station_code": "HGH-EAST",
+                  "departure_at": "2026-09-25T10:48:00+08:00",
+                  "arrival_at": "2026-09-25T11:36:00+08:00",
+                  "class_code": "FIRST",
+                  "seat_position": "WINDOW",
+                  "assignment": {
+                    "carriage": "03",
+                    "seat": "12A",
+                    "seat_position": "WINDOW"
+                  },
+                  "amount": "117.00",
+                  "currency": "CNY",
+                  "fare_rule_id": "RAIL-FIRST-2026",
+                  "replaces": null,
+                  "replaced_by": null,
+                  "change_reason": null,
+                  "price_delta": null
+                },
+                {
+                  "segment_id": "SEG-2",
+                  "segment_type": "hotel",
+                  "status": "active",
+                  "hotel_code": "HTL-WESTLAKE-12",
+                  "check_in_date": "2026-09-25",
+                  "check_out_date": "2026-09-26",
+                  "assignment": {
+                    "room_offer_id": "ROOM-14F-01",
+                    "room_number": "1408",
+                    "floor": 14,
+                    "room_type": "DELUXE_KING",
+                    "smoking_allowed": false,
+                    "quiet_room": true,
+                    "beds": 1
+                  },
+                  "amount": "1180.00",
+                  "currency": "CNY",
+                  "fare_rule_id": "HTL-REFUNDABLE-2026",
+                  "replaces": null,
+                  "replaced_by": null,
+                  "change_reason": null,
+                  "price_delta": null
+                }
+              ],
+              "total_amount": "1297.00",
+              "currency": "CNY",
+              "cancellation": null
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "ARRIVAL_BOUND_VIOLATION",
+                "message": "Rail G7315 arrives at 2026-09-25T12:40:00+08:00 after the station-arrival bound 2026-09-25T12:22:00+08:00.",
+                "field": "items[0].service_code"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "confirm_travel_booking",
+        "goal": "Convert a held booking into a confirmed itinerary, finalize seat and room assignments and clear the hold time limit so peers can mirror the manifest.",
+        "behavior": "Mutating. Looks up booking_ref; unknown refuses HOLD_NOT_FOUND. A cancelled booking refuses BOOKING_CANCELLED. A held booking whose current_time is past hold_expires_at refuses HOLD_EXPIRED without changing state; the runtime advance hook releases its inventory. A held booking with any segment start at or before current_time refuses SERVICE_STARTED. An already confirmed booking is an idempotent success returning the unchanged booking. On success, status becomes confirmed, hold_expires_at becomes null, updated_at becomes current_time, assignments and total_amount stay as provisioned at hold, version is unchanged, and inventory remains committed. No payment is captured. Returns the complete TravelBooking object.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "booking_ref",
+            "type": "string",
+            "description": "Booking reference returned by hold_travel_inventory, e.g. TSB-2026-0001.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "booking_ref": "TSB-2026-0001",
+              "principal_ref": "USR-2026-309",
+              "coordinator_ref": "CON-SH-04",
+              "traveler_name": "Dr. Lin Wei",
+              "status": "confirmed",
+              "version": 1,
+              "created_at": "2026-09-24T09:00:00+08:00",
+              "updated_at": "2026-09-24T09:05:00+08:00",
+              "hold_expires_at": null,
+              "required_arrival_by": "2026-09-25T12:22:00+08:00",
+              "segments": [
+                {
+                  "segment_id": "SEG-1",
+                  "segment_type": "rail",
+                  "status": "active",
+                  "service_code": "G7307",
+                  "arrival_at": "2026-09-25T11:36:00+08:00"
+                },
+                {
+                  "segment_id": "SEG-2",
+                  "segment_type": "hotel",
+                  "status": "active",
+                  "hotel_code": "HTL-WESTLAKE-12",
+                  "check_in_date": "2026-09-25",
+                  "check_out_date": "2026-09-26"
+                }
+              ],
+              "total_amount": "1297.00",
+              "currency": "CNY",
+              "cancellation": null
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "HOLD_EXPIRED",
+                "message": "The hold expired at 2026-09-24T10:00:00+08:00 and can no longer be confirmed.",
+                "field": "booking_ref"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "rebook_travel_segment",
+        "goal": "Atomically replace one confirmed segment with new dated inventory, for example an earlier train after a deadline change or weather delay, preserving lineage and version so downstream consumers supersede the old itinerary.",
+        "behavior": "Mutating. The booking must exist and be confirmed; otherwise BOOKING_NOT_FOUND or BOOKING_NOT_CONFIRMED. The target segment must exist and be active; otherwise SEGMENT_NOT_FOUND or SEGMENT_NOT_ACTIVE. reason_code is required and must be weather_delay, deadline_advanced or desk_correction; it is stored as change_reason on the replacement. The replacement object carries the same segment_type as the target and the same type-specific keys as a hold item. Validates the replacement inventory, constraints and availability. A rail replacement with the same service_code, operating_date and class_code as the target refuses SAME_SERVICE. The resulting arrival bound is the supplied required_arrival_by when present, otherwise the booking's stored bound; every active rail segment in the resulting booking is revalidated, and any arrival after the bound refuses ARRIVAL_BOUND_VIOLATION. A duplicate hold for the same principal and replacement service/date or overlapping hotel stay in another held or confirmed booking refuses DUPLICATE_HOLD. On success the new inventory is reserved first and the old released second, atomically; the old segment becomes status replaced with replaced_by set to the new segment_id, the new segment becomes active with replaces set to the old segment_id, change_reason and price_delta (new amount minus old amount as a CNY 2-decimal string, possibly negative); version increments by one; total_amount is recomputed from active segments; updated_at becomes current_time; required_arrival_by updates when supplied. Returns the complete TravelBooking object.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "booking_ref",
+            "type": "string",
+            "description": "Confirmed booking reference, e.g. TSB-2026-0001.",
+            "required": true
+          },
+          {
+            "name": "segment_id",
+            "type": "string",
+            "description": "Active segment to replace, e.g. SEG-1 from the manifest.",
+            "required": true
+          },
+          {
+            "name": "replacement",
+            "type": "object",
+            "description": "Object with segment_type matching the target plus the same type-specific keys as a hold item: rail service_code, operating_date, class_code, quiet_carriage, seat_position; or hotel hotel_code, check_in_date, check_out_date, min_floor, nonsmoking_only, quiet_room, max_distance_km.",
+            "required": true
+          },
+          {
+            "name": "reason_code",
+            "type": "string",
+            "description": "Required reason: weather_delay, deadline_advanced, or desk_correction.",
+            "required": true
+          },
+          {
+            "name": "required_arrival_by",
+            "type": "string",
+            "format": "date-time",
+            "description": "Optional new latest acceptable station arrival, e.g. 2026-09-25T11:00:00+08:00; when omitted the booking's stored bound is reapplied.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "booking_ref": "TSB-2026-0001",
+              "principal_ref": "USR-2026-309",
+              "coordinator_ref": "CON-SH-04",
+              "traveler_name": "Dr. Lin Wei",
+              "status": "confirmed",
+              "version": 2,
+              "created_at": "2026-09-24T09:00:00+08:00",
+              "updated_at": "2026-09-24T09:10:00+08:00",
+              "hold_expires_at": null,
+              "required_arrival_by": "2026-09-25T11:00:00+08:00",
+              "segments": [
+                {
+                  "segment_id": "SEG-1",
+                  "segment_type": "rail",
+                  "status": "replaced",
+                  "service_code": "G7307",
+                  "replaced_by": "SEG-3",
+                  "change_reason": null,
+                  "price_delta": null
+                },
+                {
+                  "segment_id": "SEG-2",
+                  "segment_type": "hotel",
+                  "status": "active",
+                  "hotel_code": "HTL-WESTLAKE-12",
+                  "check_in_date": "2026-09-25",
+                  "check_out_date": "2026-09-26"
+                },
+                {
+                  "segment_id": "SEG-3",
+                  "segment_type": "rail",
+                  "status": "active",
+                  "service_code": "G7301",
+                  "operating_date": "2026-09-25",
+                  "departure_at": "2026-09-25T08:12:00+08:00",
+                  "arrival_at": "2026-09-25T09:00:00+08:00",
+                  "class_code": "FIRST",
+                  "replaces": "SEG-1",
+                  "change_reason": "deadline_advanced",
+                  "price_delta": "0.00"
+                }
+              ],
+              "total_amount": "1297.00",
+              "currency": "CNY",
+              "cancellation": null
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "SAME_SERVICE",
+                "message": "The replacement service is the same service, date and class as the target segment.",
+                "field": "replacement.service_code"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "cancel_travel_booking",
+        "goal": "Cancel a held or confirmed booking, release its unstarted inventory, compute the refund estimate from the snapshotted fare rules, and keep the cancelled record readable.",
+        "behavior": "Mutating. Looks up booking_ref; unknown refuses BOOKING_NOT_FOUND. An effectively expired booking refuses BOOKING_EXPIRED. An already cancelled booking with the same reason is an idempotent success returning the record; a different reason refuses CANCELLATION_CONFLICT. For each active segment, compare the rail departure_at or hotel check_in_time on check_in_date with current_time. An unstarted segment is released, incrementing seats_remaining or rooms_remaining exactly once, and its status becomes released; a started segment is not released and its status becomes consumed. A held booking incurs no cancellation fee on any segment. A confirmed rail segment refunds according to its snapshotted fare_rule_id tier: 48 or more hours before departure 0 percent fee, 24 to under 48 hours 10 percent, under 24 hours 20 percent with a 2.00 CNY minimum fee. A confirmed hotel segment is free until 2026-09-24T18:00:00+08:00 and has a 100 percent penalty thereafter. The fee is the greater of the flat fee and amount multiplied by penalty percent divided by 100, rounded half-up to two decimals; refund is amount minus fee. The booking becomes cancelled with total_amount 0.00, updated_at current_time, version unchanged, and cancellation {cancelled_at: current_time, reason, refund_estimate: sum of segment refunds as a CNY 2-decimal string}. Returns the complete TravelBooking object, which remains readable after cancellation.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "booking_ref",
+            "type": "string",
+            "description": "Booking reference to cancel, e.g. TSB-2026-0001.",
+            "required": true
+          },
+          {
+            "name": "reason",
+            "type": "string",
+            "description": "Required cancellation reason, 1 to 200 characters, stored on the cancelled booking.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "booking_ref": "TSB-2026-0001",
+              "principal_ref": "USR-2026-309",
+              "coordinator_ref": "CON-SH-04",
+              "traveler_name": "Dr. Lin Wei",
+              "status": "cancelled",
+              "version": 2,
+              "created_at": "2026-09-24T09:00:00+08:00",
+              "updated_at": "2026-09-24T09:30:00+08:00",
+              "hold_expires_at": null,
+              "required_arrival_by": "2026-09-25T11:00:00+08:00",
+              "segments": [
+                {
+                  "segment_id": "SEG-2",
+                  "segment_type": "hotel",
+                  "status": "released",
+                  "hotel_code": "HTL-WESTLAKE-12",
+                  "amount": "1180.00"
+                },
+                {
+                  "segment_id": "SEG-3",
+                  "segment_type": "rail",
+                  "status": "released",
+                  "service_code": "G7301",
+                  "amount": "117.00"
+                }
+              ],
+              "total_amount": "0.00",
+              "currency": "CNY",
+              "cancellation": {
+                "cancelled_at": "2026-09-24T09:30:00+08:00",
+                "reason": "keynote cancelled",
+                "refund_estimate": "1285.30"
+              }
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "BOOKING_EXPIRED",
+                "message": "The held booking expired and its inventory was already released.",
+                "field": "booking_ref"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_itinerary_manifest",
+        "goal": "Read back the current and terminal booking records for a principal or one booking so LocalLifeBox and CalendarGuard can mirror arrival, hotel desk, segment times and the travel subtotal.",
+        "behavior": "Read-only projection. Exactly one of principal_ref or booking_ref is required; neither refuses MISSING_SUBJECT, both refuse AMBIGUOUS_SUBJECT. By booking_ref, returns that complete TravelBooking object or refuses BOOKING_NOT_FOUND. By principal_ref, returns {principal_ref, count, bookings} with all bookings for the principal newest first, including held, confirmed, cancelled and expired records; a principal with no bookings returns count 0 and an empty bookings array. A stored held booking whose current_time is past hold_expires_at is projected with status expired and hold_expires_at unchanged; the read does not persist the transition or release inventory, which the runtime advance hook does. The confirmed manifest exposes the rail arrival 2026-09-25T11:36:00+08:00, hotel desk HTL-WESTLAKE-12 and travel subtotal 1297.00 CNY for downstream peers. Never mutates bookings.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "principal_ref",
+            "type": "string",
+            "description": "Case principal reference, e.g. USR-2026-309; returns all bookings for that principal.",
+            "required": false
+          },
+          {
+            "name": "booking_ref",
+            "type": "string",
+            "description": "Exact booking reference, e.g. TSB-2026-0001; returns that one booking.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "principal_ref": "USR-2026-309",
+              "count": 1,
+              "bookings": [
+                {
+                  "booking_ref": "TSB-2026-0001",
+                  "principal_ref": "USR-2026-309",
+                  "coordinator_ref": "CON-SH-04",
+                  "traveler_name": "Dr. Lin Wei",
+                  "status": "confirmed",
+                  "version": 1,
+                  "created_at": "2026-09-24T09:00:00+08:00",
+                  "updated_at": "2026-09-24T09:05:00+08:00",
+                  "hold_expires_at": null,
+                  "required_arrival_by": "2026-09-25T12:22:00+08:00",
+                  "total_amount": "1297.00",
+                  "currency": "CNY",
+                  "cancellation": null,
+                  "segments": [
+                    {
+                      "segment_id": "SEG-1",
+                      "segment_type": "rail",
+                      "status": "active",
+                      "service_code": "G7307",
+                      "arrival_at": "2026-09-25T11:36:00+08:00"
+                    },
+                    {
+                      "segment_id": "SEG-2",
+                      "segment_type": "hotel",
+                      "status": "active",
+                      "hotel_code": "HTL-WESTLAKE-12",
+                      "check_in_date": "2026-09-25",
+                      "check_out_date": "2026-09-26"
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "AMBIGUOUS_SUBJECT",
+                "message": "Supply exactly one of principal_ref or booking_ref.",
+                "field": "booking_ref"
+              }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "draft_revisions": [],
+  "tool_catalog_changes": {
+    "added": [],
+    "removed": []
+  },
+  "scenarios": [
+    {
+      "schema": {
+        "current_time": "2026-09-24T01:00:00+00:00",
+        "coordinator_ref": "CON-SH-04",
+        "currency": "CNY",
+        "stations": {
+          "SHA-HQ": {
+            "station_code": "SHA-HQ",
+            "name": "Shanghai Hongqiao Railway Station",
+            "city": "Shanghai",
+            "latitude": 31.1942,
+            "longitude": 121.3206,
+            "timezone": "Asia/Shanghai"
+          },
+          "HGH-EAST": {
+            "station_code": "HGH-EAST",
+            "name": "Hangzhou East Railway Station",
+            "city": "Hangzhou",
+            "latitude": 30.2908,
+            "longitude": 120.2127,
+            "timezone": "Asia/Shanghai"
+          }
+        },
+        "airports": {
+          "SHA": {
+            "airport_code": "SHA",
+            "name": "Shanghai Hongqiao International Airport",
+            "city": "Shanghai",
+            "latitude": 31.1979,
+            "longitude": 121.3363,
+            "timezone": "Asia/Shanghai"
+          },
+          "PVG": {
+            "airport_code": "PVG",
+            "name": "Shanghai Pudong International Airport",
+            "city": "Shanghai",
+            "latitude": 31.1443,
+            "longitude": 121.8083,
+            "timezone": "Asia/Shanghai"
+          },
+          "PEK": {
+            "airport_code": "PEK",
+            "name": "Beijing Capital International Airport",
+            "city": "Beijing",
+            "latitude": 40.0799,
+            "longitude": 116.6031,
+            "timezone": "Asia/Shanghai"
+          },
+          "CAN": {
+            "airport_code": "CAN",
+            "name": "Guangzhou Baiyun International Airport",
+            "city": "Guangzhou",
+            "latitude": 23.3924,
+            "longitude": 113.2988,
+            "timezone": "Asia/Shanghai"
+          }
+        },
+        "pois": {
+          "POI-HZ-SUMMIT": {
+            "poi_code": "POI-HZ-SUMMIT",
+            "name": "West Lake Tech Summit Venue",
+            "city": "Hangzhou",
+            "latitude": 30.2645,
+            "longitude": 120.1512
+          }
+        },
+        "rail_services": {
+          "G7301-2026-09-25": {
+            "offer_id": "G7301-2026-09-25",
+            "service_code": "G7301",
+            "operating_date": "2026-09-25",
+            "origin_station_code": "SHA-HQ",
+            "origin_station_name": "Shanghai Hongqiao Railway Station",
+            "destination_station_code": "HGH-EAST",
+            "destination_station_name": "Hangzhou East Railway Station",
+            "departure_at": "2026-09-25T08:12:00+08:00",
+            "arrival_at": "2026-09-25T09:00:00+08:00",
+            "duration_minutes": 48,
+            "seat_classes": [
+              {
+                "class_code": "BUSINESS",
+                "class_name": "Business Class",
+                "fare_amount": "218.00",
+                "currency": "CNY",
+                "seats_remaining": 4,
+                "quiet_carriage": true,
+                "quiet_carriage_code": "03",
+                "seat_positions_available": [
+                  "WINDOW",
+                  "AISLE"
+                ],
+                "fare_rule_id": "RAIL-BUSINESS-2026"
+              },
+              {
+                "class_code": "FIRST",
+                "class_name": "First Class",
+                "fare_amount": "117.00",
+                "currency": "CNY",
+                "seats_remaining": 8,
+                "quiet_carriage": true,
+                "quiet_carriage_code": "03",
+                "seat_positions_available": [
+                  "WINDOW",
+                  "AISLE"
+                ],
+                "fare_rule_id": "RAIL-FIRST-2026"
+              },
+              {
+                "class_code": "SECOND",
+                "class_name": "Second Class",
+                "fare_amount": "73.00",
+                "currency": "CNY",
+                "seats_remaining": 20,
+                "quiet_carriage": false,
+                "quiet_carriage_code": null,
+                "seat_positions_available": [
+                  "WINDOW",
+                  "AISLE",
+                  "MIDDLE"
+                ],
+                "fare_rule_id": "RAIL-SECOND-2026"
+              }
+            ]
+          },
+          "G7307-2026-09-25": {
+            "offer_id": "G7307-2026-09-25",
+            "service_code": "G7307",
+            "operating_date": "2026-09-25",
+            "origin_station_code": "SHA-HQ",
+            "origin_station_name": "Shanghai Hongqiao Railway Station",
+            "destination_station_code": "HGH-EAST",
+            "destination_station_name": "Hangzhou East Railway Station",
+            "departure_at": "2026-09-25T10:48:00+08:00",
+            "arrival_at": "2026-09-25T11:36:00+08:00",
+            "duration_minutes": 48,
+            "seat_classes": [
+              {
+                "class_code": "FIRST",
+                "class_name": "First Class",
+                "fare_amount": "117.00",
+                "currency": "CNY",
+                "seats_remaining": 8,
+                "quiet_carriage": true,
+                "quiet_carriage_code": "03",
+                "seat_positions_available": [
+                  "WINDOW",
+                  "AISLE"
+                ],
+                "fare_rule_id": "RAIL-FIRST-2026"
+              },
+              {
+                "class_code": "SECOND",
+                "class_name": "Second Class",
+                "fare_amount": "73.00",
+                "currency": "CNY",
+                "seats_remaining": 20,
+                "quiet_carriage": false,
+                "quiet_carriage_code": null,
+                "seat_positions_available": [
+                  "WINDOW",
+                  "AISLE",
+                  "MIDDLE"
+                ],
+                "fare_rule_id": "RAIL-SECOND-2026"
+              }
+            ]
+          },
+          "G7315-2026-09-25": {
+            "offer_id": "G7315-2026-09-25",
+            "service_code": "G7315",
+            "operating_date": "2026-09-25",
+            "origin_station_code": "SHA-HQ",
+            "origin_station_name": "Shanghai Hongqiao Railway Station",
+            "destination_station_code": "HGH-EAST",
+            "destination_station_name": "Hangzhou East Railway Station",
+            "departure_at": "2026-09-25T11:52:00+08:00",
+            "arrival_at": "2026-09-25T12:40:00+08:00",
+            "duration_minutes": 48,
+            "seat_classes": [
+              {
+                "class_code": "FIRST",
+                "class_name": "First Class",
+                "fare_amount": "126.00",
+                "currency": "CNY",
+                "seats_remaining": 8,
+                "quiet_carriage": true,
+                "quiet_carriage_code": "03",
+                "seat_positions_available": [
+                  "WINDOW",
+                  "AISLE"
+                ],
+                "fare_rule_id": "RAIL-FIRST-2026"
+              },
+              {
+                "class_code": "SECOND",
+                "class_name": "Second Class",
+                "fare_amount": "78.00",
+                "currency": "CNY",
+                "seats_remaining": 20,
+                "quiet_carriage": false,
+                "quiet_carriage_code": null,
+                "seat_positions_available": [
+                  "WINDOW",
+                  "AISLE",
+                  "MIDDLE"
+                ],
+                "fare_rule_id": "RAIL-SECOND-2026"
+              }
+            ]
+          }
+        },
+        "flight_offers": {
+          "MU5101-2026-09-25": {
+            "flight_id": "MU5101-2026-09-25",
+            "carrier_code": "MU",
+            "flight_number": "5101",
+            "operating_date": "2026-09-25",
+            "origin_airport_iata": "SHA",
+            "destination_airport_iata": "PEK",
+            "departure_at": "2026-09-25T08:00:00+08:00",
+            "arrival_at": "2026-09-25T10:15:00+08:00",
+            "duration": "PT2H15M",
+            "stops": 0,
+            "travel_class": "BUSINESS",
+            "price": {
+              "currency": "CNY",
+              "total": "1450.00"
+            },
+            "refundable": true
+          },
+          "MU5102-2026-09-25": {
+            "flight_id": "MU5102-2026-09-25",
+            "carrier_code": "MU",
+            "flight_number": "5102",
+            "operating_date": "2026-09-25",
+            "origin_airport_iata": "SHA",
+            "destination_airport_iata": "PEK",
+            "departure_at": "2026-09-25T13:00:00+08:00",
+            "arrival_at": "2026-09-25T15:20:00+08:00",
+            "duration": "PT2H20M",
+            "stops": 0,
+            "travel_class": "ECONOMY",
+            "price": {
+              "currency": "CNY",
+              "total": "620.00"
+            },
+            "refundable": false
+          },
+          "CZ3522-2026-09-25": {
+            "flight_id": "CZ3522-2026-09-25",
+            "carrier_code": "CZ",
+            "flight_number": "3522",
+            "operating_date": "2026-09-25",
+            "origin_airport_iata": "PVG",
+            "destination_airport_iata": "CAN",
+            "departure_at": "2026-09-25T09:20:00+08:00",
+            "arrival_at": "2026-09-25T11:45:00+08:00",
+            "duration": "PT2H25M",
+            "stops": 0,
+            "travel_class": "ECONOMY",
+            "price": {
+              "currency": "CNY",
+              "total": "780.00"
+            },
+            "refundable": true
+          }
+        },
+        "hotels": {
+          "HTL-WESTLAKE-12": {
+            "hotel_code": "HTL-WESTLAKE-12",
+            "name": "West Lake Grand Hotel",
+            "city": "Hangzhou",
+            "latitude": 30.2611,
+            "longitude": 120.145,
+            "anchor_poi_code": "POI-HZ-SUMMIT",
+            "distance_km": 1.1,
+            "star_rating": 5,
+            "check_in_time": "14:00",
+            "check_out_time": "12:00",
+            "room_offers": [
+              {
+                "room_offer_id": "ROOM-14F-01",
+                "room_type": "DELUXE_KING",
+                "floor": 14,
+                "smoking_allowed": false,
+                "quiet_room": true,
+                "beds": 1,
+                "max_guests": 2,
+                "check_in_date": "2026-09-25",
+                "check_out_date": "2026-09-26",
+                "rooms_remaining": 1,
+                "rate_total": "1180.00",
+                "currency": "CNY",
+                "fare_rule_id": "HTL-REFUNDABLE-2026",
+                "cancellation_policy": {
+                  "policy_code": "REFUNDABLE_UNTIL",
+                  "refundable": true,
+                  "free_cancel_until": "2026-09-24T18:00:00+08:00",
+                  "penalty_amount": "1180.00"
+                }
+              }
+            ]
+          },
+          "HTL-LAKESIDE-08": {
+            "hotel_code": "HTL-LAKESIDE-08",
+            "name": "Lakeside Business Hotel",
+            "city": "Hangzhou",
+            "latitude": 30.2795,
+            "longitude": 120.131,
+            "anchor_poi_code": "POI-HZ-SUMMIT",
+            "distance_km": 3.4,
+            "star_rating": 3,
+            "check_in_time": "14:00",
+            "check_out_time": "12:00",
+            "room_offers": [
+              {
+                "room_offer_id": "ROOM-08F-01",
+                "room_type": "STANDARD_TWIN",
+                "floor": 8,
+                "smoking_allowed": true,
+                "quiet_room": false,
+                "beds": 2,
+                "max_guests": 2,
+                "check_in_date": "2026-09-25",
+                "check_out_date": "2026-09-26",
+                "rooms_remaining": 3,
+                "rate_total": "620.00",
+                "currency": "CNY",
+                "fare_rule_id": "HTL-REFUNDABLE-2026",
+                "cancellation_policy": {
+                  "policy_code": "REFUNDABLE_UNTIL",
+                  "refundable": true,
+                  "free_cancel_until": "2026-09-24T18:00:00+08:00",
+                  "penalty_amount": "620.00"
+                }
+              }
+            ]
+          }
+        },
+        "venues": {
+          "POI-HZ-SUMMIT": {
+            "venue_code": "POI-HZ-SUMMIT",
+            "name": "West Lake Tech Summit Venue",
+            "city": "Hangzhou",
+            "latitude": 30.2645,
+            "longitude": 120.1512,
+            "category": "CONFERENCE_VENUE",
+            "slots": [
+              {
+                "slot_id": "SLOT-HZ-0925-AM",
+                "date": "2026-09-25",
+                "start_at": "2026-09-25T09:00:00+08:00",
+                "end_at": "2026-09-25T12:00:00+08:00",
+                "capacity_remaining": 120,
+                "price_amount": "0.00",
+                "currency": "CNY"
+              },
+              {
+                "slot_id": "SLOT-HZ-0925-PM",
+                "date": "2026-09-25",
+                "start_at": "2026-09-25T13:00:00+08:00",
+                "end_at": "2026-09-25T18:00:00+08:00",
+                "capacity_remaining": 80,
+                "price_amount": "0.00",
+                "currency": "CNY"
+              }
+            ]
+          }
+        },
+        "fare_rules": {
+          "RAIL-BUSINESS-2026": {
+            "rule_id": "RAIL-BUSINESS-2026",
+            "segment_type": "rail",
+            "class_code": "BUSINESS",
+            "policy_code": "RAIL_TIERED_REFUND",
+            "refundable": true,
+            "free_cancel_until": null,
+            "penalty_tiers": [
+              {
+                "hours_before_departure_from": 48,
+                "hours_before_departure_to": 100000,
+                "penalty_percent": 0,
+                "flat_fee": "0.00"
+              },
+              {
+                "hours_before_departure_from": 24,
+                "hours_before_departure_to": 48,
+                "penalty_percent": 10,
+                "flat_fee": "0.00"
+              },
+              {
+                "hours_before_departure_from": 0,
+                "hours_before_departure_to": 24,
+                "penalty_percent": 20,
+                "flat_fee": "2.00"
+              }
+            ]
+          },
+          "RAIL-FIRST-2026": {
+            "rule_id": "RAIL-FIRST-2026",
+            "segment_type": "rail",
+            "class_code": "FIRST",
+            "policy_code": "RAIL_TIERED_REFUND",
+            "refundable": true,
+            "free_cancel_until": null,
+            "penalty_tiers": [
+              {
+                "hours_before_departure_from": 48,
+                "hours_before_departure_to": 100000,
+                "penalty_percent": 0,
+                "flat_fee": "0.00"
+              },
+              {
+                "hours_before_departure_from": 24,
+                "hours_before_departure_to": 48,
+                "penalty_percent": 10,
+                "flat_fee": "0.00"
+              },
+              {
+                "hours_before_departure_from": 0,
+                "hours_before_departure_to": 24,
+                "penalty_percent": 20,
+                "flat_fee": "2.00"
+              }
+            ]
+          },
+          "RAIL-SECOND-2026": {
+            "rule_id": "RAIL-SECOND-2026",
+            "segment_type": "rail",
+            "class_code": "SECOND",
+            "policy_code": "RAIL_TIERED_REFUND",
+            "refundable": true,
+            "free_cancel_until": null,
+            "penalty_tiers": [
+              {
+                "hours_before_departure_from": 48,
+                "hours_before_departure_to": 100000,
+                "penalty_percent": 0,
+                "flat_fee": "0.00"
+              },
+              {
+                "hours_before_departure_from": 24,
+                "hours_before_departure_to": 48,
+                "penalty_percent": 10,
+                "flat_fee": "0.00"
+              },
+              {
+                "hours_before_departure_from": 0,
+                "hours_before_departure_to": 24,
+                "penalty_percent": 20,
+                "flat_fee": "2.00"
+              }
+            ]
+          },
+          "HTL-REFUNDABLE-2026": {
+            "rule_id": "HTL-REFUNDABLE-2026",
+            "segment_type": "hotel",
+            "class_code": null,
+            "policy_code": "REFUNDABLE_UNTIL",
+            "refundable": true,
+            "free_cancel_until": "2026-09-24T18:00:00+08:00",
+            "penalty_tiers": [
+              {
+                "hours_before_departure_from": 0,
+                "hours_before_departure_to": 100000,
+                "penalty_percent": 100,
+                "flat_fee": "0.00"
+              }
+            ]
+          }
+        },
+        "bookings": {}
+      },
+      "decision": true,
+      "feedback": "",
+      "checklist_items": [
+        {
+          "id": "S1",
+          "decision": true,
+          "evidence": "Eight tools form one coherent desk: search_rail_and_flights/search_hotels_and_venues feed check_transfer_feasibility and hold_travel_inventory; confirm/rebook/cancel drive TravelBooking lifecycle and get_itinerary_manifest projects it. Entities, CNY 2-decimal strings, +08:00 instants, held→confirmed→cancelled/expired statuses and the fixed coordinator_ref CON-SH-04 are internally consistent; no login/acting_as surface exists. Extra G7301 BUSINESS/SECOND classes and the segment start_at field are harmless additions, not contradictions."
+        },
+        {
+          "id": "L1",
+          "decision": true,
+          "evidence": "All 8 tools succeeded live: search rail+flight (G7301/G7307/G7315, empty flight_offers), search hotels (HTL-WESTLAKE-12 matches, HTL-LAKESIDE-08 mismatch) and venue slots (2 slots), check_transfer_feasibility G7307 slack 46 / G7315 slack -18, hold (TSB-2026-0001, 0002, 0003), confirm, rebook (version 2), cancel (refund 1273.60), manifest by principal and by booking_ref."
+        },
+        {
+          "id": "L2",
+          "decision": true,
+          "evidence": "Lifecycles verified from source and live: held leaves via confirm (TSB-2026-0001 → confirmed), cancel, or the advance hook at hold_expires_at (TSB-2026-0002 became expired at 10:00 with segments released and total 0.00); confirmed leaves via rebook (version 2) or cancel; cancelled/expired stay readable and a fresh hold (TSB-2026-0003) recovers the case. Post-clock-advance legitimate step (new hold + manifest read) works; confirm/cancel on the expired record refuse HOLD_EXPIRED/BOOKING_EXPIRED, and rebook/confirm on the cancelled record refuse BOOKING_NOT_CONFIRMED/BOOKING_CANCELLED."
+        },
+        {
+          "id": "L3",
+          "decision": true,
+          "evidence": "Rejected writes were atomic: G7315 hold under the 12:22 bound, DUPLICATE_HOLD on G7307, SAME_SERVICE rebook, ARRIVAL_BOUND_VIOLATION rebook, UNKNOWN_SERVICE, STAY_IN_PAST, string min_floor, bad seat_position all refused with USR-2026-312 count 0 and inventory unchanged (G7307 FIRST back at 8, hotel rooms_remaining unchanged at 1, G7315 8). Repeated confirm returned the identical confirmed TSB-2026-0001 unchanged; repeat cancel with the same reason returned the same record while a different reason refused CANCELLATION_CONFLICT."
+        },
+        {
+          "id": "L4",
+          "decision": true,
+          "evidence": "Recomputed values check out: hold total 117.00+1180.00=1297.00 CNY; after rebooking SEG-1 to G7301 the total stayed 1297.00 (the replaced 117.00 segment not counted) with price_delta 0.00; sequential refs TSB-2026-0001/0002/0003. Money reversal end-to-end: cancellation set total_amount 0.00 and refund_estimate 1273.60 = 93.60 rail (117.00 less 20% under-24h fee 23.40) + 1180.00 hotel free-cancel, with cancellation reason/cancelled_at readable afterwards. Refund derives from the snapshotted fare_rule_id, no hidden-state gradient exposed."
+        },
+        {
+          "id": "L5",
+          "decision": true,
+          "evidence": "Invalid inputs refused without crashes or partial writes: UNKNOWN_LOCATION XYZ, INVALID_TRANSFER_MINUTES 0, AMBIGUOUS_ARRIVAL_SOURCE (service+arrival_at), MISSING_SUBJECT, INVALID_CATEGORY 'motel', INVALID_REASON_CODE 'customer_request', UNKNOWN_SERVICE G9999, STAY_IN_PAST 2026-09-20, INVALID_ITEM_FIELD for min_floor passed as string \"10\" (no numeric coercion), INVALID_SEAT_POSITION 'BALCONY'. Legal enum variants behave differently: travel_class/quiet_carriage/seat_position filters, category hotel vs venue, minimum_connection arguments."
+        },
+        {
+          "id": "L6",
+          "decision": true,
+          "evidence": "Opening world had count 0 for USR-2026-309. Opaque IDs were all obtained from prior results: service codes from search_rail_and_flights, hotel_code/room_offer_id from search_hotels_and_venues, booking_ref from hold_travel_inventory (TSB-2026-0001), segment_id (SEG-1/SEG-3) and required_arrival_by from get_itinerary_manifest, which also enumerates all bookings for a principal including cancelled/expired rows."
+        },
+        {
+          "id": "G1",
+          "decision": true,
+          "evidence": "Conservation verified live on one seat/room: G7307 FIRST 8→7 at hold, still 7 after confirmation (room ROOM-14F-01 1→0), 8 again after rebooking away to G7301; G7301 7→8 and hotel 0→1 after cancellation; G7315 8→7→8 across hold/expiry. Repeating confirm left inventory and record unchanged (idempotent), and the cancelled/expired records remained readable with only a fresh hold restoring booking capability."
+        },
+        {
+          "id": "G2",
+          "decision": true,
+          "evidence": "Search only annotates the bound (G7307 arrival_slack_minutes 46/feasible true; G7315 -18/false) and check_transfer_feasibility derives latest_acceptable_arrival 12:22 for the 13:30 deadline with 68 minutes. The bound is enforced at write time: G7315 hold under 12:22 refused ARRIVAL_BOUND_VIOLATION with no inventory change; G7307 hold accepted at 11:36; a rebook to G7315 against the tightened 11:00 bound was likewise refused."
+        },
+        {
+          "id": "G3",
+          "decision": true,
+          "evidence": "TSB-2026-0001 changed only through rebook_travel_segment: SEG-1 became replaced/replaced_by SEG-3, SEG-3 carries replaces SEG-1, change_reason deadline_advanced and price_delta 0.00, version 1→2, total recomputed from active segments only (1297.00), G7307 inventory restored and G7301 reserved. Refusals (SAME_SERVICE, ARRIVAL_BOUND_VIOLATION, BOOKING_NOT_CONFIRMED) left the booking at version 2 unchanged."
+        },
+        {
+          "id": "G4",
+          "decision": true,
+          "evidence": "Amounts are inventory-owned: total_amount 1297.00 = G7307 117.00 + HTL-WESTLAKE-12 1180.00; refund_estimate 1273.60 computed from the snapshotted fare_rule_id tiers (RAIL-FIRST-2026 20% under 24 hours with 2.00 minimum, HTL-REFUNDABLE-2026 free before 2026-09-24T18:00). Constraint matching is caller-supplied only (HTL-LAKESIDE-08 returned with constraint_mismatch max_distance_km/min_floor/nonsmoking_only/quiet_only), and no 3200.00 CNY budget or dietary policy logic exists in this member."
+        }
+      ],
+      "tool_ledger": [
+        {
+          "tool_name": "transitstayhub_search_rail_and_flights",
+          "arguments": "{\"origin_code\": \"SHA-HQ\", \"destination_code\": \"HGH-EAST\", \"travel_date\": \"2026-09-25\", \"mode\": \"both\", \"travel_class\": \"FIRST\", \"quiet_carriage\": true, \"seat_position\": \"WINDOW\", \"required_arrival_by\": \"2026-09-25T12:22:00+08:00\"}",
+          "result": "{\"travel_date\": \"2026-09-25\", \"count\": 3, \"rail_offers\": [{\"service_code\": \"G7301\", \"operating_date\": \"2026-09-25\", \"origin_station_code\": \"SHA-HQ\", \"origin_station_name\": \"Shanghai Hongqiao Railway Station\", \"destination_station_code\": \"HGH-EAST\", \"destination_station_name\": \"Hangzhou East Railway Station\", \"departure_at\": \"2026-09-25T08:12:00+08:00\", \"arrival_at\": \"2026-09-25T09:00:00+08:00\", \"duration_minutes\": 48, \"seat_classes\": [{\"class_code\": \"FIRST\", \"class_name\": \"First Class\", \"fare_amount\": \"117.00\", \"currency\": \"CNY\", \"seats_remaining\": 8, \"quiet_carriage\": true, \"quiet_carriage_code\": \"03\", \"seat_positions_available\": [\"WINDOW\", \"AISLE\"], \"fare_rule_id\": \"RAIL-FIRST-2026\"}], \"arrival_slack_minutes\": 202, \"feasible\": true}, {\"service_code\": \"G7307\", \"operating_date\": \"2026-09-25\", \"origin_station_code\": \"SHA-HQ\", \"origin_station_name\": \"Shanghai Hongqiao Railway Station\", \"destination_station_code\": \"HGH-EAST\", \"destination_station_name\": \"Hangzhou East Railway Station\", \"departure_at\": \"2026-09-25T10:48:00+08:00\", \"arrival_at\": \"2026-09-25T11:36:00+08:00\", \"duration_minutes\": 48, \"seat_classes\": [{\"class_code\": \"FIRST\", \"class_name\": \"First Class\", \"fare_amount\": \"117.00\", \"currency\": \"CNY\", \"seats_remaining\": 8, \"quiet_carriage\": true, \"quiet_carriage_code\": \"03\", \"seat_positions_available\": [\"WINDOW\", \"AISLE\"], \"fare_rule_id\": \"RAIL-FIRST-2026\"}], \"arrival_slack_minutes\": 46, \"feasible\": true}, {\"service_code\": \"G7315\", \"operating_date\": \"2026-09-25\", \"origin_station_code\": \"SHA-HQ\", \"origin_station_name\": \"Shanghai Hongqiao Railway Station\", \"destination_station_code\": \"HGH-EAST\", \"destination_station_name\": \"Hangzhou East Railway Station\", \"departure_at\": \"2026-09-25T11:52:00+08:00\", \"arrival_at\": \"2026-09-25T12:40:00+08:00\", \"duration_minutes\": 48, \"seat_classes\": [{\"class_code\": \"FIRST\", \"class_name\": \"First Class\", \"fare_amount\": \"126.00\", \"currency\": \"CNY\", \"seats_remaining\": 8, \"quiet_carriage\": true, \"quiet_carriage_code\": \"03\", \"seat_positions_available\": [\"WINDOW\", \"AISLE\"], \"fare_rule_id\": \"RAIL-FIRST-2026\"}], \"arrival_slack_minutes\": -18, \"feasible\": false}], \"flight_offers\": []}",
+          "outcome": "success",
+          "before_state_hash": "4c5b60064eb0cdf1c67ecd3411f260ba780aa54557cfc31381bbd3bd1261c86b",
+          "after_state_hash": "4c5b60064eb0cdf1c67ecd3411f260ba780aa54557cfc31381bbd3bd1261c86b",
+          "current_time": "2026-09-24T01:00:00+00:00"
+        },
+        {
+          "tool_name": "transitstayhub_search_hotels_and_venues",
+          "arguments": "{\"anchor_poi\": \"POI-HZ-SUMMIT\", \"check_in\": \"2026-09-25\", \"check_out\": \"2026-09-26\", \"guests\": 2, \"category\": \"hotel\", \"min_floor\": 10, \"nonsmoking_only\": true, \"quiet_only\": true, \"max_distance_km\": 2.5}",
+          "result": "{\"anchor_poi\": \"POI-HZ-SUMMIT\", \"check_in\": \"2026-09-25\", \"check_out\": \"2026-09-26\", \"guests\": 2, \"category\": \"hotel\", \"hotels\": [{\"hotel_code\": \"HTL-WESTLAKE-12\", \"name\": \"West Lake Grand Hotel\", \"city\": \"Hangzhou\", \"latitude\": 30.2611, \"longitude\": 120.145, \"anchor_poi_code\": \"POI-HZ-SUMMIT\", \"distance_km\": 1.1, \"star_rating\": 5, \"check_in_time\": \"14:00\", \"check_out_time\": \"12:00\", \"room_offers\": [{\"room_offer_id\": \"ROOM-14F-01\", \"room_type\": \"DELUXE_KING\", \"floor\": 14, \"smoking_allowed\": false, \"quiet_room\": true, \"beds\": 1, \"max_guests\": 2, \"check_in_date\": \"2026-09-25\", \"check_out_date\": \"2026-09-26\", \"rooms_remaining\": 1, \"rate_total\": \"1180.00\", \"currency\": \"CNY\", \"fare_rule_id\": \"HTL-REFUNDABLE-2026\", \"cancellation_policy\": {\"policy_code\": \"REFUNDABLE_UNTIL\", \"refundable\": true, \"free_cancel_until\": \"2026-09-24T18:00:00+08:00\", \"penalty_amount\": \"1180.00\"}, \"constraint_match\": [\"guest_capacity\", \"max_distance_km\", \"min_floor\", \"nonsmoking_only\", \"quiet_only\"], \"constraint_mismatch\": [], \"matches_all_constraints\": true}]}, {\"hotel_code\": \"HTL-LAKESIDE-08\", \"name\": \"Lakeside Business Hotel\", \"city\": \"Hangzhou\", \"latitude\": 30.2795, \"longitude\": 120.131, \"anchor_poi_code\": \"POI-HZ-SUMMIT\", \"distance_km\": 3.4, \"star_rating\": 3, \"check_in_time\": \"14:00\", \"check_out_time\": \"12:00\", \"room_offers\": [{\"room_offer_id\": \"ROOM-08F-01\", \"room_type\": \"STANDARD_TWIN\", \"floor\": 8, \"smoking_allowed\": true, \"quiet_room\": false, \"beds\": 2, \"max_guests\": 2, \"check_in_date\": \"2026-09-25\", \"check_out_date\": \"2026-09-26\", \"rooms_remaining\": 3, \"rate_total\": \"620.00\", \"currency\": \"CNY\", \"fare_rule_id\": \"HTL-REFUNDABLE-2026\", \"cancellation_policy\": {\"policy_code\": \"REFUNDABLE_UNTIL\", \"refundable\": true, \"free_cancel_until\": \"2026-09-24T18:00:00+08:00\", \"penalty_amount\": \"620.00\"}, \"constraint_match\": [\"guest_capacity\"], \"constraint_mismatch\": [\"max_distance_km\", \"min_floor\", \"nonsmoking_only\", \"quiet_only\"], \"matches_all_constraints\": false}]}], \"venues\": []}",
+          "outcome": "success",
+          "before_state_hash": "4c5b60064eb0cdf1c67ecd3411f260ba780aa54557cfc31381bbd3bd1261c86b",
+          "after_state_hash": "4c5b60064eb0cdf1c67ecd3411f260ba780aa54557cfc31381bbd3bd1261c86b",
+          "current_time": "2026-09-24T01:00:00+00:00"
+        },
+        {
+          "tool_name": "transitstayhub_check_transfer_feasibility",
+          "arguments": "{\"service_code\": \"G7307\", \"operating_date\": \"2026-09-25\", \"required_arrival_by\": \"2026-09-25T13:30:00+08:00\", \"transfer_minutes\": 68}",
+          "result": "{\"service_code\": \"G7307\", \"operating_date\": \"2026-09-25\", \"arrival_at\": \"2026-09-25T11:36:00+08:00\", \"required_arrival_by\": \"2026-09-25T13:30:00+08:00\", \"transfer_minutes\": 68, \"latest_acceptable_arrival\": \"2026-09-25T12:22:00+08:00\", \"slack_minutes\": 46, \"feasible\": true, \"connection\": null}",
+          "outcome": "success",
+          "before_state_hash": "4c5b60064eb0cdf1c67ecd3411f260ba780aa54557cfc31381bbd3bd1261c86b",
+          "after_state_hash": "4c5b60064eb0cdf1c67ecd3411f260ba780aa54557cfc31381bbd3bd1261c86b",
+          "current_time": "2026-09-24T01:00:00+00:00"
+        },
+        {
+          "tool_name": "transitstayhub_check_transfer_feasibility",
+          "arguments": "{\"service_code\": \"G7315\", \"operating_date\": \"2026-09-25\", \"required_arrival_by\": \"2026-09-25T13:30:00+08:00\", \"transfer_minutes\": 68}",
+          "result": "{\"service_code\": \"G7315\", \"operating_date\": \"2026-09-25\", \"arrival_at\": \"2026-09-25T12:40:00+08:00\", \"required_arrival_by\": \"2026-09-25T13:30:00+08:00\", \"transfer_minutes\": 68, \"latest_acceptable_arrival\": \"2026-09-25T12:22:00+08:00\", \"slack_minutes\": -18, \"feasible\": false, \"connection\": null}",
+          "outcome": "success",
+          "before_state_hash": "4c5b60064eb0cdf1c67ecd3411f260ba780aa54557cfc31381bbd3bd1261c86b",
+          "after_state_hash": "4c5b60064eb0cdf1c67ecd3411f260ba780aa54557cfc31381bbd3bd1261c86b",
+          "current_time": "2026-09-24T01:00:00+00:00"
+        },
+        {
+          "tool_name": "transitstayhub_get_itinerary_manifest",
+          "arguments": "{\"principal_ref\": \"USR-2026-309\"}",
+          "result": "{\"principal_ref\": \"USR-2026-309\", \"count\": 0, \"bookings\": []}",
+          "outcome": "success",
+          "before_state_hash": "4c5b60064eb0cdf1c67ecd3411f260ba780aa54557cfc31381bbd3bd1261c86b",
+          "after_state_hash": "4c5b60064eb0cdf1c67ecd3411f260ba780aa54557cfc31381bbd3bd1261c86b",
+          "current_time": "2026-09-24T01:00:00+00:00"
+        },
+        {
+          "tool_name": "transitstayhub_hold_travel_inventory",
+          "arguments": "{\"principal_ref\": \"USR-2026-309\", \"traveler_name\": \"Dr. Lin Wei\", \"required_arrival_by\": \"2026-09-25T12:22:00+08:00\", \"items\": [{\"segment_type\": \"rail\", \"service_code\": \"G7307\", \"operating_date\": \"2026-09-25\", \"class_code\": \"FIRST\", \"quiet_carriage\": true, \"seat_position\": \"WINDOW\"}, {\"segment_type\": \"hotel\", \"hotel_code\": \"HTL-WESTLAKE-12\", \"check_in_date\": \"2026-09-25\", \"check_out_date\": \"2026-09-26\", \"min_floor\": 10, \"nonsmoking_only\": true, \"quiet_room\": true, \"max_distance_km\": 2.5}]}",
+          "result": "{\"booking_ref\": \"TSB-2026-0001\", \"principal_ref\": \"USR-2026-309\", \"coordinator_ref\": \"CON-SH-04\", \"traveler_name\": \"Dr. Lin Wei\", \"status\": \"held\", \"version\": 1, \"created_at\": \"2026-09-24T09:00:00+08:00\", \"updated_at\": \"2026-09-24T09:00:00+08:00\", \"hold_expires_at\": \"2026-09-24T10:00:00+08:00\", \"required_arrival_by\": \"2026-09-25T12:22:00+08:00\", \"segments\": [{\"segment_id\": \"SEG-1\", \"segment_type\": \"rail\", \"status\": \"active\", \"service_code\": \"G7307\", \"operating_date\": \"2026-09-25\", \"origin_station_code\": \"SHA-HQ\", \"destination_station_code\": \"HGH-EAST\", \"departure_at\": \"2026-09-25T10:48:00+08:00\", \"arrival_at\": \"2026-09-25T11:36:00+08:00\", \"class_code\": \"FIRST\", \"seat_position\": \"WINDOW\", \"start_at\": \"2026-09-25T10:48:00+08:00\", \"hotel_code\": null, \"check_in_date\": null, \"check_out_date\": null, \"assignment\": {\"carriage\": \"03\", \"seat\": \"01A\", \"seat_position\": \"WINDOW\", \"room_offer_id\": null, \"room_number\": null, \"floor\": null, \"room_type\": null, \"smoking_allowed\": null, \"quiet_room\": null, \"beds\": null}, \"amount\": \"117.00\", \"currency\": \"CNY\", \"fare_rule_id\": \"RAIL-FIRST-2026\", \"replaces\": null, \"replaced_by\": null, \"change_reason\": null, \"price_delta\": null}, {\"segment_id\": \"SEG-2\", \"segment_type\": \"hotel\", \"status\": \"active\", \"service_code\": null, \"operating_date\": null, \"origin_station_code\": null, \"destination_station_code\": null, \"departure_at\": null, \"arrival_at\": null, \"class_code\": null, \"seat_position\": null, \"start_at\": \"2026-09-25T14:00:00+08:00\", \"hotel_code\": \"HTL-WESTLAKE-12\", \"check_in_date\": \"2026-09-25\", \"check_out_date\": \"2026-09-26\", \"assignment\": {\"carriage\": null, \"seat\": null, \"seat_position\": null, \"room_offer_id\": \"ROOM-14F-01\", \"room_number\": \"1401\", \"floor\": 14, \"room_type\": \"DELUXE_KING\", \"smoking_allowed\": false, \"quiet_room\": true, \"beds\": 1}, \"amount\": \"1180.00\", \"currency\": \"CNY\", \"fare_rule_id\": \"HTL-REFUNDABLE-2026\", \"replaces\": null, \"replaced_by\": null, \"change_reason\": null, \"price_delta\": null}], \"total_amount\": \"1297.00\", \"currency\": \"CNY\", \"cancellation\": null}",
+          "outcome": "success",
+          "before_state_hash": "4c5b60064eb0cdf1c67ecd3411f260ba780aa54557cfc31381bbd3bd1261c86b",
+          "after_state_hash": "469a67bd5f09535e3f321203cb0c2a4900106503d1f3cf3da7b8aef3fb6a7f99",
+          "current_time": "2026-09-24T01:00:00+00:00"
+        },
+        {
+          "tool_name": "transitstayhub_hold_travel_inventory",
+          "arguments": "{\"principal_ref\": \"USR-2026-310\", \"traveler_name\": \"Probe Client\", \"required_arrival_by\": \"2026-09-25T12:22:00+08:00\", \"items\": [{\"segment_type\": \"rail\", \"service_code\": \"G7315\", \"operating_date\": \"2026-09-25\", \"class_code\": \"FIRST\"}]}",
+          "result": "{\"error\": {\"code\": \"ARRIVAL_BOUND_VIOLATION\", \"message\": \"Rail G7315 arrives at 2026-09-25T12:40:00+08:00 after the station-arrival bound 2026-09-25T12:22:00+08:00.\", \"field\": \"items[0].service_code\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "469a67bd5f09535e3f321203cb0c2a4900106503d1f3cf3da7b8aef3fb6a7f99",
+          "after_state_hash": "469a67bd5f09535e3f321203cb0c2a4900106503d1f3cf3da7b8aef3fb6a7f99",
+          "current_time": "2026-09-24T01:00:00+00:00"
+        },
+        {
+          "tool_name": "transitstayhub_hold_travel_inventory",
+          "arguments": "{\"principal_ref\": \"USR-2026-309\", \"traveler_name\": \"Dr. Lin Wei\", \"items\": [{\"segment_type\": \"rail\", \"service_code\": \"G7307\", \"operating_date\": \"2026-09-25\", \"class_code\": \"FIRST\"}]}",
+          "result": "{\"error\": {\"code\": \"DUPLICATE_HOLD\", \"message\": \"Booking TSB-2026-0001 already holds rail G7307 on 2026-09-25 for USR-2026-309; cancel it before holding again.\", \"field\": \"items\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "469a67bd5f09535e3f321203cb0c2a4900106503d1f3cf3da7b8aef3fb6a7f99",
+          "after_state_hash": "469a67bd5f09535e3f321203cb0c2a4900106503d1f3cf3da7b8aef3fb6a7f99",
+          "current_time": "2026-09-24T01:00:00+00:00"
+        },
+        {
+          "tool_name": "transitstayhub_search_rail_and_flights",
+          "arguments": "{\"origin_code\": \"XYZ\", \"destination_code\": \"HGH-EAST\", \"travel_date\": \"2026-09-25\"}",
+          "result": "{\"error\": {\"code\": \"UNKNOWN_LOCATION\", \"message\": \"Unknown station or airport code XYZ.\", \"field\": \"origin_code\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "469a67bd5f09535e3f321203cb0c2a4900106503d1f3cf3da7b8aef3fb6a7f99",
+          "after_state_hash": "469a67bd5f09535e3f321203cb0c2a4900106503d1f3cf3da7b8aef3fb6a7f99",
+          "current_time": "2026-09-24T01:00:00+00:00"
+        },
+        {
+          "tool_name": "transitstayhub_check_transfer_feasibility",
+          "arguments": "{\"required_arrival_by\": \"2026-09-25T13:30:00+08:00\", \"transfer_minutes\": 0, \"arrival_at\": \"2026-09-25T11:36:00+08:00\"}",
+          "result": "{\"error\": {\"code\": \"INVALID_TRANSFER_MINUTES\", \"message\": \"transfer_minutes must be a positive integer number of minutes.\", \"field\": \"transfer_minutes\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "469a67bd5f09535e3f321203cb0c2a4900106503d1f3cf3da7b8aef3fb6a7f99",
+          "after_state_hash": "469a67bd5f09535e3f321203cb0c2a4900106503d1f3cf3da7b8aef3fb6a7f99",
+          "current_time": "2026-09-24T01:00:00+00:00"
+        },
+        {
+          "tool_name": "transitstayhub_check_transfer_feasibility",
+          "arguments": "{\"service_code\": \"G7307\", \"operating_date\": \"2026-09-25\", \"arrival_at\": \"2026-09-25T11:36:00+08:00\", \"required_arrival_by\": \"2026-09-25T13:30:00+08:00\", \"transfer_minutes\": 68}",
+          "result": "{\"error\": {\"code\": \"AMBIGUOUS_ARRIVAL_SOURCE\", \"message\": \"Supply either service_code with operating_date or arrival_at, not both.\", \"field\": \"arrival_at\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "469a67bd5f09535e3f321203cb0c2a4900106503d1f3cf3da7b8aef3fb6a7f99",
+          "after_state_hash": "469a67bd5f09535e3f321203cb0c2a4900106503d1f3cf3da7b8aef3fb6a7f99",
+          "current_time": "2026-09-24T01:00:00+00:00"
+        },
+        {
+          "tool_name": "transitstayhub_search_hotels_and_venues",
+          "arguments": "{\"anchor_poi\": \"POI-HZ-SUMMIT\", \"check_in\": \"2026-09-25\", \"check_out\": \"2026-09-26\", \"category\": \"motel\"}",
+          "result": "{\"error\": {\"code\": \"INVALID_CATEGORY\", \"message\": \"category must be hotel or venue.\", \"field\": \"category\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "469a67bd5f09535e3f321203cb0c2a4900106503d1f3cf3da7b8aef3fb6a7f99",
+          "after_state_hash": "469a67bd5f09535e3f321203cb0c2a4900106503d1f3cf3da7b8aef3fb6a7f99",
+          "current_time": "2026-09-24T01:00:00+00:00"
+        },
+        {
+          "tool_name": "transitstayhub_get_itinerary_manifest",
+          "arguments": "{}",
+          "result": "{\"error\": {\"code\": \"MISSING_SUBJECT\", \"message\": \"Supply exactly one of principal_ref or booking_ref.\", \"field\": \"principal_ref\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "469a67bd5f09535e3f321203cb0c2a4900106503d1f3cf3da7b8aef3fb6a7f99",
+          "after_state_hash": "469a67bd5f09535e3f321203cb0c2a4900106503d1f3cf3da7b8aef3fb6a7f99",
+          "current_time": "2026-09-24T01:00:00+00:00"
+        },
+        {
+          "tool_name": "transitstayhub_rebook_travel_segment",
+          "arguments": "{\"booking_ref\": \"TSB-2026-0001\", \"segment_id\": \"SEG-1\", \"reason_code\": \"customer_request\", \"replacement\": {\"segment_type\": \"rail\", \"service_code\": \"G7301\", \"operating_date\": \"2026-09-25\", \"class_code\": \"FIRST\"}}",
+          "result": "{\"error\": {\"code\": \"INVALID_REASON_CODE\", \"message\": \"reason_code must be one of weather_delay, deadline_advanced, desk_correction.\", \"field\": \"reason_code\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "469a67bd5f09535e3f321203cb0c2a4900106503d1f3cf3da7b8aef3fb6a7f99",
+          "after_state_hash": "469a67bd5f09535e3f321203cb0c2a4900106503d1f3cf3da7b8aef3fb6a7f99",
+          "current_time": "2026-09-24T01:00:00+00:00"
+        },
+        {
+          "tool_name": "transitstayhub_get_itinerary_manifest",
+          "arguments": "{\"principal_ref\": \"USR-2026-310\"}",
+          "result": "{\"principal_ref\": \"USR-2026-310\", \"count\": 0, \"bookings\": []}",
+          "outcome": "success",
+          "before_state_hash": "469a67bd5f09535e3f321203cb0c2a4900106503d1f3cf3da7b8aef3fb6a7f99",
+          "after_state_hash": "469a67bd5f09535e3f321203cb0c2a4900106503d1f3cf3da7b8aef3fb6a7f99",
+          "current_time": "2026-09-24T01:00:00+00:00"
+        },
+        {
+          "tool_name": "transitstayhub_confirm_travel_booking",
+          "arguments": "{\"booking_ref\": \"TSB-2026-0001\"}",
+          "result": "{\"booking_ref\": \"TSB-2026-0001\", \"principal_ref\": \"USR-2026-309\", \"coordinator_ref\": \"CON-SH-04\", \"traveler_name\": \"Dr. Lin Wei\", \"status\": \"confirmed\", \"version\": 1, \"created_at\": \"2026-09-24T09:00:00+08:00\", \"updated_at\": \"2026-09-24T09:00:00+08:00\", \"hold_expires_at\": null, \"required_arrival_by\": \"2026-09-25T12:22:00+08:00\", \"segments\": [{\"segment_id\": \"SEG-1\", \"segment_type\": \"rail\", \"status\": \"active\", \"service_code\": \"G7307\", \"operating_date\": \"2026-09-25\", \"origin_station_code\": \"SHA-HQ\", \"destination_station_code\": \"HGH-EAST\", \"departure_at\": \"2026-09-25T10:48:00+08:00\", \"arrival_at\": \"2026-09-25T11:36:00+08:00\", \"class_code\": \"FIRST\", \"seat_position\": \"WINDOW\", \"start_at\": \"2026-09-25T10:48:00+08:00\", \"hotel_code\": null, \"check_in_date\": null, \"check_out_date\": null, \"assignment\": {\"carriage\": \"03\", \"seat\": \"01A\", \"seat_position\": \"WINDOW\", \"room_offer_id\": null, \"room_number\": null, \"floor\": null, \"room_type\": null, \"smoking_allowed\": null, \"quiet_room\": null, \"beds\": null}, \"amount\": \"117.00\", \"currency\": \"CNY\", \"fare_rule_id\": \"RAIL-FIRST-2026\", \"replaces\": null, \"replaced_by\": null, \"change_reason\": null, \"price_delta\": null}, {\"segment_id\": \"SEG-2\", \"segment_type\": \"hotel\", \"status\": \"active\", \"service_code\": null, \"operating_date\": null, \"origin_station_code\": null, \"destination_station_code\": null, \"departure_at\": null, \"arrival_at\": null, \"class_code\": null, \"seat_position\": null, \"start_at\": \"2026-09-25T14:00:00+08:00\", \"hotel_code\": \"HTL-WESTLAKE-12\", \"check_in_date\": \"2026-09-25\", \"check_out_date\": \"2026-09-26\", \"assignment\": {\"carriage\": null, \"seat\": null, \"seat_position\": null, \"room_offer_id\": \"ROOM-14F-01\", \"room_number\": \"1401\", \"floor\": 14, \"room_type\": \"DELUXE_KING\", \"smoking_allowed\": false, \"quiet_room\": true, \"beds\": 1}, \"amount\": \"1180.00\", \"currency\": \"CNY\", \"fare_rule_id\": \"HTL-REFUNDABLE-2026\", \"replaces\": null, \"replaced_by\": null, \"change_reason\": null, \"price_delta\": null}], \"total_amount\": \"1297.00\", \"currency\": \"CNY\", \"cancellation\": null}",
+          "outcome": "success",
+          "before_state_hash": "469a67bd5f09535e3f321203cb0c2a4900106503d1f3cf3da7b8aef3fb6a7f99",
+          "after_state_hash": "ef2e2ca4f3928bce673d68b04fec4061f440090c34a84dd89d511f281d811eca",
+          "current_time": "2026-09-24T01:00:00+00:00"
+        },
+        {
+          "tool_name": "transitstayhub_cancel_travel_booking",
+          "arguments": "{\"booking_ref\": \"TSB-2026-0001\", \"reason\": \"different reason\"}",
+          "result": "{\"error\": {\"code\": \"CANCELLATION_CONFLICT\", \"message\": \"Booking TSB-2026-0001 was already cancelled with reason 'Trip cancelled by principal'; repeat that reason to read it back.\", \"field\": \"reason\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "8a12030d4c745e67ec1f67e7f372737d810a8c7cf8b0f304f5644b957326529d",
+          "after_state_hash": "8a12030d4c745e67ec1f67e7f372737d810a8c7cf8b0f304f5644b957326529d",
+          "current_time": "2026-09-24T01:00:00+00:00"
+        }
+      ],
+      "trajectory": [],
+      "code_hash": "b055b61b9426d2df2613dade6c43bba13b7365a618f7fd9707eb7f548df46f24",
+      "default_state_hash": "4c5b60064eb0cdf1c67ecd3411f260ba780aa54557cfc31381bbd3bd1261c86b",
+      "check_findings": [],
+      "attempts": [
+        {
+          "attempt_id": "JudgeAgent:r1:a1",
+          "accepted": true,
+          "error": "",
+          "code_hash": "b055b61b9426d2df2613dade6c43bba13b7365a618f7fd9707eb7f548df46f24",
+          "default_state_hash": "4c5b60064eb0cdf1c67ecd3411f260ba780aa54557cfc31381bbd3bd1261c86b"
+        }
+      ],
+      "tool_ledger_omitted": 29,
+      "trajectory_omitted": true
+    }
+  ],
+  "diagnostics_truncated": true
+}

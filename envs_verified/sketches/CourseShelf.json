@@ -1,0 +1,2234 @@
+{
+  "name": "CourseShelf",
+  "description": "The Larkspur College bookshop's edition-and-adoption catalogue, run by the merchandising coordinator: works and printed editions keyed by ISBN-13, NEW/USED/RENTAL USD variant offers, and numbered FA26 course adoption lines that alone decide which edition and variant may be sold for a course. It holds no stock, orders or customer records.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Work"
+    },
+    {
+      "name": "Edition"
+    },
+    {
+      "name": "VariantOffer"
+    },
+    {
+      "name": "AdoptionLine"
+    },
+    {
+      "name": "AdoptionVersion"
+    },
+    {
+      "name": "AlternateDecision"
+    },
+    {
+      "name": "AdoptionDraft"
+    }
+  ],
+  "tools": [
+    {
+      "name": "check_sellable_for_course",
+      "goal": "Answer whether a specific printed edition may be sold for a term and course — the operation the buyer uses on the 3rd-edition copies on the dock and StockRoom uses before posting them — always citing the governing adoption version the verdict rests on.",
+      "behavior": "Requires term_code and course_code plus either edition_id or isbn13 (exactly one). Resolves the edition exactly by ISBN, with no nearest-edition fallback. Returns SELLABLE_PRIMARY when the edition is the adopted edition of the current ACTIVE version, SELLABLE_ALTERNATE when that version has alternate_edition_approved true and lists the edition, otherwise NOT_SELLABLE with a reason chosen in this order: EDITION_WITHDRAWN, ADOPTION_WITHDRAWN, NO_VARIANT_OFFER (no PUBLISHED offer on the edition for any variant), EDITION_NOT_ADOPTED, ALTERNATE_REFUSED (an ACTIVE REFUSED decision names the edition on this line), ALTERNATE_NOT_APPROVED. The verdict cites adoption_id, version_number, is_current and the edition's ISBN and edition statement; an approval on a superseded version confers nothing. UNKNOWN_ISBN is returned as a NOT_SELLABLE reason when the ISBN resolves to no edition, and an unknown term or course is refused with UNKNOWN_COURSE_FOR_TERM.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Term code, e.g. FA26.",
+          "name": "term_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Course code, e.g. BIOL 201.",
+          "name": "course_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Edition to test, e.g. edn_003; alternative to isbn13.",
+          "nullable": true,
+          "name": "edition_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Printed ISBN-13 to test, e.g. 978-1-961234-03-1.",
+          "nullable": true,
+          "name": "isbn13",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "term_code": "FA26",
+            "course_code": "BIOL 201",
+            "verdict": "NOT_SELLABLE",
+            "reason_code": "ALTERNATE_NOT_APPROVED",
+            "adoption_id": "adp_001",
+            "version_number": 1,
+            "is_current": true,
+            "edition": {
+              "edition_id": "edn_003",
+              "isbn13": "9781961234031",
+              "edition_statement": "3rd edition",
+              "status": "ACTIVE"
+            },
+            "published_variant_codes": [
+              "NEW",
+              "USED",
+              "RENTAL"
+            ]
+          }
+        },
+        {
+          "label": "success_alternate_approved",
+          "return": {
+            "term_code": "FA26",
+            "course_code": "BIOL 201",
+            "verdict": "SELLABLE_ALTERNATE",
+            "reason_code": null,
+            "adoption_id": "adp_001",
+            "version_number": 2,
+            "is_current": true,
+            "edition": {
+              "edition_id": "edn_003",
+              "isbn13": "9781961234031",
+              "edition_statement": "3rd edition",
+              "status": "ACTIVE"
+            },
+            "published_variant_codes": [
+              "NEW",
+              "USED",
+              "RENTAL"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "UNKNOWN_COURSE_FOR_TERM",
+              "message": "No adoption line exists for that term and course.",
+              "field": "course_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_edition",
+      "goal": "Repair printed facts on an edition append-only — including a mis-keyed ISBN-13 — so the ISBN the buyer and receiving clerk match against is right while the superseded values stay readable as evidence.",
+      "behavior": "Precondition: the edition exists and is ACTIVE (a WITHDRAWN edition is refused with EDITION_WITHDRAWN and must be reinstated first). Supply at least one corrected field plus a reason_code from get_reference_data edition_correction_reason_codes and a mandatory note. isbn13 is re-validated and re-normalized with the hyphenated form and derived isbn10 recomputed; a corrected edition_number must stay unique within the work. Each changed field is appended as a new revision_number with from/to values and corrected_at from current_time; unchanged fields are untouched and a call that changes nothing is refused with NO_CHANGES. The correction does not renumber or invalidate any adoption version: adoption reads keep their version_number and report the edition's new revision_number, so consumers must re-read. Returns the updated edition with its full revision list.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Edition to correct, e.g. edn_004.",
+          "name": "edition_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Correction reason from get_reference_data edition_correction_reason_codes.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Mandatory evidence for the correction.",
+          "name": "note",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected printed ISBN-13, digits or hyphenated.",
+          "nullable": true,
+          "name": "isbn13",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Corrected integer edition number, unique within the work.",
+          "nullable": true,
+          "name": "edition_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected printed edition statement.",
+          "nullable": true,
+          "name": "edition_statement",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected publisher name.",
+          "nullable": true,
+          "name": "publisher",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected place of publication.",
+          "nullable": true,
+          "name": "place_of_publication",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Corrected four-digit publication year.",
+          "nullable": true,
+          "name": "publication_year",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Corrected copyright year; send null to clear it.",
+          "nullable": true,
+          "name": "copyright_year",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected product form, BC or BB.",
+          "nullable": true,
+          "name": "product_form_code",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Corrected page extent; send null to clear it.",
+          "nullable": true,
+          "name": "extent_pages",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected language code.",
+          "nullable": true,
+          "name": "language_code",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "edition_id": "edn_004",
+            "isbn13": "9781961234048",
+            "isbn13_hyphenated": "978-1-961234-04-8",
+            "edition_number": 4,
+            "edition_statement": "4th edition",
+            "publisher": "Larkspur Academic Press",
+            "publication_year": 2025,
+            "status": "ACTIVE",
+            "revision_number": 1,
+            "revisions": [
+              {
+                "revision_number": 1,
+                "reason_code": "ISBN-CORRECTION",
+                "note": "Title-page verso shows 048, not 058.",
+                "changed_fields": {
+                  "isbn13": {
+                    "from": "9781961234055",
+                    "to": "9781961234048"
+                  }
+                },
+                "corrected_at": "2026-07-20T14:20:00+00:00"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "EDITION_WITHDRAWN",
+              "message": "A withdrawn edition cannot be corrected; reinstate it first with reinstate_edition.",
+              "field": "edition_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_work",
+      "goal": "Repair a work's printed title, subtitle, creator statement or subject code append-only, so a mis-keyed title is fixed while the earlier values stay readable for the buyer and receiving clerk.",
+      "behavior": "Precondition: the work exists. Supply at least one of title, subtitle, creator_statement or subject_code, plus a mandatory note; unchanged fields are left as they are and a call that changes nothing is refused with NO_CHANGES. Each changed field is appended to revisions as a new revision_number with its from/to values and corrected_at from current_time, and the current field values are updated. An explicit null subtitle clears it. Returns the updated work with its full revision list.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Work to correct, e.g. wrk_001.",
+          "name": "work_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Mandatory reason for the correction.",
+          "name": "note",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected preferred title, or omit to leave unchanged.",
+          "nullable": true,
+          "name": "title",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected subtitle; send null to clear it, omit to leave unchanged.",
+          "nullable": true,
+          "name": "subtitle",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected creator statement, or omit to leave unchanged.",
+          "nullable": true,
+          "name": "creator_statement",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected discipline code from get_reference_data subject_codes.",
+          "nullable": true,
+          "name": "subject_code",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "work_id": "wrk_001",
+            "title": "Cell Biology: Form and Function",
+            "subtitle": null,
+            "creator_statement": "R. Alvarez and M. Chen",
+            "subject_code": "BIOL",
+            "created_at": "2026-07-20T14:00:00+00:00",
+            "revisions": [
+              {
+                "revision_number": 1,
+                "note": "Publisher confirms creator order on the title page.",
+                "changed_fields": {
+                  "creator_statement": {
+                    "from": "M. Chen and R. Alvarez",
+                    "to": "R. Alvarez and M. Chen"
+                  }
+                },
+                "corrected_at": "2026-07-20T14:10:00+00:00"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NO_CHANGES",
+              "message": "The supplied values match the current work record; nothing was corrected.",
+              "field": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "decide_alternate_edition",
+      "goal": "Record the instructor's dated answer about a non-adopted edition — APPROVED issues the revision that makes it sellable as an alternate, REFUSED stands as evidence that it is not — so the buyer and StockRoom act on a recorded decision instead of an assumption.",
+      "behavior": "Precondition: the adoption line exists and is ACTIVE (ADOPTION_WITHDRAWN otherwise); the candidate edition exists and is ACTIVE (EDITION_WITHDRAWN) and is not the adopted edition of the governing version (ADOPTED_EDITION_AS_ALTERNATE). decision must be APPROVED or REFUSED and evidence_note is mandatory. APPROVED writes the AlternateDecision with resulting_version_number set to the new version and issues the next AdoptionVersion with reason_code ALTERNATE-APPROVED, alternate_edition_approved true and alternate_edition_ids = the current list plus the candidate, keeping the adopted edition primary and every other field unchanged. REFUSED writes the decision with resulting_version_number null and issues no version, so sellability is unchanged and check_sellable_for_course reports ALTERNATE_REFUSED; a REFUSED decision naming an edition currently listed as an approved alternate is itself refused with EDITION_CURRENTLY_APPROVED (revoke with revise_adoption_line ALTERNATE-REVOKED first). A new decision on the same candidate marks the previous ACTIVE decision WITHDRAWN with superseded_by_decision_id. Returns the decision plus the resulting current adoption read.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Active adoption line, e.g. adp_001.",
+          "name": "adoption_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The non-adopted edition being decided, e.g. edn_003.",
+          "name": "candidate_edition_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "APPROVED or REFUSED.",
+          "name": "decision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Mandatory instructor evidence, e.g. an email dated 2026-07-20.",
+          "name": "evidence_note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "decision": {
+              "decision_id": "dec_001",
+              "adoption_id": "adp_001",
+              "candidate_edition_id": "edn_003",
+              "decision": "APPROVED",
+              "evidence_note": "Instructor email of 2026-07-20 approves the 3rd edition as an acceptable alternate.",
+              "decided_at": "2026-07-20T15:10:00+00:00",
+              "resulting_version_number": 2,
+              "status": "ACTIVE",
+              "withdrawn_at": null,
+              "superseded_by_decision_id": null
+            },
+            "adoption_line": {
+              "adoption_id": "adp_001",
+              "term_code": "FA26",
+              "course_code": "BIOL 201",
+              "adoption_status": "ACTIVE",
+              "current_version_number": 2,
+              "version": {
+                "version_number": 2,
+                "is_current": true,
+                "superseded_by_version_number": 1,
+                "reason_code": "ALTERNATE-APPROVED",
+                "requirement_status": "REQUIRED",
+                "adopted_edition": {
+                  "edition_id": "edn_004",
+                  "isbn13": "9781961234048",
+                  "edition_statement": "4th edition"
+                },
+                "alternate_edition_approved": true,
+                "alternate_editions": [
+                  {
+                    "edition_id": "edn_003",
+                    "isbn13": "9781961234031",
+                    "edition_statement": "3rd edition",
+                    "status": "ACTIVE"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "label": "success_refused",
+          "return": {
+            "decision": {
+              "decision_id": "dec_002",
+              "adoption_id": "adp_001",
+              "candidate_edition_id": "edn_003",
+              "decision": "REFUSED",
+              "evidence_note": "Instructor email of 2026-07-20 declines the 3rd edition for FA26.",
+              "decided_at": "2026-07-20T15:20:00+00:00",
+              "resulting_version_number": null,
+              "status": "ACTIVE",
+              "withdrawn_at": null,
+              "superseded_by_decision_id": null
+            },
+            "adoption_line": {
+              "adoption_id": "adp_001",
+              "term_code": "FA26",
+              "course_code": "BIOL 201",
+              "adoption_status": "ACTIVE",
+              "current_version_number": 1,
+              "version": {
+                "version_number": 1,
+                "is_current": true,
+                "superseded_by_version_number": null,
+                "reason_code": "OPENED",
+                "requirement_status": "REQUIRED",
+                "adopted_edition": {
+                  "edition_id": "edn_004",
+                  "isbn13": "9781961234048",
+                  "edition_statement": "4th edition"
+                },
+                "alternate_edition_approved": false,
+                "alternate_editions": []
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ADOPTED_EDITION_AS_ALTERNATE",
+              "message": "That edition is the adopted edition of this line and cannot be decided as an alternate.",
+              "field": "candidate_edition_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_adoption_draft",
+      "goal": "Throw away a staged adoption draft the coordinator no longer wants, leaving no adoption id, version number or read change behind.",
+      "behavior": "Precondition: the draft exists (UNKNOWN_DRAFT otherwise). Deletes the draft and returns its draft_id with discarded true. No adoption_id, version number or published read is affected, and the (term_code, course_code) key stays free.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft to discard, e.g. dft_001, from save_adoption_draft or list_adoption_drafts.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "dft_001",
+            "discarded": true,
+            "consumed_adoption_id": null,
+            "consumed_version_number": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "UNKNOWN_DRAFT",
+              "message": "No adoption draft exists with that reference.",
+              "field": "draft_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_adoption_line",
+      "goal": "The buyer's and counter's citable read of what may be sold for a course: the governing adoption version with the adopted edition's printed ISBN-13, requirement status, alternate approval and the three USD variant prices, identified by adoption_id or by term_code plus course_code.",
+      "behavior": "Identify the line by adoption_id, or by both term_code and course_code (the shared handoff key); exactly one route is required. version_number defaults to the current version. Returns the line-level identity and status plus the requested version's full snapshot: adopted edition with isbn13, edition_statement, status and edition_revision_number (so a corrected printed fact is visible without a version change), requirement status, sections, alternate_edition_approved with each approved alternate's ISBN and edition statement, and the published NEW/USED/RENTAL offers with USD prices (a variant with no published offer is listed with status NOT_PUBLISHED). Also returns all AlternateDecisions for the line with their status, and — when a non-current version_number is requested — is_current false and superseded_by_version_number so a consumer knows to re-read. Refuses UNKNOWN_ADOPTION, UNKNOWN_COURSE_FOR_TERM and VERSION_NOT_FOUND; nothing is ever silently returned as current.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Adoption line reference, e.g. adp_001.",
+          "nullable": true,
+          "name": "adoption_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Term code used with course_code when adoption_id is omitted, e.g. FA26.",
+          "nullable": true,
+          "name": "term_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Course code used with term_code, e.g. BIOL 201.",
+          "nullable": true,
+          "name": "course_code",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Specific version to read; defaults to the current version.",
+          "nullable": true,
+          "name": "version_number",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "adoption_id": "adp_001",
+            "term_code": "FA26",
+            "course_code": "BIOL 201",
+            "course_title": "Cell Biology",
+            "adoption_status": "ACTIVE",
+            "current_version_number": 1,
+            "version": {
+              "version_number": 1,
+              "is_current": true,
+              "superseded_by_version_number": null,
+              "issued_at": "2026-07-20T14:00:00+00:00",
+              "reason_code": "OPENED",
+              "note": "FA26 BIOL 201 opened on the 4th edition; no alternate edition approved.",
+              "requirement_status": "REQUIRED",
+              "sections": [
+                "ALL"
+              ],
+              "adopted_edition": {
+                "edition_id": "edn_004",
+                "isbn13": "9781961234048",
+                "isbn13_hyphenated": "978-1-961234-04-8",
+                "edition_number": 4,
+                "edition_statement": "4th edition",
+                "title": "Cell Biology: Form and Function",
+                "status": "ACTIVE",
+                "edition_revision_number": 0
+              },
+              "alternate_edition_approved": false,
+              "alternate_editions": [],
+              "variant_offers": [
+                {
+                  "variant_code": "NEW",
+                  "price_usd": 189.75,
+                  "currency": "USD",
+                  "status": "PUBLISHED",
+                  "offer_version_number": 1,
+                  "effective_from": "2026-07-20"
+                },
+                {
+                  "variant_code": "USED",
+                  "price_usd": 142.5,
+                  "currency": "USD",
+                  "status": "PUBLISHED",
+                  "offer_version_number": 1,
+                  "effective_from": "2026-07-20"
+                },
+                {
+                  "variant_code": "RENTAL",
+                  "price_usd": 67.5,
+                  "currency": "USD",
+                  "status": "PUBLISHED",
+                  "offer_version_number": 1,
+                  "effective_from": "2026-07-20"
+                }
+              ]
+            },
+            "alternate_decisions": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "UNKNOWN_COURSE_FOR_TERM",
+              "message": "No adoption line exists for that term and course.",
+              "field": "course_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_edition",
+      "goal": "Read one catalogue edition in full — printed facts, append-only corrections, status and every variant offer version — so a corrected ISBN or price can be checked against retained evidence before an adoption line is opened or a delivery copy is judged.",
+      "behavior": "Identifies the edition by edition_id or by isbn13 (exactly one of the two required). Returns the complete Edition record, its revision list in ascending revision_number order, and its VariantOffer history in ascending version_number order with each offer's status. A withdrawn edition is returned with status WITHDRAWN and its withdrawal and reinstatement fields. An unknown id or ISBN is refused with UNKNOWN_EDITION or UNKNOWN_ISBN; the call never falls back to a nearest edition.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Local edition reference such as edn_004.",
+          "nullable": true,
+          "name": "edition_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Printed ISBN-13, digits or hyphenated, used when edition_id is omitted.",
+          "nullable": true,
+          "name": "isbn13",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "edition_id": "edn_004",
+            "work": {
+              "work_id": "wrk_001",
+              "title": "Cell Biology: Form and Function",
+              "subtitle": null,
+              "creator_statement": "R. Alvarez and M. Chen",
+              "subject_code": "BIOL"
+            },
+            "edition_number": 4,
+            "edition_statement": "4th edition",
+            "isbn13": "9781961234048",
+            "isbn13_hyphenated": "978-1-961234-04-8",
+            "isbn10": null,
+            "publisher": "Larkspur Academic Press",
+            "place_of_publication": "Burlington, VT",
+            "publication_year": 2025,
+            "copyright_year": 2026,
+            "product_form_code": "BC",
+            "extent_pages": 720,
+            "language_code": "eng",
+            "status": "ACTIVE",
+            "withdrawn_reason": null,
+            "withdrawn_at": null,
+            "reinstated_at": null,
+            "reinstatement_reason": null,
+            "revision_number": 0,
+            "revisions": [],
+            "variant_offers": [
+              {
+                "offer_id": "off_001",
+                "variant_code": "NEW",
+                "price_usd": 189.75,
+                "currency": "USD",
+                "price_basis_note": "retail price per copy",
+                "status": "PUBLISHED",
+                "version_number": 1,
+                "effective_from": "2026-07-20",
+                "created_at": "2026-07-20T14:00:00+00:00",
+                "superseded_at": null,
+                "withdrawn_reason": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "UNKNOWN_EDITION",
+              "message": "No edition exists with that reference.",
+              "field": "edition_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Give the coordinator the closed sets every write must select from (terms, courses, variants, requirement statuses, revision and correction reason codes, product forms, currency) before opening or revising anything, and let a peer confirm which code values are legal.",
+      "behavior": "Pure read, no arguments. Returns the full closed catalogues plus the current America/New_York local date derived from current_time. Course entries carry the course_title that adoption reads display; term FA26 carries its grounded classes_begin date. Never changes state; always succeeds.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "currency": "USD",
+            "time_zone": "America/New_York",
+            "current_local_date": "2026-07-20",
+            "term_codes": [
+              {
+                "code": "FA26",
+                "label": "Fall 2026",
+                "classes_begin": "2026-08-31"
+              }
+            ],
+            "course_codes": [
+              {
+                "code": "BIOL 201",
+                "title": "Cell Biology"
+              }
+            ],
+            "variant_codes": [
+              "NEW",
+              "USED",
+              "RENTAL"
+            ],
+            "requirement_statuses": [
+              "REQUIRED",
+              "RECOMMENDED",
+              "OPTIONAL"
+            ],
+            "adoption_statuses": [
+              "ACTIVE",
+              "WITHDRAWN"
+            ],
+            "adoption_revision_reason_codes": [
+              "OPENED",
+              "ALTERNATE-APPROVED",
+              "ALTERNATE-REVOKED",
+              "EDITION-CORRECTION",
+              "REQUIREMENT-CHANGE",
+              "SECTION-ADDED",
+              "COURSE-CANCELLED",
+              "OPENED-IN-ERROR"
+            ],
+            "edition_correction_reason_codes": [
+              "ISBN-CORRECTION",
+              "EDITION-STATEMENT-CORRECTION",
+              "PUBLISHER-CORRECTION",
+              "PUBLICATION-YEAR-CORRECTION",
+              "EXTENT-CORRECTION",
+              "OTHER-CORRECTION"
+            ],
+            "edition_withdrawal_reason_codes": [
+              "RECORDED-IN-ERROR",
+              "DUPLICATE",
+              "NOT-STOCKED"
+            ],
+            "product_form_codes": [
+              {
+                "code": "BC",
+                "label": "Paperback/softback"
+              },
+              {
+                "code": "BB",
+                "label": "Hardback"
+              }
+            ],
+            "subject_codes": [
+              "BIOL",
+              "CHEM",
+              "ENGL",
+              "MATH"
+            ],
+            "sellability_verdicts": [
+              "SELLABLE_PRIMARY",
+              "SELLABLE_ALTERNATE",
+              "NOT_SELLABLE"
+            ],
+            "not_sellable_reasons": [
+              "EDITION_NOT_ADOPTED",
+              "ALTERNATE_REFUSED",
+              "ALTERNATE_NOT_APPROVED",
+              "ADOPTION_WITHDRAWN",
+              "EDITION_WITHDRAWN",
+              "NO_VARIANT_OFFER",
+              "UNKNOWN_ISBN"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INTERNAL_ERROR",
+              "message": "The reference catalogues could not be read.",
+              "field": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_adoption_drafts",
+      "goal": "Show the unsent adoption drafts the coordinator holds, so a staged line can be resumed or discarded instead of being retyped.",
+      "behavior": "Pure read, no filters. Returns drafts in ascending draft_id order with total_count. Each row carries the staged fields and saved_at. Drafts never appear in get_adoption_line or list_adoption_lines.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total_count": 1,
+            "drafts": [
+              {
+                "draft_id": "dft_001",
+                "term_code": "FA26",
+                "course_code": "MATH 121",
+                "adopted_edition_id": null,
+                "requirement_status": "REQUIRED",
+                "sections": [
+                  "ALL"
+                ],
+                "alternate_edition_approved": false,
+                "alternate_edition_ids": [],
+                "note": "Awaiting the calculus edition from the instructor.",
+                "saved_at": "2026-07-20T15:40:00+00:00"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INTERNAL_ERROR",
+              "message": "The draft list could not be read.",
+              "field": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_adoption_lines",
+      "goal": "Browse the adoption register by term, status or course so the coordinator can find the line to revise or withdraw and the buyer can see every line for the term being ordered.",
+      "behavior": "Pure read. term_code defaults to FA26; status restricts to ACTIVE or WITHDRAWN; course_code and query (case-insensitive fragment of course code, course title or adopted edition title/ISBN) narrow the result. Rows are in ascending adoption_id order with page (default 1) and page_size (default 20, maximum 100), total_count and has_more. Each row is a summary: identity, status, current version number, current requirement status, adopted edition id with isbn13 and edition statement, alternate approval flag, and published variant codes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Term code to list; defaults to FA26.",
+          "nullable": true,
+          "name": "term_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ACTIVE or WITHDRAWN; omit for both.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one course, e.g. BIOL 201.",
+          "nullable": true,
+          "name": "course_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Case-insensitive fragment of course code, course title, edition title or ISBN digits.",
+          "nullable": true,
+          "name": "query",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "1-based page number, default 1.",
+          "nullable": true,
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows per page, default 20, maximum 100.",
+          "nullable": true,
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "page": 1,
+            "page_size": 20,
+            "total_count": 1,
+            "has_more": false,
+            "adoption_lines": [
+              {
+                "adoption_id": "adp_001",
+                "term_code": "FA26",
+                "course_code": "BIOL 201",
+                "course_title": "Cell Biology",
+                "status": "ACTIVE",
+                "current_version_number": 1,
+                "requirement_status": "REQUIRED",
+                "adopted_edition_id": "edn_004",
+                "adopted_isbn13": "9781961234048",
+                "adopted_edition_statement": "4th edition",
+                "alternate_edition_approved": false,
+                "published_variant_codes": [
+                  "NEW",
+                  "USED",
+                  "RENTAL"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "UNKNOWN_TERM_CODE",
+              "message": "term_code must be one of the reference term codes.",
+              "field": "term_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_editions",
+      "goal": "Browse and search the edition catalogue — by work, status or a title/ISBN fragment — so the coordinator can find the edition record to correct, price, withdraw or adopt without already knowing its id.",
+      "behavior": "Pure read. Optional filters combine with AND: work_id, status (ACTIVE or WITHDRAWN), and query matched case-insensitively against the work title, edition_statement and isbn13 digits. Returns rows in ascending edition_id order with page (default 1) and page_size (default 20, maximum 100), plus total_count and has_more. Each row is a summary only; get_edition returns the full record.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to editions of one work, e.g. wrk_001.",
+          "nullable": true,
+          "name": "work_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ACTIVE or WITHDRAWN; omit for both.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Case-insensitive fragment of title, edition statement or ISBN digits.",
+          "nullable": true,
+          "name": "query",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "1-based page number, default 1.",
+          "nullable": true,
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows per page, default 20, maximum 100.",
+          "nullable": true,
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "page": 1,
+            "page_size": 20,
+            "total_count": 2,
+            "has_more": false,
+            "editions": [
+              {
+                "edition_id": "edn_003",
+                "work_id": "wrk_001",
+                "title": "Cell Biology: Form and Function",
+                "edition_number": 3,
+                "edition_statement": "3rd edition",
+                "isbn13": "9781961234031",
+                "status": "ACTIVE",
+                "revision_number": 0,
+                "published_variant_codes": [
+                  "NEW",
+                  "USED",
+                  "RENTAL"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_STATUS_FILTER",
+              "message": "status must be ACTIVE or WITHDRAWN.",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_works",
+      "goal": "Browse works with their editions and current adoption usage, so the coordinator can find the title record behind a course before registering another edition or correcting a printed fact.",
+      "behavior": "Pure read. Optional query matches case-insensitively against title, subtitle and creator_statement; subject_code restricts to one discipline. Rows are in ascending work_id order with page (default 1) and page_size (default 20, maximum 100), total_count and has_more. Each row embeds the work's editions as edition_id, edition_number, edition_statement, isbn13, status, and the adoption lines naming the work's editions as primary or approved alternate.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Case-insensitive fragment of title, subtitle or creator statement.",
+          "nullable": true,
+          "name": "query",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Discipline code from get_reference_data subject_codes.",
+          "nullable": true,
+          "name": "subject_code",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "1-based page number, default 1.",
+          "nullable": true,
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows per page, default 20, maximum 100.",
+          "nullable": true,
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "page": 1,
+            "page_size": 20,
+            "total_count": 1,
+            "has_more": false,
+            "works": [
+              {
+                "work_id": "wrk_001",
+                "title": "Cell Biology: Form and Function",
+                "subtitle": null,
+                "creator_statement": "R. Alvarez and M. Chen",
+                "subject_code": "BIOL",
+                "editions": [
+                  {
+                    "edition_id": "edn_003",
+                    "edition_number": 3,
+                    "edition_statement": "3rd edition",
+                    "isbn13": "9781961234031",
+                    "status": "ACTIVE"
+                  }
+                ],
+                "adoptions": [
+                  {
+                    "adoption_id": "adp_001",
+                    "term_code": "FA26",
+                    "course_code": "BIOL 201",
+                    "role": "PRIMARY",
+                    "version_number": 1,
+                    "status": "ACTIVE"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_SUBJECT_CODE",
+              "message": "subject_code must be one of the reference subject codes.",
+              "field": "subject_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "open_adoption_line",
+      "goal": "Open the FA26 (or another term's) adoption line for a course against one printed edition, creating version 1 — the statement every other desk cites for which edition and variants may be sold.",
+      "behavior": "Requires term_code and course_code from the reference catalogue, a primary edition (adopted_edition_id, or isbn13 resolved exactly to an ACTIVE edition), requirement_status, and a mandatory note; sections defaults to [ALL] and alternate_edition_approved defaults to false. alternate_edition_ids is refused when the flag is false (ALTERNATES_WITHOUT_APPROVAL) and required non-empty when true; every alternate must be ACTIVE and different from the adopted edition (ADOPTED_EDITION_AS_ALTERNATE), and an approval needs alternate_evidence_note, stored as an APPROVED AlternateDecision with resulting_version_number 1. Refuses EDITION_WITHDRAWN for a withdrawn primary, ACTIVE_ADOPTION_EXISTS when an ACTIVE line already covers the (term_code, course_code) key, UNKNOWN_TERM_CODE / UNKNOWN_COURSE_CODE outside the catalogue, and UNKNOWN_EDITION / UNKNOWN_ISBN when neither edition reference resolves. A withdrawn line's key may be reopened and the new line receives a new adoption_id; course_title is derived from the course catalogue. On success writes AdoptionLine (status ACTIVE, current_version_number 1) and AdoptionVersion 1 with reason OPENED, and returns the version-1 adoption read.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Term from get_reference_data term_codes, e.g. FA26.",
+          "name": "term_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Course from get_reference_data course_codes, e.g. BIOL 201.",
+          "name": "course_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "REQUIRED, RECOMMENDED or OPTIONAL.",
+          "name": "requirement_status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Mandatory note carried on version 1.",
+          "name": "note",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The single primary edition, e.g. edn_004.",
+          "nullable": true,
+          "name": "adopted_edition_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Printed ISBN-13 of the primary edition, used instead of adopted_edition_id when only the printed number is known.",
+          "nullable": true,
+          "name": "isbn13",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Section codes covered, or [ALL]; defaults to [ALL].",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "sections",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Whether the instructor approved alternates, default false.",
+          "nullable": true,
+          "name": "alternate_edition_approved",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Approved alternate edition ids; required non-empty when the flag is true.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "alternate_edition_ids",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Instructor evidence; required when the flag is true.",
+          "nullable": true,
+          "name": "alternate_evidence_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "adoption_id": "adp_002",
+            "term_code": "FA26",
+            "course_code": "CHEM 101",
+            "course_title": "General Chemistry",
+            "adoption_status": "ACTIVE",
+            "current_version_number": 1,
+            "version": {
+              "version_number": 1,
+              "is_current": true,
+              "superseded_by_version_number": null,
+              "issued_at": "2026-07-20T15:00:00+00:00",
+              "reason_code": "OPENED",
+              "note": "FA26 CHEM 101 opened on the 1st edition.",
+              "requirement_status": "REQUIRED",
+              "sections": [
+                "ALL"
+              ],
+              "adopted_edition": {
+                "edition_id": "edn_005",
+                "isbn13": "9781961240017",
+                "isbn13_hyphenated": "978-1-961240-01-7",
+                "edition_number": 1,
+                "edition_statement": "1st edition",
+                "title": "General Chemistry: Atoms First",
+                "status": "ACTIVE",
+                "edition_revision_number": 0
+              },
+              "alternate_edition_approved": false,
+              "alternate_editions": [],
+              "variant_offers": [
+                {
+                  "variant_code": "NEW",
+                  "price_usd": 210.0,
+                  "currency": "USD",
+                  "status": "PUBLISHED",
+                  "offer_version_number": 1,
+                  "effective_from": "2026-07-20"
+                }
+              ]
+            },
+            "alternate_decisions": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ACTIVE_ADOPTION_EXISTS",
+              "message": "An active adoption line already covers this term and course; revise adp_001 instead.",
+              "field": "course_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "publish_variant_offer",
+      "goal": "Set the USD price for one edition and variant, creating the next offer version, so the shop knows which variants are sellable for an adopted edition and at what price.",
+      "behavior": "Precondition: the edition exists and is ACTIVE (a withdrawn edition is refused with EDITION_WITHDRAWN). variant_code must be NEW, USED or RENTAL; price_usd must be 0 or more with at most 2 decimals. If a PUBLISHED offer already exists for the pair it is marked SUPERSEDED with superseded_at from current_time and a new PUBLISHED offer is written with version_number one higher; otherwise the first version is created with version_number 1. effective_from defaults to the current America/New_York local date and may not be earlier than that date. price_basis_note is derived from variant_code, never caller-supplied. Refuses INVALID_VARIANT_CODE, INVALID_PRICE and EFFECTIVE_DATE_IN_PAST. Returns the new offer plus the superseded offer id, if any.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Active edition being priced, e.g. edn_004.",
+          "name": "edition_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "NEW, USED or RENTAL.",
+          "name": "variant_code",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "USD price with at most two decimals, 0 or more, e.g. 189.75.",
+          "name": "price_usd",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "America/New_York local date (YYYY-MM-DD) the price applies from; defaults to the current local date and may not be earlier.",
+          "nullable": true,
+          "name": "effective_from",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "offer": {
+              "offer_id": "off_011",
+              "edition_id": "edn_004",
+              "variant_code": "NEW",
+              "price_usd": 194.5,
+              "currency": "USD",
+              "price_basis_note": "retail price per copy",
+              "status": "PUBLISHED",
+              "version_number": 2,
+              "effective_from": "2026-07-20",
+              "created_at": "2026-07-20T14:40:00+00:00",
+              "superseded_at": null,
+              "withdrawn_reason": null
+            },
+            "superseded_offer_id": "off_001"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_PRICE",
+              "message": "price_usd must be 0 or more with at most two decimal places.",
+              "field": "price_usd"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "register_edition",
+      "goal": "Register one printed manifestation under an existing work with its printed ISBN-13, edition number and publisher facts, so the buyer and receiving clerk have the exact edition identity an adoption line and a delivery copy are matched against.",
+      "behavior": "Precondition: work_id exists. Requires edition_number, isbn13, publisher and publication_year. isbn13 is validated per ISO 2108 (13 digits, check digit recomputed) and normalized to digits-only; the hyphenated display form and derived isbn10 are computed, never supplied. edition_statement defaults to the ordinal form of edition_number; language_code defaults to eng; product_form_code must be BC or BB when supplied. Refuses MALFORMED_ISBN, INVALID_ISBN_CHECK_DIGIT, ISBN_ALREADY_REGISTERED (any status, including withdrawn), DUPLICATE_EDITION_NUMBER within the work, UNKNOWN_WORK and INVALID_PRODUCT_FORM. On success writes the Edition with edition_id edn_###, status ACTIVE, revision_number 0 and no offers, and returns the full record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Owning work from register_work or list_works, e.g. wrk_001.",
+          "name": "work_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer edition number, unique within the work, e.g. 4.",
+          "name": "edition_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Printed ISBN-13, digits or hyphenated, e.g. 978-1-961234-04-8.",
+          "name": "isbn13",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Publisher name as printed, e.g. Larkspur Academic Press.",
+          "name": "publisher",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Four-digit year of publication, e.g. 2025.",
+          "name": "publication_year",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Printed statement such as 4th edition.",
+          "nullable": true,
+          "name": "edition_statement",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Place of publication, e.g. Burlington, VT.",
+          "nullable": true,
+          "name": "place_of_publication",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Copyright year when printed separately.",
+          "nullable": true,
+          "name": "copyright_year",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "BC paperback/softback or BB hardback.",
+          "nullable": true,
+          "name": "product_form_code",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page extent, e.g. 720.",
+          "nullable": true,
+          "name": "extent_pages",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Language of the text, default eng.",
+          "nullable": true,
+          "name": "language_code",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "edition_id": "edn_005",
+            "work_id": "wrk_002",
+            "edition_number": 1,
+            "edition_statement": "1st edition",
+            "isbn13": "9781961240017",
+            "isbn13_hyphenated": "978-1-961240-01-7",
+            "isbn10": "1961240015",
+            "publisher": "Larkspur Academic Press",
+            "place_of_publication": "Burlington, VT",
+            "publication_year": 2024,
+            "copyright_year": null,
+            "product_form_code": "BC",
+            "extent_pages": 640,
+            "language_code": "eng",
+            "status": "ACTIVE",
+            "revision_number": 0,
+            "revisions": [],
+            "variant_offers": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ISBN_ALREADY_REGISTERED",
+              "message": "That ISBN-13 is already on another edition in the catalogue.",
+              "field": "isbn13"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "register_work",
+      "goal": "Create the title-level record that editions hang from, so a newly assigned text has a work before any printed edition can be registered against it.",
+      "behavior": "Requires title, creator_statement and subject_code from the reference catalogue; subtitle and an optional new_work_note may be supplied. If an existing work shares the same case-insensitive title and subtitle, the call is refused with DUPLICATE_WORK_SUGGESTED unless confirm_separate_work is true, which registers the new work anyway and records that confirmation as its first revision entry. An unknown subject_code is refused with INVALID_SUBJECT_CODE. On success writes the Work with work_id wrk_###, created_at from current_time, and returns the full record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Preferred title as printed, e.g. Cell Biology: Form and Function.",
+          "name": "title",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Author statement as printed, e.g. R. Alvarez and M. Chen.",
+          "name": "creator_statement",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Discipline code from get_reference_data subject_codes.",
+          "name": "subject_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Printed subtitle, or omit when there is none.",
+          "nullable": true,
+          "name": "subtitle",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Set true to register a deliberate duplicate, default false.",
+          "nullable": true,
+          "name": "confirm_separate_work",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional note stored as the work's first revision entry.",
+          "nullable": true,
+          "name": "new_work_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "work_id": "wrk_002",
+            "title": "General Chemistry: Atoms First",
+            "subtitle": null,
+            "creator_statement": "P. Okonjo",
+            "subject_code": "CHEM",
+            "created_at": "2026-07-20T14:05:00+00:00",
+            "revisions": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DUPLICATE_WORK_SUGGESTED",
+              "message": "A work with this title already exists; resend with confirm_separate_work true to register a separate work.",
+              "field": "title"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "reinstate_edition",
+      "goal": "Reverse an edition withdrawal that was itself recorded in error, so the edition can again be adopted, approved as an alternate and priced.",
+      "behavior": "Precondition: the edition exists and is WITHDRAWN. Requires a mandatory note. Sets status ACTIVE, records reinstated_at from current_time and the note as reinstatement_reason, and clears withdrawn_reason, withdrawal_note and superseded_by_edition_id. Offers and corrections are unaffected, and any adoption version that names the edition becomes effective again for sellability without a new adoption version. Refuses EDITION_NOT_WITHDRAWN. Returns the updated edition record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Withdrawn edition to reinstate, e.g. edn_009.",
+          "name": "edition_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Mandatory reason for the reinstatement.",
+          "name": "note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "edition_id": "edn_009",
+            "work_id": "wrk_001",
+            "isbn13": "9781961234093",
+            "edition_statement": "4th edition",
+            "status": "ACTIVE",
+            "withdrawn_reason": null,
+            "withdrawal_note": null,
+            "superseded_by_edition_id": null,
+            "withdrawn_at": null,
+            "reinstated_at": "2026-07-20T14:35:00+00:00",
+            "reinstatement_reason": "edn_004 was the duplicate; this record is the live printing.",
+            "revision_number": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "EDITION_NOT_WITHDRAWN",
+              "message": "The edition is already active; there is nothing to reinstate.",
+              "field": "edition_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "resolve_isbn",
+      "goal": "Verify and normalize an identifier the coordinator or a peer typed (printed ISBN-13, hyphenated form or legacy ISBN-10) and resolve it to exactly one catalogue edition, so the buyer can prove that the copy on the dock is or is not the adopted 4th edition.",
+      "behavior": "Accepts 13 or 10 digits with optional hyphens or spaces. Validates the ISO 2108 check digit, strips separators, converts an ISBN-10 to ISBN-13 by prefixing 978 and recomputing the check digit, and resolves the normalized ISBN-13 against Edition.isbn13 exactly. A valid identifier with no edition returns match null plus up to 3 candidate editions with their edition_statement and isbn13, so a 3rd-edition ISBN is visibly a different edition rather than a near-hit. A malformed or non-ISBN identifier is refused with INVALID_IDENTIFIER; a well-formed identifier with a bad check digit is refused with INVALID_ISBN_CHECK_DIGIT. Nothing is stored.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Printed ISBN-13, hyphenated ISBN or legacy ISBN-10, e.g. 978-1-961234-04-8, 9781961234048 or 1961234045.",
+          "name": "identifier",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "input": "978-1-961234-04-8",
+            "normalized_isbn13": "9781961234048",
+            "isbn13_hyphenated": "978-1-961234-04-8",
+            "converted_from_isbn10": null,
+            "match": {
+              "edition_id": "edn_004",
+              "work_id": "wrk_001",
+              "title": "Cell Biology: Form and Function",
+              "edition_number": 4,
+              "edition_statement": "4th edition",
+              "isbn13": "9781961234048",
+              "publisher": "Larkspur Academic Press",
+              "publication_year": 2025,
+              "status": "ACTIVE",
+              "revision_number": 0
+            },
+            "candidates": []
+          }
+        },
+        {
+          "label": "success_no_match",
+          "return": {
+            "input": "9781961239999",
+            "normalized_isbn13": "9781961239999",
+            "match": null,
+            "candidates": [
+              {
+                "edition_id": "edn_003",
+                "work_id": "wrk_001",
+                "title": "Cell Biology: Form and Function",
+                "edition_number": 3,
+                "edition_statement": "3rd edition",
+                "isbn13": "9781961234031",
+                "status": "ACTIVE"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_ISBN_CHECK_DIGIT",
+              "message": "The identifier is not a valid ISBN: the check digit does not match.",
+              "field": "identifier"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "revise_adoption_line",
+      "goal": "Issue the next numbered adoption version when the instructor's requirement status, sections or adopted edition changes, so consumers see the change as a citable revision rather than an edit.",
+      "behavior": "Precondition: the line exists and is ACTIVE (ADOPTION_WITHDRAWN otherwise). Supply at least one change among requirement_status, sections, adopted_edition_id and alternate_edition_ids together with alternate_edition_approved false, plus a mandatory note and reason_code: REQUIREMENT-CHANGE, SECTION-ADDED, EDITION-CORRECTION or ALTERNATE-REVOKED. The call copies the current version's fields, applies the changes, increments version_number by one, sets supersedes_version_number to the prior version and issued_at from current_time; the prior version stays readable and unchanged. Refuses NO_CHANGES when nothing differs from the current version. A change of adopted_edition_id must name an ACTIVE edition (EDITION_WITHDRAWN). ALTERNATE-REVOKED clears alternate_edition_approved and alternate_edition_ids and withdraws the ACTIVE APPROVED AlternateDecision it reverses; with alternate_edition_approved false the alternate list must be empty, and any other combination is refused with USE_DECIDE_ALTERNATE_EDITION because approvals only enter through decide_alternate_edition. Returns the new current adoption read.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Active adoption line to revise, e.g. adp_001.",
+          "name": "adoption_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "REQUIREMENT-CHANGE, SECTION-ADDED, EDITION-CORRECTION or ALTERNATE-REVOKED.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Mandatory explanation of the revision.",
+          "name": "note",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New requirement status: REQUIRED, RECOMMENDED or OPTIONAL.",
+          "nullable": true,
+          "name": "requirement_status",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "New section list, or [ALL]; SECTION-ADDED may only extend the list.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "sections",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement primary edition id for an EDITION-CORRECTION.",
+          "nullable": true,
+          "name": "adopted_edition_id",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Set false together with ALTERNATE-REVOKED; true is refused here.",
+          "nullable": true,
+          "name": "alternate_edition_approved",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Alternates retained on the new version; must be empty when approvals are not in force.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "alternate_edition_ids",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "adoption_id": "adp_001",
+            "term_code": "FA26",
+            "course_code": "BIOL 201",
+            "course_title": "Cell Biology",
+            "adoption_status": "ACTIVE",
+            "current_version_number": 3,
+            "version": {
+              "version_number": 3,
+              "is_current": true,
+              "superseded_by_version_number": 2,
+              "issued_at": "2026-07-20T16:00:00+00:00",
+              "reason_code": "ALTERNATE-REVOKED",
+              "note": "Instructor withdrew the 3rd-edition approval for FA26.",
+              "requirement_status": "REQUIRED",
+              "sections": [
+                "ALL"
+              ],
+              "adopted_edition": {
+                "edition_id": "edn_004",
+                "isbn13": "9781961234048",
+                "isbn13_hyphenated": "978-1-961234-04-8",
+                "edition_number": 4,
+                "edition_statement": "4th edition",
+                "title": "Cell Biology: Form and Function",
+                "status": "ACTIVE",
+                "edition_revision_number": 0
+              },
+              "alternate_edition_approved": false,
+              "alternate_editions": [],
+              "variant_offers": [
+                {
+                  "variant_code": "NEW",
+                  "price_usd": 189.75,
+                  "currency": "USD",
+                  "status": "PUBLISHED",
+                  "offer_version_number": 1,
+                  "effective_from": "2026-07-20"
+                }
+              ]
+            },
+            "alternate_decisions": [
+              {
+                "decision_id": "dec_001",
+                "candidate_edition_id": "edn_003",
+                "decision": "APPROVED",
+                "status": "WITHDRAWN",
+                "resulting_version_number": 2,
+                "withdrawn_at": "2026-07-20T16:00:00+00:00"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NO_CHANGES",
+              "message": "The supplied values match the current adoption version; no revision was issued.",
+              "field": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "save_adoption_draft",
+      "goal": "Stage an unsent adoption line the coordinator is still assembling, so a partly researched line can be resumed without consuming an adoption_id or a version number or appearing in any read the buyer uses.",
+      "behavior": "Without draft_id creates a new AdoptionDraft (dft_###); with draft_id merges the supplied fields into that draft. Any supplied term_code, course_code or edition reference is validated immediately against the reference catalogue and the edition records (UNKNOWN_TERM_CODE, UNKNOWN_COURSE_CODE, UNKNOWN_EDITION, EDITION_WITHDRAWN), and alternate_edition_approved true with an empty alternate_edition_ids is refused with ALTERNATES_WITHOUT_APPROVAL. Nothing is published: adoption_id, version numbers and every read used by the buyer are unchanged. saved_at is refreshed from current_time. Returns the draft record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Existing draft to update, e.g. dft_001; omit to create a new draft.",
+          "nullable": true,
+          "name": "draft_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Staged term code from get_reference_data, e.g. FA26.",
+          "nullable": true,
+          "name": "term_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Staged course code from get_reference_data, e.g. MATH 121.",
+          "nullable": true,
+          "name": "course_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Staged primary edition id.",
+          "nullable": true,
+          "name": "adopted_edition_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Staged REQUIRED, RECOMMENDED or OPTIONAL.",
+          "nullable": true,
+          "name": "requirement_status",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Staged section list, or [ALL].",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "sections",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Staged alternate-approval flag, default false.",
+          "nullable": true,
+          "name": "alternate_edition_approved",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Staged alternate editions; non-empty when the flag is true.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "alternate_edition_ids",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Staged note carried onto the opening version.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "dft_001",
+            "term_code": "FA26",
+            "course_code": "MATH 121",
+            "adopted_edition_id": null,
+            "requirement_status": "REQUIRED",
+            "sections": [
+              "ALL"
+            ],
+            "alternate_edition_approved": false,
+            "alternate_edition_ids": [],
+            "note": "Awaiting the calculus edition from the instructor.",
+            "saved_at": "2026-07-20T15:40:00+00:00",
+            "consumes_adoption_id": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ALTERNATES_WITHOUT_APPROVAL",
+              "message": "alternate_edition_approved is false but alternate_edition_ids were supplied.",
+              "field": "alternate_edition_ids"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_adoption_line",
+      "goal": "Retire an adoption line when a course is cancelled or the line was opened in error, so no edition is sellable for that course afterwards while every version and decision stays readable.",
+      "behavior": "Precondition: the line exists and is ACTIVE (ADOPTION_WITHDRAWN otherwise). reason_code must be COURSE-CANCELLED or OPENED-IN-ERROR and note is mandatory. Issues a terminal AdoptionVersion with the next version_number, the supplied reason_code and status WITHDRAWN, and sets the line status WITHDRAWN with withdrawn_at from current_time; ACTIVE APPROVED AlternateDecisions on the line are marked WITHDRAWN. After withdrawal check_sellable_for_course returns NOT_SELLABLE with ADOPTION_WITHDRAWN and get_adoption_line still returns every version and decision. The (term_code, course_code) key is freed so open_adoption_line may create a new line with a new adoption_id. Returns the withdrawn adoption read.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Active adoption line to withdraw, e.g. adp_002.",
+          "name": "adoption_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "COURSE-CANCELLED or OPENED-IN-ERROR.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Mandatory explanation, e.g. BIOL 201 dropped for FA26.",
+          "name": "note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "adoption_id": "adp_002",
+            "term_code": "FA26",
+            "course_code": "CHEM 101",
+            "course_title": "General Chemistry",
+            "adoption_status": "WITHDRAWN",
+            "current_version_number": 2,
+            "withdrawn_at": "2026-07-20T15:30:00+00:00",
+            "version": {
+              "version_number": 2,
+              "is_current": true,
+              "superseded_by_version_number": 1,
+              "reason_code": "COURSE-CANCELLED",
+              "note": "CHEM 101 cancelled for FA26.",
+              "requirement_status": "REQUIRED",
+              "adopted_edition": {
+                "edition_id": "edn_005",
+                "isbn13": "9781961240017",
+                "edition_statement": "1st edition"
+              },
+              "alternate_edition_approved": false,
+              "alternate_editions": []
+            },
+            "alternate_decisions": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ADOPTION_WITHDRAWN",
+              "message": "The adoption line is already withdrawn.",
+              "field": "adoption_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_edition",
+      "goal": "Retire an edition recorded in error, duplicated or no longer stocked, so it stops being sellable, adoptable or approvable as an alternate while its history stays readable for the buyer.",
+      "behavior": "Precondition: the edition is ACTIVE. Requires reason_code from get_reference_data edition_withdrawal_reason_codes and a mandatory note; superseded_by_edition_id is required when reason_code is DUPLICATE and must be another edition of the same work. Sets status WITHDRAWN with withdrawn_at from current_time and leaves every VariantOffer untouched but inert. Refuses EDITION_ALREADY_WITHDRAWN and refuses with EDITION_IN_USE_AS_PRIMARY while the edition is the primary edition of an ACTIVE adoption line (that line must be corrected or withdrawn first); a withdrawal is allowed when the edition is only an approved alternate, and check_sellable_for_course then reports EDITION_WITHDRAWN. Returns the updated edition record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Edition to withdraw, e.g. edn_009.",
+          "name": "edition_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "RECORDED-IN-ERROR, DUPLICATE or NOT-STOCKED.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Mandatory explanation of the withdrawal.",
+          "name": "note",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement edition of the same work; required when reason_code is DUPLICATE.",
+          "nullable": true,
+          "name": "superseded_by_edition_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "edition_id": "edn_009",
+            "work_id": "wrk_001",
+            "isbn13": "9781961234093",
+            "edition_statement": "4th edition",
+            "status": "WITHDRAWN",
+            "withdrawn_reason": "DUPLICATE",
+            "withdrawal_note": "Same printing keyed twice while the ISBN was being corrected.",
+            "superseded_by_edition_id": "edn_004",
+            "withdrawn_at": "2026-07-20T14:30:00+00:00",
+            "reinstated_at": null,
+            "reinstatement_reason": null,
+            "revision_number": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "EDITION_IN_USE_AS_PRIMARY",
+              "message": "The edition is the primary edition of an active adoption line; correct or withdraw that line first.",
+              "field": "edition_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_variant_offer",
+      "goal": "Retire a published variant price for an edition so that variant stops being sellable, while the earlier price stays readable as evidence.",
+      "behavior": "Precondition: a PUBLISHED offer exists for the edition and variant_code pair (otherwise refused with NO_PUBLISHED_OFFER). Requires a mandatory note, stored as withdrawn_reason. Sets the offer status WITHDRAWN with withdrawn_at from current_time; it is not replaced, so the pair has no published offer until publish_variant_offer is called again, which starts a new version numbered after the withdrawn one. An adoption read then lists the variant as NOT_PUBLISHED and check_sellable_for_course reports NO_VARIANT_OFFER when that is the only missing condition. Returns the updated offer.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Edition whose offer is being retired, e.g. edn_004.",
+          "name": "edition_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "NEW, USED or RENTAL.",
+          "name": "variant_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Mandatory reason for withdrawing the offer.",
+          "name": "note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "offer_id": "off_004",
+            "edition_id": "edn_004",
+            "variant_code": "RENTAL",
+            "price_usd": 67.5,
+            "currency": "USD",
+            "price_basis_note": "rental fee per term",
+            "status": "WITHDRAWN",
+            "version_number": 1,
+            "effective_from": "2026-07-20",
+            "created_at": "2026-07-20T14:00:00+00:00",
+            "superseded_at": null,
+            "withdrawn_reason": "Rental programme paused for FA26.",
+            "withdrawn_at": "2026-07-20T14:45:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NO_PUBLISHED_OFFER",
+              "message": "There is no published offer for that edition and variant.",
+              "field": "variant_code"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

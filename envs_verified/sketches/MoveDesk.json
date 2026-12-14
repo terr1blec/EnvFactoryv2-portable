@@ -1,0 +1,1581 @@
+{
+  "name": "MoveDesk",
+  "description": "Two Lakes Moving's dispatch desk in Madison, Wisconsin. The coordinator mirrors a building manager's confirmed key-release notice, opens a household move, prices it, reserves a crew and 16-foot van, and issues numbered booking confirmations that a delayed key release supersedes with a storage hold and a date-change fee.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "KeyReleaseMirror"
+    },
+    {
+      "name": "MoveBooking"
+    },
+    {
+      "name": "Reservation"
+    },
+    {
+      "name": "CrewTeam"
+    },
+    {
+      "name": "FleetVehicle"
+    },
+    {
+      "name": "MoveQuote"
+    },
+    {
+      "name": "StorageHold"
+    },
+    {
+      "name": "BookingConfirmationVersion"
+    },
+    {
+      "name": "BookingEvent"
+    }
+  ],
+  "tools": [
+    {
+      "name": "cancel_move_booking",
+      "goal": "Cancel a household's move with a coded reason, release the crew and vehicle hold, and mark the current confirmation version cancelled while every earlier version stays readable.",
+      "behavior": "Refuses an already cancelled booking (booking_cancelled). reason_code must be household_cancelled, key_release_withdrawn or unit_unavailable (invalid_reason_code). Releases any held Reservation, sets booking_status cancelled with cancelled_at and cancel_reason_code, marks the current version status cancelled with cancelled_at, and appends a booking_cancelled event. All versions, quotes and events remain readable; the booking reference is retired and a later move needs a new booking. Returns the cancelled booking and the affected version.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The booking to cancel.",
+          "name": "booking_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "household_cancelled, key_release_withdrawn or unit_unavailable.",
+          "name": "reason_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "booking": {
+              "booking_reference": "MD-2026-0031",
+              "booking_status": "cancelled",
+              "current_confirmation_version": 2,
+              "cancelled_at": "2026-08-06T15:00:00+00:00",
+              "cancel_reason_code": "household_cancelled"
+            },
+            "released_reservation": {
+              "reservation_reference": "RES-2026-0061",
+              "state": "released",
+              "released_at": "2026-08-06T15:00:00+00:00"
+            },
+            "confirmation": {
+              "booking_confirmation_reference": "BC-2026-0019",
+              "version": 2,
+              "status": "cancelled",
+              "cancelled_at": "2026-08-06T15:00:00+00:00"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "booking_cancelled",
+              "message": "Booking MD-2026-0031 is already cancelled.",
+              "field": "booking_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "check_availability",
+      "goal": "Test, before quoting or holding anything, whether a crew team of the requested size and a vehicle of the requested class are free on a local date, so the coordinator can see a coded conflict instead of discovering it at reservation time.",
+      "behavior": "Pure read; reserves nothing and records nothing. Requires a valid crew_size and vehicle_class_code band pair (crew_size_band_mismatch). Returns available true with the crew team and vehicle that would be held, or available false with conflict_code vehicle_blocked (no free vehicle of that class), crew_short_handed (no free team of that size) or outside_desk_coverage (a Saturday, Sunday or past date). A conflict is a successful read of the constraint, not a refusal.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "America/Chicago local date to test, YYYY-MM-DD.",
+          "name": "date_local",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Movers needed: 2, 3 or 4, within the band of the vehicle class.",
+          "name": "crew_size",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Vehicle class needed: van_12ft, van_16ft or truck_26ft.",
+          "name": "vehicle_class_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Booking whose own live hold should not count against this date, used before rescheduling it.",
+          "nullable": true,
+          "name": "exclude_booking_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "date_local": "2026-08-14",
+            "crew_size": 3,
+            "vehicle_class_code": "van_16ft",
+            "available": true,
+            "crew_team_reference": "CREW-A",
+            "vehicle_reference": "VEH-16-02",
+            "conflict_code": null,
+            "checked_at": "2026-07-20T14:25:00+00:00"
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_key_release_reference",
+      "goal": "Repair a mirrored key-release notice — a mistyped window, unit or access note, or a status the building manager has since reported differently under the same reference — with an audit reason, keeping the earlier values readable.",
+      "behavior": "Refuses an unknown reference (key_release_unknown) and a superseded one (key_release_superseded; record the reissued reference instead). Accepts any subset of the correctable fields; at least one must be supplied (invalid_field). Re-validates window order, the delayed-status delay_reason_code requirement, reported_at not later than current_time, and that status confirmed carries a tenancy_reference. Appends {corrected_at, reason, prior_values, new_values} to corrections and keeps the prior values there; the mirror's current values become the corrected ones, so a booking citing it re-evaluates its mismatch on the next standing read. Holds and confirmation versions already issued are untouched — a corrected window makes the current version mismatched until reschedule_move reissues. Returns the updated mirror.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The mirror to correct, from record_key_release_reference or list_key_release_references.",
+          "name": "key_release_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the mirror is being corrected; retained in the audit history.",
+          "name": "reason",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected reported status: scheduled, confirmed, delayed, revised or withdrawn.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected local date, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "local_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected window start, HH:MM 24-hour.",
+          "nullable": true,
+          "name": "window_start_local",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected window end, HH:MM 24-hour.",
+          "nullable": true,
+          "name": "window_end_local",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected destination unit label.",
+          "nullable": true,
+          "name": "unit_label",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected destination building label.",
+          "nullable": true,
+          "name": "building_label",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected building access note.",
+          "nullable": true,
+          "name": "access_note",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected tenancy reference.",
+          "nullable": true,
+          "name": "tenancy_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Corrected accepted-offer version cited.",
+          "nullable": true,
+          "name": "offer_version_cited",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected delay code; required when the resulting status is delayed.",
+          "nullable": true,
+          "name": "delay_reason_code",
+          "required": false
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Corrected prior window {local_date, window_start_local, window_end_local}.",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "prior_window",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected ISO 8601 instant the building manager reported this state.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "reported_at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "key_release_reference": "KR-2026-0814-01",
+            "status": "confirmed",
+            "local_date": "2026-08-14",
+            "window_start_local": "10:00",
+            "window_end_local": "12:00",
+            "unit_label": "Unit 4C",
+            "corrections": [
+              {
+                "corrected_at": "2026-07-27T16:40:00+00:00",
+                "reason": "Building manager reported the freight-elevator window as 10:00-12:00, not 11:00-13:00.",
+                "prior_values": {
+                  "window_start_local": "11:00",
+                  "window_end_local": "13:00"
+                },
+                "new_values": {
+                  "window_start_local": "10:00",
+                  "window_end_local": "12:00"
+                }
+              }
+            ],
+            "superseded_by_key_release_reference": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "key_release_superseded",
+              "message": "Key release KR-2026-0814-01 was replaced by KR-2026-0817-02 and can no longer be corrected.",
+              "field": "key_release_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_move_booking",
+      "goal": "Open Two Lakes Moving's case for a household against a confirmed key-release reference, naming the origin, the destination copied from that notice, the requested move date, two-hour arrival window, crew size and vehicle class. The relocation adviser's mirrored confirmation later hangs off this booking.",
+      "behavior": "Requires the key_release_reference to exist, have status confirmed and carry no superseded_by_key_release_reference (codes key_release_unknown, key_release_not_confirmed, key_release_superseded). crew_size and vehicle_class_code must be a valid band pair from the catalogue (crew_size_band_mismatch). requested_move_date_local must be a Monday-Friday date not earlier than today's local date nor earlier than the key release's local_date (move_date_before_key_release or outside_desk_coverage). arrival_window_local must be a two-hour HH:MM window ending after it starts (invalid_window). Destination building and unit are copied from the mirror, not caller-supplied. Mints booking_reference MD-YYYY-NNNN, booking_status open, current_confirmation_version 0, date_change_count 0, and appends a booking_created event. Returns the full booking.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Confirmed key-release mirror to cite, from list_key_release_references or get_key_release_reference.",
+          "name": "key_release_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Household-safe label used in every read and confirmation, e.g. 'Alvarado household'.",
+          "name": "household_display_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Named contact at the origin, e.g. 'Marisol Alvarado'.",
+          "name": "contact_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Current Madison residence the crew loads at.",
+          "name": "origin_address",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/Chicago local load date, YYYY-MM-DD; a weekday, not before today and not before the key-release date.",
+          "name": "requested_move_date_local",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Two-hour local arrival window {start, end} as HH:MM 24-hour strings, e.g. {\"start\": \"10:00\", \"end\": \"12:00\"}.",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "name": "arrival_window_local",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Movers requested: 2, 3 or 4, within the band of the vehicle class.",
+          "name": "crew_size",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Vehicle class requested: van_12ft, van_16ft or truck_26ft.",
+          "name": "vehicle_class_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "booking_reference": "MD-2026-0031",
+            "household_display_name": "Alvarado household",
+            "contact_name": "Marisol Alvarado",
+            "origin_address": "1218 Spaight Street, Madison, WI 53703",
+            "destination_building": "Marquette Lofts",
+            "destination_unit_label": "Unit 4C",
+            "requested_move_date_local": "2026-08-14",
+            "arrival_window_local": {
+              "start": "10:00",
+              "end": "12:00"
+            },
+            "crew_size": 3,
+            "vehicle_class_code": "van_16ft",
+            "key_release_reference": "KR-2026-0814-01",
+            "booking_status": "open",
+            "current_confirmation_version": 0,
+            "date_change_count": 0,
+            "created_at": "2026-07-20T14:20:00+00:00",
+            "updated_at": "2026-07-20T14:20:00+00:00",
+            "cancelled_at": null,
+            "cancel_reason_code": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "key_release_not_confirmed",
+              "message": "Key release KR-2026-0814-01 is scheduled, not confirmed; a booking may cite only a confirmed key release.",
+              "field": "key_release_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_catalog",
+      "goal": "Read Two Lakes Moving's dispatch vocabularies and money policy — vehicle classes with their crew-size bands, the seeded crew teams and fleet, the rate card, deposit and date-change-fee policy, storage rate, and the closed reason/status code sets — before quoting, reserving or confirming anything.",
+      "behavior": "Pure read, no arguments. Returns the fixed catalogue plus the desk's current local time computed from the environment clock. Vehicle classes: van_12ft (crew 2 only), van_16ft (crew 2-3), truck_26ft (crew 3-4). Crew teams CREW-A (3 movers), CREW-B (2), CREW-C (4). Fleet VEH-12-01, VEH-16-02, VEH-26-01. Labour USD 149/189/229 per hour for 2/3/4 movers with a 2-hour minimum; vehicle fee 90/120/180; 15 miles included then USD 3.25 per mile; long-carry surcharge USD 75; storage USD 45 per night; base booking deposit USD 300; date-change fee USD 75; quotes valid 14 local days. Holds and confirmations cover Monday-Friday dates only.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "timezone": "America/Chicago",
+            "currency": "USD",
+            "current_local_time": "2026-07-20T09:00:00-05:00",
+            "desk_hours": {
+              "open": "08:30",
+              "close": "17:30",
+              "weekdays": [
+                1,
+                2,
+                3,
+                4,
+                5
+              ]
+            },
+            "quote_validity_days": 14,
+            "vehicle_classes": [
+              {
+                "vehicle_class_code": "van_16ft",
+                "label": "16-foot van",
+                "capacity_cu_ft": 850,
+                "crew_size_min": 2,
+                "crew_size_max": 3
+              }
+            ],
+            "crew_teams": [
+              {
+                "crew_team_reference": "CREW-A",
+                "crew_size": 3,
+                "crew_lead": "Dante Ruiz"
+              }
+            ],
+            "fleet": [
+              {
+                "vehicle_reference": "VEH-16-02",
+                "vehicle_class_code": "van_16ft",
+                "label": "16-foot van"
+              }
+            ],
+            "rate_card": {
+              "labor_rate_usd_per_hour_by_crew_size": {
+                "2": 149,
+                "3": 189,
+                "4": 229
+              },
+              "minimum_hours": 2,
+              "included_miles": 15,
+              "mileage_rate_usd_per_mile": 3.25,
+              "long_carry_surcharge_usd": 75,
+              "vehicle_fee_usd": {
+                "van_12ft": 90,
+                "van_16ft": 120,
+                "truck_26ft": 180
+              }
+            },
+            "deposit_policy": {
+              "base_booking_deposit_usd": 300,
+              "date_change_fee_usd": 75
+            },
+            "storage_policy": {
+              "per_night_usd": 45,
+              "facility_code": "MAD-CENTRAL"
+            },
+            "key_release_statuses": [
+              "scheduled",
+              "confirmed",
+              "delayed",
+              "revised",
+              "withdrawn"
+            ],
+            "reason_codes": {
+              "change": [
+                "key_release_delayed",
+                "key_release_window_changed",
+                "household_request",
+                "crew_unavailable",
+                "vehicle_unavailable"
+              ],
+              "cancel": [
+                "household_cancelled",
+                "key_release_withdrawn",
+                "unit_unavailable"
+              ],
+              "conflict": [
+                "vehicle_blocked",
+                "crew_short_handed",
+                "outside_desk_coverage"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_key_release_reference",
+      "goal": "Read one mirrored key-release notice in full — status, date, window, unit, access note, delay code, prior window, supersession pointer and correction history — to see whether it currently gates a reservation.",
+      "behavior": "Pure read by exact reference. Returns the complete mirror record including the corrections array and the superseded_by_key_release_reference pointer; unknown references are refused with key_release_unknown. No state is changed by reading, so a delayed or withdrawn mirror keeps its status until the building manager reports otherwise.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The mirrored reference to read, e.g. 'KR-2026-0814-01'.",
+          "name": "key_release_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "key_release_reference": "KR-2026-0814-01",
+            "tenancy_reference": "TEN-2026-0731-4C",
+            "offer_version_cited": 1,
+            "status": "confirmed",
+            "local_date": "2026-08-14",
+            "window_start_local": "10:00",
+            "window_end_local": "12:00",
+            "unit_label": "Unit 4C",
+            "building_label": "Marquette Lofts",
+            "access_note": "Loading dock on Mifflin; freight elevator booked 09:30-12:30.",
+            "delay_reason_code": null,
+            "prior_window": null,
+            "reported_at": "2026-07-24T15:10:00+00:00",
+            "supersedes_key_release_reference": null,
+            "superseded_by_key_release_reference": null,
+            "corrections": [],
+            "recorded_at": "2026-07-20T14:12:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "key_release_unknown",
+              "message": "No mirrored key release with reference KR-2026-0999-09.",
+              "field": "key_release_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_move_booking",
+      "goal": "Read one booking in full — the booking header, the cited key-release mirror as it stands now, the live reservation, the active quote, the storage hold, every confirmation version and the event trail — so a coordinator can verify what a household was told and whether it still matches the building manager's key release.",
+      "behavior": "Pure read by exact reference; unknown references are refused with booking_unknown. Returns booking, cited_key_release (mirrored status, date, window, unit, delay code, supersession pointer), reservation (or null), active_quote (or null), storage_hold (or null), versions newest first with each version's status, and events oldest first. Sets key_release_match false with a mismatch_reason of key_release_superseded, key_release_not_confirmed, window_changed or date_changed when the current version no longer agrees with the cited mirror, so the coordinator knows a reschedule is required.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The booking to read, e.g. 'MD-2026-0001'.",
+          "name": "booking_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "booking": {
+              "booking_reference": "MD-2026-0031",
+              "household_display_name": "Alvarado household",
+              "contact_name": "Marisol Alvarado",
+              "origin_address": "1218 Spaight Street, Madison, WI 53703",
+              "destination_building": "Marquette Lofts",
+              "destination_unit_label": "Unit 4C",
+              "requested_move_date_local": "2026-08-14",
+              "arrival_window_local": {
+                "start": "10:00",
+                "end": "12:00"
+              },
+              "crew_size": 3,
+              "vehicle_class_code": "van_16ft",
+              "key_release_reference": "KR-2026-0814-01",
+              "booking_status": "confirmed",
+              "current_confirmation_version": 1,
+              "date_change_count": 0
+            },
+            "cited_key_release": {
+              "key_release_reference": "KR-2026-0814-01",
+              "status": "confirmed",
+              "local_date": "2026-08-14",
+              "window_start_local": "10:00",
+              "window_end_local": "12:00",
+              "unit_label": "Unit 4C",
+              "delay_reason_code": null,
+              "superseded_by_key_release_reference": null
+            },
+            "reservation": {
+              "reservation_reference": "RES-2026-0044",
+              "crew_team_reference": "CREW-A",
+              "crew_size": 3,
+              "vehicle_reference": "VEH-16-02",
+              "vehicle_class_code": "van_16ft",
+              "blocked_date_local": "2026-08-14",
+              "state": "held"
+            },
+            "active_quote": {
+              "quote_reference": "Q-2026-0077",
+              "move_cost_usd": 781.5,
+              "booking_deposit_usd": 300,
+              "quoted_total_usd": 1081.5,
+              "quote_status": "active"
+            },
+            "storage_hold": null,
+            "versions": [
+              {
+                "booking_confirmation_reference": "BC-2026-0019",
+                "version": 1,
+                "status": "issued",
+                "move_date_local": "2026-08-14",
+                "arrival_window_local": {
+                  "start": "10:00",
+                  "end": "12:00"
+                },
+                "crew_size": 3,
+                "vehicle_class_code": "van_16ft",
+                "storage_hold": null,
+                "booking_deposit_usd": 300,
+                "quoted_total_usd": 1081.5,
+                "supersedes_version": null,
+                "change_reason_code": null,
+                "issued_at": "2026-07-24T15:40:00+00:00"
+              }
+            ],
+            "key_release_match": true,
+            "mismatch_reason": null,
+            "events": [
+              {
+                "event_reference": "EV-2026-0201",
+                "event_type": "booking_created",
+                "occurred_at": "2026-07-20T14:20:00+00:00",
+                "detail": {}
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "booking_unknown",
+              "message": "No booking with reference MD-2026-0999.",
+              "field": "booking_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_move_standing",
+      "goal": "Read the household-safe standing the relocation adviser mirrors into the client file: current confirmation version, status, crew size, vehicle class, move date, arrival window, booking deposit, storage hold, and whether the plan still matches the cited key release.",
+      "behavior": "Pure read by exact reference; booking_unknown refuses. Returns only household-safe fields — no internal cost lines, no access note, no contact detail — plus a key_release_match flag with mismatch_reason when the building manager's cited notice has moved, been superseded or been withdrawn. Before any confirmation exists the version fields are null and standing is 'not_confirmed'.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The booking whose household-safe summary is needed.",
+          "name": "booking_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "booking_reference": "MD-2026-0031",
+            "household_display_name": "Alvarado household",
+            "booking_status": "confirmed",
+            "standing": "confirmed",
+            "booking_confirmation_reference": "BC-2026-0019",
+            "version": 1,
+            "move_date_local": "2026-08-14",
+            "arrival_window_local": {
+              "start": "10:00",
+              "end": "12:00"
+            },
+            "crew_size": 3,
+            "vehicle_class_code": "van_16ft",
+            "storage_hold": null,
+            "booking_deposit_usd": 300,
+            "key_release_reference": "KR-2026-0814-01",
+            "key_release_match": true,
+            "mismatch_reason": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "booking_unknown",
+              "message": "No booking with reference MD-2026-0999.",
+              "field": "booking_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "issue_booking_confirmation",
+      "goal": "Issue booking confirmation version 1 — the numbered household-safe summary of crew size, vehicle class, move date, arrival window, storage hold, booking deposit and total that the relocation adviser mirrors into the client file.",
+      "behavior": "Requires the booking to be reserved with no version issued yet (booking_not_reserved, confirmation_already_issued; use reschedule_move to reissue). Re-checks the gate mirror is confirmed and not superseded, that the live hold matches the booking's date, crew size and vehicle class, and that the active quote is unexpired and matches the current terms (quote_stale). Refuses outside desk hours 08:30-17:30 Monday-Friday local (outside_desk_coverage). Mints one booking_confirmation_reference for the series and version 1 with status issued, supersedes_version null and change_reason_code null, sets current_confirmation_version 1 and booking_status confirmed, and appends a confirmation_issued event. Returns the booking and the version.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The reserved booking to confirm, from reserve_crew_and_vehicle.",
+          "name": "booking_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "booking": {
+              "booking_reference": "MD-2026-0031",
+              "booking_status": "confirmed",
+              "current_confirmation_version": 1
+            },
+            "confirmation": {
+              "booking_confirmation_reference": "BC-2026-0019",
+              "booking_reference": "MD-2026-0031",
+              "version": 1,
+              "status": "issued",
+              "move_date_local": "2026-08-14",
+              "arrival_window_local": {
+                "start": "10:00",
+                "end": "12:00"
+              },
+              "crew_size": 3,
+              "vehicle_class_code": "van_16ft",
+              "storage_hold": null,
+              "booking_deposit_usd": 300,
+              "quoted_total_usd": 1081.5,
+              "supersedes_version": null,
+              "change_reason_code": null,
+              "issued_at": "2026-07-24T15:40:00+00:00",
+              "superseded_at": null,
+              "cancelled_at": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "booking_not_reserved",
+              "message": "Booking MD-2026-0031 holds no crew and vehicle; reserve before issuing a confirmation.",
+              "field": "booking_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_confirmation_versions",
+      "goal": "Read the numbered confirmation versions issued for a booking — including superseded and cancelled ones — so the adviser can show the household what changed and what it replaced.",
+      "behavior": "Pure read. Requires an existing booking (booking_unknown). Optional status filter (issued/superseded/cancelled). Returns versions newest first, each with version, status, move date, arrival window, crew size, vehicle class, storage hold, booking deposit, quoted total, supersedes_version, change_reason_code, issued_at, superseded_at and cancelled_at.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The booking whose confirmation versions are wanted.",
+          "name": "booking_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Return only versions in this status: issued, superseded or cancelled.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "booking_reference": "MD-2026-0031",
+            "booking_confirmation_reference": "BC-2026-0019",
+            "versions": [
+              {
+                "version": 2,
+                "status": "issued",
+                "move_date_local": "2026-08-17",
+                "arrival_window_local": {
+                  "start": "09:00",
+                  "end": "11:00"
+                },
+                "crew_size": 3,
+                "vehicle_class_code": "van_16ft",
+                "storage_hold": {
+                  "hold_start_date": "2026-08-15",
+                  "hold_end_date": "2026-08-17",
+                  "nights": 2
+                },
+                "booking_deposit_usd": 375,
+                "quoted_total_usd": 1246.5,
+                "supersedes_version": 1,
+                "change_reason_code": "key_release_delayed",
+                "issued_at": "2026-08-05T17:20:00+00:00",
+                "superseded_at": null,
+                "cancelled_at": null
+              },
+              {
+                "version": 1,
+                "status": "superseded",
+                "move_date_local": "2026-08-14",
+                "arrival_window_local": {
+                  "start": "10:00",
+                  "end": "12:00"
+                },
+                "crew_size": 3,
+                "vehicle_class_code": "van_16ft",
+                "storage_hold": null,
+                "booking_deposit_usd": 300,
+                "quoted_total_usd": 1081.5,
+                "supersedes_version": null,
+                "change_reason_code": null,
+                "issued_at": "2026-07-24T15:40:00+00:00",
+                "superseded_at": "2026-08-05T17:20:00+00:00",
+                "cancelled_at": null
+              }
+            ],
+            "total": 2
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "booking_unknown",
+              "message": "No booking with reference MD-2026-0999.",
+              "field": "booking_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_key_release_references",
+      "goal": "Find the key-release notices already mirrored on the desk — including delayed and reissued ones — so a coordinator can pick the confirmed reference a new move booking should cite.",
+      "behavior": "Pure read. Optional filters: status (any of scheduled/confirmed/delayed/revised/withdrawn) and include_superseded (boolean, default false, which hides mirrors already replaced by a reissued reference). Returns newest reported_at first with limit (default 20, max 100) and offset paging, plus a has_more flag. Rows carry the reference, tenancy reference, offer version, status, date, window, unit, building, delay code and supersession pointer.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Return only mirrors in this reported status: scheduled, confirmed, delayed, revised or withdrawn.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "Include mirrors already replaced by a reissued reference; default false.",
+          "name": "include_superseded",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, default 20, maximum 100.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of rows to skip, default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "key_release_reference": "KR-2026-0814-01",
+                "tenancy_reference": "TEN-2026-0731-4C",
+                "offer_version_cited": 1,
+                "status": "confirmed",
+                "local_date": "2026-08-14",
+                "window_start_local": "10:00",
+                "window_end_local": "12:00",
+                "unit_label": "Unit 4C",
+                "building_label": "Marquette Lofts",
+                "delay_reason_code": null,
+                "superseded_by_key_release_reference": null
+              }
+            ],
+            "total": 1,
+            "limit": 20,
+            "offset": 0,
+            "has_more": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_move_bookings",
+      "goal": "Find the desk's bookings — open, reserved, confirmed or cancelled — by status or by the key release they cite, so a coordinator can pick the household to quote, reserve, reschedule or cancel.",
+      "behavior": "Pure read. Optional filters booking_status (open/reserved/confirmed/cancelled) and key_release_reference. Returns newest created_at first with limit (default 20, max 100) and offset paging plus total and has_more. Rows carry the booking reference, household display name, move date, crew size, vehicle class, cited key release, booking status, current confirmation version and key_release_match.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Return only bookings in this status: open, reserved, confirmed or cancelled.",
+          "nullable": true,
+          "name": "booking_status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Return only bookings citing this key-release reference.",
+          "nullable": true,
+          "name": "key_release_reference",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, default 20, maximum 100.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of rows to skip, default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "booking_reference": "MD-2026-0031",
+                "household_display_name": "Alvarado household",
+                "requested_move_date_local": "2026-08-14",
+                "crew_size": 3,
+                "vehicle_class_code": "van_16ft",
+                "key_release_reference": "KR-2026-0814-01",
+                "booking_status": "confirmed",
+                "current_confirmation_version": 1,
+                "key_release_match": true
+              }
+            ],
+            "total": 1,
+            "limit": 20,
+            "offset": 0,
+            "has_more": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "quote_move",
+      "goal": "Price a booking from the published rate card — labour at the crew-size hourly rate with the two-hour floor, vehicle fee, mileage beyond the included radius, any long-carry surcharge, storage nights, and the cumulative booking deposit with its date-change fee — so the coordinator can show a cost before holding a crew. The adviser's mirrored confirmation later carries the total.",
+      "behavior": "Allowed while the booking is open or reserved; refused once a confirmation version is issued (booking_already_confirmed) because issued totals are restated only through reschedule_move, and refused for a cancelled booking (booking_cancelled). Computes billed_hours = max(estimated_hours, 2), labour = billed_hours x the crew-size rate, vehicle fee for the class, mileage = billable_miles x USD 3.25, the USD 75 surcharge when requested, storage = storage_nights x USD 45, move_cost as their sum, date_change_fee = USD 75 x the booking's date_change_count, booking_deposit_usd = USD 300 + date_change_fee, and quoted_total_usd = move_cost + booking_deposit_usd. Sets quote_valid_through_date to the local date of computation plus 14 days, marks any earlier active quote superseded, records or clears the booking's StorageHold (hold_end_date = move date, hold_start_date = move date minus nights), and appends a quote_computed event. Returns the quote.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The booking to price, from create_move_booking or list_move_bookings.",
+          "name": "booking_reference",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Estimated load-and-unload hours, greater than 0; billed at the two-hour minimum when below it.",
+          "name": "estimated_hours",
+          "required": true
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Miles beyond the 15 included, charged at USD 3.25 per mile; default 0.",
+          "nullable": true,
+          "name": "billable_miles",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Whether the USD 75 stair or long-carry surcharge applies; default false.",
+          "nullable": true,
+          "name": "long_carry_surcharge_applies",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Nights of storage to hold and price, 0-14; default 0 means no hold.",
+          "nullable": true,
+          "name": "storage_nights",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "quote_reference": "Q-2026-0077",
+            "booking_reference": "MD-2026-0031",
+            "estimated_hours": 3.5,
+            "billed_hours": 3.5,
+            "labor_rate_usd_per_hour": 189,
+            "labor_total_usd": 661.5,
+            "vehicle_fee_usd": 120,
+            "included_miles": 15,
+            "billable_miles": 0,
+            "mileage_total_usd": 0,
+            "long_carry_surcharge_usd": 0,
+            "storage_nights": 0,
+            "storage_per_night_usd": 45,
+            "storage_total_usd": 0,
+            "move_cost_usd": 781.5,
+            "date_change_fee_usd": 0,
+            "booking_deposit_usd": 300,
+            "quoted_total_usd": 1081.5,
+            "quote_valid_through_date": "2026-08-03",
+            "quote_status": "active",
+            "computed_at": "2026-07-20T14:30:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "booking_already_confirmed",
+              "message": "Booking MD-2026-0031 has issued confirmation version 1; its totals are restated only by reschedule_move.",
+              "field": "booking_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_key_release_reference",
+      "goal": "Mirror a key-release notice the building manager's handover desk has already issued, so the desk can gate crew and vehicle reservations on it and cite it on a move booking. The coordinator obtains the reference, tenancy reference, offer version, status, date, two-hour window, unit and access note from that notice.",
+      "behavior": "Refuses a key_release_reference already recorded (code key_release_already_recorded; use correct_key_release_reference for a changed notice or record the reissued reference). Requires status in scheduled/confirmed/delayed/revised/withdrawn, window_end_local later than window_start_local, reported_at not later than current_time, and delay_reason_code whenever status is delayed. Status confirmed also requires a non-empty tenancy_reference and both window times. When supersedes_key_release_reference is supplied it must already exist and carry the same tenancy_reference; that earlier mirror gets superseded_by_key_release_reference set and can no longer gate a reservation or confirmation. Nothing about the key release is authored here: status, window and delay code are recorded exactly as reported. Returns the mirror record with corrections [].",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Opaque reference minted by the handover desk, e.g. 'KR-2026-0814-01'.",
+          "name": "key_release_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Tenancy reference issued with the accepted offer.",
+          "name": "tenancy_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Numbered accepted-offer version the notice cites.",
+          "name": "offer_version_cited",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "scheduled, confirmed, delayed, revised or withdrawn.",
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/Chicago local date of the window, YYYY-MM-DD.",
+          "name": "local_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local window start, HH:MM 24-hour.",
+          "name": "window_start_local",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local window end, HH:MM; must be later than the start.",
+          "name": "window_end_local",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Destination unit, e.g. 'Unit 4C'.",
+          "name": "unit_label",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Destination building, e.g. 'Marquette Lofts'.",
+          "name": "building_label",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 instant the building manager reported this state, with offset; cannot be later than the desk's current time.",
+          "format": "date-time",
+          "name": "reported_at",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Building access instructions reported by the building manager.",
+          "nullable": true,
+          "name": "access_note",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Building manager's delay code; required when status is delayed.",
+          "nullable": true,
+          "name": "delay_reason_code",
+          "required": false
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "{local_date, window_start_local, window_end_local} before a delay.",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "prior_window",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Earlier mirror this reissued notice replaces.",
+          "nullable": true,
+          "name": "supersedes_key_release_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "key_release_reference": "KR-2026-0814-01",
+            "tenancy_reference": "TEN-2026-0731-4C",
+            "offer_version_cited": 1,
+            "status": "confirmed",
+            "local_date": "2026-08-14",
+            "window_start_local": "10:00",
+            "window_end_local": "12:00",
+            "unit_label": "Unit 4C",
+            "building_label": "Marquette Lofts",
+            "access_note": "Loading dock on Mifflin; freight elevator booked 09:30-12:30.",
+            "delay_reason_code": null,
+            "prior_window": null,
+            "reported_at": "2026-07-24T15:10:00+00:00",
+            "supersedes_key_release_reference": null,
+            "superseded_by_key_release_reference": null,
+            "corrections": [],
+            "recorded_at": "2026-07-20T14:12:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "key_release_already_recorded",
+              "message": "Key release KR-2026-0814-01 is already on the desk; correct it or record the reissued reference.",
+              "field": "key_release_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "reschedule_move",
+      "goal": "Move a confirmed booking onto the building manager's reissued confirmed key release: release and re-hold crew and vehicle for the new date, record any storage nights and the USD 75 date-change fee, and issue the next numbered confirmation while the earlier one stays readable as superseded.",
+      "behavior": "Requires booking_status confirmed (booking_not_confirmed for an open or reserved booking, which is corrected with update_move_booking; booking_cancelled refuses) and desk hours 08:30-17:30 Monday-Friday local (outside_desk_coverage). The new key release must exist, be confirmed, not be superseded, and carry the same tenancy_reference as the currently cited mirror (key_release_unknown, key_release_not_confirmed, key_release_superseded, tenancy_mismatch). The booking takes the new mirror's local_date and window as its move date and arrival window; if neither the date nor the window differs from the current version the call is refused (nothing_to_reschedule). Availability for the new date is verified before anything is released, so a conflict (vehicle_blocked, crew_short_handed, outside_desk_coverage) leaves the existing plan, hold and current version intact. On success it releases the old Reservation, holds a new one for the new date, recomputes the quote from the previous quote's estimated hours, billable miles and surcharge unless overridden, prices storage_nights (default: the nights already held, 0 if none), adds USD 75 to the cumulative deposit only when the move date actually changed (a window-only change adds nothing), marks the current version superseded with superseded_at, and issues the next version with supersedes_version and change_reason_code. The booking then cites the new mirror, date_change_count rises by one per actual date change, and reservation_released, reservation_held, quote_computed and booking_rescheduled events are appended. Returns the booking, the new reservation, the quote and the new version.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The confirmed booking to move, from issue_booking_confirmation.",
+          "name": "booking_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The reissued confirmed key-release mirror carrying the new date and window; it must cite the same tenancy as the mirror the booking cites.",
+          "name": "key_release_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "key_release_delayed, key_release_window_changed, household_request, crew_unavailable or vehicle_unavailable.",
+          "name": "change_reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Nights of storage to hold back from the move date, 0-14; omit to keep the nights already held.",
+          "nullable": true,
+          "name": "storage_nights",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Revised estimated hours; omit to keep the previous quote's estimate.",
+          "nullable": true,
+          "name": "estimated_hours",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Revised miles beyond the 15 included; omit to keep the previous value.",
+          "nullable": true,
+          "name": "billable_miles",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Whether the USD 75 surcharge applies; omit to keep the previous value.",
+          "nullable": true,
+          "name": "long_carry_surcharge_applies",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "booking": {
+              "booking_reference": "MD-2026-0031",
+              "booking_status": "confirmed",
+              "requested_move_date_local": "2026-08-17",
+              "arrival_window_local": {
+                "start": "09:00",
+                "end": "11:00"
+              },
+              "key_release_reference": "KR-2026-0817-02",
+              "current_confirmation_version": 2,
+              "date_change_count": 1
+            },
+            "reservation": {
+              "reservation_reference": "RES-2026-0061",
+              "crew_team_reference": "CREW-A",
+              "crew_size": 3,
+              "vehicle_reference": "VEH-16-02",
+              "vehicle_class_code": "van_16ft",
+              "blocked_date_local": "2026-08-17",
+              "state": "held",
+              "held_at": "2026-08-05T17:20:00+00:00",
+              "released_at": null
+            },
+            "storage_hold": {
+              "hold_start_date": "2026-08-15",
+              "hold_end_date": "2026-08-17",
+              "nights": 2,
+              "facility_code": "MAD-CENTRAL",
+              "per_night_usd": 45,
+              "total_usd": 90
+            },
+            "quote": {
+              "quote_reference": "Q-2026-0118",
+              "labor_total_usd": 661.5,
+              "vehicle_fee_usd": 120,
+              "storage_nights": 2,
+              "storage_total_usd": 90,
+              "move_cost_usd": 871.5,
+              "date_change_fee_usd": 75,
+              "booking_deposit_usd": 375,
+              "quoted_total_usd": 1246.5,
+              "quote_valid_through_date": "2026-08-19",
+              "quote_status": "active"
+            },
+            "confirmation": {
+              "booking_confirmation_reference": "BC-2026-0019",
+              "version": 2,
+              "status": "issued",
+              "move_date_local": "2026-08-17",
+              "arrival_window_local": {
+                "start": "09:00",
+                "end": "11:00"
+              },
+              "crew_size": 3,
+              "vehicle_class_code": "van_16ft",
+              "storage_hold": {
+                "hold_start_date": "2026-08-15",
+                "hold_end_date": "2026-08-17",
+                "nights": 2
+              },
+              "booking_deposit_usd": 375,
+              "quoted_total_usd": 1246.5,
+              "supersedes_version": 1,
+              "change_reason_code": "key_release_delayed",
+              "issued_at": "2026-08-05T17:20:00+00:00",
+              "superseded_at": null,
+              "cancelled_at": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "tenancy_mismatch",
+              "message": "Key release KR-2026-0817-02 cites tenancy TEN-2026-0999-1A, not the tenancy on this booking.",
+              "field": "key_release_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "reserve_crew_and_vehicle",
+      "goal": "Hold one crew team and one vehicle for the booking's move date, which is the only way a booking becomes reservable and the step that makes a confirmation possible.",
+      "behavior": "Requires the booking to be open or reserved (booking_already_confirmed points at the existing hold; booking_cancelled refuses). Re-checks the gate: the cited mirror must still be confirmed and not superseded (key_release_not_confirmed, key_release_superseded). Requires an active quote whose quote_valid_through_date is today or later and whose crew size, vehicle class, move date, storage nights and date-change count match the booking's current values (quote_missing or quote_stale; recompute with quote_move). Requires a weekday move date not before today. Refuses with conflict_code vehicle_blocked, crew_short_handed or outside_desk_coverage rather than substituting a smaller crew or another class. On success creates a held Reservation for the exact crew team size and vehicle class on that date, sets booking_status reserved and appends a reservation_held event. Returns the booking, the reservation and the active quote.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The booking to hold resources for, from create_move_booking or list_move_bookings.",
+          "name": "booking_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "booking": {
+              "booking_reference": "MD-2026-0031",
+              "booking_status": "reserved",
+              "requested_move_date_local": "2026-08-14",
+              "crew_size": 3,
+              "vehicle_class_code": "van_16ft",
+              "current_confirmation_version": 0,
+              "date_change_count": 0
+            },
+            "reservation": {
+              "reservation_reference": "RES-2026-0044",
+              "crew_team_reference": "CREW-A",
+              "crew_lead": "Dante Ruiz",
+              "crew_size": 3,
+              "vehicle_reference": "VEH-16-02",
+              "vehicle_class_code": "van_16ft",
+              "blocked_date_local": "2026-08-14",
+              "state": "held",
+              "held_at": "2026-07-20T14:35:00+00:00",
+              "released_at": null
+            },
+            "active_quote": {
+              "quote_reference": "Q-2026-0077",
+              "booking_deposit_usd": 300,
+              "quoted_total_usd": 1081.5,
+              "quote_valid_through_date": "2026-08-03",
+              "quote_status": "active"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "crew_short_handed",
+              "message": "No free 3-mover crew team on 2026-08-14; the desk does not substitute a smaller crew.",
+              "field": "booking_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_move_booking",
+      "goal": "Correct a booking's own header before any confirmation exists — household label, contact name, origin, requested date, arrival window, crew size, vehicle class or the cited key release — so a mistake is repaired without minting a confirmation version.",
+      "behavior": "Refused for a confirmed booking (booking_already_confirmed; consequential changes then go through reschedule_move) and for a cancelled one (booking_cancelled). At least one correctable field plus reason must be supplied (invalid_field). Re-validates the band pair (crew_size_band_mismatch), a weekday date not before today (outside_desk_coverage) and, when the cited key release changes, that the new mirror is confirmed and not superseded (key_release_not_confirmed, key_release_superseded). Changing the move date, crew size, vehicle class or cited key release releases the live Reservation and returns booking_status to open, so the booking must be re-quoted and re-reserved; changing only the household label, contact name, origin or arrival window keeps the hold. Any active quote whose priced terms no longer match is marked superseded. Appends a booking_corrected event holding the prior values and the reason. Returns the updated booking.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The booking to correct.",
+          "name": "booking_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the header is being corrected; retained in the audit trail.",
+          "name": "reason",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected household-safe label.",
+          "nullable": true,
+          "name": "household_display_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected named contact at the origin.",
+          "nullable": true,
+          "name": "contact_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected origin address.",
+          "nullable": true,
+          "name": "origin_address",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected local load date, YYYY-MM-DD; releases the hold.",
+          "nullable": true,
+          "name": "requested_move_date_local",
+          "required": false
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Corrected arrival window {start, end} as HH:MM strings.",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "arrival_window_local",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Corrected crew size 2, 3 or 4 within the vehicle class band; releases the hold.",
+          "nullable": true,
+          "name": "crew_size",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected vehicle class: van_12ft, van_16ft or truck_26ft; releases the hold.",
+          "nullable": true,
+          "name": "vehicle_class_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected confirmed key-release mirror to cite; releases the hold.",
+          "nullable": true,
+          "name": "key_release_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "booking_reference": "MD-2026-0031",
+            "household_display_name": "Alvarado household",
+            "contact_name": "Marisol Alvarado",
+            "origin_address": "1218 Spaight Street, Madison, WI 53703",
+            "requested_move_date_local": "2026-08-14",
+            "arrival_window_local": {
+              "start": "11:00",
+              "end": "13:00"
+            },
+            "crew_size": 3,
+            "vehicle_class_code": "van_16ft",
+            "key_release_reference": "KR-2026-0814-01",
+            "booking_status": "reserved",
+            "current_confirmation_version": 0,
+            "date_change_count": 0,
+            "updated_at": "2026-07-22T16:05:00+00:00",
+            "cancelled_at": null,
+            "cancel_reason_code": null,
+            "active_quote": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "booking_already_confirmed",
+              "message": "Booking MD-2026-0031 has confirmation version 1; a consequential change must be rescheduled.",
+              "field": "booking_reference"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

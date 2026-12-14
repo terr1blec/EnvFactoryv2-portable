@@ -1,0 +1,2054 @@
+{
+  "env_name": "ReachCalc",
+  "registered": true,
+  "run_id": "20261213_194034_29a51b99",
+  "outcome": "admitted",
+  "reason": "",
+  "iterations": 2,
+  "judge_rounds": 1,
+  "member_cases_used": 2,
+  "incomplete": false,
+  "code_sha256": "bc84ef8f22b3b378065ed5d258db80da01328df9374864e1a5ac7cd1948e74f7",
+  "finished_at": "2026-12-13T12:17:23Z",
+  "operation_id": "0ea8aca08f594e47910c90096432d6b3",
+  "artifact": "ecosystem_pilot/envs/judges/ReachCalc.json",
+  "static_grade": {
+    "status": "unassessed",
+    "reason": "not_run"
+  },
+  "history": {
+    "version": 1,
+    "events": [
+      {
+        "sequence": 1,
+        "kind": "judge",
+        "judge_round": 1,
+        "iteration": 1,
+        "code_sha256": "bc84ef8f22b3b378065ed5d258db80da01328df9374864e1a5ac7cd1948e74f7",
+        "sketch_sha256": "cfd01d0629efe2c5e3e7554abdb5dc9b0d60d5ca1797dd2a98aaf50826880ef1",
+        "default_state_sha256": "b21cc334963b8228d2d421824589225c1358d580ef3d26f410757199ef44cfdc",
+        "status": "complete",
+        "incomplete": false,
+        "reason": "",
+        "decision": true,
+        "checklist": [
+          {
+            "id": "S1",
+            "decision": true
+          },
+          {
+            "id": "L1",
+            "decision": true
+          },
+          {
+            "id": "L2",
+            "decision": true
+          },
+          {
+            "id": "L3",
+            "decision": true
+          },
+          {
+            "id": "L4",
+            "decision": true
+          },
+          {
+            "id": "L5",
+            "decision": true
+          },
+          {
+            "id": "L6",
+            "decision": true
+          },
+          {
+            "id": "G1",
+            "decision": true
+          },
+          {
+            "id": "G2",
+            "decision": true
+          },
+          {
+            "id": "G3",
+            "decision": true
+          },
+          {
+            "id": "G4",
+            "decision": true
+          }
+        ],
+        "resolutions": [],
+        "detail": {
+          "decision": true,
+          "feedback": "",
+          "checklist_items": [
+            {
+              "id": "S1",
+              "decision": true,
+              "evidence": "Coherent single-desk system: Campaign/CreatorLicense read-only mirrors, AttributionWindow+MetricSample+AttributionAdjustment [TRUNCATED]"
+            },
+            {
+              "id": "L1",
+              "decision": true,
+              "evidence": "All 16 tools returned legitimate success in one chain: list_campaigns, get_campaign, list_attribution_windows, get_attributio[TRUNCATED]"
+            },
+            {
+              "id": "L2",
+              "decision": true,
+              "evidence": "Unpinned window refused by calculate_creator_payout ('status is open; pin first'); pin at the boundary (ends_at 13:00:00Z == [TRUNCATED]"
+            },
+            {
+              "truncated_items": 8
+            }
+          ],
+          "truncated_fields": 8,
+          "truncated": true
+        },
+        "truncated": true
+      }
+    ]
+  },
+  "guidelines": [
+    "All money and rate values remain Decimal strings with precision 28 and ROUND_HALF_UP; royalty and CPM components are quantized to cents and summed exactly, and CPM is always USD per 1,000 verified impressions with partial thousands prorated.",
+    "Gross impressions, clicks, conversions and sales are fixed; only sample-scoped, evidence-backed flag, restore and reverse adjustments may change excluded totals, each append-only adjustment creates the next window revision, and a current statement whose stored window revision is no longer live must report source_windows_changed=true until superseded.",
+    "A payout or statement uses only active-license-covered, pinned, non-duplicate, non-overlapping current window revisions; verified figures are gross minus flagged or reversed, and statement components are 12.5% of verified net sales plus $18.00 per 1,000 verified impressions.",
+    "Exactly one current royalty statement may exist per campaign/creator/license: save creates a current version when none exists, supersede replaces a current version with the next immutable version and retires the prior, void terminates a current version without replacement, and all prior versions remain readable."
+  ],
+  "draft_sketch": {
+    "name": "ReachCalc",
+    "description": "ReachCalc is Harborlight Media & Creator Studio's social attribution and creator royalty calculation desk for the CMP-2026-Q3-LUMEN launch. The analyst pins fraud-filtered impression and sales windows, computes Decimal engagement and payout figures for Maya Lin under LIC-2026-044, and saves, supersedes, or voids versioned USD royalty statements.",
+    "domain": "social_media",
+    "entities": [
+      {
+        "name": "Campaign",
+        "role": "Read-only shared launch reference that scopes attribution windows, license eligibility and royalty statements.",
+        "visibility": "direct",
+        "lifecycle": "Seeded as an active campaign at opening; read by list_campaigns and get_campaign; never amended by ReachCalc tools.",
+        "fields": [
+          {
+            "name": "campaign_id",
+            "type": "string",
+            "description": "Shared campaign identifier CMP-2026-Q3-LUMEN."
+          },
+          {
+            "name": "name",
+            "type": "string",
+            "description": "Human-readable launch name used in campaign lists and statement context."
+          },
+          {
+            "name": "brand_handles",
+            "type": "array",
+            "description": "Verified brand handles @harborlight_hq and @lumen_audio governing campaign attribution context."
+          },
+          {
+            "name": "hero_asset_id",
+            "type": "string",
+            "description": "Hero launch film ASSET-VID-0304 associated with the campaign."
+          },
+          {
+            "name": "copyright_registration_id",
+            "type": "string",
+            "description": "Registered copyright IP-REG-2026-019 associated with the hero asset."
+          },
+          {
+            "name": "master_sha256_prefix",
+            "type": "string",
+            "description": "Official master hash prefix 9f86d081884c used to identify the source asset."
+          },
+          {
+            "name": "creator_id",
+            "type": "string",
+            "description": "Creator partner CRT-2026-088 whose royalty statement is calculated from this campaign."
+          },
+          {
+            "name": "license_id",
+            "type": "string",
+            "description": "Co-marketing license LIC-2026-044 that supplies the royalty and CPM terms."
+          },
+          {
+            "name": "currency",
+            "type": "string",
+            "description": "ISO currency for all monetary values; fixed to USD."
+          },
+          {
+            "name": "timezone",
+            "type": "string",
+            "description": "Campaign time zone America/New_York; timestamps are returned in UTC with this display zone."
+          },
+          {
+            "name": "opened_at",
+            "type": "string",
+            "description": "UTC opening instant 2026-07-20T13:00:00Z, which is 09:00 local."
+          },
+          {
+            "name": "status",
+            "type": "string",
+            "description": "Campaign business status; active at opening and read-only in this scope."
+          }
+        ]
+      },
+      {
+        "name": "CreatorLicense",
+        "role": "Read-only rate card and eligibility record for Maya Lin's LIC-2026-044 royalty and CPM terms.",
+        "visibility": "direct",
+        "lifecycle": "Seeded active at opening; read through get_campaign and validated by payout, save and supersede operations; never amended by ReachCalc.",
+        "fields": [
+          {
+            "name": "license_id",
+            "type": "string",
+            "description": "License identifier LIC-2026-044."
+          },
+          {
+            "name": "creator_id",
+            "type": "string",
+            "description": "Licensed creator CRT-2026-088."
+          },
+          {
+            "name": "campaign_ids",
+            "type": "array",
+            "description": "Campaigns covered by the license; includes CMP-2026-Q3-LUMEN."
+          },
+          {
+            "name": "royalty_rate",
+            "type": "string",
+            "description": "Decimal royalty fraction 0.125, displayed as 12.5%, applied to verified net attributed sales."
+          },
+          {
+            "name": "cpm_rate_usd",
+            "type": "string",
+            "description": "Decimal USD rate 18.00 per CPM basis of 1,000 verified authentic impressions."
+          },
+          {
+            "name": "cpm_basis_impressions",
+            "type": "integer",
+            "description": "CPM denominator, fixed at 1000 verified impressions."
+          },
+          {
+            "name": "excluded_categories",
+            "type": "array",
+            "description": "Closed exclusion vocabulary impersonator, bot and scam_referral_reversal that is filtered before verified totals are paid."
+          },
+          {
+            "name": "currency",
+            "type": "string",
+            "description": "Settlement currency USD."
+          },
+          {
+            "name": "status",
+            "type": "string",
+            "description": "License status; active is required for payout and statement operations."
+          }
+        ]
+      },
+      {
+        "name": "AttributionWindow",
+        "role": "Measurement period whose pinned revision supplies verified impressions and verified net sales for statistics, payout previews and statements.",
+        "visibility": "direct",
+        "lifecycle": "Seeded open at revision 1; pin_attribution_window moves it to pinned; record_attribution_adjustment advances its immutable revision while preserving pinned_at; get/list reads and payout/statement tools consume pinned current revisions.",
+        "fields": [
+          {
+            "name": "window_id",
+            "type": "string",
+            "description": "Attribution window identifier, seeded as AW-2026-07-20-01."
+          },
+          {
+            "name": "campaign_id",
+            "type": "string",
+            "description": "Campaign CMP-2026-Q3-LUMEN that owns the window."
+          },
+          {
+            "name": "label",
+            "type": "string",
+            "description": "Business label for the measurement period, including the launch and impersonation period."
+          },
+          {
+            "name": "starts_at",
+            "type": "string",
+            "description": "UTC start instant of the measurement period."
+          },
+          {
+            "name": "ends_at",
+            "type": "string",
+            "description": "UTC end instant of the measurement period; it must be at or before current time before pinning."
+          },
+          {
+            "name": "timezone",
+            "type": "string",
+            "description": "Campaign display time zone America/New_York."
+          },
+          {
+            "name": "revision",
+            "type": "integer",
+            "description": "Current immutable revision number; starts at 1 and increments once per adjustment."
+          },
+          {
+            "name": "status",
+            "type": "string",
+            "description": "Window state: open before pinning and pinned after pin_attribution_window."
+          },
+          {
+            "name": "pinned_at",
+            "type": "string",
+            "description": "UTC time the window was pinned; null while open and preserved across later revisions."
+          },
+          {
+            "name": "sample_count",
+            "type": "integer",
+            "description": "Number of immutable MetricSample base rows in the window."
+          },
+          {
+            "name": "adjustment_ids",
+            "type": "array",
+            "description": "Append-only AttributionAdjustment identifiers applied to this window, in revision order."
+          },
+          {
+            "name": "totals",
+            "type": "object",
+            "description": "Revision snapshot containing gross_impressions, flagged_impressions, verified_impressions, gross_clicks, flagged_clicks, verified_clicks, gross_conversions, reversed_conversions, verified_conversions, gross_sales_usd, reversed_sales_usd and verified_net_sales_usd."
+          },
+          {
+            "name": "evidence_refs",
+            "type": "array",
+            "description": "Local evidence citations from seeded samples and adjustments; stored and returned unchanged."
+          }
+        ]
+      },
+      {
+        "name": "MetricSample",
+        "role": "Immutable platform-level observation that backs engagement statistics and reconciles gross telemetry to verified and reversed amounts.",
+        "visibility": "direct",
+        "lifecycle": "Seeded immutable rows; never edited or deleted; effective values are base counts plus append-only adjustment deltas and are read by list_metric_samples and compute_engagement_statistics.",
+        "fields": [
+          {
+            "name": "sample_id",
+            "type": "string",
+            "description": "Sample identifier used by adjustment lines."
+          },
+          {
+            "name": "window_id",
+            "type": "string",
+            "description": "Attribution window that owns the sample."
+          },
+          {
+            "name": "platform",
+            "type": "string",
+            "description": "Source social platform label for the observation."
+          },
+          {
+            "name": "account_ref",
+            "type": "string",
+            "description": "Published account reference associated with the sample."
+          },
+          {
+            "name": "post_ref",
+            "type": "string",
+            "description": "Post or asset reference associated with the observation."
+          },
+          {
+            "name": "observed_from",
+            "type": "string",
+            "description": "UTC start of the sample observation interval."
+          },
+          {
+            "name": "observed_to",
+            "type": "string",
+            "description": "UTC end of the sample observation interval."
+          },
+          {
+            "name": "source_class",
+            "type": "string",
+            "description": "Closed classification authentic, impersonator, bot or mixed; mixed activity is split through flagged counts."
+          },
+          {
+            "name": "gross_impressions",
+            "type": "integer",
+            "description": "Whole-count gross impressions before filtering; fixed for the sample."
+          },
+          {
+            "name": "flagged_impressions",
+            "type": "integer",
+            "description": "Base flagged impersonator/bot impressions; effective value includes adjustment deltas."
+          },
+          {
+            "name": "gross_clicks",
+            "type": "integer",
+            "description": "Whole-count gross clicks before filtering; fixed for the sample."
+          },
+          {
+            "name": "flagged_clicks",
+            "type": "integer",
+            "description": "Base flagged invalid clicks; effective value includes adjustment deltas."
+          },
+          {
+            "name": "gross_conversions",
+            "type": "integer",
+            "description": "Whole-count gross attributed conversions; fixed for the sample."
+          },
+          {
+            "name": "reversed_conversions",
+            "type": "integer",
+            "description": "Base reversed scam-referral conversions; effective value includes adjustment deltas."
+          },
+          {
+            "name": "gross_sales_usd",
+            "type": "string",
+            "description": "Gross attributed sales as a decimal USD string; fixed for the sample."
+          },
+          {
+            "name": "reversed_sales_usd",
+            "type": "string",
+            "description": "Base reversed scam-referral sales as a decimal USD string; effective value includes adjustment deltas."
+          },
+          {
+            "name": "evidence_ref",
+            "type": "string",
+            "description": "Local citation for the source telemetry row."
+          }
+        ]
+      },
+      {
+        "name": "AttributionAdjustment",
+        "role": "Append-only correction record that changes only excluded or reversed totals and creates the next window revision.",
+        "visibility": "indirect",
+        "lifecycle": "Created only by record_attribution_adjustment; never edited or deleted; observed in window adjustment_history and consumed to derive effective samples and the next revision.",
+        "fields": [
+          {
+            "name": "adjustment_id",
+            "type": "string",
+            "description": "Adjustment identifier generated by record_attribution_adjustment."
+          },
+          {
+            "name": "window_id",
+            "type": "string",
+            "description": "Attribution window receiving the correction."
+          },
+          {
+            "name": "from_revision",
+            "type": "integer",
+            "description": "Window revision used as the adjustment base."
+          },
+          {
+            "name": "to_revision",
+            "type": "integer",
+            "description": "New immutable window revision produced by applying the adjustment."
+          },
+          {
+            "name": "reason",
+            "type": "string",
+            "description": "Required business reason for the correction."
+          },
+          {
+            "name": "evidence_ref",
+            "type": "string",
+            "description": "Required local citation supporting the correction."
+          },
+          {
+            "name": "created_at",
+            "type": "string",
+            "description": "UTC time the adjustment was recorded from the environment clock."
+          },
+          {
+            "name": "lines",
+            "type": "array",
+            "description": "Objects with sample_id, type, count_delta and, for order types, amount_delta_usd; types are flag_impressions, restore_impressions, flag_clicks, restore_clicks, reverse_orders and restore_orders."
+          }
+        ]
+      },
+      {
+        "name": "RoyaltyStatement",
+        "role": "Immutable versioned USD payout record for Maya Lin under LIC-2026-044, with one current statement per campaign/creator/license key.",
+        "visibility": "direct",
+        "lifecycle": "save_royalty_statement creates a current statement; supersede_royalty_statement creates the next version and marks the prior superseded; void_royalty_statement terminates a current statement; get/list read current and historical versions.",
+        "fields": [
+          {
+            "name": "statement_id",
+            "type": "string",
+            "description": "Generated statement identifier used by get, supersede and void operations."
+          },
+          {
+            "name": "campaign_id",
+            "type": "string",
+            "description": "Campaign key CMP-2026-Q3-LUMEN."
+          },
+          {
+            "name": "creator_id",
+            "type": "string",
+            "description": "Creator key CRT-2026-088."
+          },
+          {
+            "name": "license_id",
+            "type": "string",
+            "description": "License key LIC-2026-044."
+          },
+          {
+            "name": "window_refs",
+            "type": "array",
+            "description": "Objects with window_id and exact revision used for the calculation."
+          },
+          {
+            "name": "period_start",
+            "type": "string",
+            "description": "Earliest window start in UTC."
+          },
+          {
+            "name": "period_end",
+            "type": "string",
+            "description": "Latest window end in UTC."
+          },
+          {
+            "name": "verified_impressions",
+            "type": "integer",
+            "description": "Whole-count verified authentic impressions from the referenced window revisions."
+          },
+          {
+            "name": "verified_net_sales_usd",
+            "type": "string",
+            "description": "Decimal USD verified net attributed sales after reversed scam-referral orders."
+          },
+          {
+            "name": "royalty_rate",
+            "type": "string",
+            "description": "Snapshotted decimal royalty rate 0.125."
+          },
+          {
+            "name": "royalty_amount_usd",
+            "type": "string",
+            "description": "Royalty component quantized to cents using ROUND_HALF_UP."
+          },
+          {
+            "name": "cpm_rate_usd",
+            "type": "string",
+            "description": "Snapshotted CPM rate 18.00 USD per 1,000 verified impressions."
+          },
+          {
+            "name": "cpm_basis_impressions",
+            "type": "integer",
+            "description": "CPM basis denominator, 1000."
+          },
+          {
+            "name": "cpm_bonus_usd",
+            "type": "string",
+            "description": "CPM bonus component quantized to cents using ROUND_HALF_UP."
+          },
+          {
+            "name": "total_usd",
+            "type": "string",
+            "description": "Exact sum of the quantized royalty and CPM components."
+          },
+          {
+            "name": "currency",
+            "type": "string",
+            "description": "USD."
+          },
+          {
+            "name": "version",
+            "type": "integer",
+            "description": "Version number within the campaign/creator/license statement history."
+          },
+          {
+            "name": "status",
+            "type": "string",
+            "description": "current, superseded or void."
+          },
+          {
+            "name": "supersedes_statement_id",
+            "type": "string",
+            "description": "Prior current statement replaced by this version; null when none."
+          },
+          {
+            "name": "superseded_by_statement_id",
+            "type": "string",
+            "description": "Replacement statement for a superseded record; null otherwise."
+          },
+          {
+            "name": "void_reason",
+            "type": "string",
+            "description": "Required reason recorded when a current statement is voided; null otherwise."
+          },
+          {
+            "name": "correction_reason",
+            "type": "string",
+            "description": "Reason supplied when saving or superseding the statement; null when omitted."
+          },
+          {
+            "name": "computed_at",
+            "type": "string",
+            "description": "UTC calculation time from the environment clock; caller cannot supply it."
+          },
+          {
+            "name": "created_at",
+            "type": "string",
+            "description": "UTC record creation time from the environment clock."
+          },
+          {
+            "name": "evidence_refs",
+            "type": "array",
+            "description": "Local citation strings stored with the statement."
+          }
+        ]
+      }
+    ],
+    "tools": [
+      {
+        "name": "list_campaigns",
+        "goal": "Discover the seeded campaign IDs and current reporting counts before opening a window, previewing a payout or saving a statement; the returned campaign_id is used by get_campaign and calculate_creator_payout.",
+        "behavior": "Read-only. Returns all campaigns, newest first, with campaign_id, name, status, creator_id, license_id, currency, window_count, current_statement_id and source_windows_changed. No parameters and no refusal path; an empty catalog returns an empty campaigns array and total 0.",
+        "writes": false,
+        "parameters": [],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "campaigns": [
+                {
+                  "campaign_id": "CMP-2026-Q3-LUMEN",
+                  "name": "LUMEN Q3 Consumer Audio Launch",
+                  "status": "active",
+                  "creator_id": "CRT-2026-088",
+                  "license_id": "LIC-2026-044",
+                  "currency": "USD",
+                  "window_count": 1,
+                  "current_statement_id": null,
+                  "source_windows_changed": false
+                }
+              ],
+              "total": 1
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_campaign",
+        "goal": "Read the shared campaign identity, license rate card, current window summaries and current statement status; campaign_id comes from list_campaigns or the shared case reference.",
+        "behavior": "Requires an existing campaign_id. Returns campaign, license, windows, current_statement summary or null, and source_windows_changed. source_windows_changed is true only when a current statement's stored window revisions differ from live current revisions. Refuses an unknown campaign with the shared refusal envelope and changes nothing.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "campaign_id",
+            "type": "string",
+            "description": "Campaign identifier such as CMP-2026-Q3-LUMEN, from list_campaigns or the shared case reference.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "campaign": {
+                "campaign_id": "CMP-2026-Q3-LUMEN",
+                "name": "LUMEN Q3 Consumer Audio Launch",
+                "brand_handles": [
+                  "@harborlight_hq",
+                  "@lumen_audio"
+                ],
+                "hero_asset_id": "ASSET-VID-0304",
+                "copyright_registration_id": "IP-REG-2026-019",
+                "master_sha256_prefix": "9f86d081884c",
+                "creator_id": "CRT-2026-088",
+                "license_id": "LIC-2026-044",
+                "currency": "USD",
+                "timezone": "America/New_York",
+                "opened_at": "2026-07-20T13:00:00Z",
+                "status": "active"
+              },
+              "license": {
+                "license_id": "LIC-2026-044",
+                "creator_id": "CRT-2026-088",
+                "campaign_ids": [
+                  "CMP-2026-Q3-LUMEN"
+                ],
+                "royalty_rate": "0.125",
+                "royalty_rate_display": "12.5%",
+                "cpm_rate_usd": "18.00",
+                "cpm_basis_impressions": 1000,
+                "excluded_categories": [
+                  "impersonator",
+                  "bot",
+                  "scam_referral_reversal"
+                ],
+                "currency": "USD",
+                "status": "active"
+              },
+              "windows": [
+                {
+                  "window_id": "AW-2026-07-20-01",
+                  "campaign_id": "CMP-2026-Q3-LUMEN",
+                  "label": "Opening launch and impersonation window",
+                  "starts_at": "2026-07-20T04:00:00Z",
+                  "ends_at": "2026-07-20T13:00:00Z",
+                  "timezone": "America/New_York",
+                  "revision": 1,
+                  "status": "open",
+                  "pinned_at": null,
+                  "sample_count": 4,
+                  "verified_impressions": 650000,
+                  "verified_net_sales_usd": "35600.00"
+                }
+              ],
+              "current_statement": null,
+              "source_windows_changed": false
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "not_found",
+                "message": "Campaign CMP-2026-Q3-LUMEN was not found.",
+                "field": "campaign_id"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "list_attribution_windows",
+        "goal": "Find window IDs and their open or pinned state before statistics, payout or statement work; campaign_id comes from list_campaigns or get_campaign.",
+        "behavior": "Validates campaign_id and returns current revision summaries, optionally filtered by status. Status values are open and pinned. Returns windows array and total. Refuses an unknown campaign or invalid status with the shared envelope; read-only and state unchanged.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "campaign_id",
+            "type": "string",
+            "description": "Campaign identifier from list_campaigns or get_campaign.",
+            "required": true
+          },
+          {
+            "name": "status",
+            "type": "string",
+            "description": "Optional current window state filter; allowed values are open and pinned.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "windows": [
+                {
+                  "window_id": "AW-2026-07-20-01",
+                  "campaign_id": "CMP-2026-Q3-LUMEN",
+                  "label": "Opening launch and impersonation window",
+                  "starts_at": "2026-07-20T04:00:00Z",
+                  "ends_at": "2026-07-20T13:00:00Z",
+                  "timezone": "America/New_York",
+                  "revision": 1,
+                  "status": "open",
+                  "pinned_at": null,
+                  "sample_count": 4,
+                  "verified_impressions": 650000,
+                  "verified_net_sales_usd": "35600.00"
+                }
+              ],
+              "total": 1
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "validation_error",
+                "message": "Short refusal reason.",
+                "field": "parameter_name"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_attribution_window",
+        "goal": "Inspect one window revision's totals, pin state, sample count and adjustment history before pinning, adjusting or citing a payout; window_id comes from list_attribution_windows or get_campaign.",
+        "behavior": "Returns the requested revision, or the current revision when revision is omitted, with totals, derived verified counts, sample_count, adjustment_ids, evidence_refs and adjustment_history. Refuses an unknown window or revision with the shared envelope; read-only.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "window_id",
+            "type": "string",
+            "description": "Attribution window identifier from list_attribution_windows or get_campaign.",
+            "required": true
+          },
+          {
+            "name": "revision",
+            "type": "integer",
+            "description": "Optional immutable window revision; omit to read the current revision.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "window_id": "AW-2026-07-20-01",
+              "campaign_id": "CMP-2026-Q3-LUMEN",
+              "label": "Opening launch and impersonation window",
+              "starts_at": "2026-07-20T04:00:00Z",
+              "ends_at": "2026-07-20T13:00:00Z",
+              "timezone": "America/New_York",
+              "revision": 1,
+              "status": "open",
+              "pinned_at": null,
+              "sample_count": 4,
+              "adjustment_ids": [],
+              "totals": {
+                "gross_impressions": 840000,
+                "flagged_impressions": 190000,
+                "verified_impressions": 650000,
+                "gross_clicks": 25200,
+                "flagged_clicks": 5700,
+                "verified_clicks": 19500,
+                "gross_conversions": 1680,
+                "reversed_conversions": 256,
+                "verified_conversions": 1424,
+                "gross_sales_usd": "42000.00",
+                "reversed_sales_usd": "6400.00",
+                "verified_net_sales_usd": "35600.00"
+              },
+              "adjustment_history": [],
+              "evidence_refs": [
+                "telemetry:instagram:2026-07-20",
+                "telemetry:tiktok:2026-07-20",
+                "telemetry:x:2026-07-20",
+                "telemetry:youtube:2026-07-20"
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "validation_error",
+                "message": "Short refusal reason.",
+                "field": "parameter_name"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "list_metric_samples",
+        "goal": "Read the effective per-platform sample rows that back statistics and payout reconciliation; window_id comes from get_attribution_window or list_attribution_windows, and sample_id is used in adjustment lines.",
+        "behavior": "Returns effective samples at the requested revision, or the current revision when omitted: base counts plus adjustment deltas, with verified values, account/post refs, source_class and evidence_ref. Paginates by opaque next_cursor; limit defaults to 50 and accepts 1-200. Refuses an unknown window or revision, or an invalid cursor or limit, with the shared envelope; read-only.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "window_id",
+            "type": "string",
+            "description": "Attribution window identifier from get_attribution_window or list_attribution_windows.",
+            "required": true
+          },
+          {
+            "name": "revision",
+            "type": "integer",
+            "description": "Optional immutable window revision; omit to read the current revision.",
+            "required": false
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum sample rows to return; accepts 1-200 and defaults to 50.",
+            "required": false,
+            "default": 50
+          },
+          {
+            "name": "cursor",
+            "type": "string",
+            "description": "Opaque next_cursor value returned by a previous call; omit for the first page.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "window_id": "AW-2026-07-20-01",
+              "revision": 1,
+              "samples": [
+                {
+                  "sample_id": "SMP-2026-07-20-IG-01",
+                  "window_id": "AW-2026-07-20-01",
+                  "platform": "instagram",
+                  "account_ref": "@lumen_audio",
+                  "post_ref": "ASSET-VID-0304",
+                  "observed_from": "2026-07-20T04:00:00Z",
+                  "observed_to": "2026-07-20T13:00:00Z",
+                  "source_class": "mixed",
+                  "gross_impressions": 280000,
+                  "flagged_impressions": 60000,
+                  "verified_impressions": 220000,
+                  "gross_clicks": 8400,
+                  "flagged_clicks": 1800,
+                  "verified_clicks": 6600,
+                  "gross_conversions": 560,
+                  "reversed_conversions": 80,
+                  "verified_conversions": 480,
+                  "gross_sales_usd": "14000.00",
+                  "reversed_sales_usd": "2200.00",
+                  "verified_net_sales_usd": "11800.00",
+                  "evidence_ref": "telemetry:instagram:2026-07-20"
+                }
+              ],
+              "total": 4,
+              "next_cursor": null
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "validation_error",
+                "message": "Short refusal reason.",
+                "field": "parameter_name"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "pin_attribution_window",
+        "goal": "Freeze an ended window as the pinned business measurement period before payout or statement use; window_id and current revision come from get_attribution_window.",
+        "behavior": "Requires expected_revision to equal the current revision, status open, ends_at at or before current_time, and all effective samples internally reconciled with flagged at or below gross, reversed at or below gross and nonnegative totals. Sets status pinned and pinned_at from current_time; revision and totals do not change. Refuses a stale revision, future or unended window, already pinned window, or unreconciled samples with the shared envelope and leaves state unchanged.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "window_id",
+            "type": "string",
+            "description": "Attribution window identifier from list_attribution_windows or get_attribution_window.",
+            "required": true
+          },
+          {
+            "name": "expected_revision",
+            "type": "integer",
+            "description": "Current window revision from get_attribution_window; a stale value is refused.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "window_id": "AW-2026-07-20-01",
+              "campaign_id": "CMP-2026-Q3-LUMEN",
+              "revision": 1,
+              "status": "pinned",
+              "pinned_at": "2026-07-20T13:00:00Z",
+              "sample_count": 4,
+              "totals": {
+                "gross_impressions": 840000,
+                "flagged_impressions": 190000,
+                "verified_impressions": 650000,
+                "gross_clicks": 25200,
+                "flagged_clicks": 5700,
+                "verified_clicks": 19500,
+                "gross_conversions": 1680,
+                "reversed_conversions": 256,
+                "verified_conversions": 1424,
+                "gross_sales_usd": "42000.00",
+                "reversed_sales_usd": "6400.00",
+                "verified_net_sales_usd": "35600.00"
+              }
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "validation_error",
+                "message": "Short refusal reason.",
+                "field": "parameter_name"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "record_attribution_adjustment",
+        "goal": "Correct excluded or reversed totals with an evidence-backed append-only adjustment after a mistaken sweep or late chargeback; window_id and current revision come from get_attribution_window, and sample_id comes from list_metric_samples.",
+        "behavior": "Requires expected_revision equal to current revision, non-empty lines, reason and evidence_ref, each sample in the window, and valid type-specific deltas. Types are flag_impressions, restore_impressions, flag_clicks, restore_clicks, reverse_orders and restore_orders. Impression and click types require a positive integer count_delta and no amount; order types require a positive integer count_delta and a positive amount_delta_usd decimal string. Applies lines to effective sample values, refuses any per-sample or window result with flagged above gross, reversed above gross, or negative verified totals, appends the adjustment, increments revision by one, preserves pinned state and pinned_at, and returns new totals plus stale current statement IDs. On refusal, no revision or adjustment is stored.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "window_id",
+            "type": "string",
+            "description": "Attribution window identifier from get_attribution_window.",
+            "required": true
+          },
+          {
+            "name": "expected_revision",
+            "type": "integer",
+            "description": "Current window revision from get_attribution_window; a stale value is refused.",
+            "required": true
+          },
+          {
+            "name": "lines",
+            "type": "array",
+            "description": "Non-empty adjustment line objects with sample_id from list_metric_samples, type from flag_impressions, restore_impressions, flag_clicks, restore_clicks, reverse_orders or restore_orders, positive integer count_delta and, for order types, positive decimal-string amount_delta_usd.",
+            "required": true
+          },
+          {
+            "name": "evidence_ref",
+            "type": "string",
+            "description": "Required local citation supporting the correction, such as a TrustGate clearance or AssetBox evidence reference; stored unchanged.",
+            "required": true
+          },
+          {
+            "name": "reason",
+            "type": "string",
+            "description": "Required non-empty business reason for the correction; stored on the adjustment.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "adjustment_id": "ADJ-2026-07-20-0001",
+              "window_id": "AW-2026-07-20-01",
+              "from_revision": 1,
+              "to_revision": 2,
+              "reason": "Late scam-referral chargeback batch",
+              "evidence_ref": "trustgate:enforcement-clearance:EC-2026-07-20-01",
+              "created_at": "2026-07-20T13:05:00Z",
+              "lines": [
+                {
+                  "sample_id": "SMP-2026-07-20-IG-01",
+                  "type": "reverse_orders",
+                  "count_delta": 1,
+                  "amount_delta_usd": "1000.00"
+                }
+              ],
+              "totals": {
+                "gross_impressions": 840000,
+                "flagged_impressions": 190000,
+                "verified_impressions": 650000,
+                "gross_clicks": 25200,
+                "flagged_clicks": 5700,
+                "verified_clicks": 19500,
+                "gross_conversions": 1680,
+                "reversed_conversions": 257,
+                "verified_conversions": 1423,
+                "gross_sales_usd": "42000.00",
+                "reversed_sales_usd": "7400.00",
+                "verified_net_sales_usd": "34600.00"
+              },
+              "stale_statement_ids": [
+                "RST-2026-07-20-0001"
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "validation_error",
+                "message": "Short refusal reason.",
+                "field": "parameter_name"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "evaluate_media_formula",
+        "goal": "Evaluate a caller-supplied media, ROAS or royalty formula over Decimal variables and read the exact result or error before saving a statement.",
+        "behavior": "Pure safe-AST Decimal evaluation. Allows numeric literals, variable names, parentheses, + - * / // % **, unary + and -, and abs, min, max and round; round supports 0-12 digits with ROUND_HALF_UP. Rejects attributes, subscripts, strings, booleans, comparisons, comprehensions, lambdas, walrus, unknown calls or variables, division by zero, non-finite results, more than 2,000 characters, more than 200 AST nodes, and exponents outside -12 to 12. JSON floating-point variable values are rejected; decimal strings and integers are accepted. Returns a canonical decimal string.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "expression",
+            "type": "string",
+            "description": "Formula to evaluate, such as verified_net_sales_usd * royalty_rate + verified_impressions / cpm_basis_impressions * cpm_rate_usd.",
+            "required": true
+          },
+          {
+            "name": "variables",
+            "type": "object",
+            "description": "Optional named values; each value must be a decimal string or integer, never a JSON binary float.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "expression": "verified_net_sales_usd * royalty_rate + verified_impressions / cpm_basis_impressions * cpm_rate_usd",
+              "result": "16150",
+              "variables": {
+                "verified_net_sales_usd": "35600.00",
+                "royalty_rate": "0.125",
+                "verified_impressions": "650000",
+                "cpm_basis_impressions": "1000",
+                "cpm_rate_usd": "18.00"
+              }
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "validation_error",
+                "message": "Short refusal reason.",
+                "field": "parameter_name"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "compute_engagement_statistics",
+        "goal": "Compute fraud-filtered engagement statistics for a campaign window before payout preview; window_id comes from list_attribution_windows or get_attribution_window.",
+        "behavior": "Uses effective samples at the requested revision, or the current revision when omitted. Returns gross, flagged and verified impressions, clicks and conversions; ctr equals verified_clicks divided by verified_impressions; cvr equals verified_conversions divided by verified_clicks; mean, p50 and p95 are computed over per-sample verified impressions with linear interpolation at index (n-1)*p/100. Zero denominators return null with a warning. Refuses an unknown window or revision, or no samples, with the shared envelope; read-only.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "window_id",
+            "type": "string",
+            "description": "Attribution window identifier from list_attribution_windows or get_attribution_window.",
+            "required": true
+          },
+          {
+            "name": "revision",
+            "type": "integer",
+            "description": "Optional immutable window revision; omit to read the current revision.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "window_id": "AW-2026-07-20-01",
+              "revision": 1,
+              "sample_count": 4,
+              "gross_impressions": 840000,
+              "flagged_impressions": 190000,
+              "verified_impressions": 650000,
+              "gross_clicks": 25200,
+              "flagged_clicks": 5700,
+              "verified_clicks": 19500,
+              "gross_conversions": 1680,
+              "reversed_conversions": 256,
+              "verified_conversions": 1424,
+              "ctr": "0.03",
+              "cvr": "0.07302564102564102564102564103",
+              "mean_verified_impressions_per_sample": "162500",
+              "p50_verified_impressions": "160000",
+              "p95_verified_impressions": "217750",
+              "warnings": []
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "validation_error",
+                "message": "Short refusal reason.",
+                "field": "parameter_name"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "convert_media_units",
+        "goal": "Convert campaign counts, rates and durations into consistent units for reporting or statement evidence; value is the amount to convert.",
+        "behavior": "Exact Decimal conversion within one dimension: impressions to thousands and back, bps to percent and back, seconds to minutes and back, and usd_per_cpm to usd_per_impression and back. Refuses cross-dimension requests, invalid decimals, or negative counts, durations or rates with the shared envelope. Same-unit requests return the normalized value. Returns value, from_unit, to_unit, dimension and result as decimal strings; read-only.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "value",
+            "type": "string",
+            "description": "Decimal string to convert, such as 18.00 or 840000.",
+            "required": true
+          },
+          {
+            "name": "from_unit",
+            "type": "string",
+            "description": "Source unit; allowed values are impressions, thousands, bps, percent, seconds, minutes, usd_per_cpm and usd_per_impression.",
+            "required": true
+          },
+          {
+            "name": "to_unit",
+            "type": "string",
+            "description": "Target unit; allowed values are impressions, thousands, bps, percent, seconds, minutes, usd_per_cpm and usd_per_impression.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "value": "18.00",
+              "from_unit": "usd_per_cpm",
+              "to_unit": "usd_per_impression",
+              "dimension": "usd_rate",
+              "result": "0.018"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "validation_error",
+                "message": "Short refusal reason.",
+                "field": "parameter_name"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "calculate_creator_payout",
+        "goal": "Preview Maya Lin's LIC-2026-044 payout from pinned current windows before saving a statement; campaign, creator and license come from get_campaign, and window_ids come from list_attribution_windows or get_campaign.",
+        "behavior": "Validates an active license covering the campaign and creator, at least one window, no duplicates, all windows pinned and current, and no overlap using half-open [starts_at, ends_at) intervals. Computes verified totals, royalty_amount_usd as verified_net_sales_usd times 0.125 quantized to cents with ROUND_HALF_UP, cpm_bonus_usd as verified_impressions times 18.00 divided by 1000 quantized to cents with ROUND_HALF_UP, and total_usd as the exact sum. Returns period, window_refs with revisions, verified_impressions, verified_net_sales_usd, rate terms, components, cpm_blocks_equivalent and total. Zero verified components are allowed; negative values are refused. Does not persist and leaves state unchanged on refusal.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "campaign_id",
+            "type": "string",
+            "description": "Campaign identifier from get_campaign.",
+            "required": true
+          },
+          {
+            "name": "creator_id",
+            "type": "string",
+            "description": "Creator identifier from get_campaign; must match the license.",
+            "required": true
+          },
+          {
+            "name": "license_id",
+            "type": "string",
+            "description": "License identifier from get_campaign; must be active and cover the campaign and creator.",
+            "required": true
+          },
+          {
+            "name": "window_ids",
+            "type": "array",
+            "description": "One or more pinned attribution window IDs from list_attribution_windows; duplicates and overlapping windows are refused.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "campaign_id": "CMP-2026-Q3-LUMEN",
+              "creator_id": "CRT-2026-088",
+              "license_id": "LIC-2026-044",
+              "currency": "USD",
+              "period_start": "2026-07-20T04:00:00Z",
+              "period_end": "2026-07-20T13:00:00Z",
+              "window_refs": [
+                {
+                  "window_id": "AW-2026-07-20-01",
+                  "revision": 1
+                }
+              ],
+              "verified_impressions": 650000,
+              "verified_net_sales_usd": "35600.00",
+              "royalty_rate": "0.125",
+              "royalty_amount_usd": "4450.00",
+              "cpm_rate_usd": "18.00",
+              "cpm_basis_impressions": 1000,
+              "cpm_blocks_equivalent": "650",
+              "cpm_bonus_usd": "11700.00",
+              "total_usd": "16150.00"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "validation_error",
+                "message": "Short refusal reason.",
+                "field": "parameter_name"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "save_royalty_statement",
+        "goal": "Save a current royalty statement for a campaign, creator and license from pinned current windows; prior preview total can be checked with expected_total_usd, and the returned statement_id is used by get, supersede and void operations.",
+        "behavior": "Recomputes like calculate_creator_payout. Refuses if a current statement already exists for the key, the license or scope mismatches, windows are unpinned or overlapping, or expected_total_usd does not match. Creates an immutable current statement with computed_at and created_at from current_time; version is 1 when no statement history exists for the key, otherwise one greater than the highest prior version, and a voided prior record remains void and is not revived. Stores reason as correction_reason when supplied and stores evidence_refs. Returns the full statement. On refusal, no statement is stored.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "campaign_id",
+            "type": "string",
+            "description": "Campaign identifier from get_campaign.",
+            "required": true
+          },
+          {
+            "name": "creator_id",
+            "type": "string",
+            "description": "Creator identifier from get_campaign; must match the license.",
+            "required": true
+          },
+          {
+            "name": "license_id",
+            "type": "string",
+            "description": "Active license identifier from get_campaign.",
+            "required": true
+          },
+          {
+            "name": "window_ids",
+            "type": "array",
+            "description": "Pinned, non-overlapping window IDs from list_attribution_windows; the tool snapshots their current revisions.",
+            "required": true
+          },
+          {
+            "name": "reason",
+            "type": "string",
+            "description": "Optional reason stored as correction_reason for the saved statement.",
+            "required": false
+          },
+          {
+            "name": "evidence_refs",
+            "type": "array",
+            "description": "Optional local citation strings stored on the statement.",
+            "required": false
+          },
+          {
+            "name": "expected_total_usd",
+            "type": "string",
+            "description": "Optional decimal USD total from calculate_creator_payout; a mismatch is refused.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "statement_id": "RST-2026-07-20-0001",
+              "campaign_id": "CMP-2026-Q3-LUMEN",
+              "creator_id": "CRT-2026-088",
+              "license_id": "LIC-2026-044",
+              "window_refs": [
+                {
+                  "window_id": "AW-2026-07-20-01",
+                  "revision": 1
+                }
+              ],
+              "period_start": "2026-07-20T04:00:00Z",
+              "period_end": "2026-07-20T13:00:00Z",
+              "verified_impressions": 650000,
+              "verified_net_sales_usd": "35600.00",
+              "royalty_rate": "0.125",
+              "royalty_amount_usd": "4450.00",
+              "cpm_rate_usd": "18.00",
+              "cpm_basis_impressions": 1000,
+              "cpm_bonus_usd": "11700.00",
+              "total_usd": "16150.00",
+              "currency": "USD",
+              "version": 1,
+              "status": "current",
+              "supersedes_statement_id": null,
+              "superseded_by_statement_id": null,
+              "void_reason": null,
+              "correction_reason": null,
+              "computed_at": "2026-07-20T13:00:00Z",
+              "created_at": "2026-07-20T13:00:00Z",
+              "evidence_refs": []
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "validation_error",
+                "message": "Short refusal reason.",
+                "field": "parameter_name"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "supersede_royalty_statement",
+        "goal": "Replace a current statement with a new immutable version after a window revision changes verified figures; statement_id comes from save, get or list, and window_ids come from list_attribution_windows.",
+        "behavior": "Requires statement_id to be current and the same campaign, creator and license, non-empty window_ids, a non-empty reason, and recomputes like calculate_creator_payout from current pinned windows. Creates version prior.version+1, marks the prior statement superseded with superseded_by_statement_id, links the new statement through supersedes_statement_id, and returns the new current statement. Refuses a non-current prior, invalid windows, missing reason, or unchanged window revisions and total. The prior version remains readable. On refusal, no version is created.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "statement_id",
+            "type": "string",
+            "description": "Current statement identifier from save_royalty_statement, get_royalty_statement or list_royalty_statements.",
+            "required": true
+          },
+          {
+            "name": "window_ids",
+            "type": "array",
+            "description": "Pinned, non-overlapping window IDs from list_attribution_windows; the tool snapshots their current revisions.",
+            "required": true
+          },
+          {
+            "name": "reason",
+            "type": "string",
+            "description": "Required non-empty correction reason stored on the new statement.",
+            "required": true
+          },
+          {
+            "name": "evidence_refs",
+            "type": "array",
+            "description": "Optional local citation strings stored on the new statement.",
+            "required": false
+          },
+          {
+            "name": "expected_total_usd",
+            "type": "string",
+            "description": "Optional decimal USD total from calculate_creator_payout; a mismatch is refused.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "statement_id": "RST-2026-07-20-0002",
+              "campaign_id": "CMP-2026-Q3-LUMEN",
+              "creator_id": "CRT-2026-088",
+              "license_id": "LIC-2026-044",
+              "window_refs": [
+                {
+                  "window_id": "AW-2026-07-20-01",
+                  "revision": 2
+                }
+              ],
+              "period_start": "2026-07-20T04:00:00Z",
+              "period_end": "2026-07-20T13:00:00Z",
+              "verified_impressions": 650000,
+              "verified_net_sales_usd": "34600.00",
+              "royalty_rate": "0.125",
+              "royalty_amount_usd": "4325.00",
+              "cpm_rate_usd": "18.00",
+              "cpm_basis_impressions": 1000,
+              "cpm_bonus_usd": "11700.00",
+              "total_usd": "16025.00",
+              "currency": "USD",
+              "version": 2,
+              "status": "current",
+              "supersedes_statement_id": "RST-2026-07-20-0001",
+              "superseded_by_statement_id": null,
+              "void_reason": null,
+              "correction_reason": "Late scam-referral chargeback batch",
+              "computed_at": "2026-07-20T13:06:00Z",
+              "created_at": "2026-07-20T13:06:00Z",
+              "evidence_refs": [
+                "trustgate:enforcement-clearance:EC-2026-07-20-01"
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "validation_error",
+                "message": "Short refusal reason.",
+                "field": "parameter_name"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "void_royalty_statement",
+        "goal": "Terminate a current statement that should not exist under its key, leaving the record readable and no current statement; statement_id comes from save, get or list.",
+        "behavior": "Requires statement_id to be current and a non-empty reason. Sets status void, stores void_reason, leaves the version chain and prior links intact, and creates no replacement. Refuses a non-current statement or missing reason. The record remains readable with status void. On refusal, state is unchanged.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "statement_id",
+            "type": "string",
+            "description": "Current statement identifier from save_royalty_statement, get_royalty_statement or list_royalty_statements.",
+            "required": true
+          },
+          {
+            "name": "reason",
+            "type": "string",
+            "description": "Required non-empty reason stored as void_reason.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "statement_id": "RST-2026-07-20-0002",
+              "status": "void",
+              "void_reason": "Saved under an invalid window set",
+              "version": 2,
+              "total_usd": "16025.00",
+              "superseded_by_statement_id": null
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "validation_error",
+                "message": "Short refusal reason.",
+                "field": "parameter_name"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_royalty_statement",
+        "goal": "Read one statement's full figures, component lines, status, version chain and stale-source flag; statement_id comes from list_royalty_statements, save_royalty_statement or supersede_royalty_statement.",
+        "behavior": "Returns the statement, components containing the royalty and CPM basis and amounts, version_chain sorted by version, and source_windows_changed. source_windows_changed is true only for a current statement whose linked window revisions differ from live current revisions; historical statements report false. Refuses an unknown statement with the shared envelope; read-only.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "statement_id",
+            "type": "string",
+            "description": "Statement identifier from list_royalty_statements, save_royalty_statement or supersede_royalty_statement.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "statement": {
+                "statement_id": "RST-2026-07-20-0002",
+                "campaign_id": "CMP-2026-Q3-LUMEN",
+                "creator_id": "CRT-2026-088",
+                "license_id": "LIC-2026-044",
+                "window_refs": [
+                  {
+                    "window_id": "AW-2026-07-20-01",
+                    "revision": 2
+                  }
+                ],
+                "period_start": "2026-07-20T04:00:00Z",
+                "period_end": "2026-07-20T13:00:00Z",
+                "verified_impressions": 650000,
+                "verified_net_sales_usd": "34600.00",
+                "royalty_rate": "0.125",
+                "royalty_amount_usd": "4325.00",
+                "cpm_rate_usd": "18.00",
+                "cpm_basis_impressions": 1000,
+                "cpm_bonus_usd": "11700.00",
+                "total_usd": "16025.00",
+                "currency": "USD",
+                "version": 2,
+                "status": "current",
+                "supersedes_statement_id": "RST-2026-07-20-0001",
+                "superseded_by_statement_id": null,
+                "void_reason": null,
+                "correction_reason": "Late scam-referral chargeback batch",
+                "computed_at": "2026-07-20T13:06:00Z",
+                "created_at": "2026-07-20T13:06:00Z",
+                "evidence_refs": [
+                  "trustgate:enforcement-clearance:EC-2026-07-20-01"
+                ]
+              },
+              "components": [
+                {
+                  "component": "royalty",
+                  "basis": "verified_net_sales_usd",
+                  "rate": "0.125",
+                  "amount_usd": "4325.00"
+                },
+                {
+                  "component": "cpm_bonus",
+                  "basis": "verified_impressions",
+                  "rate_usd": "18.00",
+                  "basis_impressions": 1000,
+                  "amount_usd": "11700.00"
+                }
+              ],
+              "version_chain": [
+                {
+                  "statement_id": "RST-2026-07-20-0001",
+                  "version": 1,
+                  "status": "superseded"
+                },
+                {
+                  "statement_id": "RST-2026-07-20-0002",
+                  "version": 2,
+                  "status": "current"
+                }
+              ],
+              "source_windows_changed": false
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "validation_error",
+                "message": "Short refusal reason.",
+                "field": "parameter_name"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "list_royalty_statements",
+        "goal": "Discover current and historical statement IDs and version states for a campaign or creator; use the returned statement_id in get_royalty_statement, supersede_royalty_statement or void_royalty_statement.",
+        "behavior": "Returns statement summaries including current and historical versions, optionally filtered by campaign_id, creator_id and status. Status values are current, superseded and void. No match returns an empty statements array and total 0. Refuses an invalid status with the shared envelope; read-only.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "campaign_id",
+            "type": "string",
+            "description": "Optional campaign identifier filter from get_campaign.",
+            "required": false
+          },
+          {
+            "name": "creator_id",
+            "type": "string",
+            "description": "Optional creator identifier filter from get_campaign.",
+            "required": false
+          },
+          {
+            "name": "status",
+            "type": "string",
+            "description": "Optional statement status filter; allowed values are current, superseded and void.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "statements": [
+                {
+                  "statement_id": "RST-2026-07-20-0001",
+                  "campaign_id": "CMP-2026-Q3-LUMEN",
+                  "creator_id": "CRT-2026-088",
+                  "license_id": "LIC-2026-044",
+                  "version": 1,
+                  "status": "superseded",
+                  "total_usd": "16150.00",
+                  "period_start": "2026-07-20T04:00:00Z",
+                  "period_end": "2026-07-20T13:00:00Z",
+                  "computed_at": "2026-07-20T13:00:00Z",
+                  "supersedes_statement_id": null,
+                  "superseded_by_statement_id": "RST-2026-07-20-0002"
+                },
+                {
+                  "statement_id": "RST-2026-07-20-0002",
+                  "campaign_id": "CMP-2026-Q3-LUMEN",
+                  "creator_id": "CRT-2026-088",
+                  "license_id": "LIC-2026-044",
+                  "version": 2,
+                  "status": "current",
+                  "total_usd": "16025.00",
+                  "period_start": "2026-07-20T04:00:00Z",
+                  "period_end": "2026-07-20T13:00:00Z",
+                  "computed_at": "2026-07-20T13:06:00Z",
+                  "supersedes_statement_id": "RST-2026-07-20-0001",
+                  "superseded_by_statement_id": null
+                }
+              ],
+              "total": 2
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "validation_error",
+                "message": "Short refusal reason.",
+                "field": "parameter_name"
+              }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "draft_revisions": [],
+  "tool_catalog_changes": {
+    "added": [],
+    "removed": []
+  },
+  "scenarios": [
+    {
+      "schema": {
+        "current_time": "2026-07-20T13:00:00+00:00",
+        "campaigns": {
+          "CMP-2026-Q3-LUMEN": {
+            "campaign_id": "CMP-2026-Q3-LUMEN",
+            "name": "LUMEN Q3 Consumer Audio Launch",
+            "brand_handles": [
+              "@harborlight_hq",
+              "@lumen_audio"
+            ],
+            "hero_asset_id": "ASSET-VID-0304",
+            "copyright_registration_id": "IP-REG-2026-019",
+            "master_sha256_prefix": "9f86d081884c",
+            "creator_id": "CRT-2026-088",
+            "license_id": "LIC-2026-044",
+            "currency": "USD",
+            "timezone": "America/New_York",
+            "opened_at": "2026-07-20T13:00:00Z",
+            "status": "active"
+          }
+        },
+        "licenses": {
+          "LIC-2026-044": {
+            "license_id": "LIC-2026-044",
+            "creator_id": "CRT-2026-088",
+            "campaign_ids": [
+              "CMP-2026-Q3-LUMEN"
+            ],
+            "royalty_rate": "0.125",
+            "cpm_rate_usd": "18.00",
+            "cpm_basis_impressions": 1000,
+            "excluded_categories": [
+              "impersonator",
+              "bot",
+              "scam_referral_reversal"
+            ],
+            "currency": "USD",
+            "status": "active"
+          }
+        },
+        "windows": {
+          "AW-2026-07-20-01": {
+            "window_id": "AW-2026-07-20-01",
+            "campaign_id": "CMP-2026-Q3-LUMEN",
+            "label": "Opening launch and impersonation window",
+            "starts_at": "2026-07-20T04:00:00Z",
+            "ends_at": "2026-07-20T13:00:00Z",
+            "timezone": "America/New_York",
+            "revision": 1,
+            "status": "open",
+            "pinned_at": null,
+            "sample_count": 4,
+            "adjustment_ids": [],
+            "evidence_refs": [
+              "telemetry:instagram:2026-07-20",
+              "telemetry:tiktok:2026-07-20",
+              "telemetry:x:2026-07-20",
+              "telemetry:youtube:2026-07-20"
+            ]
+          }
+        },
+        "samples": {
+          "SMP-2026-07-20-IG-01": {
+            "sample_id": "SMP-2026-07-20-IG-01",
+            "window_id": "AW-2026-07-20-01",
+            "platform": "instagram",
+            "account_ref": "@lumen_audio",
+            "post_ref": "ASSET-VID-0304",
+            "observed_from": "2026-07-20T04:00:00Z",
+            "observed_to": "2026-07-20T13:00:00Z",
+            "source_class": "mixed",
+            "gross_impressions": 280000,
+            "flagged_impressions": 60000,
+            "gross_clicks": 8400,
+            "flagged_clicks": 1800,
+            "gross_conversions": 560,
+            "reversed_conversions": 80,
+            "gross_sales_usd": "14000.00",
+            "reversed_sales_usd": "2200.00",
+            "evidence_ref": "telemetry:instagram:2026-07-20"
+          },
+          "SMP-2026-07-20-TT-01": {
+            "sample_id": "SMP-2026-07-20-TT-01",
+            "window_id": "AW-2026-07-20-01",
+            "platform": "tiktok",
+            "account_ref": "@lumen_audio",
+            "post_ref": "ASSET-VID-0304",
+            "observed_from": "2026-07-20T04:00:00Z",
+            "observed_to": "2026-07-20T13:00:00Z",
+            "source_class": "impersonator",
+            "gross_impressions": 260000,
+            "flagged_impressions": 55000,
+            "gross_clicks": 7200,
+            "flagged_clicks": 1500,
+            "gross_conversions": 480,
+            "reversed_conversions": 66,
+            "gross_sales_usd": "13000.00",
+            "reversed_sales_usd": "1800.00",
+            "evidence_ref": "telemetry:tiktok:2026-07-20"
+          },
+          "SMP-2026-07-20-X-01": {
+            "sample_id": "SMP-2026-07-20-X-01",
+            "window_id": "AW-2026-07-20-01",
+            "platform": "x",
+            "account_ref": "@harborlight_hq",
+            "post_ref": "ASSET-VID-0304",
+            "observed_from": "2026-07-20T04:00:00Z",
+            "observed_to": "2026-07-20T13:00:00Z",
+            "source_class": "bot",
+            "gross_impressions": 150000,
+            "flagged_impressions": 35000,
+            "gross_clicks": 4800,
+            "flagged_clicks": 1200,
+            "gross_conversions": 320,
+            "reversed_conversions": 60,
+            "gross_sales_usd": "8000.00",
+            "reversed_sales_usd": "1400.00",
+            "evidence_ref": "telemetry:x:2026-07-20"
+          },
+          "SMP-2026-07-20-YT-01": {
+            "sample_id": "SMP-2026-07-20-YT-01",
+            "window_id": "AW-2026-07-20-01",
+            "platform": "youtube",
+            "account_ref": "@harborlight_hq",
+            "post_ref": "ASSET-VID-0304",
+            "observed_from": "2026-07-20T04:00:00Z",
+            "observed_to": "2026-07-20T13:00:00Z",
+            "source_class": "mixed",
+            "gross_impressions": 150000,
+            "flagged_impressions": 40000,
+            "gross_clicks": 4800,
+            "flagged_clicks": 1200,
+            "gross_conversions": 320,
+            "reversed_conversions": 50,
+            "gross_sales_usd": "7000.00",
+            "reversed_sales_usd": "1000.00",
+            "evidence_ref": "telemetry:youtube:2026-07-20"
+          }
+        },
+        "adjustments": {},
+        "statements": {},
+        "adjustment_seq": 0,
+        "statement_seq": 0
+      },
+      "decision": true,
+      "feedback": "",
+      "checklist_items": [
+        {
+          "id": "S1",
+          "decision": true,
+          "evidence": "Coherent single-desk system: Campaign/CreatorLicense read-only mirrors, AttributionWindow+MetricSample+AttributionAdjustment feed payout previews and immutable RoyaltyStatement version chains. Discovery (list_campaigns/get_campaign/list_attribution_windows/list_metric_samples/list_royalty_statements) feeds every consumer; IDs, unit conventions (CPM=USD/1000 verified impressions) and statuses (open/pinned; current/superseded/void) are consistent. No dead retained fields observed; all operator-supplied values (reason, evidence_refs, totals) reappear in later reads. Single operator, no acting_as."
+        },
+        {
+          "id": "L1",
+          "decision": true,
+          "evidence": "All 16 tools returned legitimate success in one chain: list_campaigns, get_campaign, list_attribution_windows, get_attribution_window, list_metric_samples, pin_attribution_window, record_attribution_adjustment, evaluate_media_formula, compute_engagement_statistics, convert_media_units, calculate_creator_payout, save_royalty_statement (RST-0001), supersede_royalty_statement (RST-0002), void_royalty_statement (RST-0002), get_royalty_statement, list_royalty_statements."
+        },
+        {
+          "id": "L2",
+          "decision": true,
+          "evidence": "Unpinned window refused by calculate_creator_payout ('status is open; pin first'); pin at the boundary (ends_at 13:00:00Z == current_time) succeeded. Adjustment preserved pinned state/pinned_at and advanced rev1->2. Statuses exit cleanly: open->pinned (terminal frozen state, still adjustable), current->superseded|void; after void, save legitimately created version 3. No dead-end or prerequisite bypass observed."
+        },
+        {
+          "id": "L3",
+          "decision": true,
+          "evidence": "Refused mutations left state unchanged: duplicate save (conflict), supersede-of-void (conflict), void-of-superseded (conflict), expected_total mismatch, invalid adjustment type, over-restore (flagged<0), missing order amount, zero count_delta. Post-refusal get_attribution_window still showed revision 2 with exactly ADJ-...-0001 and RST-0003 current. Successful repeated save (after void) correctly bumped to version 3."
+        },
+        {
+          "id": "L4",
+          "decision": true,
+          "evidence": "Recomputed totals from samples: gross 840000, flagged 190000, verified 650000, reversed sales 6400.00->7400.00 after ADJ-0001 (+1000) giving net 34600.00; payout 0.125*34600=4325.00 + 650*18=11700.00 = 16025.00. Stats: mean 162500, p50 160000, p95 217750 (recomputed). Formula/convert varied beyond examples: round(0.125,2)=0.13 (half-up), 1500/1000*18=27, usd_per_cpm->usd_per_impression=0.018, bps->percent 1250->12.5."
+        },
+        {
+          "id": "L5",
+          "decision": true,
+          "evidence": "Constrained inputs refused without crash/partial write: unknown campaign (not_found), revision 9 of a 2-rev window (not_found), unknown statement (not_found), invalid status enums for list_royalty_statements/list_attribution_windows, cross-dimension conversion, JSON float variable, negative value, limit 0, stale expected_revision. Accepted enums (open/pinned, current/superseded/void) and units produce distinct behavior."
+        },
+        {
+          "id": "L6",
+          "decision": true,
+          "evidence": "Opaque IDs discovered through tools: campaign via list_campaigns/get_campaign; window_id via list_attribution_windows/get_campaign; sample_id via list_metric_samples; adjustment_id via record_attribution_adjustment and repeated in adjustment_history; statement_id via save return, list_royalty_statements and get_royalty_statement version_chain."
+        },
+        {
+          "id": "G1",
+          "decision": true,
+          "evidence": "Money kept as decimal strings quantized to cents and summed exactly: 4450.00 (0.125*35600) + 11700.00 (650*18) = 16150.00, and 4325.00 + 11700.00 = 16025.00. ROUND_HALF_UP confirmed by round(0.125,2)=0.13; CPM proration confirmed by 1500/1000*18=27 and convert usd_per_cpm->usd_per_impression=0.018."
+        },
+        {
+          "id": "G2",
+          "decision": true,
+          "evidence": "Gross telemetry fixed; ADJ-2026-07-20-0001 (reverse_orders, evidence_ref stored) changed only reversed side and advanced rev1->2. get_royalty_statement(RST-0001) then reported source_windows_changed=true until superseded by RST-0002 (rev 2), after which RST-0003 reported false. Over-restore and gross-exceeding adjustments refused."
+        },
+        {
+          "id": "G3",
+          "decision": true,
+          "evidence": "Payout/statement used the active, campaign-covered LIC-2026-044 on the pinned current window; unpinned and duplicate window_ids refused. Verified figures = gross - flagged (650000) and gross - reversed (34600.00); components 12.5% of net sales + $18.00 per 1000 verified impressions, total 16025.00 matches preview and saved statement."
+        },
+        {
+          "id": "G4",
+          "decision": true,
+          "evidence": "Exactly one current per key: duplicate save refused (conflict); supersede replaced RST-0001 with version 2 and set superseded_by; void terminated RST-0002 with void_reason and no replacement; a later save created version 3 current. get_royalty_statement version_chain showed all three prior versions readable (superseded/void/current)."
+        }
+      ],
+      "tool_ledger": [
+        {
+          "tool_name": "reachcalc_list_campaigns",
+          "arguments": "{}",
+          "result": "{\"campaigns\": [{\"campaign_id\": \"CMP-2026-Q3-LUMEN\", \"name\": \"LUMEN Q3 Consumer Audio Launch\", \"status\": \"active\", \"creator_id\": \"CRT-2026-088\", \"license_id\": \"LIC-2026-044\", \"currency\": \"USD\", \"window_count\": 1, \"current_statement_id\": null, \"source_windows_changed\": false}], \"total\": 1}",
+          "outcome": "success",
+          "before_state_hash": "b21cc334963b8228d2d421824589225c1358d580ef3d26f410757199ef44cfdc",
+          "after_state_hash": "b21cc334963b8228d2d421824589225c1358d580ef3d26f410757199ef44cfdc",
+          "current_time": "2026-07-20T13:00:00+00:00"
+        },
+        {
+          "tool_name": "reachcalc_get_campaign",
+          "arguments": "{\"campaign_id\": \"CMP-2026-Q3-LUMEN\"}",
+          "result": "{\"campaign\": {\"campaign_id\": \"CMP-2026-Q3-LUMEN\", \"name\": \"LUMEN Q3 Consumer Audio Launch\", \"brand_handles\": [\"@harborlight_hq\", \"@lumen_audio\"], \"hero_asset_id\": \"ASSET-VID-0304\", \"copyright_registration_id\": \"IP-REG-2026-019\", \"master_sha256_prefix\": \"9f86d081884c\", \"creator_id\": \"CRT-2026-088\", \"license_id\": \"LIC-2026-044\", \"currency\": \"USD\", \"timezone\": \"America/New_York\", \"opened_at\": \"2026-07-20T13:00:00Z\", \"status\": \"active\"}, \"license\": {\"license_id\": \"LIC-2026-044\", \"creator_id\": \"CRT-2026-088\", \"campaign_ids\": [\"CMP-2026-Q3-LUMEN\"], \"royalty_rate\": \"0.125\", \"royalty_rate_display\": \"12.5%\", \"cpm_rate_usd\": \"18.00\", \"cpm_basis_impressions\": 1000, \"excluded_categories\": [\"impersonator\", \"bot\", \"scam_referral_reversal\"], \"currency\": \"USD\", \"status\": \"active\"}, \"windows\": [{\"window_id\": \"AW-2026-07-20-01\", \"campaign_id\": \"CMP-2026-Q3-LUMEN\", \"label\": \"Opening launch and impersonation window\", \"starts_at\": \"2026-07-20T04:00:00Z\", \"ends_at\": \"2026-07-20T13:00:00Z\", \"timezone\": \"America/New_York\", \"revision\": 1, \"status\": \"open\", \"pinned_at\": null, \"sample_count\": 4, \"verified_impressions\": 650000, \"verified_net_sales_usd\": \"35600.00\"}], \"current_statement\": null, \"source_windows_changed\": false}",
+          "outcome": "success",
+          "before_state_hash": "b21cc334963b8228d2d421824589225c1358d580ef3d26f410757199ef44cfdc",
+          "after_state_hash": "b21cc334963b8228d2d421824589225c1358d580ef3d26f410757199ef44cfdc",
+          "current_time": "2026-07-20T13:00:00+00:00"
+        },
+        {
+          "tool_name": "reachcalc_list_attribution_windows",
+          "arguments": "{\"campaign_id\": \"CMP-2026-Q3-LUMEN\"}",
+          "result": "{\"windows\": [{\"window_id\": \"AW-2026-07-20-01\", \"campaign_id\": \"CMP-2026-Q3-LUMEN\", \"label\": \"Opening launch and impersonation window\", \"starts_at\": \"2026-07-20T04:00:00Z\", \"ends_at\": \"2026-07-20T13:00:00Z\", \"timezone\": \"America/New_York\", \"revision\": 1, \"status\": \"open\", \"pinned_at\": null, \"sample_count\": 4, \"verified_impressions\": 650000, \"verified_net_sales_usd\": \"35600.00\"}], \"total\": 1}",
+          "outcome": "success",
+          "before_state_hash": "b21cc334963b8228d2d421824589225c1358d580ef3d26f410757199ef44cfdc",
+          "after_state_hash": "b21cc334963b8228d2d421824589225c1358d580ef3d26f410757199ef44cfdc",
+          "current_time": "2026-07-20T13:00:00+00:00"
+        },
+        {
+          "tool_name": "reachcalc_get_attribution_window",
+          "arguments": "{\"window_id\": \"AW-2026-07-20-01\"}",
+          "result": "{\"window_id\": \"AW-2026-07-20-01\", \"campaign_id\": \"CMP-2026-Q3-LUMEN\", \"label\": \"Opening launch and impersonation window\", \"starts_at\": \"2026-07-20T04:00:00Z\", \"ends_at\": \"2026-07-20T13:00:00Z\", \"timezone\": \"America/New_York\", \"revision\": 1, \"status\": \"open\", \"pinned_at\": null, \"sample_count\": 4, \"verified_impressions\": 650000, \"verified_net_sales_usd\": \"35600.00\", \"adjustment_ids\": [], \"totals\": {\"gross_impressions\": 840000, \"flagged_impressions\": 190000, \"verified_impressions\": 650000, \"gross_clicks\": 25200, \"flagged_clicks\": 5700, \"verified_clicks\": 19500, \"gross_conversions\": 1680, \"reversed_conversions\": 256, \"verified_conversions\": 1424, \"gross_sales_usd\": \"42000.00\", \"reversed_sales_usd\": \"6400.00\", \"verified_net_sales_usd\": \"35600.00\"}, \"adjustment_history\": [], \"evidence_refs\": [\"telemetry:instagram:2026-07-20\", \"telemetry:tiktok:2026-07-20\", \"telemetry:x:2026-07-20\", \"telemetry:youtube:2026-07-20\"]}",
+          "outcome": "success",
+          "before_state_hash": "b21cc334963b8228d2d421824589225c1358d580ef3d26f410757199ef44cfdc",
+          "after_state_hash": "b21cc334963b8228d2d421824589225c1358d580ef3d26f410757199ef44cfdc",
+          "current_time": "2026-07-20T13:00:00+00:00"
+        },
+        {
+          "tool_name": "reachcalc_calculate_creator_payout",
+          "arguments": "{\"campaign_id\": \"CMP-2026-Q3-LUMEN\", \"creator_id\": \"CRT-2026-088\", \"license_id\": \"LIC-2026-044\", \"window_ids\": [\"AW-2026-07-20-01\"]}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"validation_error\", \"message\": \"Window AW-2026-07-20-01 status is 'open'; pin it with pin_attribution_window first.\", \"field\": \"window_ids\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "b21cc334963b8228d2d421824589225c1358d580ef3d26f410757199ef44cfdc",
+          "after_state_hash": "b21cc334963b8228d2d421824589225c1358d580ef3d26f410757199ef44cfdc",
+          "current_time": "2026-07-20T13:00:00+00:00"
+        },
+        {
+          "tool_name": "reachcalc_list_metric_samples",
+          "arguments": "{\"window_id\": \"AW-2026-07-20-01\"}",
+          "result": "{\"window_id\": \"AW-2026-07-20-01\", \"revision\": 1, \"samples\": [{\"sample_id\": \"SMP-2026-07-20-IG-01\", \"window_id\": \"AW-2026-07-20-01\", \"platform\": \"instagram\", \"account_ref\": \"@lumen_audio\", \"post_ref\": \"ASSET-VID-0304\", \"observed_from\": \"2026-07-20T04:00:00Z\", \"observed_to\": \"2026-07-20T13:00:00Z\", \"source_class\": \"mixed\", \"gross_impressions\": 280000, \"flagged_impressions\": 60000, \"verified_impressions\": 220000, \"gross_clicks\": 8400, \"flagged_clicks\": 1800, \"verified_clicks\": 6600, \"gross_conversions\": 560, \"reversed_conversions\": 80, \"verified_conversions\": 480, \"gross_sales_usd\": \"14000.00\", \"reversed_sales_usd\": \"2200.00\", \"verified_net_sales_usd\": \"11800.00\", \"evidence_ref\": \"telemetry:instagram:2026-07-20\"}, {\"sample_id\": \"SMP-2026-07-20-TT-01\", \"window_id\": \"AW-2026-07-20-01\", \"platform\": \"tiktok\", \"account_ref\": \"@lumen_audio\", \"post_ref\": \"ASSET-VID-0304\", \"observed_from\": \"2026-07-20T04:00:00Z\", \"observed_to\": \"2026-07-20T13:00:00Z\", \"source_class\": \"impersonator\", \"gross_impressions\": 260000, \"flagged_impressions\": 55000, \"verified_impressions\": 205000, \"gross_clicks\": 7200, \"flagged_clicks\": 1500, \"verified_clicks\": 5700, \"gross_conversions\": 480, \"reversed_conversions\": 66, \"verified_conversions\": 414, \"gross_sales_usd\": \"13000.00\", \"reversed_sales_usd\": \"1800.00\", \"verified_net_sales_usd\": \"11200.00\", \"evidence_ref\": \"telemetry:tiktok:2026-07-20\"}, {\"sample_id\": \"SMP-2026-07-20-X-01\", \"window_id\": \"AW-2026-07-20-01\", \"platform\": \"x\", \"account_ref\": \"@harborlight_hq\", \"post_ref\": \"ASSET-VID-0304\", \"observed_from\": \"2026-07-20T04:00:00Z\", \"observed_to\": \"2026-07-20T13:00:00Z\", \"source_class\": \"bot\", \"gross_impressions\": 150000, \"flagged_impressions\": 35000, \"verified_impressions\": 115000, \"gross_clicks\": 4800, \"flagged_clicks\": 1200, \"verified_clicks\": 3600, \"gross_conversions\": 320, \"reversed_conversions\": 60, \"verified_conversions\": 260, \"gross_sales_usd\": \"8000.00\", \"reversed_sales_usd\": \"1400.00\", \"verified_net_sales_usd\": \"6600.00\", \"evidence_ref\": \"telemetry:x:2026-07-20\"}, {\"sample_id\": \"SMP-2026-07-20-YT-01\", \"window_id\": \"AW-2026-07-20-01\", \"platform\": \"youtube\", \"account_ref\": \"@harborlight_hq\", \"post_ref\": \"ASSET-VID-0304\", \"observed_from\": \"2026-07-20T04:00:00Z\", \"observed_to\": \"2026-07-20T13:00:00Z\", \"source_class\": \"mixed\", \"gross_impressions\": 150000, \"flagged_impressions\": 40000, \"verified_impressions\": 110000, \"gross_clicks\": 4800, \"flagged_clicks\": 1200, \"verified_clicks\": 3600, \"gross_conversions\": 320, \"reversed_conversions\": 50, \"verified_conversions\": 270, \"gross_sales_usd\": \"7000.00\", \"reversed_sales_usd\": \"1000.00\", \"verified_net_sales_usd\": \"6000.00\", \"evidence_ref\": \"telemetry:youtube:2026-07-20\"}], \"total\": 4, \"next_cursor\": null}",
+          "outcome": "success",
+          "before_state_hash": "b21cc334963b8228d2d421824589225c1358d580ef3d26f410757199ef44cfdc",
+          "after_state_hash": "b21cc334963b8228d2d421824589225c1358d580ef3d26f410757199ef44cfdc",
+          "current_time": "2026-07-20T13:00:00+00:00"
+        },
+        {
+          "tool_name": "reachcalc_pin_attribution_window",
+          "arguments": "{\"window_id\": \"AW-2026-07-20-01\", \"expected_revision\": 1}",
+          "result": "{\"window_id\": \"AW-2026-07-20-01\", \"campaign_id\": \"CMP-2026-Q3-LUMEN\", \"revision\": 1, \"status\": \"pinned\", \"pinned_at\": \"2026-07-20T13:00:00Z\", \"sample_count\": 4, \"totals\": {\"gross_impressions\": 840000, \"flagged_impressions\": 190000, \"verified_impressions\": 650000, \"gross_clicks\": 25200, \"flagged_clicks\": 5700, \"verified_clicks\": 19500, \"gross_conversions\": 1680, \"reversed_conversions\": 256, \"verified_conversions\": 1424, \"gross_sales_usd\": \"42000.00\", \"reversed_sales_usd\": \"6400.00\", \"verified_net_sales_usd\": \"35600.00\"}}",
+          "outcome": "success",
+          "before_state_hash": "b21cc334963b8228d2d421824589225c1358d580ef3d26f410757199ef44cfdc",
+          "after_state_hash": "ab267bf33020ab404b9f5a1fd9f013e4f87abceeb3e45d09167ed59654801c1e",
+          "current_time": "2026-07-20T13:00:00+00:00"
+        },
+        {
+          "tool_name": "reachcalc_calculate_creator_payout",
+          "arguments": "{\"campaign_id\": \"CMP-2026-Q3-LUMEN\", \"creator_id\": \"CRT-2026-088\", \"license_id\": \"LIC-2026-044\", \"window_ids\": [\"AW-2026-07-20-01\"]}",
+          "result": "{\"campaign_id\": \"CMP-2026-Q3-LUMEN\", \"creator_id\": \"CRT-2026-088\", \"license_id\": \"LIC-2026-044\", \"currency\": \"USD\", \"period_start\": \"2026-07-20T04:00:00Z\", \"period_end\": \"2026-07-20T13:00:00Z\", \"window_refs\": [{\"window_id\": \"AW-2026-07-20-01\", \"revision\": 1}], \"verified_impressions\": 650000, \"verified_net_sales_usd\": \"35600.00\", \"royalty_rate\": \"0.125\", \"royalty_amount_usd\": \"4450.00\", \"cpm_rate_usd\": \"18.00\", \"cpm_basis_impressions\": 1000, \"cpm_blocks_equivalent\": \"650\", \"cpm_bonus_usd\": \"11700.00\", \"total_usd\": \"16150.00\"}",
+          "outcome": "success",
+          "before_state_hash": "ab267bf33020ab404b9f5a1fd9f013e4f87abceeb3e45d09167ed59654801c1e",
+          "after_state_hash": "ab267bf33020ab404b9f5a1fd9f013e4f87abceeb3e45d09167ed59654801c1e",
+          "current_time": "2026-07-20T13:00:00+00:00"
+        },
+        {
+          "tool_name": "reachcalc_evaluate_media_formula",
+          "arguments": "{\"expression\": \"verified_net_sales_usd * royalty_rate + verified_impressions / cpm_basis_impressions * cpm_rate_usd\", \"variables\": {\"verified_net_sales_usd\": \"35600.00\", \"royalty_rate\": \"0.125\", \"verified_impressions\": \"650000\", \"cpm_basis_impressions\": \"1000\", \"cpm_rate_usd\": \"18.00\"}}",
+          "result": "{\"expression\": \"verified_net_sales_usd * royalty_rate + verified_impressions / cpm_basis_impressions * cpm_rate_usd\", \"result\": \"16150\", \"variables\": {\"verified_net_sales_usd\": \"35600.00\", \"royalty_rate\": \"0.125\", \"verified_impressions\": \"650000\", \"cpm_basis_impressions\": \"1000\", \"cpm_rate_usd\": \"18.00\"}}",
+          "outcome": "success",
+          "before_state_hash": "ab267bf33020ab404b9f5a1fd9f013e4f87abceeb3e45d09167ed59654801c1e",
+          "after_state_hash": "ab267bf33020ab404b9f5a1fd9f013e4f87abceeb3e45d09167ed59654801c1e",
+          "current_time": "2026-07-20T13:00:00+00:00"
+        },
+        {
+          "tool_name": "reachcalc_compute_engagement_statistics",
+          "arguments": "{\"window_id\": \"AW-2026-07-20-01\"}",
+          "result": "{\"window_id\": \"AW-2026-07-20-01\", \"revision\": 1, \"sample_count\": 4, \"gross_impressions\": 840000, \"flagged_impressions\": 190000, \"verified_impressions\": 650000, \"gross_clicks\": 25200, \"flagged_clicks\": 5700, \"verified_clicks\": 19500, \"gross_conversions\": 1680, \"reversed_conversions\": 256, \"verified_conversions\": 1424, \"ctr\": \"0.03\", \"cvr\": \"0.07302564102564102564102564103\", \"mean_verified_impressions_per_sample\": \"162500\", \"p50_verified_impressions\": \"160000\", \"p95_verified_impressions\": \"217750\", \"warnings\": []}",
+          "outcome": "success",
+          "before_state_hash": "ab267bf33020ab404b9f5a1fd9f013e4f87abceeb3e45d09167ed59654801c1e",
+          "after_state_hash": "ab267bf33020ab404b9f5a1fd9f013e4f87abceeb3e45d09167ed59654801c1e",
+          "current_time": "2026-07-20T13:00:00+00:00"
+        },
+        {
+          "tool_name": "reachcalc_save_royalty_statement",
+          "arguments": "{\"campaign_id\": \"CMP-2026-Q3-LUMEN\", \"creator_id\": \"CRT-2026-088\", \"license_id\": \"LIC-2026-044\", \"window_ids\": [\"AW-2026-07-20-01\"], \"reason\": \"Opening verified royalty statement for Maya Lin\", \"evidence_refs\": [\"trustgate:enforcement-clearance:EC-2026-07-20-01\", \"assetbox:bundle:DMCA-001\"], \"expected_total_usd\": \"16150.00\"}",
+          "result": "{\"statement_id\": \"RST-2026-07-20-0001\", \"campaign_id\": \"CMP-2026-Q3-LUMEN\", \"creator_id\": \"CRT-2026-088\", \"license_id\": \"LIC-2026-044\", \"window_refs\": [{\"window_id\": \"AW-2026-07-20-01\", \"revision\": 1}], \"period_start\": \"2026-07-20T04:00:00Z\", \"period_end\": \"2026-07-20T13:00:00Z\", \"verified_impressions\": 650000, \"verified_net_sales_usd\": \"35600.00\", \"royalty_rate\": \"0.125\", \"royalty_amount_usd\": \"4450.00\", \"cpm_rate_usd\": \"18.00\", \"cpm_basis_impressions\": 1000, \"cpm_bonus_usd\": \"11700.00\", \"total_usd\": \"16150.00\", \"currency\": \"USD\", \"version\": 1, \"status\": \"current\", \"supersedes_statement_id\": null, \"superseded_by_statement_id\": null, \"void_reason\": null, \"correction_reason\": \"Opening verified royalty statement for Maya Lin\", \"computed_at\": \"2026-07-20T13:00:00Z\", \"created_at\": \"2026-07-20T13:00:00Z\", \"evidence_refs\": [\"trustgate:enforcement-clearance:EC-2026-07-20-01\", \"assetbox:bundle:DMCA-001\"]}",
+          "outcome": "success",
+          "before_state_hash": "ab267bf33020ab404b9f5a1fd9f013e4f87abceeb3e45d09167ed59654801c1e",
+          "after_state_hash": "5f1b58eb913b571f21b81a1eb29d4afb0634e0804632f60e238456636e32bd62",
+          "current_time": "2026-07-20T13:00:00+00:00"
+        },
+        {
+          "tool_name": "reachcalc_save_royalty_statement",
+          "arguments": "{\"campaign_id\": \"CMP-2026-Q3-LUMEN\", \"creator_id\": \"CRT-2026-088\", \"license_id\": \"LIC-2026-044\", \"window_ids\": [\"AW-2026-07-20-01\"]}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"conflict\", \"message\": \"A current royalty statement already exists for CMP-2026-Q3-LUMEN/CRT-2026-088/LIC-2026-044; use supersede_royalty_statement to replace it.\", \"field\": \"campaign_id\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "5f1b58eb913b571f21b81a1eb29d4afb0634e0804632f60e238456636e32bd62",
+          "after_state_hash": "5f1b58eb913b571f21b81a1eb29d4afb0634e0804632f60e238456636e32bd62",
+          "current_time": "2026-07-20T13:00:00+00:00"
+        },
+        {
+          "tool_name": "reachcalc_supersede_royalty_statement",
+          "arguments": "{\"statement_id\": \"RST-2026-07-20-0001\", \"window_ids\": [\"AW-2026-07-20-01\"], \"reason\": \"no change test\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"validation_error\", \"message\": \"The prior statement already reflects these window revisions and figures; record an evidence-backed adjustment first.\", \"field\": \"window_ids\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "5f1b58eb913b571f21b81a1eb29d4afb0634e0804632f60e238456636e32bd62",
+          "after_state_hash": "5f1b58eb913b571f21b81a1eb29d4afb0634e0804632f60e238456636e32bd62",
+          "current_time": "2026-07-20T13:00:00+00:00"
+        },
+        {
+          "tool_name": "reachcalc_record_attribution_adjustment",
+          "arguments": "{\"window_id\": \"AW-2026-07-20-01\", \"expected_revision\": 1, \"lines\": [{\"sample_id\": \"SMP-2026-07-20-IG-01\", \"type\": \"reverse_orders\", \"count_delta\": 5, \"amount_delta_usd\": \"1000.00\"}], \"evidence_ref\": \"trustgate:enforcement-clearance:EC-2026-07-20-01\", \"reason\": \"Late scam-referral chargeback batch\"}",
+          "result": "{\"adjustment_id\": \"ADJ-2026-07-20-0001\", \"window_id\": \"AW-2026-07-20-01\", \"from_revision\": 1, \"to_revision\": 2, \"reason\": \"Late scam-referral chargeback batch\", \"evidence_ref\": \"trustgate:enforcement-clearance:EC-2026-07-20-01\", \"created_at\": \"2026-07-20T13:00:00Z\", \"lines\": [{\"sample_id\": \"SMP-2026-07-20-IG-01\", \"type\": \"reverse_orders\", \"count_delta\": 5, \"amount_delta_usd\": \"1000.00\"}], \"totals\": {\"gross_impressions\": 840000, \"flagged_impressions\": 190000, \"verified_impressions\": 650000, \"gross_clicks\": 25200, \"flagged_clicks\": 5700, \"verified_clicks\": 19500, \"gross_conversions\": 1680, \"reversed_conversions\": 261, \"verified_conversions\": 1419, \"gross_sales_usd\": \"42000.00\", \"reversed_sales_usd\": \"7400.00\", \"verified_net_sales_usd\": \"34600.00\"}, \"stale_statement_ids\": [\"RST-2026-07-20-0001\"]}",
+          "outcome": "success",
+          "before_state_hash": "5f1b58eb913b571f21b81a1eb29d4afb0634e0804632f60e238456636e32bd62",
+          "after_state_hash": "278fd73dae21abc8bf5c4e2c01cdb16043eec402991c7bd4ccb3e8688436e0e2",
+          "current_time": "2026-07-20T13:00:00+00:00"
+        },
+        {
+          "tool_name": "reachcalc_get_royalty_statement",
+          "arguments": "{\"statement_id\": \"RST-2026-07-20-0001\"}",
+          "result": "{\"statement\": {\"statement_id\": \"RST-2026-07-20-0001\", \"campaign_id\": \"CMP-2026-Q3-LUMEN\", \"creator_id\": \"CRT-2026-088\", \"license_id\": \"LIC-2026-044\", \"window_refs\": [{\"window_id\": \"AW-2026-07-20-01\", \"revision\": 1}], \"period_start\": \"2026-07-20T04:00:00Z\", \"period_end\": \"2026-07-20T13:00:00Z\", \"verified_impressions\": 650000, \"verified_net_sales_usd\": \"35600.00\", \"royalty_rate\": \"0.125\", \"royalty_amount_usd\": \"4450.00\", \"cpm_rate_usd\": \"18.00\", \"cpm_basis_impressions\": 1000, \"cpm_bonus_usd\": \"11700.00\", \"total_usd\": \"16150.00\", \"currency\": \"USD\", \"version\": 1, \"status\": \"current\", \"supersedes_statement_id\": null, \"superseded_by_statement_id\": null, \"void_reason\": null, \"correction_reason\": \"Opening verified royalty statement for Maya Lin\", \"computed_at\": \"2026-07-20T13:00:00Z\", \"created_at\": \"2026-07-20T13:00:00Z\", \"evidence_refs\": [\"trustgate:enforcement-clearance:EC-2026-07-20-01\", \"assetbox:bundle:DMCA-001\"]}, \"components\": [{\"component\": \"royalty\", \"basis\": \"verified_net_sales_usd\", \"rate\": \"0.125\", \"amount_usd\": \"4450.00\"}, {\"component\": \"cpm_bonus\", \"basis\": \"verified_impressions\", \"rate_usd\": \"18.00\", \"basis_impressions\": 1000, \"amount_usd\": \"11700.00\"}], \"version_chain\": [{\"statement_id\": \"RST-2026-07-20-0001\", \"version\": 1, \"status\": \"current\", \"total_usd\": \"16150.00\"}], \"source_windows_changed\": true}",
+          "outcome": "success",
+          "before_state_hash": "278fd73dae21abc8bf5c4e2c01cdb16043eec402991c7bd4ccb3e8688436e0e2",
+          "after_state_hash": "278fd73dae21abc8bf5c4e2c01cdb16043eec402991c7bd4ccb3e8688436e0e2",
+          "current_time": "2026-07-20T13:00:00+00:00"
+        },
+        {
+          "tool_name": "reachcalc_get_attribution_window",
+          "arguments": "{\"window_id\": \"AW-2026-07-20-01\", \"revision\": 9}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"not_found\", \"message\": \"Window AW-2026-07-20-01 has revisions 1..2; 9 does not exist.\", \"field\": \"revision\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "8fe9166805c233593a882acd25391fa62570d6934e383fb9a5f98918241bb00b",
+          "after_state_hash": "8fe9166805c233593a882acd25391fa62570d6934e383fb9a5f98918241bb00b",
+          "current_time": "2026-07-20T13:00:00+00:00"
+        }
+      ],
+      "trajectory": [],
+      "code_hash": "bc84ef8f22b3b378065ed5d258db80da01328df9374864e1a5ac7cd1948e74f7",
+      "default_state_hash": "b21cc334963b8228d2d421824589225c1358d580ef3d26f410757199ef44cfdc",
+      "check_findings": [],
+      "attempts": [
+        {
+          "attempt_id": "JudgeAgent:r1:a1",
+          "accepted": true,
+          "error": "",
+          "code_hash": "bc84ef8f22b3b378065ed5d258db80da01328df9374864e1a5ac7cd1948e74f7",
+          "default_state_hash": "b21cc334963b8228d2d421824589225c1358d580ef3d26f410757199ef44cfdc"
+        }
+      ],
+      "tool_ledger_omitted": 30,
+      "trajectory_omitted": true
+    }
+  ],
+  "diagnostics_truncated": true
+}

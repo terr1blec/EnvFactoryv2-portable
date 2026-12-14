@@ -1,0 +1,1561 @@
+{
+  "name": "CalendarGuard",
+  "description": "CalendarGuard is the chief-of-staff control surface for one executive coordinator at Horizon Executive Mobility & Life Concierge. It mirrors peer trip facts, evaluates the CNY 3,200 budget and dietary/safety policy gate, grants or revokes booking clearance, commits or supersedes atomic calendar itineraries, and dispatches client briefings.",
+  "domain": "general",
+  "entities": [
+    {
+      "name": "TripCase",
+      "role": "One principal/trip case anchoring identity, budget cap, workspace, mirrored peer evidence, and confirmed cost lines for the calendar and policy workflows.",
+      "visibility": "direct",
+      "lifecycle": "Seeded for USR-2026-309 at 09:00 local on 2026-09-24 with no evidence, cost lines, gate, clearance, commit, or dispatch. Read by get_trip_case; evidence and cost lines are changed only by mirror_case_evidence; budget_cap and case identity never change.",
+      "fields": [
+        {
+          "name": "case_ref",
+          "type": "string",
+          "description": "Principal case identifier; fixed as USR-2026-309."
+        },
+        {
+          "name": "coordinator_ref",
+          "type": "string",
+          "description": "Signed-in coordinator identity; fixed as CON-SH-04."
+        },
+        {
+          "name": "trip_date",
+          "type": "string",
+          "description": "Travel date in Asia/Shanghai; fixed as 2026-09-25."
+        },
+        {
+          "name": "timezone",
+          "type": "string",
+          "description": "Case time zone; Asia/Shanghai."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Case currency; CNY."
+        },
+        {
+          "name": "budget_cap",
+          "type": "number",
+          "description": "Maximum confirmed trip total in CNY; fixed as 3200.00 and compared at minor-unit precision."
+        },
+        {
+          "name": "workspace",
+          "type": "string",
+          "description": "Peer dossier workspace path; /concierge/2026-09-25/USR-2026-309/."
+        },
+        {
+          "name": "evidence",
+          "type": "array",
+          "description": "Read-only mirrored peer snapshots. Each item has evidence_ref, source_system (TransitStayHub|LocalLifeBox|PrefMemoryHub|GeoChronoEngine), source_ref, fact_type (itinerary_manifest|dining_delivery|preference_profile|geo_advisory), version_digest, payload object, received_at, and status (active|superseded)."
+        },
+        {
+          "name": "cost_lines",
+          "type": "array",
+          "description": "Budget lines extracted from active peer evidence. Each item has line_ref, category (rail|hotel|dining|delivery), amount in CNY at minor-unit precision, currency, status (confirmed|superseded), source_system, and source_ref."
+        }
+      ]
+    },
+    {
+      "name": "PolicyGateResult",
+      "role": "Immutable evaluation record that states whether the mirrored trip evidence satisfies the corporate budget, dietary, rail, hotel, timing, and delivery rules.",
+      "visibility": "direct",
+      "lifecycle": "Created only by verify_trip_policy_gate, including failed verdicts. Read by get_policy_gate. Never edited; later evaluations create new gate_refs.",
+      "fields": [
+        {
+          "name": "gate_ref",
+          "type": "string",
+          "description": "Unique policy evaluation identifier, for example GATE-0001."
+        },
+        {
+          "name": "case_ref",
+          "type": "string",
+          "description": "Case evaluated; USR-2026-309."
+        },
+        {
+          "name": "evidence_digests",
+          "type": "array",
+          "description": "Sorted source_system:fact_type:source_ref:version_digest strings for the active evidence evaluated."
+        },
+        {
+          "name": "policy_digest",
+          "type": "string",
+          "description": "Digest of the active preference rules plus case budget_cap and currency."
+        },
+        {
+          "name": "check_results",
+          "type": "array",
+          "description": "One item per check code, each {code, status: passed|failed, detail object}. Codes: BUDGET_CAP, CURRENCY_UNIT, EVIDENCE_COMPLETE, DIETARY_SAFETY, RAIL_CLASS_RULE, HOTEL_RULE, TIMING_FEASIBILITY, DELIVERY_LEAD_TIME."
+        },
+        {
+          "name": "verdict",
+          "type": "string",
+          "description": "passed when no check fails; failed otherwise."
+        },
+        {
+          "name": "blocking_check_codes",
+          "type": "array",
+          "description": "Sorted failed check codes; empty on pass."
+        },
+        {
+          "name": "evaluated_at",
+          "type": "string",
+          "description": "Evaluation timestamp from current_time, rendered with +08:00."
+        }
+      ]
+    },
+    {
+      "name": "BookingClearance",
+      "role": "Authorising artefact binding one case, one passed policy gate, the active evidence digest, the confirmed cost lines, and the derived itinerary content digest.",
+      "visibility": "direct",
+      "lifecycle": "Created by grant_booking_clearance only from a passed current gate. Read by get_clearance with computed effective_status (live|revoked|stale). Revoked by revoke_booking_clearance; recovery requires a new grant from a still-valid passed gate or a new gate after evidence changes.",
+      "fields": [
+        {
+          "name": "clearance_ref",
+          "type": "string",
+          "description": "Unique clearance identifier, for example CLR-0001."
+        },
+        {
+          "name": "case_ref",
+          "type": "string",
+          "description": "Case covered; USR-2026-309."
+        },
+        {
+          "name": "gate_ref",
+          "type": "string",
+          "description": "Passed PolicyGateResult used as grant basis."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "granted or revoked."
+        },
+        {
+          "name": "evidence_digest",
+          "type": "string",
+          "description": "Digest of active evidence at grant time; must match current evidence for the clearance to be live."
+        },
+        {
+          "name": "policy_digest",
+          "type": "string",
+          "description": "Policy digest at grant time; must match current policy for the clearance to be live."
+        },
+        {
+          "name": "content_digest",
+          "type": "string",
+          "description": "Digest of the six-block itinerary derived from active evidence; commit and briefing compare against it."
+        },
+        {
+          "name": "scope_digest",
+          "type": "string",
+          "description": "Digest of case_ref, evidence_digest, policy_digest, content_digest, and covered_line_refs."
+        },
+        {
+          "name": "covered_line_refs",
+          "type": "array",
+          "description": "Active confirmed cost line_refs covered by the clearance."
+        },
+        {
+          "name": "granted_at",
+          "type": "string",
+          "description": "Grant timestamp from current_time, rendered with +08:00."
+        },
+        {
+          "name": "revoked_at",
+          "type": "string",
+          "description": "Revocation timestamp or null while granted."
+        },
+        {
+          "name": "revocation_reason",
+          "type": "string",
+          "description": "Required non-empty reason when revoked; null otherwise."
+        }
+      ]
+    },
+    {
+      "name": "ItineraryCommit",
+      "role": "Atomic revision bundle identifying one complete calendar itinerary revision and its authorising clearance.",
+      "visibility": "direct",
+      "lifecycle": "Created by commit_calendar_itinerary for revision 1 only when no committed revision exists. Read by get_itinerary_commit. Superseded only by supersede_calendar_itinerary; at most one committed revision exists per case.",
+      "fields": [
+        {
+          "name": "commit_ref",
+          "type": "string",
+          "description": "Unique commit identifier, for example CMT-0001."
+        },
+        {
+          "name": "case_ref",
+          "type": "string",
+          "description": "Case committed; USR-2026-309."
+        },
+        {
+          "name": "revision",
+          "type": "integer",
+          "description": "Strictly increasing revision number starting at 1."
+        },
+        {
+          "name": "clearance_ref",
+          "type": "string",
+          "description": "Clearance used when this revision was committed."
+        },
+        {
+          "name": "block_refs",
+          "type": "array",
+          "description": "Six CalendarBlock block_refs in the atomic revision."
+        },
+        {
+          "name": "content_digest",
+          "type": "string",
+          "description": "Digest of the committed block set; must equal the granting clearance content_digest at commit time."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "committed or superseded."
+        },
+        {
+          "name": "committed_at",
+          "type": "string",
+          "description": "Commit timestamp from current_time, rendered with +08:00."
+        },
+        {
+          "name": "superseded_by",
+          "type": "string",
+          "description": "Replacement commit_ref when superseded; null while committed."
+        },
+        {
+          "name": "supersede_reason",
+          "type": "string",
+          "description": "Reason recorded when a later revision replaces this one; null otherwise."
+        }
+      ]
+    },
+    {
+      "name": "CalendarBlock",
+      "role": "One calendar event in an itinerary revision, supporting overlap detection, transfer-buffer validation, and itinerary readback.",
+      "visibility": "direct",
+      "lifecycle": "Created confirmed by commit_calendar_itinerary with sequence 0. On supersede, prior blocks become cancelled with sequence incremented; replacement blocks keep the same iCalUID with sequence+1. Read by get_itinerary_commit.",
+      "fields": [
+        {
+          "name": "block_ref",
+          "type": "string",
+          "description": "Local block identifier, unique per revision."
+        },
+        {
+          "name": "commit_ref",
+          "type": "string",
+          "description": "Owning ItineraryCommit."
+        },
+        {
+          "name": "iCalUID",
+          "type": "string",
+          "description": "Stable event UID across revisions, for example g7307-usr-2026-309-20260925@horizon.example."
+        },
+        {
+          "name": "sequence",
+          "type": "integer",
+          "description": "Revision sequence for the iCalUID; 0 for revision 1 and incremented by one on each supersede."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "confirmed or cancelled."
+        },
+        {
+          "name": "summary",
+          "type": "string",
+          "description": "Human-readable event title derived from the peer fact."
+        },
+        {
+          "name": "location",
+          "type": "string",
+          "description": "Human-readable place or route derived from the peer fact."
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "rail, transfer, checkin, delivery, dinner, or hotel."
+        },
+        {
+          "name": "source_system",
+          "type": "string",
+          "description": "Peer system that supplied the mirrored fact."
+        },
+        {
+          "name": "source_ref",
+          "type": "string",
+          "description": "Opaque peer record reference."
+        },
+        {
+          "name": "start",
+          "type": "object",
+          "description": "{dateTime: RFC 3339 with +08:00, timeZone: Asia/Shanghai}."
+        },
+        {
+          "name": "end",
+          "type": "object",
+          "description": "{dateTime: RFC 3339 with +08:00, timeZone: Asia/Shanghai}; end is exclusive."
+        },
+        {
+          "name": "transparency",
+          "type": "string",
+          "description": "opaque for busy blocks or transparent for informational blocks; only opaque blocks participate in overlap checks."
+        },
+        {
+          "name": "visibility",
+          "type": "string",
+          "description": "private for all derived blocks."
+        }
+      ]
+    },
+    {
+      "name": "BriefingDispatch",
+      "role": "Outbound client or assistant briefing record for one committed itinerary revision.",
+      "visibility": "direct",
+      "lifecycle": "Created sent by send_client_briefing only for the current committed revision with a live matching clearance. Read by list_briefing_dispatches. Marked superseded when a later revision supersedes the announced revision; never edited otherwise.",
+      "fields": [
+        {
+          "name": "dispatch_ref",
+          "type": "string",
+          "description": "Unique dispatch identifier, for example DSP-0001."
+        },
+        {
+          "name": "case_ref",
+          "type": "string",
+          "description": "Case briefed; USR-2026-309."
+        },
+        {
+          "name": "revision",
+          "type": "integer",
+          "description": "Committed itinerary revision announced."
+        },
+        {
+          "name": "audience",
+          "type": "string",
+          "description": "client or assistant."
+        },
+        {
+          "name": "channel",
+          "type": "string",
+          "description": "email, sms, or chat."
+        },
+        {
+          "name": "recipient_ref",
+          "type": "string",
+          "description": "USR-2026-309 for client audience; CON-SH-04 for assistant audience."
+        },
+        {
+          "name": "subject",
+          "type": "string",
+          "description": "Briefing subject, 1 to 200 characters."
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "Briefing body, 1 to 4000 characters."
+        },
+        {
+          "name": "sent_at",
+          "type": "string",
+          "description": "Dispatch timestamp from current_time, rendered with +08:00."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "sent or superseded."
+        },
+        {
+          "name": "idempotency_key",
+          "type": "string",
+          "description": "case_ref|revision|audience|channel; repeated sends return the existing row."
+        }
+      ]
+    },
+    {
+      "name": "ConciergeNote",
+      "role": "Append-only internal case note for the coordinator's audit trail; never sent to the principal.",
+      "visibility": "direct",
+      "lifecycle": "Created by post_concierge_note and read by list_concierge_notes. Never edited, deleted, or dispatched.",
+      "fields": [
+        {
+          "name": "note_ref",
+          "type": "string",
+          "description": "Unique note identifier, for example NOTE-0001."
+        },
+        {
+          "name": "case_ref",
+          "type": "string",
+          "description": "Case noted; USR-2026-309."
+        },
+        {
+          "name": "author_ref",
+          "type": "string",
+          "description": "Fixed coordinator identity CON-SH-04."
+        },
+        {
+          "name": "revision",
+          "type": "integer",
+          "description": "Optional referenced itinerary revision; null when not revision-specific."
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "Note text, 1 to 2000 characters."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Creation timestamp from current_time, rendered with +08:00."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "check_calendar_conflicts",
+      "goal": "Preview overlaps, timezone/date anomalies, and the rail-to-checkin transfer-buffer shortfall for a proposed block set before committing or superseding an itinerary.",
+      "behavior": "Precondition: case_ref exists and has one active geo_advisory evidence. Proposed blocks are checked with half-open opaque intervals: overlap only when start_a < end_b and start_b < end_a, so touching endpoints are allowed. The tool also checks against confirmed opaque CalendarBlocks already stored for the case. The rail-to-checkin rule requires a transfer block starting at the rail end and ending at or after rail end + geo transfer_minutes and at or before checkin start; otherwise INSUFFICIENT_TRANSFER_BUFFER. Timestamps not carrying +08:00 or using a non-Asia/Shanghai timeZone are reported as TIMEZONE_MISMATCH; non-hotel blocks whose local date is not trip_date are reported as DATE_MISMATCH. Returns conflicts, anomalies, and buffer_check without writing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Principal case identifier, for example USR-2026-309.",
+          "name": "case_ref",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Proposed blocks; each item needs category (rail|transfer|checkin|delivery| dinner|hotel) plus start and end as RFC 3339 date-time strings with a +08:00 offset, and may add transparency (opaque|transparent, default opaque) and location.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "boolean",
+                "integer",
+                "number",
+                "string",
+                "null"
+              ],
+              "nullable": true
+            }
+          },
+          "name": "blocks",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_ref": "USR-2026-309",
+            "checked_at": "2026-09-24T09:15:00+08:00",
+            "conflicts": [],
+            "anomalies": [],
+            "buffer_check": {
+              "required_minutes": 68,
+              "status": "satisfied",
+              "rail_block_index": 0,
+              "transfer_block_index": 1,
+              "checkin_block_index": 2
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 409,
+              "message": "Active geo_advisory evidence is required for transfer buffer check",
+              "field": "case_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "commit_calendar_itinerary",
+      "goal": "Atomically create the first committed calendar revision from a live clearance and the active peer evidence.",
+      "behavior": "Preconditions: case_ref exists; clearance_ref is granted and belongs to the case; clearance evidence_digest, policy_digest, content_digest, and covered_line_refs match current active evidence, policy, and confirmed CNY cost lines; no committed ItineraryCommit exists. Derives six blocks: rail from manifest rail_depart_at to rail_arrive_at; transfer from rail_arrive_at for geo transfer_minutes; checkin from geo checkin_deadline_at for 30 minutes; delivery from delivery_arrive_at for 10 minutes; dinner from dinner_start_at for 90 minutes; hotel from dinner end plus 30 minutes to next trip-date 08:00. Checks half-open overlaps, the rail-to-checkin transfer buffer, +08:00 offsets, and that every start is at or after current_time. On success creates a committed revision 1 and six confirmed blocks with sequence 0. Any failure leaves no commit and no blocks. Refuses when a committed revision already exists and directs the operator to supersede.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Principal case identifier, for example USR-2026-309.",
+          "name": "case_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Live clearance identifier from grant_booking_clearance.",
+          "name": "clearance_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "commit_ref": "CMT-0001",
+            "case_ref": "USR-2026-309",
+            "revision": 1,
+            "clearance_ref": "CLR-0001",
+            "block_refs": [
+              "BLK-0001",
+              "BLK-0002",
+              "BLK-0003",
+              "BLK-0004",
+              "BLK-0005",
+              "BLK-0006"
+            ],
+            "content_digest": "sha256:content",
+            "status": "committed",
+            "committed_at": "2026-09-24T09:30:00+08:00",
+            "superseded_by": null,
+            "supersede_reason": null,
+            "blocks": [
+              {
+                "block_ref": "BLK-0001",
+                "commit_ref": "CMT-0001",
+                "iCalUID": "g7307-usr-2026-309-20260925@horizon.example",
+                "sequence": 0,
+                "status": "confirmed",
+                "summary": "G7307 SHA-HQ -> HGH-EAST",
+                "location": "Shanghai Hongqiao Station -> Hangzhou East Station",
+                "category": "rail",
+                "source_system": "TransitStayHub",
+                "source_ref": "MANIFEST-USR-2026-309-R1",
+                "start": {
+                  "dateTime": "2026-09-25T10:48:00+08:00",
+                  "timeZone": "Asia/Shanghai"
+                },
+                "end": {
+                  "dateTime": "2026-09-25T11:36:00+08:00",
+                  "timeZone": "Asia/Shanghai"
+                },
+                "transparency": "opaque",
+                "visibility": "private"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 409,
+              "message": "A committed revision already exists; use supersede_calendar_itinerary",
+              "field": "case_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_clearance",
+      "goal": "Read a BookingClearance and its computed live, revoked, or stale status so the coordinator can decide whether commit, supersede, or briefing is still allowed.",
+      "behavior": "Precondition: case_ref exists. If clearance_ref is supplied it must belong to the case; otherwise the latest clearance is returned. effective_status is revoked when status is revoked; otherwise stale when evidence_digest, policy_digest, covered_line_refs, or content_digest no longer match current active evidence and confirmed cost lines; otherwise live. stale_reasons lists the mismatched dimensions. Read-only; it does not persist staleness.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Principal case identifier, for example USR-2026-309.",
+          "name": "case_ref",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional clearance identifier such as CLR-0001; omit for the latest.",
+          "nullable": true,
+          "name": "clearance_ref",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "clearance_ref": "CLR-0001",
+            "case_ref": "USR-2026-309",
+            "gate_ref": "GATE-0001",
+            "status": "granted",
+            "effective_status": "live",
+            "stale_reasons": [],
+            "evidence_digest": "sha256:ev",
+            "policy_digest": "sha256:pol",
+            "content_digest": "sha256:content",
+            "scope_digest": "sha256:scope",
+            "covered_line_refs": [
+              "RAIL-G7307",
+              "HOTEL-HTL-WESTLAKE-12",
+              "DINING-DIN-LAKESIDE-05",
+              "DELIVERY-PHM-HZ-03"
+            ],
+            "granted_at": "2026-09-24T09:25:00+08:00",
+            "revoked_at": null,
+            "revocation_reason": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "message": "Booking clearance not found",
+              "field": "clearance_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_itinerary_commit",
+      "goal": "Read the current committed itinerary or a specified historical revision, including its blocks and computed clearance status.",
+      "behavior": "Precondition: case_ref exists. When revision is omitted, returns the current committed revision; if none exists, refuses. When revision is supplied, returns that revision even if superseded. blocks includes confirmed and cancelled events. clearance_status is live when a live clearance matches the commit content_digest and current evidence; revoked when the relevant clearance is revoked; stale when evidence or cost lines no longer match; not_applicable for superseded revisions. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Principal case identifier, for example USR-2026-309.",
+          "name": "case_ref",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Optional revision number; omit for the current committed revision.",
+          "nullable": true,
+          "name": "revision",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "commit_ref": "CMT-0001",
+            "case_ref": "USR-2026-309",
+            "revision": 1,
+            "clearance_ref": "CLR-0001",
+            "block_refs": [
+              "BLK-0001",
+              "BLK-0002",
+              "BLK-0003",
+              "BLK-0004",
+              "BLK-0005",
+              "BLK-0006"
+            ],
+            "content_digest": "sha256:content",
+            "status": "committed",
+            "committed_at": "2026-09-24T09:30:00+08:00",
+            "superseded_by": null,
+            "supersede_reason": null,
+            "clearance_status": "live",
+            "blocks": [
+              {
+                "block_ref": "BLK-0001",
+                "commit_ref": "CMT-0001",
+                "iCalUID": "g7307-usr-2026-309-20260925@horizon.example",
+                "sequence": 0,
+                "status": "confirmed",
+                "summary": "G7307 SHA-HQ -> HGH-EAST",
+                "location": "Shanghai Hongqiao Station -> Hangzhou East Station",
+                "category": "rail",
+                "source_system": "TransitStayHub",
+                "source_ref": "MANIFEST-USR-2026-309-R1",
+                "start": {
+                  "dateTime": "2026-09-25T10:48:00+08:00",
+                  "timeZone": "Asia/Shanghai"
+                },
+                "end": {
+                  "dateTime": "2026-09-25T11:36:00+08:00",
+                  "timeZone": "Asia/Shanghai"
+                },
+                "transparency": "opaque",
+                "visibility": "private"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "message": "Itinerary revision not found",
+              "field": "revision"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_policy_gate",
+      "goal": "Read a stored PolicyGateResult by gate_ref or the latest gate for a case, so the coordinator can inspect check details and blocking codes later.",
+      "behavior": "Precondition: case_ref exists. If gate_ref is supplied it must belong to the case; otherwise the latest gate by evaluated_at and gate_ref is returned. Returns the full gate record. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Principal case identifier, for example USR-2026-309.",
+          "name": "case_ref",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional gate identifier such as GATE-0001; omit for the latest gate.",
+          "nullable": true,
+          "name": "gate_ref",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "gate_ref": "GATE-0001",
+            "case_ref": "USR-2026-309",
+            "verdict": "passed",
+            "blocking_check_codes": [],
+            "check_results": [
+              {
+                "code": "BUDGET_CAP",
+                "status": "passed",
+                "detail": {
+                  "total_amount": 1953.0,
+                  "budget_cap": 3200.0,
+                  "headroom": 1247.0
+                }
+              }
+            ],
+            "evidence_digests": [
+              "TransitStayHub:itinerary_manifest:MANIFEST-USR-2026-309-R1:sha256:abc"
+            ],
+            "policy_digest": "sha256:def",
+            "evaluated_at": "2026-09-24T09:20:00+08:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "message": "Policy gate not found",
+              "field": "gate_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_trip_case",
+      "goal": "Read the case identity, budget cap, workspace, mirrored peer evidence, active cost lines, and current gate/clearance/commit references before policy, clearance, itinerary, or briefing operations.",
+      "behavior": "Precondition: case_ref exists. Returns the TripCase with evidence newest first and cost_lines with status. latest_gate_ref, latest_clearance_ref, current_commit_ref, and current_revision are null when absent. Read-only; it does not return the full gate, clearance, or itinerary objects.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Principal case identifier; use USR-2026-309 for the opening case.",
+          "name": "case_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_ref": "USR-2026-309",
+            "coordinator_ref": "CON-SH-04",
+            "trip_date": "2026-09-25",
+            "timezone": "Asia/Shanghai",
+            "currency": "CNY",
+            "budget_cap": 3200.0,
+            "workspace": "/concierge/2026-09-25/USR-2026-309/",
+            "evidence": [
+              {
+                "evidence_ref": "EV-0001",
+                "source_system": "TransitStayHub",
+                "source_ref": "MANIFEST-USR-2026-309-R1",
+                "fact_type": "itinerary_manifest",
+                "version_digest": "sha256:abc",
+                "payload": {
+                  "rail_service": "G7307",
+                  "rail_class": "First Class",
+                  "quiet_car": true,
+                  "seat_position": "window",
+                  "rail_depart_at": "2026-09-25T10:48:00+08:00",
+                  "rail_arrive_at": "2026-09-25T11:36:00+08:00",
+                  "hotel_ref": "HTL-WESTLAKE-12",
+                  "hotel_non_smoking_floor": 14,
+                  "hotel_distance_km": 1.1,
+                  "manifest_status": "confirmed",
+                  "cost_lines": [
+                    {
+                      "line_ref": "RAIL-G7307",
+                      "category": "rail",
+                      "amount": 117.0,
+                      "currency": "CNY",
+                      "status": "confirmed"
+                    }
+                  ]
+                },
+                "status": "active",
+                "received_at": "2026-09-24T09:10:00+08:00"
+              }
+            ],
+            "cost_lines": [
+              {
+                "line_ref": "RAIL-G7307",
+                "category": "rail",
+                "amount": 117.0,
+                "currency": "CNY",
+                "status": "confirmed",
+                "source_system": "TransitStayHub",
+                "source_ref": "MANIFEST-USR-2026-309-R1"
+              }
+            ],
+            "latest_gate_ref": null,
+            "latest_clearance_ref": null,
+            "current_commit_ref": null,
+            "current_revision": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "message": "Trip case not found",
+              "field": "case_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "grant_booking_clearance",
+      "goal": "Convert a current passed policy gate into an authorising BookingClearance that can support the first commit or a re-clearance after revocation.",
+      "behavior": "Preconditions: case_ref exists; gate_ref belongs to the case and has verdict passed; the gate evidence_digests and policy_digest still match current active evidence and policy; active confirmed cost lines are all CNY and sum at or below 3200.00; derived six-block content_digest can be computed from active evidence. Creates a granted BookingClearance with evidence_digest, policy_digest, content_digest, scope_digest, and covered_line_refs. If an identical live clearance already exists for the same gate and scope, returns it. Refuses with no grant when the gate is failed, stale, over cap, missing lines, or non-CNY.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Principal case identifier, for example USR-2026-309.",
+          "name": "case_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Passed gate identifier returned by verify_trip_policy_gate.",
+          "name": "gate_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "clearance_ref": "CLR-0001",
+            "case_ref": "USR-2026-309",
+            "gate_ref": "GATE-0001",
+            "status": "granted",
+            "evidence_digest": "sha256:ev",
+            "policy_digest": "sha256:pol",
+            "content_digest": "sha256:content",
+            "scope_digest": "sha256:scope",
+            "covered_line_refs": [
+              "RAIL-G7307",
+              "HOTEL-HTL-WESTLAKE-12",
+              "DINING-DIN-LAKESIDE-05",
+              "DELIVERY-PHM-HZ-03"
+            ],
+            "granted_at": "2026-09-24T09:25:00+08:00",
+            "revoked_at": null,
+            "revocation_reason": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 412,
+              "message": "Gate evidence no longer matches active case evidence",
+              "field": "gate_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_briefing_dispatches",
+      "goal": "List briefing dispatch records for a case, optionally filtered by itinerary revision, so the coordinator can observe sent and superseded briefings.",
+      "behavior": "Precondition: case_ref exists. Returns dispatches newest first, optionally only for the supplied revision. page_size defaults to 20 with a maximum of 50; page_token is an opaque cursor from a prior response. next_page_token is null when no further rows exist. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Principal case identifier, for example USR-2026-309.",
+          "name": "case_ref",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Optional itinerary revision filter.",
+          "nullable": true,
+          "name": "revision",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, default 20, maximum 50.",
+          "name": "page_size",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opaque cursor returned as next_page_token by a previous call.",
+          "nullable": true,
+          "name": "page_token",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_ref": "USR-2026-309",
+            "dispatches": [
+              {
+                "dispatch_ref": "DSP-0002",
+                "case_ref": "USR-2026-309",
+                "revision": 2,
+                "audience": "client",
+                "channel": "email",
+                "recipient_ref": "USR-2026-309",
+                "subject": "Revised Hangzhou itinerary",
+                "body": "Dr. Lin, the revised itinerary is confirmed.",
+                "sent_at": "2026-09-24T10:05:00+08:00",
+                "status": "sent",
+                "idempotency_key": "USR-2026-309|2|client|email"
+              }
+            ],
+            "next_page_token": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "message": "Trip case not found",
+              "field": "case_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_concierge_notes",
+      "goal": "List internal case notes newest first so the coordinator can review the audit trail without dispatching them.",
+      "behavior": "Precondition: case_ref exists. Returns notes newest first. page_size defaults to 20 with a maximum of 50; page_token is an opaque cursor from a prior response. next_page_token is null when no further rows exist. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Principal case identifier, for example USR-2026-309.",
+          "name": "case_ref",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Page size, default 20, maximum 50.",
+          "name": "page_size",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opaque cursor returned as next_page_token by a previous call.",
+          "nullable": true,
+          "name": "page_token",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_ref": "USR-2026-309",
+            "notes": [
+              {
+                "note_ref": "NOTE-0001",
+                "case_ref": "USR-2026-309",
+                "author_ref": "CON-SH-04",
+                "revision": 2,
+                "body": "Rebooked to the earlier service and superseded the prior briefing.",
+                "created_at": "2026-09-24T10:06:00+08:00"
+              }
+            ],
+            "next_page_token": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "message": "Trip case not found",
+              "field": "case_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "mirror_case_evidence",
+      "goal": "Receive and store one read-only peer fact snapshot so CalendarGuard can evaluate policy, derive the itinerary, and preserve provenance without altering the peer record.",
+      "behavior": "Precondition: case_ref exists. source_system must match fact_type: itinerary_manifest=TransitStayHub; dining_delivery=LocalLifeBox; preference_profile=PrefMemoryHub; geo_advisory=GeoChronoEngine. The payload must contain the fact-specific keys. Any active evidence with the same source_system and fact_type is superseded; supersedes_evidence_ref, when supplied, must identify another active evidence item in this case and is also superseded. The new snapshot becomes active. For itinerary_manifest and dining_delivery, payload.cost_lines is extracted into active confirmed cost_lines; prior cost lines from superseded evidence become superseded. A repeated call with the same source_system, fact_type, source_ref, and version_digest returns the existing active evidence without duplication. Refuses with no state change on unknown case, source/fact mismatch, missing required payload key, invalid cost line, or duplicate active line_ref that is not being superseded.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Principal case identifier, for example USR-2026-309.",
+          "name": "case_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Peer producer name; must match fact_type (itinerary_manifest from TransitStayHub, dining_delivery from LocalLifeBox, preference_profile from PrefMemoryHub, geo_advisory from GeoChronoEngine).",
+          "name": "source_system",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Opaque peer record reference, for example MANIFEST-USR-2026-309-R1.",
+          "name": "source_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of itinerary_manifest, dining_delivery, preference_profile, geo_advisory.",
+          "name": "fact_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Peer revision digest; enables idempotent re-mirroring.",
+          "name": "version_digest",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Fact object. itinerary_manifest needs rail_service, rail_class, quiet_car, seat_position, rail_depart_at, rail_arrive_at, hotel_ref, hotel_non_smoking_floor, hotel_distance_km, manifest_status, cost_lines[] and may add rail_from_ref, rail_to_ref, rail_from_name, rail_to_name, hotel_name. dining_delivery needs restaurant_ref, zero_chili, zero_shellfish, dinner_start_at, guests, delivery_ref, delivery_item, delivery_caffeine_free, delivery_electrolyte, delivery_stomach_care, delivery_arrive_at, delivery_destination_ref, reservation_status, delivery_status, cost_lines[] and may add dinner_location, delivery_destination_name. preference_profile needs profile_status, dietary_rule, zero_chili_required, zero_shellfish_required, non_spicy_required, low_sodium_required, rail_rule {rail_class, quiet_car, seat_position}, hotel_rule {min_floor, max_distance_km}, delivery_lead_minutes, noise_excluded[]. geo_advisory needs transfer_minutes, weather_buffer_minutes, latest_arrival_at, checkin_deadline_at, advisory_status and may add venue_ref, venue_name. Each cost line needs line_ref, category (rail|hotel|dining|delivery), amount, currency and status \"confirmed\".",
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": [
+                      "boolean",
+                      "integer",
+                      "number",
+                      "string",
+                      "null"
+                    ],
+                    "nullable": true
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": {
+                  "type": [
+                    "boolean",
+                    "integer",
+                    "number",
+                    "string",
+                    "null"
+                  ],
+                  "nullable": true
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "nullable": true
+          },
+          "name": "payload",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional extra active evidence_ref to retire in the same call.",
+          "nullable": true,
+          "name": "supersedes_evidence_ref",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_ref": "USR-2026-309",
+            "evidence": {
+              "evidence_ref": "EV-0001",
+              "source_system": "TransitStayHub",
+              "source_ref": "MANIFEST-USR-2026-309-R1",
+              "fact_type": "itinerary_manifest",
+              "version_digest": "sha256:abc",
+              "payload": {
+                "rail_service": "G7307",
+                "rail_class": "First Class",
+                "quiet_car": true,
+                "seat_position": "window",
+                "rail_depart_at": "2026-09-25T10:48:00+08:00",
+                "rail_arrive_at": "2026-09-25T11:36:00+08:00",
+                "hotel_ref": "HTL-WESTLAKE-12",
+                "hotel_non_smoking_floor": 14,
+                "hotel_distance_km": 1.1,
+                "manifest_status": "confirmed",
+                "cost_lines": [
+                  {
+                    "line_ref": "RAIL-G7307",
+                    "category": "rail",
+                    "amount": 117.0,
+                    "currency": "CNY",
+                    "status": "confirmed"
+                  }
+                ]
+              },
+              "status": "active",
+              "received_at": "2026-09-24T09:10:00+08:00"
+            },
+            "cost_lines": [
+              {
+                "line_ref": "RAIL-G7307",
+                "category": "rail",
+                "amount": 117.0,
+                "currency": "CNY",
+                "status": "confirmed",
+                "source_system": "TransitStayHub",
+                "source_ref": "MANIFEST-USR-2026-309-R1"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "message": "payload missing required key: rail_arrive_at",
+              "field": "payload"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "post_concierge_note",
+      "goal": "Append an internal coordinator note to the case for audit and later readback without dispatching anything to the principal.",
+      "behavior": "Precondition: case_ref exists and body is 1 to 2000 characters. If revision is supplied, an ItineraryCommit with that revision must exist for the case, including a superseded revision. Creates an immutable ConciergeNote authored by CON-SH-04. Does not change clearance, itinerary, or briefing state and never sends to the client.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Principal case identifier, for example USR-2026-309.",
+          "name": "case_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Note text, 1 to 2000 characters.",
+          "name": "body",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Optional itinerary revision the note refers to; must exist for the case.",
+          "nullable": true,
+          "name": "revision",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "note_ref": "NOTE-0001",
+            "case_ref": "USR-2026-309",
+            "author_ref": "CON-SH-04",
+            "revision": 2,
+            "body": "Rebooked to the earlier service and superseded the prior briefing.",
+            "created_at": "2026-09-24T10:06:00+08:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "message": "Revision not found for case",
+              "field": "revision"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "revoke_booking_clearance",
+      "goal": "Explicitly revoke a grant so no new commit, supersede, or briefing can rely on it until a new passed gate and grant restore clearance.",
+      "behavior": "Precondition: clearance_ref exists. A granted clearance becomes revoked with revoked_at from current_time and the required non-empty reason. If already revoked, returns the existing revoked record and does not change its reason. Revocation does not delete the clearance or rewrite prior itinerary blocks; get_itinerary_commit and get_clearance expose the resulting revoked or stale state. Refuses unknown clearance or empty reason.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Clearance to revoke, for example CLR-0001.",
+          "name": "clearance_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty revocation reason, 1 to 500 characters.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "clearance_ref": "CLR-0001",
+            "case_ref": "USR-2026-309",
+            "gate_ref": "GATE-0001",
+            "status": "revoked",
+            "evidence_digest": "sha256:ev",
+            "policy_digest": "sha256:pol",
+            "content_digest": "sha256:content",
+            "scope_digest": "sha256:scope",
+            "covered_line_refs": [
+              "RAIL-G7307",
+              "HOTEL-HTL-WESTLAKE-12",
+              "DINING-DIN-LAKESIDE-05",
+              "DELIVERY-PHM-HZ-03"
+            ],
+            "granted_at": "2026-09-24T09:25:00+08:00",
+            "revoked_at": "2026-09-24T09:40:00+08:00",
+            "revocation_reason": "Principal changed arrival plan"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "message": "Booking clearance not found",
+              "field": "clearance_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "send_client_briefing",
+      "goal": "Dispatch the confirmed itinerary revision to the principal or assistant over a chosen channel and record the sent briefing for later readback.",
+      "behavior": "Preconditions: case_ref exists; revision is the current committed revision; a live BookingClearance matches the commit content_digest and current evidence; subject is 1 to 200 characters and body is 1 to 4000 characters. recipient_ref is derived internally as case_ref for audience client and coordinator_ref for audience assistant. Idempotent per case_ref|revision|audience|channel: if that dispatch already exists, returns the existing sent record without resending. Refuses superseded or unknown revisions, missing live clearance, or empty subject/body.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Principal case identifier, for example USR-2026-309.",
+          "name": "case_ref",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Committed itinerary revision to announce.",
+          "name": "revision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "client (principal) or assistant (coordinator).",
+          "enum": [
+            "client",
+            "assistant"
+          ],
+          "name": "audience",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "email, sms or chat.",
+          "enum": [
+            "email",
+            "sms",
+            "chat"
+          ],
+          "name": "channel",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Briefing subject, 1 to 200 characters.",
+          "name": "subject",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Briefing body, 1 to 4000 characters.",
+          "name": "body",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "dispatch_ref": "DSP-0002",
+            "case_ref": "USR-2026-309",
+            "revision": 2,
+            "audience": "client",
+            "channel": "email",
+            "recipient_ref": "USR-2026-309",
+            "subject": "Revised Hangzhou itinerary",
+            "body": "Dr. Lin, the revised itinerary is confirmed.",
+            "sent_at": "2026-09-24T10:05:00+08:00",
+            "status": "sent",
+            "idempotency_key": "USR-2026-309|2|client|email"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 409,
+              "message": "Revision is not the current committed revision",
+              "field": "revision"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "supersede_calendar_itinerary",
+      "goal": "Atomically replace the current committed itinerary with a new revision after evidence changes or re-clearance.",
+      "behavior": "Preconditions: case_ref exists; a committed revision exists; clearance_ref is live and matches current evidence, policy, confirmed cost lines, and the newly derived six-block content_digest; supersede_reason is non-empty. Derives the new block set from current active evidence. Checks conflicts against confirmed opaque blocks excluding the revision being replaced; checks internal overlaps and the rail-to-checkin transfer buffer; requires all new starts at or after current_time. On success marks the prior commit superseded, cancels its six blocks with the same iCalUIDs and sequence+1, creates revision N+1 with confirmed blocks at sequence+1, and marks all BriefingDispatch rows for the prior revision superseded. Partial supersede, in-place block edits, and reuse of an iCalUID without a higher sequence are refused with no state change.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Principal case identifier, for example USR-2026-309.",
+          "name": "case_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Live clearance for the replacement evidence from grant_booking_clearance.",
+          "name": "clearance_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty reason, 1 to 500 characters.",
+          "name": "supersede_reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "commit_ref": "CMT-0002",
+            "case_ref": "USR-2026-309",
+            "revision": 2,
+            "clearance_ref": "CLR-0002",
+            "block_refs": [
+              "BLK-0011",
+              "BLK-0012",
+              "BLK-0013",
+              "BLK-0014",
+              "BLK-0015",
+              "BLK-0016"
+            ],
+            "content_digest": "sha256:content2",
+            "status": "committed",
+            "committed_at": "2026-09-24T10:00:00+08:00",
+            "superseded_by": null,
+            "supersede_reason": null,
+            "superseded_commit_ref": "CMT-0001",
+            "superseded_briefing_refs": [
+              "DSP-0001"
+            ],
+            "blocks": [
+              {
+                "block_ref": "BLK-0011",
+                "commit_ref": "CMT-0002",
+                "iCalUID": "g7307-usr-2026-309-20260925@horizon.example",
+                "sequence": 1,
+                "status": "confirmed",
+                "summary": "G7307 SHA-HQ -> HGH-EAST",
+                "location": "Shanghai Hongqiao Station -> Hangzhou East Station",
+                "category": "rail",
+                "source_system": "TransitStayHub",
+                "source_ref": "MANIFEST-USR-2026-309-R2",
+                "start": {
+                  "dateTime": "2026-09-25T10:48:00+08:00",
+                  "timeZone": "Asia/Shanghai"
+                },
+                "end": {
+                  "dateTime": "2026-09-25T11:36:00+08:00",
+                  "timeZone": "Asia/Shanghai"
+                },
+                "transparency": "opaque",
+                "visibility": "private"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 412,
+              "message": "Clearance is not live for current evidence",
+              "field": "clearance_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "verify_trip_policy_gate",
+      "goal": "Evaluate the mirrored trip evidence against the corporate budget cap, CNY conformity, evidence completeness, dietary safety, rail class, hotel rule, timing feasibility, and delivery lead-time rules, and store the result.",
+      "behavior": "Precondition: case_ref exists. Reads active evidence and active confirmed cost lines. It always creates a new immutable PolicyGateResult, even when the verdict is failed. BUDGET_CAP sums active confirmed cost line amounts at minor-unit precision and fails above 3200.00. CURRENCY_UNIT fails on any non-CNY or missing amount. EVIDENCE_COMPLETE requires one active evidence per fact type and one active confirmed line each for rail, hotel, dining, and delivery. DIETARY_SAFETY requires the preference_profile zero-chili and zero-shellfish requirements plus dining_delivery zero_chili and zero_shellfish true with confirmed reservation. RAIL_CLASS_RULE requires First Class, quiet_car true, and window in both the active preference rail_rule and itinerary manifest. HOTEL_RULE requires non-smoking floor at or above 10 and distance at or below 2.5 km from POI-HZ-SUMMIT. TIMING_FEASIBILITY requires +08:00 timestamps, rail_arrive_at at or before geo latest_arrival_at, and latest_arrival_at + transfer_minutes equal to or before checkin_deadline_at. DELIVERY_LEAD_TIME requires delivery_arrive_at exactly 30 minutes before dinner_start_at, the active profile lead of 30 minutes, and caffeine-free electrolyte stomach-care delivery fields true. Returns the gate and blocking codes; it does not grant clearance.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Principal case identifier, for example USR-2026-309.",
+          "name": "case_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "gate_ref": "GATE-0001",
+            "case_ref": "USR-2026-309",
+            "verdict": "passed",
+            "blocking_check_codes": [],
+            "check_results": [
+              {
+                "code": "BUDGET_CAP",
+                "status": "passed",
+                "detail": {
+                  "total_amount": 1953.0,
+                  "budget_cap": 3200.0,
+                  "headroom": 1247.0
+                }
+              }
+            ],
+            "evidence_digests": [
+              "TransitStayHub:itinerary_manifest:MANIFEST-USR-2026-309-R1:sha256:abc"
+            ],
+            "policy_digest": "sha256:def",
+            "evaluated_at": "2026-09-24T09:20:00+08:00"
+          }
+        },
+        {
+          "label": "failed_gate",
+          "writes": true,
+          "return": {
+            "gate_ref": "GATE-0002",
+            "case_ref": "USR-2026-309",
+            "verdict": "failed",
+            "blocking_check_codes": [
+              "BUDGET_CAP",
+              "DIETARY_SAFETY"
+            ],
+            "check_results": [
+              {
+                "code": "BUDGET_CAP",
+                "status": "failed",
+                "detail": {
+                  "total_amount": 3300.0,
+                  "budget_cap": 3200.0,
+                  "headroom": -100.0
+                }
+              },
+              {
+                "code": "DIETARY_SAFETY",
+                "status": "failed",
+                "detail": {
+                  "reason": "zero_shellfish verification missing"
+                }
+              }
+            ],
+            "evidence_digests": [
+              "LocalLifeBox:dining_delivery:DINNER-USR-2026-309-R1:sha256:ghi"
+            ],
+            "policy_digest": "sha256:def",
+            "evaluated_at": "2026-09-24T09:22:00+08:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "message": "Trip case not found",
+              "field": "case_ref"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

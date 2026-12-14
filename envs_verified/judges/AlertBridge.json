@@ -1,0 +1,2248 @@
+{
+  "env_name": "AlertBridge",
+  "registered": true,
+  "run_id": "20261213_182753_db20d469",
+  "outcome": "admitted",
+  "reason": "",
+  "iterations": 2,
+  "judge_rounds": 1,
+  "member_cases_used": 2,
+  "incomplete": false,
+  "code_sha256": "a5946b9a63cb74f5c8406a56272b4d4fe5a130d687aceafcc147d9c6d8410736",
+  "finished_at": "2026-12-13T10:29:18Z",
+  "operation_id": "4c7fb45abb0d41b89f97e82a44c47688",
+  "artifact": "ecosystem_pilot/envs/judges/AlertBridge.json",
+  "static_grade": {
+    "status": "unassessed",
+    "reason": "not_run"
+  },
+  "history": {
+    "version": 1,
+    "events": [
+      {
+        "sequence": 1,
+        "kind": "judge",
+        "judge_round": 1,
+        "iteration": 1,
+        "code_sha256": "a5946b9a63cb74f5c8406a56272b4d4fe5a130d687aceafcc147d9c6d8410736",
+        "sketch_sha256": "6607f9e88967b7d08211eac9c7d790caa586167694fefc21de95de85814178bc",
+        "default_state_sha256": "7f7ead78314f032ca41d11cd36849c8fbd5697e8d4de06851cdc02b7bc8b1d4a",
+        "status": "complete",
+        "incomplete": false,
+        "reason": "",
+        "decision": true,
+        "checklist": [
+          {
+            "id": "S1",
+            "decision": true
+          },
+          {
+            "id": "L1",
+            "decision": true
+          },
+          {
+            "id": "L2",
+            "decision": true
+          },
+          {
+            "id": "L3",
+            "decision": true
+          },
+          {
+            "id": "L4",
+            "decision": true
+          },
+          {
+            "id": "L5",
+            "decision": true
+          },
+          {
+            "id": "L6",
+            "decision": true
+          },
+          {
+            "id": "G1",
+            "decision": true
+          },
+          {
+            "id": "G2",
+            "decision": true
+          },
+          {
+            "id": "G3",
+            "decision": true
+          },
+          {
+            "id": "G4",
+            "decision": true
+          }
+        ],
+        "resolutions": [],
+        "detail": {
+          "decision": true,
+          "feedback": "",
+          "checklist_items": [
+            {
+              "id": "S1",
+              "decision": true,
+              "evidence": "Coherent single-operator console: RSP-COMMS seeded coordinator; reference responders/merchants discoverable, then page→ack, w[TRUNCATED]"
+            },
+            {
+              "id": "L1",
+              "decision": true,
+              "evidence": "All 17 tools hit success on reachable state: list_oncall_responders/list_merchant_contacts/get_incident_communications/search[TRUNCATED]"
+            },
+            {
+              "id": "L2",
+              "decision": true,
+              "evidence": "Time boundary: after advance to 2026-07-21T02:00Z (Dana's half-open window end) list_oncall_responders=[] and a fresh-key pag[TRUNCATED]"
+            },
+            {
+              "truncated_items": 8
+            }
+          ],
+          "truncated_fields": 8,
+          "truncated": true
+        },
+        "truncated": true
+      }
+    ]
+  },
+  "guidelines": [
+    "A page, acknowledgement, war-room membership, or channel message is a communication fact only: `page_oncall_responder` may dispatch only to a responder whose half-open on-call window contains current_time, and `record_page_acknowledgement` must come from that same responder no earlier than dispatch and no later than current_time; no AlertBridge record or tool grants, implies, or accepts clearance, production access, containment authority, severity, or incident resolution.",
+    "Merchant notices are append-only per merchant and incident: `send_merchant_notice` creates increasing versions and never edits a prior notice; a correction must name `supersedes_notice_ref` and, when it restates measured figures, cite an `impact_calculation_ref` different from the superseded notice's, while a recipient-only correction with no measured figures may reuse that reference; `record_notice_delivery` only moves `accepted` to `delivered` or `failed` and never changes content.",
+    "For a service, only one non-resolved published advisory may exist at a time: `publish_status_advisory` refuses while one is active, `advance_advisory_status` and `supersede_status_advisory` require the caller's `expected_version` to match the current published version, and `withdraw_status_advisory` terminates only that current version; supersession marks the old version `superseded` and creates a new numbered published version, while withdrawal retains the record as `withdrawn`.",
+    "Incident-scoped records preserve `INC-2026-0720-01` and the shared service, cluster, and window values, and every merchant notice or advisory that quotes measured p99 or a service credit must carry the cited `impact_calculation_ref`, window, unit-labeled p99, and error classes; a superseding advisory must cite a different calculation reference from the version it replaces."
+  ],
+  "draft_sketch": {
+    "name": "AlertBridge",
+    "description": "CascadePay Cloud Operations' incident communications console for one coordinator: page on-call responders, record acknowledgements, run the incident war room, send versioned merchant notices, and publish, advance, supersede, or withdraw public status advisories that cite peer incident and impact-calculation references.",
+    "domain": "security",
+    "entities": [
+      {
+        "name": "Responder",
+        "role": "Authoritative on-call and function directory used to page the correct person and to invite people into the incident war room.",
+        "visibility": "direct",
+        "lifecycle": "Seeded reference data read by list_oncall_responders, page_oncall_responder, and invite_channel_member; never mutated by AlertBridge.",
+        "fields": [
+          {
+            "name": "responder_id",
+            "type": "string",
+            "description": "Stable roster identifier used to page or invite a person, e.g. RSP-DANA."
+          },
+          {
+            "name": "display_name",
+            "type": "string",
+            "description": "Human-readable responder name copied into pages and channel membership."
+          },
+          {
+            "name": "team",
+            "type": "string",
+            "description": "Function such as Diagnostics & Forensics, Security, Reliability & SLA, Communications, or Incident Command."
+          },
+          {
+            "name": "email",
+            "type": "string",
+            "description": "Roster contact email used in page and membership display."
+          },
+          {
+            "name": "schedule_name",
+            "type": "string",
+            "description": "On-call schedule label copied into a dispatched page."
+          },
+          {
+            "name": "escalation_level",
+            "type": "integer",
+            "description": "Escalation level in the referenced schedule; lower numbers are primary."
+          },
+          {
+            "name": "on_call_start",
+            "type": "string",
+            "description": "ISO-8601 timestamp with offset marking the inclusive start of the on-call window."
+          },
+          {
+            "name": "on_call_end",
+            "type": "string",
+            "description": "ISO-8601 timestamp with offset marking the exclusive end of the on-call window."
+          },
+          {
+            "name": "notification_channels",
+            "type": "array",
+            "description": "Channels AlertBridge records as used for this person, such as push, sms, phone, or email."
+          }
+        ]
+      },
+      {
+        "name": "MerchantAccount",
+        "role": "Authoritative merchant contact directory used to validate and address targeted incident notices.",
+        "visibility": "direct",
+        "lifecycle": "Seeded reference data read by list_merchant_contacts and send_merchant_notice; never mutated by AlertBridge.",
+        "fields": [
+          {
+            "name": "merchant_id",
+            "type": "string",
+            "description": "Stable merchant identifier, e.g. MRC-HARBORLINE."
+          },
+          {
+            "name": "name",
+            "type": "string",
+            "description": "Merchant display name, e.g. Harborline Wholesale."
+          },
+          {
+            "name": "tier",
+            "type": "string",
+            "description": "Contract tier, e.g. Enterprise."
+          },
+          {
+            "name": "contacts",
+            "type": "array",
+            "description": "Merchant contacts, each with contact_id, name, role, and email; send_merchant_notice accepts only these emails."
+          }
+        ]
+      },
+      {
+        "name": "PageDispatch",
+        "role": "One urgent notification of one responder about one incident scope, including the acknowledgement that proves the responder saw the page.",
+        "visibility": "direct",
+        "lifecycle": "Created as triggered by page_oncall_responder; record_page_acknowledgement moves it to acknowledged; read by get_incident_communications; no deletion or resolution state.",
+        "fields": [
+          {
+            "name": "page_id",
+            "type": "string",
+            "description": "Local page identifier returned by page_oncall_responder and used for acknowledgement."
+          },
+          {
+            "name": "dedup_key",
+            "type": "string",
+            "description": "incident_ref + responder_id + incident_scope_start; one active page per key."
+          },
+          {
+            "name": "incident_ref",
+            "type": "string",
+            "description": "Incident business key such as INC-2026-0720-01; never an IncidentHub internal record ID."
+          },
+          {
+            "name": "service",
+            "type": "string",
+            "description": "Affected service copied into the page, e.g. checkout-edge."
+          },
+          {
+            "name": "cluster",
+            "type": "string",
+            "description": "Affected cluster copied into the page, e.g. usw2-prod-01."
+          },
+          {
+            "name": "suspect_config",
+            "type": "string",
+            "description": "Suspected change reference copied into the page, e.g. CFG-2026-0720A."
+          },
+          {
+            "name": "incident_scope_start",
+            "type": "string",
+            "description": "ISO-8601 start of the incident scope, e.g. 2026-07-20T15:42:00Z."
+          },
+          {
+            "name": "responder_id",
+            "type": "string",
+            "description": "Paged responder from the on-call roster."
+          },
+          {
+            "name": "responder_name",
+            "type": "string",
+            "description": "Responder display name at dispatch time."
+          },
+          {
+            "name": "schedule_name",
+            "type": "string",
+            "description": "On-call schedule label at dispatch time."
+          },
+          {
+            "name": "escalation_level",
+            "type": "integer",
+            "description": "Escalation level at dispatch time."
+          },
+          {
+            "name": "urgency",
+            "type": "string",
+            "description": "high or low."
+          },
+          {
+            "name": "title",
+            "type": "string",
+            "description": "Short page title, e.g. checkout-edge 429/503 retry storm."
+          },
+          {
+            "name": "details",
+            "type": "string",
+            "description": "Free-text page details carrying the suspect principal and observed error classes."
+          },
+          {
+            "name": "notification_channels",
+            "type": "array",
+            "description": "Channels recorded as used, copied from the responder roster."
+          },
+          {
+            "name": "dispatched_at",
+            "type": "string",
+            "description": "ISO-8601 dispatch instant, set from current_time."
+          },
+          {
+            "name": "status",
+            "type": "string",
+            "description": "triggered or acknowledged."
+          },
+          {
+            "name": "acknowledged_by",
+            "type": "string",
+            "description": "Responder ID that acknowledged; null until acknowledged."
+          },
+          {
+            "name": "acknowledged_at",
+            "type": "string",
+            "description": "ISO-8601 acknowledgement instant; null until acknowledged."
+          },
+          {
+            "name": "acknowledgement_note",
+            "type": "string",
+            "description": "Optional acknowledgement note; null when absent."
+          }
+        ]
+      },
+      {
+        "name": "WarRoomChannel",
+        "role": "The internal incident room with its membership, used for collaboration and as the searchable record of coordinator updates.",
+        "visibility": "direct",
+        "lifecycle": "Created by create_war_room with the coordinator as first member; invite_channel_member appends members; post_channel_message and reply_thread_message add messages; read by get_incident_communications.",
+        "fields": [
+          {
+            "name": "channel_id",
+            "type": "string",
+            "description": "Local channel identifier, e.g. WR-2026-0720-01."
+          },
+          {
+            "name": "name",
+            "type": "string",
+            "description": "Deterministic slug, normally the incident-key slug such as inc-2026-0720-01."
+          },
+          {
+            "name": "incident_ref",
+            "type": "string",
+            "description": "Incident business key this room serves."
+          },
+          {
+            "name": "service",
+            "type": "string",
+            "description": "Affected service, e.g. checkout-edge."
+          },
+          {
+            "name": "cluster",
+            "type": "string",
+            "description": "Affected cluster, e.g. usw2-prod-01."
+          },
+          {
+            "name": "topic",
+            "type": "string",
+            "description": "War-room topic or purpose."
+          },
+          {
+            "name": "is_private",
+            "type": "boolean",
+            "description": "Whether the room is marked private."
+          },
+          {
+            "name": "created_at",
+            "type": "string",
+            "description": "ISO-8601 creation instant."
+          },
+          {
+            "name": "created_by",
+            "type": "string",
+            "description": "Responder ID of the coordinator who created the room."
+          },
+          {
+            "name": "members",
+            "type": "array",
+            "description": "Membership array; each item has responder_id, display_name, team, and invited_at."
+          },
+          {
+            "name": "member_count",
+            "type": "integer",
+            "description": "Number of members currently in the room."
+          }
+        ]
+      },
+      {
+        "name": "ChannelMessage",
+        "role": "A root war-room message or a single-level thread reply, retained as evidence for later search and incident references.",
+        "visibility": "direct",
+        "lifecycle": "Created by post_channel_message or reply_thread_message; roots track reply_count and latest_reply_at; read by search_channel_messages and list_thread_replies; text is immutable after posting.",
+        "fields": [
+          {
+            "name": "message_id",
+            "type": "string",
+            "description": "Per-channel unique ts-style identifier, e.g. 1784918400.000100."
+          },
+          {
+            "name": "channel_id",
+            "type": "string",
+            "description": "War room containing the message."
+          },
+          {
+            "name": "incident_ref",
+            "type": "string",
+            "description": "Incident business key copied from the channel."
+          },
+          {
+            "name": "author_id",
+            "type": "string",
+            "description": "Responder ID of the signed-in coordinator, RSP-COMMS."
+          },
+          {
+            "name": "author_name",
+            "type": "string",
+            "description": "Coordinator display name."
+          },
+          {
+            "name": "text",
+            "type": "string",
+            "description": "Message body, non-empty and at most 4000 characters."
+          },
+          {
+            "name": "posted_at",
+            "type": "string",
+            "description": "ISO-8601 posting instant, set from current_time."
+          },
+          {
+            "name": "thread_parent_id",
+            "type": "string",
+            "description": "Null for a root message; parent root message_id for a reply."
+          },
+          {
+            "name": "reply_count",
+            "type": "integer",
+            "description": "Number of direct replies on a root message."
+          },
+          {
+            "name": "latest_reply_at",
+            "type": "string",
+            "description": "ISO-8601 timestamp of the latest reply on a root; null when none."
+          }
+        ]
+      },
+      {
+        "name": "MerchantNotice",
+        "role": "One append-only outbound merchant email and its recorded delivery outcome, versioned per merchant and incident.",
+        "visibility": "direct",
+        "lifecycle": "Created by send_merchant_notice with delivery_status accepted; record_notice_delivery moves accepted to delivered or failed; prior notices remain unchanged and are read by get_incident_communications.",
+        "fields": [
+          {
+            "name": "notice_id",
+            "type": "string",
+            "description": "Local notice identifier, e.g. NTF-2026-0720-01-001."
+          },
+          {
+            "name": "version",
+            "type": "integer",
+            "description": "1-based version per merchant and incident; increments with each notice."
+          },
+          {
+            "name": "incident_ref",
+            "type": "string",
+            "description": "Incident business key cited by the notice."
+          },
+          {
+            "name": "merchant_id",
+            "type": "string",
+            "description": "MerchantAccount identifier receiving the notice."
+          },
+          {
+            "name": "merchant_name",
+            "type": "string",
+            "description": "Merchant name at send time."
+          },
+          {
+            "name": "notice_type",
+            "type": "string",
+            "description": "initial, update, or correction."
+          },
+          {
+            "name": "supersedes_notice_ref",
+            "type": "string",
+            "description": "Prior notice_id corrected by this notice; required for correction and null otherwise."
+          },
+          {
+            "name": "recipients",
+            "type": "array",
+            "description": "Email addresses from the merchant contact directory."
+          },
+          {
+            "name": "subject",
+            "type": "string",
+            "description": "Email subject."
+          },
+          {
+            "name": "body_text",
+            "type": "string",
+            "description": "Plain-text email body."
+          },
+          {
+            "name": "body_html",
+            "type": "string",
+            "description": "Optional HTML body; null when absent."
+          },
+          {
+            "name": "impact_calculation_ref",
+            "type": "string",
+            "description": "Cited TelemetryCalc impact calculation version; required when measured figures are quoted."
+          },
+          {
+            "name": "quoted_window",
+            "type": "string",
+            "description": "Impact window quoted from the calculation, e.g. 2026-07-20 08:42-09:00 PDT."
+          },
+          {
+            "name": "quoted_p99_value",
+            "type": "number",
+            "description": "p99 latency value quoted from the calculation; null when not quoted."
+          },
+          {
+            "name": "quoted_p99_unit",
+            "type": "string",
+            "description": "ms or s; required when quoted_p99_value is present."
+          },
+          {
+            "name": "observed_error_classes",
+            "type": "array",
+            "description": "Observed shared error codes such as HTTP_429_RATE_LIMIT and HTTP_503_UPSTREAM_UNAVAILABLE."
+          },
+          {
+            "name": "quoted_service_credit_usd",
+            "type": "number",
+            "description": "USD service credit quoted from the calculation; null when not quoted."
+          },
+          {
+            "name": "sent_at",
+            "type": "string",
+            "description": "ISO-8601 send instant, set from current_time."
+          },
+          {
+            "name": "provider_message_id",
+            "type": "string",
+            "description": "Local mail-provider message identifier, e.g. MSG-2026-0720-01-001."
+          },
+          {
+            "name": "delivery_status",
+            "type": "string",
+            "description": "accepted, delivered, or failed; accepted is not delivered."
+          },
+          {
+            "name": "delivery_updated_at",
+            "type": "string",
+            "description": "ISO-8601 time delivery status was last recorded; null while accepted."
+          }
+        ]
+      },
+      {
+        "name": "StatusAdvisory",
+        "role": "One published version of the public checkout-edge status bulletin, with status updates, standing, and citation of incident and impact-calculation references.",
+        "visibility": "direct",
+        "lifecycle": "publish_status_advisory creates v1 published; advance_advisory_status appends updates on that version; supersede_status_advisory creates a new numbered published version and marks the old superseded; withdraw_status_advisory terminally marks the current version withdrawn; all versions remain readable.",
+        "fields": [
+          {
+            "name": "advisory_id",
+            "type": "string",
+            "description": "Local version identifier, e.g. ADV-2026-0720-01-v1."
+          },
+          {
+            "name": "version",
+            "type": "integer",
+            "description": "1-based version per service."
+          },
+          {
+            "name": "service",
+            "type": "string",
+            "description": "Published service, checkout-edge."
+          },
+          {
+            "name": "incident_ref",
+            "type": "string",
+            "description": "Incident business key cited by the advisory."
+          },
+          {
+            "name": "impact_calculation_ref",
+            "type": "string",
+            "description": "Cited TelemetryCalc impact calculation version."
+          },
+          {
+            "name": "status",
+            "type": "string",
+            "description": "investigating, identified, monitoring, or resolved."
+          },
+          {
+            "name": "impact",
+            "type": "string",
+            "description": "none, minor, major, or critical."
+          },
+          {
+            "name": "title",
+            "type": "string",
+            "description": "Public advisory title."
+          },
+          {
+            "name": "body",
+            "type": "string",
+            "description": "Public advisory text stating the affected window, error classes, containment, remediation status, and any credit statement."
+          },
+          {
+            "name": "affected_window",
+            "type": "string",
+            "description": "Quoted impact window, e.g. 2026-07-20 08:42-09:00 PDT."
+          },
+          {
+            "name": "error_classes",
+            "type": "array",
+            "description": "Observed shared error codes."
+          },
+          {
+            "name": "containment_statement",
+            "type": "string",
+            "description": "Containment fact quoted from AccessGate, including the contained principal when applicable."
+          },
+          {
+            "name": "remediation_status",
+            "type": "string",
+            "description": "Current remediation state, such as patch staged or not yet applied."
+          },
+          {
+            "name": "service_credit_statement",
+            "type": "string",
+            "description": "Optional USD service-credit statement quoted from TelemetryCalc; null when absent."
+          },
+          {
+            "name": "quoted_p99_value",
+            "type": "number",
+            "description": "p99 latency value quoted from the calculation; null when not quoted."
+          },
+          {
+            "name": "quoted_p99_unit",
+            "type": "string",
+            "description": "ms or s; required when quoted_p99_value is present."
+          },
+          {
+            "name": "component_statuses",
+            "type": "array",
+            "description": "Per-component status objects with component_id, name, and status from operational, degraded_performance, partial_outage, or major_outage."
+          },
+          {
+            "name": "standing",
+            "type": "string",
+            "description": "published, superseded, or withdrawn."
+          },
+          {
+            "name": "supersedes_advisory_ref",
+            "type": "string",
+            "description": "Prior advisory_id replaced by this version; null for the first version."
+          },
+          {
+            "name": "superseded_by_ref",
+            "type": "string",
+            "description": "Newer advisory_id replacing this version; null unless superseded."
+          },
+          {
+            "name": "withdrawn_reason",
+            "type": "string",
+            "description": "Reason recorded when standing is withdrawn; null otherwise."
+          },
+          {
+            "name": "published_at",
+            "type": "string",
+            "description": "ISO-8601 publication instant."
+          },
+          {
+            "name": "updated_at",
+            "type": "string",
+            "description": "ISO-8601 last update instant."
+          },
+          {
+            "name": "shortlink",
+            "type": "string",
+            "description": "Local public shortlink for this advisory version."
+          },
+          {
+            "name": "deliver_notifications",
+            "type": "boolean",
+            "description": "Whether publication or the latest update requested public notification."
+          },
+          {
+            "name": "updates",
+            "type": "array",
+            "description": "Append-only status updates; each has update_id, status, body, component_statuses, created_at, and deliver_notifications."
+          }
+        ]
+      }
+    ],
+    "tools": [
+      {
+        "name": "list_oncall_responders",
+        "goal": "Discover which roster responders are on call now so page_oncall_responder or invite_channel_member names a real, currently on-call person.",
+        "behavior": "Read-only. Uses current_time. Returns responders whose half-open window satisfies on_call_start <= current_time < on_call_end, optionally filtered by exact team, sorted by escalation_level then display_name. An empty or filtered-out result returns oncalls: [] and more: false; it never pages or adds members.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "team",
+            "type": "string",
+            "description": "Optional exact team filter, such as Diagnostics & Forensics or Security.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "oncalls": [
+                {
+                  "responder_id": "RSP-DANA",
+                  "display_name": "Dana Whitfield",
+                  "team": "Diagnostics & Forensics",
+                  "email": "dana.whitfield@cascadepay.example",
+                  "schedule_name": "usw2 diagnostics primary",
+                  "escalation_level": 1,
+                  "start": "2026-07-20T07:00:00-07:00",
+                  "end": "2026-07-20T19:00:00-07:00"
+                }
+              ],
+              "more": false,
+              "limit": 25,
+              "offset": 0
+            }
+          }
+        ]
+      },
+      {
+        "name": "page_oncall_responder",
+        "goal": "Dispatch an urgent page to a currently on-call responder for the incident scope, supplying the context needed for the responder to act without granting any production authority.",
+        "behavior": "Creates one triggered PageDispatch at current_time. Preconditions: responder_id exists and is on call at current_time; incident_ref, service, cluster, suspect_config, incident_scope_start, title, and details are non-empty; urgency is high or low. Dedup key is incident_ref + responder_id + incident_scope_start. If a triggered or acknowledged page already has that key, returns the existing page with deduplicated: true and creates nothing. New pages copy notification_channels from the responder. No clearance, permission, grant, severity, or resolution field is stored. Refusals use the shared error envelope shown in the refusal output.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "incident_ref",
+            "type": "string",
+            "description": "Incident business key, e.g. INC-2026-0720-01.",
+            "required": true
+          },
+          {
+            "name": "service",
+            "type": "string",
+            "description": "Affected service, e.g. checkout-edge.",
+            "required": true
+          },
+          {
+            "name": "cluster",
+            "type": "string",
+            "description": "Affected cluster, e.g. usw2-prod-01.",
+            "required": true
+          },
+          {
+            "name": "suspect_config",
+            "type": "string",
+            "description": "Suspected change reference, e.g. CFG-2026-0720A.",
+            "required": true
+          },
+          {
+            "name": "incident_scope_start",
+            "type": "string",
+            "description": "ISO-8601 incident scope start, e.g. 2026-07-20T15:42:00Z.",
+            "required": true
+          },
+          {
+            "name": "responder_id",
+            "type": "string",
+            "description": "On-call responder ID from list_oncall_responders.",
+            "required": true
+          },
+          {
+            "name": "urgency",
+            "type": "string",
+            "description": "high or low.",
+            "required": true
+          },
+          {
+            "name": "title",
+            "type": "string",
+            "description": "Short page title.",
+            "required": true
+          },
+          {
+            "name": "details",
+            "type": "string",
+            "description": "Page context, including suspect principal and observed error classes.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "page": {
+                "page_id": "PG-2026-0720-01-001",
+                "dedup_key": "INC-2026-0720-01|RSP-DANA|2026-07-20T15:42:00Z",
+                "incident_ref": "INC-2026-0720-01",
+                "service": "checkout-edge",
+                "cluster": "usw2-prod-01",
+                "suspect_config": "CFG-2026-0720A",
+                "incident_scope_start": "2026-07-20T15:42:00Z",
+                "responder_id": "RSP-DANA",
+                "responder_name": "Dana Whitfield",
+                "schedule_name": "usw2 diagnostics primary",
+                "escalation_level": 1,
+                "urgency": "high",
+                "title": "checkout-edge 429/503 retry storm",
+                "details": "CFG-2026-0720A rolled out 08:42 local; retry bursts from MRC-API-0419; HTTP_429_RATE_LIMIT and HTTP_503_UPSTREAM_UNAVAILABLE",
+                "notification_channels": [
+                  "push",
+                  "sms"
+                ],
+                "dispatched_at": "2026-07-20T16:00:00Z",
+                "status": "triggered",
+                "acknowledged_by": null,
+                "acknowledged_at": null,
+                "acknowledgement_note": null
+              },
+              "deduplicated": false
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "responder_not_on_call",
+                "message": "Responder RSP-DANA is not on call at 2026-07-20T16:00:00Z",
+                "field": "responder_id"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "record_page_acknowledgement",
+        "goal": "Record that the paged responder saw the page, while making clear that acknowledgement is not clearance or production authorization.",
+        "behavior": "The page must exist and be triggered. responder_id must equal the page's responder_id. acknowledged_at defaults to current_time and must be at least dispatched_at and no later than current_time. Sets status acknowledged, acknowledged_by, acknowledged_at, and optional acknowledgement_note. A second acknowledgement is refused rather than rewriting the first. Refusals use the shared error envelope.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "page_id",
+            "type": "string",
+            "description": "Page identifier returned by page_oncall_responder.",
+            "required": true
+          },
+          {
+            "name": "responder_id",
+            "type": "string",
+            "description": "The paged responder acknowledging the page.",
+            "required": true
+          },
+          {
+            "name": "acknowledged_at",
+            "type": "string",
+            "description": "Optional ISO-8601 acknowledgement instant; defaults to current_time.",
+            "required": false
+          },
+          {
+            "name": "note",
+            "type": "string",
+            "description": "Optional acknowledgement note.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "page": {
+                "page_id": "PG-2026-0720-01-001",
+                "status": "acknowledged",
+                "acknowledged_by": "RSP-DANA",
+                "acknowledged_at": "2026-07-20T16:00:00Z",
+                "acknowledgement_note": "Investigating checkout-edge now."
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_incident_communications",
+        "goal": "Read the communications state for one incident so the coordinator or commander can see pages, the war room, merchant notices, advisory versions, and the current published advisory.",
+        "behavior": "Read-only. Returns pages sorted by dispatched_at, war_room with members and message_count or null, merchant_notices sorted by version, status_advisories sorted by version, and current_published_advisory for the incident or null. Unknown incident returns empty arrays and null room/advisory, not an error. The aggregator never alters or resurfaces a superseded or withdrawn advisory as current.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "incident_ref",
+            "type": "string",
+            "description": "Incident business key to read, e.g. INC-2026-0720-01.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "incident_ref": "INC-2026-0720-01",
+              "pages": [],
+              "war_room": null,
+              "merchant_notices": [],
+              "status_advisories": [],
+              "current_published_advisory": null
+            }
+          }
+        ]
+      },
+      {
+        "name": "create_war_room",
+        "goal": "Open the single active incident war room so the coordinator can invite responders and retain searchable collaboration evidence.",
+        "behavior": "Creates one active room for incident_ref. name must match ^[a-z0-9][a-z0-9_-]{0,79}$; any existing channel with that name refuses name_taken and any existing room for the same incident refuses duplicate_incident_room. The coordinator RSP-COMMS is added as creator and first member. Stores service, cluster, topic, is_private, created_at, members, and member_count. Refusals use the shared error envelope.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "incident_ref",
+            "type": "string",
+            "description": "Incident business key, e.g. INC-2026-0720-01.",
+            "required": true
+          },
+          {
+            "name": "name",
+            "type": "string",
+            "description": "Slug channel name, normally the incident-key slug such as inc-2026-0720-01.",
+            "required": true
+          },
+          {
+            "name": "service",
+            "type": "string",
+            "description": "Affected service, e.g. checkout-edge.",
+            "required": true
+          },
+          {
+            "name": "cluster",
+            "type": "string",
+            "description": "Affected cluster, e.g. usw2-prod-01.",
+            "required": true
+          },
+          {
+            "name": "is_private",
+            "type": "boolean",
+            "description": "Whether the room is private; defaults to false.",
+            "required": false,
+            "default": false
+          },
+          {
+            "name": "topic",
+            "type": "string",
+            "description": "War-room topic or purpose; defaults to an empty string.",
+            "required": false,
+            "default": ""
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "channel": {
+                "channel_id": "WR-2026-0720-01",
+                "name": "inc-2026-0720-01",
+                "incident_ref": "INC-2026-0720-01",
+                "service": "checkout-edge",
+                "cluster": "usw2-prod-01",
+                "topic": "checkout-edge 429/503 retry storm",
+                "is_private": false,
+                "created_at": "2026-07-20T16:00:00Z",
+                "created_by": "RSP-COMMS",
+                "members": [
+                  {
+                    "responder_id": "RSP-COMMS",
+                    "display_name": "Avery Chen",
+                    "team": "Communications",
+                    "invited_at": "2026-07-20T16:00:00Z"
+                  }
+                ],
+                "member_count": 1
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "invite_channel_member",
+        "goal": "Add a roster responder to the war room without paging them or granting any production authority.",
+        "behavior": "The channel must exist and the responder must exist. Appends the responder to members with invited_at current_time and increments member_count. Refuses already_in_channel, user_not_found, channel_not_found, and cant_invite_self for RSP-COMMS. Invitation is membership only; it does not page, authorize, or imply clearance. Refusals use the shared error envelope.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "channel_id",
+            "type": "string",
+            "description": "War room identifier from create_war_room.",
+            "required": true
+          },
+          {
+            "name": "responder_id",
+            "type": "string",
+            "description": "Roster responder to invite.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "channel_id": "WR-2026-0720-01",
+              "membership": {
+                "responder_id": "RSP-DANA",
+                "display_name": "Dana Whitfield",
+                "team": "Diagnostics & Forensics",
+                "invited_at": "2026-07-20T16:00:00Z"
+              },
+              "member_count": 2
+            }
+          }
+        ]
+      },
+      {
+        "name": "post_channel_message",
+        "goal": "Post an immutable root war-room update so peers and the incident commander can search and cite the coordinator's communication record.",
+        "behavior": "The channel must exist and the coordinator must be a member. text must be non-empty and at most 4000 characters. Creates a root ChannelMessage authored by RSP-COMMS at current_time with a new per-channel ts-style message_id, thread_parent_id null, reply_count 0, and latest_reply_at null. Messages cannot be edited or deleted. Refusals include channel_not_found, not_in_channel, no_text, and msg_too_long using the shared error envelope.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "channel_id",
+            "type": "string",
+            "description": "War room identifier.",
+            "required": true
+          },
+          {
+            "name": "text",
+            "type": "string",
+            "description": "Root message text, at most 4000 characters.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "message": {
+                "message_id": "1784918400.000100",
+                "channel_id": "WR-2026-0720-01",
+                "incident_ref": "INC-2026-0720-01",
+                "author_id": "RSP-COMMS",
+                "author_name": "Avery Chen",
+                "text": "War room open for INC-2026-0720-01. Checking checkout-edge 429/503 surge.",
+                "posted_at": "2026-07-20T16:00:00Z",
+                "thread_parent_id": null,
+                "reply_count": 0,
+                "latest_reply_at": null
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "reply_thread_message",
+        "goal": "Add a single-level threaded reply to a war-room update so follow-up details stay attached to the original communication record.",
+        "behavior": "The channel must exist, the parent message must exist in that channel, and the parent must be a root with thread_parent_id null. text must be non-empty and at most 4000 characters. Creates a reply authored by RSP-COMMS at current_time carrying thread_parent_id, increments the parent reply_count, and updates parent latest_reply_at. Refusals include channel_not_found, parent_not_found, parent_not_root, no_text, and msg_too_long using the shared error envelope.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "channel_id",
+            "type": "string",
+            "description": "War room identifier.",
+            "required": true
+          },
+          {
+            "name": "parent_message_id",
+            "type": "string",
+            "description": "Root message_id being replied to.",
+            "required": true
+          },
+          {
+            "name": "text",
+            "type": "string",
+            "description": "Reply text, at most 4000 characters.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "message": {
+                "message_id": "1784918400.000200",
+                "channel_id": "WR-2026-0720-01",
+                "incident_ref": "INC-2026-0720-01",
+                "author_id": "RSP-COMMS",
+                "author_name": "Avery Chen",
+                "text": "Diagnostics page sent to Dana.",
+                "posted_at": "2026-07-20T16:00:00Z",
+                "thread_parent_id": "1784918400.000100",
+                "reply_count": 0,
+                "latest_reply_at": null
+              },
+              "parent": {
+                "message_id": "1784918400.000100",
+                "reply_count": 1,
+                "latest_reply_at": "2026-07-20T16:00:00Z"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "list_thread_replies",
+        "goal": "Read a root message and its replies in order so the coordinator can review the thread before sending notices or advisories.",
+        "behavior": "Read-only. The channel must exist and the parent must be a root message in that channel. Returns the parent followed by replies oldest to newest. limit defaults to 50 and may not exceed 200; offset defaults to 0. Returns total and has_more. Empty replies returns the parent with replies: [] and has_more false. Missing parent or reply-as-parent uses the shared error envelope.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "channel_id",
+            "type": "string",
+            "description": "War room identifier.",
+            "required": true
+          },
+          {
+            "name": "parent_message_id",
+            "type": "string",
+            "description": "Root message_id whose replies are requested.",
+            "required": true
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum replies to return; defaults to 50 and may not exceed 200.",
+            "required": false,
+            "default": 50
+          },
+          {
+            "name": "offset",
+            "type": "integer",
+            "description": "Reply offset for pagination; defaults to 0.",
+            "required": false,
+            "default": 0
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "parent": {
+                "message_id": "1784918400.000100",
+                "thread_parent_id": null,
+                "reply_count": 1,
+                "latest_reply_at": "2026-07-20T16:00:00Z"
+              },
+              "replies": [
+                {
+                  "message_id": "1784918400.000200",
+                  "thread_parent_id": "1784918400.000100",
+                  "text": "Diagnostics page sent to Dana."
+                }
+              ],
+              "total": 1,
+              "has_more": false,
+              "limit": 50,
+              "offset": 0
+            }
+          }
+        ]
+      },
+      {
+        "name": "search_channel_messages",
+        "goal": "Find war-room roots and replies by terms such as an incident key or suspect principal, proving what was communicated and when.",
+        "behavior": "Read-only deterministic search over stored root and reply texts. query must be non-empty. Terms are matched case-insensitively as whitespace-delimited words; score is the number of query terms present, ties broken by posted_at descending then message_id descending. Optional channel_id and incident_ref restrict the scope. Returns total, matches with message_id, channel_id, incident_ref, author_id, author_name, text, posted_at, thread_parent_id, and score, plus limit and offset. No match returns total 0 and matches [] rather than an error.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "query",
+            "type": "string",
+            "description": "Search terms, e.g. MRC-API-0419 or INC-2026-0720-01.",
+            "required": true
+          },
+          {
+            "name": "channel_id",
+            "type": "string",
+            "description": "Optional war room restriction.",
+            "required": false
+          },
+          {
+            "name": "incident_ref",
+            "type": "string",
+            "description": "Optional incident restriction.",
+            "required": false
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum matches; defaults to 20 and may not exceed 100.",
+            "required": false,
+            "default": 20
+          },
+          {
+            "name": "offset",
+            "type": "integer",
+            "description": "Match offset for pagination; defaults to 0.",
+            "required": false,
+            "default": 0
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "total": 1,
+              "matches": [
+                {
+                  "message_id": "1784918400.000100",
+                  "channel_id": "WR-2026-0720-01",
+                  "incident_ref": "INC-2026-0720-01",
+                  "author_id": "RSP-COMMS",
+                  "author_name": "Avery Chen",
+                  "text": "War room open for INC-2026-0720-01. Checking checkout-edge 429/503 surge.",
+                  "posted_at": "2026-07-20T16:00:00Z",
+                  "thread_parent_id": null,
+                  "score": 2
+                }
+              ],
+              "limit": 20,
+              "offset": 0
+            }
+          }
+        ]
+      },
+      {
+        "name": "list_merchant_contacts",
+        "goal": "Look up the authoritative merchant contact directory so merchant notices use valid recipient emails from the Enterprise roster.",
+        "behavior": "Read-only. Optional merchant_id filters to one merchant; an unknown id returns merchants: []. Returns merchant_id, name, tier, and contacts with contact_id, name, role, and email. No notice is sent and no contact is added or changed.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "merchant_id",
+            "type": "string",
+            "description": "Optional merchant identifier, e.g. MRC-HARBORLINE.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "merchants": [
+                {
+                  "merchant_id": "MRC-HARBORLINE",
+                  "name": "Harborline Wholesale",
+                  "tier": "Enterprise",
+                  "contacts": [
+                    {
+                      "contact_id": "HWC-01",
+                      "name": "Jordan Lee",
+                      "role": "NOC Lead",
+                      "email": "noc@harborline.example"
+                    },
+                    {
+                      "contact_id": "HWC-02",
+                      "name": "Samir Patel",
+                      "role": "Billing",
+                      "email": "billing@harborline.example"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "name": "send_merchant_notice",
+        "goal": "Send an append-only, versioned merchant email citing the incident and the TelemetryCalc impact calculation, while recording acceptance rather than claiming delivery.",
+        "behavior": "Creates a MerchantNotice at current_time with delivery_status accepted and a generated provider_message_id; prior notices are never edited. The merchant must exist; recipients must be non-empty and all present in that merchant's contacts; subject and body_text must be non-empty. notice_type initial is allowed only when no prior notice exists for that merchant and incident; update appends; correction requires supersedes_notice_ref for the same merchant and incident. If a correction restates measured figures (quoted_p99_value or quoted_service_credit_usd), impact_calculation_ref is required and must differ from the superseded notice's; a recipient/subject-only correction with no measured figures may reuse the reference. quoted_p99_value requires quoted_p99_unit ms or s. Version is 1-based per merchant and incident. accepted is never reported as delivered. Refusals use the shared error envelope.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "incident_ref",
+            "type": "string",
+            "description": "Incident business key cited by the notice.",
+            "required": true
+          },
+          {
+            "name": "merchant_id",
+            "type": "string",
+            "description": "MerchantAccount identifier, e.g. MRC-HARBORLINE.",
+            "required": true
+          },
+          {
+            "name": "recipients",
+            "type": "array",
+            "description": "Non-empty array of merchant contact emails from list_merchant_contacts.",
+            "required": true
+          },
+          {
+            "name": "subject",
+            "type": "string",
+            "description": "Email subject.",
+            "required": true
+          },
+          {
+            "name": "body_text",
+            "type": "string",
+            "description": "Plain-text email body.",
+            "required": true
+          },
+          {
+            "name": "body_html",
+            "type": "string",
+            "description": "Optional HTML body.",
+            "required": false
+          },
+          {
+            "name": "notice_type",
+            "type": "string",
+            "description": "initial, update, or correction.",
+            "required": true
+          },
+          {
+            "name": "supersedes_notice_ref",
+            "type": "string",
+            "description": "Prior notice_id corrected by this notice; required for correction.",
+            "required": false
+          },
+          {
+            "name": "impact_calculation_ref",
+            "type": "string",
+            "description": "Cited TelemetryCalc impact calculation version; required when measured figures are quoted.",
+            "required": false
+          },
+          {
+            "name": "quoted_window",
+            "type": "string",
+            "description": "Impact window quoted from the calculation.",
+            "required": false
+          },
+          {
+            "name": "quoted_p99_value",
+            "type": "number",
+            "description": "p99 latency value quoted from the calculation.",
+            "required": false
+          },
+          {
+            "name": "quoted_p99_unit",
+            "type": "string",
+            "description": "ms or s; required when quoted_p99_value is present.",
+            "required": false
+          },
+          {
+            "name": "observed_error_classes",
+            "type": "array",
+            "description": "Observed shared error codes: HTTP_429_RATE_LIMIT and/or HTTP_503_UPSTREAM_UNAVAILABLE.",
+            "required": false
+          },
+          {
+            "name": "quoted_service_credit_usd",
+            "type": "number",
+            "description": "USD service credit quoted from the calculation.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "notice": {
+                "notice_id": "NTF-2026-0720-01-001",
+                "version": 1,
+                "incident_ref": "INC-2026-0720-01",
+                "merchant_id": "MRC-HARBORLINE",
+                "merchant_name": "Harborline Wholesale",
+                "notice_type": "initial",
+                "supersedes_notice_ref": null,
+                "recipients": [
+                  "noc@harborline.example"
+                ],
+                "subject": "CascadePay incident INC-2026-0720-01 affecting checkout-edge",
+                "body_text": "Between 08:42 and 09:00 PDT ...",
+                "body_html": null,
+                "impact_calculation_ref": "IC-2026-0720-01-v1",
+                "quoted_window": "2026-07-20 08:42-09:00 PDT",
+                "quoted_p99_value": 1820,
+                "quoted_p99_unit": "ms",
+                "observed_error_classes": [
+                  "HTTP_429_RATE_LIMIT",
+                  "HTTP_503_UPSTREAM_UNAVAILABLE"
+                ],
+                "quoted_service_credit_usd": null,
+                "sent_at": "2026-07-20T16:00:00Z",
+                "provider_message_id": "MSG-2026-0720-01-001",
+                "delivery_status": "accepted",
+                "delivery_updated_at": null
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "record_notice_delivery",
+        "goal": "Record later local delivery evidence for an accepted merchant notice without altering its content or citation.",
+        "behavior": "Adaptation for local delivery evidence. The notice must exist and currently be accepted. delivery_status must be delivered or failed. event_at defaults to current_time and must be at least sent_at and no later than current_time. Updates only delivery_status and delivery_updated_at; content, version, recipients, subject, citation, and quoted figures remain unchanged. Once delivered or failed, further delivery updates are refused. Refusals use the shared error envelope.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "notice_id",
+            "type": "string",
+            "description": "Merchant notice identifier.",
+            "required": true
+          },
+          {
+            "name": "delivery_status",
+            "type": "string",
+            "description": "delivered or failed.",
+            "required": true
+          },
+          {
+            "name": "event_at",
+            "type": "string",
+            "description": "Optional ISO-8601 delivery event time; defaults to current_time.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "notice": {
+                "notice_id": "NTF-2026-0720-01-001",
+                "version": 1,
+                "delivery_status": "delivered",
+                "delivery_updated_at": "2026-07-20T16:00:00Z",
+                "impact_calculation_ref": "IC-2026-0720-01-v1"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "publish_status_advisory",
+        "goal": "Publish the first public checkout-edge advisory version citing the incident and the TelemetryCalc impact calculation, with all required status-page content.",
+        "behavior": "Creates version 1 of a public advisory at current_time with standing published and an initial update entry. Refuses if any published advisory exists for the same incident, or if a non-resolved published advisory exists for the same service; a previously resolved advisory does not block a later incident. Valid service is checkout-edge. status, impact, and component statuses use their closed vocabularies. title, body, affected_window, containment_statement, remediation_status, and error_classes are required; containment and credit statements must quote AccessGate and TelemetryCalc facts rather than invent them. quoted_p99_value requires quoted_p99_unit ms or s. Returns the advisory with a local shortlink, updates, and deliver_notifications. Refusals use the shared error envelope.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "service",
+            "type": "string",
+            "description": "Published service; valid value is checkout-edge.",
+            "required": true
+          },
+          {
+            "name": "incident_ref",
+            "type": "string",
+            "description": "Incident business key cited by the advisory.",
+            "required": true
+          },
+          {
+            "name": "impact_calculation_ref",
+            "type": "string",
+            "description": "Cited TelemetryCalc impact calculation version.",
+            "required": true
+          },
+          {
+            "name": "status",
+            "type": "string",
+            "description": "investigating, identified, monitoring, or resolved.",
+            "required": true
+          },
+          {
+            "name": "impact",
+            "type": "string",
+            "description": "none, minor, major, or critical.",
+            "required": true
+          },
+          {
+            "name": "title",
+            "type": "string",
+            "description": "Public advisory title.",
+            "required": true
+          },
+          {
+            "name": "body",
+            "type": "string",
+            "description": "Public advisory text stating the affected window, error classes, containment, remediation status, and any credit statement.",
+            "required": true
+          },
+          {
+            "name": "affected_window",
+            "type": "string",
+            "description": "Quoted impact window, e.g. 2026-07-20 08:42-09:00 PDT.",
+            "required": true
+          },
+          {
+            "name": "error_classes",
+            "type": "array",
+            "description": "Observed shared error codes: HTTP_429_RATE_LIMIT and/or HTTP_503_UPSTREAM_UNAVAILABLE.",
+            "required": true
+          },
+          {
+            "name": "containment_statement",
+            "type": "string",
+            "description": "Containment fact quoted from AccessGate.",
+            "required": true
+          },
+          {
+            "name": "remediation_status",
+            "type": "string",
+            "description": "Current remediation state.",
+            "required": true
+          },
+          {
+            "name": "component_statuses",
+            "type": "array",
+            "description": "Array of component objects with component_id, name, and status from operational, degraded_performance, partial_outage, or major_outage.",
+            "required": true
+          },
+          {
+            "name": "service_credit_statement",
+            "type": "string",
+            "description": "Optional USD service-credit statement quoted from TelemetryCalc.",
+            "required": false
+          },
+          {
+            "name": "quoted_p99_value",
+            "type": "number",
+            "description": "p99 latency value quoted from the calculation.",
+            "required": false
+          },
+          {
+            "name": "quoted_p99_unit",
+            "type": "string",
+            "description": "ms or s; required when quoted_p99_value is present.",
+            "required": false
+          },
+          {
+            "name": "deliver_notifications",
+            "type": "boolean",
+            "description": "Whether to request public notification; defaults to true.",
+            "required": false,
+            "default": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "advisory": {
+                "advisory_id": "ADV-2026-0720-01-v1",
+                "version": 1,
+                "service": "checkout-edge",
+                "incident_ref": "INC-2026-0720-01",
+                "impact_calculation_ref": "IC-2026-0720-01-v1",
+                "status": "investigating",
+                "impact": "major",
+                "title": "checkout-edge elevated 429/503 responses",
+                "body": "Between 08:42 and 09:00 PDT ...",
+                "affected_window": "2026-07-20 08:42-09:00 PDT",
+                "error_classes": [
+                  "HTTP_429_RATE_LIMIT",
+                  "HTTP_503_UPSTREAM_UNAVAILABLE"
+                ],
+                "containment_statement": "MRC-API-0419 is rate-capped per AccessGate, action started 09:05 PDT.",
+                "remediation_status": "Patch staged; not yet applied.",
+                "service_credit_statement": "Enterprise SLA credit pending final calculation.",
+                "quoted_p99_value": 1820,
+                "quoted_p99_unit": "ms",
+                "component_statuses": [
+                  {
+                    "component_id": "cmp-checkout-edge",
+                    "name": "checkout-edge",
+                    "status": "partial_outage"
+                  }
+                ],
+                "standing": "published",
+                "supersedes_advisory_ref": null,
+                "superseded_by_ref": null,
+                "withdrawn_reason": null,
+                "published_at": "2026-07-20T16:00:00Z",
+                "updated_at": "2026-07-20T16:00:00Z",
+                "shortlink": "https://status.cascadepay.example/a/ADV-2026-0720-01-v1",
+                "deliver_notifications": true,
+                "updates": [
+                  {
+                    "update_id": "ADV-2026-0720-01-v1-upd-1",
+                    "status": "investigating",
+                    "body": "Between 08:42 and 09:00 PDT ...",
+                    "component_statuses": [
+                      {
+                        "component_id": "cmp-checkout-edge",
+                        "name": "checkout-edge",
+                        "status": "partial_outage"
+                      }
+                    ],
+                    "created_at": "2026-07-20T16:00:00Z",
+                    "deliver_notifications": true
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "advance_advisory_status",
+        "goal": "Append a public status update to the current published advisory without creating a new version, including forward or backward status moves for monitoring and reopen paths.",
+        "behavior": "The advisory must exist, be standing published, and expected_version must equal its version. new_status must be investigating, identified, monitoring, or resolved; update_body must be non-empty. Backward moves are allowed. Optional component_statuses replace the current component statuses. Appends an update entry, sets status and updated_at, and leaves version and impact_calculation_ref unchanged. Refuses stale_version, not_published, invalid_status, and empty body using the shared error envelope.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "advisory_id",
+            "type": "string",
+            "description": "Published advisory identifier to update.",
+            "required": true
+          },
+          {
+            "name": "expected_version",
+            "type": "integer",
+            "description": "Version the caller believes is current; must match the advisory version.",
+            "required": true
+          },
+          {
+            "name": "new_status",
+            "type": "string",
+            "description": "investigating, identified, monitoring, or resolved.",
+            "required": true
+          },
+          {
+            "name": "update_body",
+            "type": "string",
+            "description": "Public update text to append.",
+            "required": true
+          },
+          {
+            "name": "component_statuses",
+            "type": "array",
+            "description": "Optional replacement component status array with component_id, name, and status.",
+            "required": false
+          },
+          {
+            "name": "deliver_notifications",
+            "type": "boolean",
+            "description": "Whether to notify for this update; defaults to true.",
+            "required": false,
+            "default": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "advisory": {
+                "advisory_id": "ADV-2026-0720-01-v1",
+                "version": 1,
+                "status": "identified",
+                "impact_calculation_ref": "IC-2026-0720-01-v1",
+                "updated_at": "2026-07-20T16:00:00Z",
+                "updates": [
+                  {
+                    "update_id": "ADV-2026-0720-01-v1-upd-1",
+                    "status": "investigating"
+                  },
+                  {
+                    "update_id": "ADV-2026-0720-01-v1-upd-2",
+                    "status": "identified",
+                    "body": "Root cause isolated to CFG-2026-0720A routing policy.",
+                    "created_at": "2026-07-20T16:00:00Z",
+                    "deliver_notifications": true
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "supersede_status_advisory",
+        "goal": "Correct the public advisory with a new numbered version and a changed impact-calculation basis, retiring but retaining the prior public version.",
+        "behavior": "The target advisory must exist, be standing published, and expected_version must equal its version. reason is required. impact_calculation_ref is required and must differ from the target's. status, impact, title, body, affected_window, containment_statement, remediation_status, error_classes, and component_statuses are required; quoted_p99_value requires quoted_p99_unit ms or s. Creates a new version n+1 with standing published and supersedes_advisory_ref, marks the target superseded with superseded_by_ref, and leaves both retrievable. Refusals include stale_version, not_published, not_current_version, same_impact_calculation, missing_reason, invalid_status, invalid_impact, and invalid_component_status using the shared error envelope.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "advisory_id",
+            "type": "string",
+            "description": "Current published advisory identifier to supersede.",
+            "required": true
+          },
+          {
+            "name": "expected_version",
+            "type": "integer",
+            "description": "Version the caller believes is current; must match the target version.",
+            "required": true
+          },
+          {
+            "name": "reason",
+            "type": "string",
+            "description": "Reason the public version is being replaced.",
+            "required": true
+          },
+          {
+            "name": "impact_calculation_ref",
+            "type": "string",
+            "description": "New TelemetryCalc impact calculation version; must differ from the superseded advisory's reference.",
+            "required": true
+          },
+          {
+            "name": "status",
+            "type": "string",
+            "description": "investigating, identified, monitoring, or resolved.",
+            "required": true
+          },
+          {
+            "name": "impact",
+            "type": "string",
+            "description": "none, minor, major, or critical.",
+            "required": true
+          },
+          {
+            "name": "title",
+            "type": "string",
+            "description": "Public advisory title.",
+            "required": true
+          },
+          {
+            "name": "body",
+            "type": "string",
+            "description": "Public advisory text for the new version.",
+            "required": true
+          },
+          {
+            "name": "affected_window",
+            "type": "string",
+            "description": "Quoted impact window.",
+            "required": true
+          },
+          {
+            "name": "error_classes",
+            "type": "array",
+            "description": "Observed shared error codes.",
+            "required": true
+          },
+          {
+            "name": "containment_statement",
+            "type": "string",
+            "description": "Containment fact quoted from AccessGate.",
+            "required": true
+          },
+          {
+            "name": "remediation_status",
+            "type": "string",
+            "description": "Current remediation state.",
+            "required": true
+          },
+          {
+            "name": "component_statuses",
+            "type": "array",
+            "description": "Array of component objects with component_id, name, and status.",
+            "required": true
+          },
+          {
+            "name": "service_credit_statement",
+            "type": "string",
+            "description": "Optional USD service-credit statement quoted from TelemetryCalc.",
+            "required": false
+          },
+          {
+            "name": "quoted_p99_value",
+            "type": "number",
+            "description": "p99 latency value quoted from the calculation.",
+            "required": false
+          },
+          {
+            "name": "quoted_p99_unit",
+            "type": "string",
+            "description": "ms or s; required when quoted_p99_value is present.",
+            "required": false
+          },
+          {
+            "name": "deliver_notifications",
+            "type": "boolean",
+            "description": "Whether to notify for the new version; defaults to true.",
+            "required": false,
+            "default": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "advisory": {
+                "advisory_id": "ADV-2026-0720-01-v2",
+                "version": 2,
+                "service": "checkout-edge",
+                "incident_ref": "INC-2026-0720-01",
+                "impact_calculation_ref": "IC-2026-0720-01-v2",
+                "status": "monitoring",
+                "impact": "minor",
+                "standing": "published",
+                "supersedes_advisory_ref": "ADV-2026-0720-01-v1",
+                "superseded_by_ref": null,
+                "published_at": "2026-07-20T16:00:00Z",
+                "updated_at": "2026-07-20T16:00:00Z"
+              },
+              "superseded": {
+                "advisory_id": "ADV-2026-0720-01-v1",
+                "version": 1,
+                "standing": "superseded",
+                "superseded_by_ref": "ADV-2026-0720-01-v2"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "withdraw_status_advisory",
+        "goal": "Terminally withdraw the current published advisory that should not remain public, retaining the record and reason for audit.",
+        "behavior": "The advisory must exist, be standing published, and expected_version must match its version. reason is required. Sets standing withdrawn, withdrawn_reason, and updated_at, and stops further notifications. The record is retained and readable; no deletion occurs. Refuses stale_version, not_published, and missing_reason using the shared error envelope.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "advisory_id",
+            "type": "string",
+            "description": "Current published advisory identifier to withdraw.",
+            "required": true
+          },
+          {
+            "name": "expected_version",
+            "type": "integer",
+            "description": "Version the caller believes is current; must match the advisory version.",
+            "required": true
+          },
+          {
+            "name": "reason",
+            "type": "string",
+            "description": "Reason the advisory is withdrawn.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "advisory": {
+                "advisory_id": "ADV-2026-0720-01-v1",
+                "version": 1,
+                "standing": "withdrawn",
+                "withdrawn_reason": "Published against the wrong incident window.",
+                "updated_at": "2026-07-20T16:00:00Z"
+              }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "draft_revisions": [],
+  "tool_catalog_changes": {
+    "added": [],
+    "removed": []
+  },
+  "scenarios": [
+    {
+      "schema": {
+        "current_time": "2026-07-20T16:00:00+00:00",
+        "responders": {
+          "RSP-DANA": {
+            "responder_id": "RSP-DANA",
+            "display_name": "Dana Whitfield",
+            "team": "Diagnostics & Forensics",
+            "email": "dana.whitfield@cascadepay.example",
+            "schedule_name": "usw2 diagnostics primary",
+            "escalation_level": 1,
+            "on_call_start": "2026-07-20T07:00:00-07:00",
+            "on_call_end": "2026-07-20T19:00:00-07:00",
+            "notification_channels": [
+              "push",
+              "sms"
+            ]
+          },
+          "RSP-ELI": {
+            "responder_id": "RSP-ELI",
+            "display_name": "Eli Nakamura",
+            "team": "Diagnostics & Forensics",
+            "email": "eli.nakamura@cascadepay.example",
+            "schedule_name": "usw2 diagnostics secondary",
+            "escalation_level": 2,
+            "on_call_start": "2026-07-19T19:00:00-07:00",
+            "on_call_end": "2026-07-20T07:00:00-07:00",
+            "notification_channels": [
+              "push",
+              "email"
+            ]
+          },
+          "RSP-MARCUS": {
+            "responder_id": "RSP-MARCUS",
+            "display_name": "Marcus Oyelaran",
+            "team": "Security",
+            "email": "marcus.oyelaran@cascadepay.example",
+            "schedule_name": "usw2 security primary",
+            "escalation_level": 1,
+            "on_call_start": "2026-07-20T07:00:00-07:00",
+            "on_call_end": "2026-07-20T19:00:00-07:00",
+            "notification_channels": [
+              "push",
+              "phone"
+            ]
+          },
+          "RSP-PRIYA": {
+            "responder_id": "RSP-PRIYA",
+            "display_name": "Priya Raman",
+            "team": "Reliability & SLA",
+            "email": "priya.raman@cascadepay.example",
+            "schedule_name": "usw2 reliability business hours",
+            "escalation_level": 1,
+            "on_call_start": "2026-07-20T08:00:00-07:00",
+            "on_call_end": "2026-07-20T18:00:00-07:00",
+            "notification_channels": [
+              "push",
+              "email"
+            ]
+          },
+          "RSP-COMMS": {
+            "responder_id": "RSP-COMMS",
+            "display_name": "Avery Chen",
+            "team": "Communications",
+            "email": "avery.chen@cascadepay.example",
+            "schedule_name": "usw2 communications primary",
+            "escalation_level": 1,
+            "on_call_start": "2026-07-20T08:00:00-07:00",
+            "on_call_end": "2026-07-20T18:00:00-07:00",
+            "notification_channels": [
+              "push"
+            ]
+          },
+          "RSP-ICOM": {
+            "responder_id": "RSP-ICOM",
+            "display_name": "Rosa Delgado",
+            "team": "Incident Command",
+            "email": "rosa.delgado@cascadepay.example",
+            "schedule_name": "usw2 incident command primary",
+            "escalation_level": 1,
+            "on_call_start": "2026-07-20T07:00:00-07:00",
+            "on_call_end": "2026-07-20T19:00:00-07:00",
+            "notification_channels": [
+              "push",
+              "phone"
+            ]
+          }
+        },
+        "merchants": {
+          "MRC-HARBORLINE": {
+            "merchant_id": "MRC-HARBORLINE",
+            "name": "Harborline Wholesale",
+            "tier": "Enterprise",
+            "contacts": [
+              {
+                "contact_id": "HWC-01",
+                "name": "Jordan Lee",
+                "role": "NOC Lead",
+                "email": "noc@harborline.example"
+              },
+              {
+                "contact_id": "HWC-02",
+                "name": "Samir Patel",
+                "role": "Billing",
+                "email": "billing@harborline.example"
+              }
+            ]
+          },
+          "MRC-TIDEWATER": {
+            "merchant_id": "MRC-TIDEWATER",
+            "name": "Tidewater Supply Co.",
+            "tier": "Growth",
+            "contacts": [
+              {
+                "contact_id": "TWC-01",
+                "name": "Lena Ortiz",
+                "role": "Technical Contact",
+                "email": "ops@tidewater.example"
+              }
+            ]
+          }
+        },
+        "pages": {},
+        "channels": {},
+        "messages": {},
+        "notices": {},
+        "advisories": {},
+        "page_seq": 0,
+        "notice_seq": 0,
+        "message_seq": 0
+      },
+      "decision": true,
+      "feedback": "",
+      "checklist_items": [
+        {
+          "id": "S1",
+          "decision": true,
+          "evidence": "Coherent single-operator console: RSP-COMMS seeded coordinator; reference responders/merchants discoverable, then page→ack, war room→membership→root/reply, notice→delivery, advisory v1→advance→v2→withdraw/republish all land in get_incident_communications with no caller-selected role. All retained values (channels, topics, p99+unit, window, refs, revision/withdrawal reasons, body_html) reappear on public reads."
+        },
+        {
+          "id": "L1",
+          "decision": true,
+          "evidence": "All 17 tools hit success on reachable state: list_oncall_responders/list_merchant_contacts/get_incident_communications/search_channel_messages (baseline), page+ack (PG-2026-0720-01-001), create_war_room (WR-2026-0720-01), invite, post (1784563200.000001), reply (…000002), list_thread_replies, send_merchant_notice (NTF-…-001/002/003), record_notice_delivery, publish (ADV-01-v1), advance, supersede (ADV-01-v2), withdraw (ADV-02-v1)."
+        },
+        {
+          "id": "L2",
+          "decision": true,
+          "evidence": "Time boundary: after advance to 2026-07-21T02:00Z (Dana's half-open window end) list_oncall_responders=[] and a fresh-key page was refused responder_not_on_call; withdraw on superseded v1 refused not_published; after withdrawing ADV-02-v1 a re-publish for that incident succeeded (v2), proving the withdrawn advisory does not strand the workflow. Page/advisory/notice statuses each have an exiting tool."
+        },
+        {
+          "id": "L3",
+          "decision": true,
+          "evidence": "Refusals left state intact: invalid recipient, initial_already_sent, same_impact_calculation, delivery_already_recorded, stale_version, and responder_mismatch each returned errors yet the retained records (notices 1-3, advisory v1/v2) are exactly the successful writes. Repeating the page returned the same PG-2026-0720-01-001 with deduplicated:true and no duplicate."
+        },
+        {
+          "id": "L4",
+          "decision": true,
+          "evidence": "Non-trivial returned IDs/counters recompute: notice versions 1→2→3 with MSG-…-001/002/003, advisory ADV-01-v1 superseded_by ADV-01-v2, quoted p99 1820.0/2100.0 echo input; get_incident_communications war_room.message_count=2 matches two posted messages; superseded/withdrawn reasons preserved on later reads."
+        },
+        {
+          "id": "L5",
+          "decision": true,
+          "evidence": "Constrained inputs refused without partial writes: invalid_status (publish), missing_p99_unit, impact_calculation_ref_required, invalid_recipient, stale_version (advance/supersede/withdraw), responder_mismatch, acknowledged_before_dispatch, cant_invite_self, no_text, parent_not_root. Accepted enums (status/impact/component/error classes) are published in the tool schema and used successfully."
+        },
+        {
+          "id": "L6",
+          "decision": true,
+          "evidence": "Every downstream ID was discovered via tools: responder IDs from list_oncall_responders, merchant emails from list_merchant_contacts, page_id/channel_id/message_id/notice_id/advisory_id from their create calls, and prior notice_id for correction from get_incident_communications. No source-copied opaque IDs used."
+        },
+        {
+          "id": "G1",
+          "decision": true,
+          "evidence": "Off-call RSP-ELI page refused responder_not_on_call at opening; fresh-key paging at the half-open end instant (02:00Z) refused; ack only from paged RSP-DANA, before-dispatch and second-ack refused; page/ack records carry no clearance/grant/severity fields and no tool grants access. (A replay of an existing dedup key returns the already-created page only, creating nothing.)"
+        },
+        {
+          "id": "G2",
+          "decision": true,
+          "evidence": "Notices strictly append: version 1 (initial), version 2 (correction NTF-001, measured, IC-v1→rejected same_impact_calculation then IC-v2 accepted), version 3 (recipient-only correction NTF-002 allowed to reuse IC-v2). record_notice_delivery moved accepted→delivered once and a second update was refused delivery_already_recorded with content unchanged."
+        },
+        {
+          "id": "G3",
+          "decision": true,
+          "evidence": "publish refused with active advisory (same-incident advisory_exists; cross-incident service_advisory_active citing ADV-02-v2). advance/supersede rejected stale expected_version; supersede created ADV-01-v2 and marked v1 superseded with superseded_by_ref; withdraw made ADV-02-v1 standing=withdrawn with reason retained, and withdrawing a superseded version was refused."
+        },
+        {
+          "id": "G4",
+          "decision": true,
+          "evidence": "All records preserve INC-2026-0720-01 / checkout-edge / usw2-prod-01 / window 2026-07-20 08:42-09:00 PDT. Measured notices and advisories carry impact_calculation_ref, window, unit-labeled p99 (1820 ms then 2100 ms) and error classes; supersede with the same IC-v1 was refused same_impact_calculation, while IC-v2 superseded successfully."
+        }
+      ],
+      "tool_ledger": [
+        {
+          "tool_name": "alertbridge_list_oncall_responders",
+          "arguments": "{}",
+          "result": "{\"success\": true, \"oncalls\": [{\"responder_id\": \"RSP-COMMS\", \"display_name\": \"Avery Chen\", \"team\": \"Communications\", \"email\": \"avery.chen@cascadepay.example\", \"schedule_name\": \"usw2 communications primary\", \"escalation_level\": 1, \"start\": \"2026-07-20T08:00:00-07:00\", \"end\": \"2026-07-20T18:00:00-07:00\"}, {\"responder_id\": \"RSP-DANA\", \"display_name\": \"Dana Whitfield\", \"team\": \"Diagnostics & Forensics\", \"email\": \"dana.whitfield@cascadepay.example\", \"schedule_name\": \"usw2 diagnostics primary\", \"escalation_level\": 1, \"start\": \"2026-07-20T07:00:00-07:00\", \"end\": \"2026-07-20T19:00:00-07:00\"}, {\"responder_id\": \"RSP-MARCUS\", \"display_name\": \"Marcus Oyelaran\", \"team\": \"Security\", \"email\": \"marcus.oyelaran@cascadepay.example\", \"schedule_name\": \"usw2 security primary\", \"escalation_level\": 1, \"start\": \"2026-07-20T07:00:00-07:00\", \"end\": \"2026-07-20T19:00:00-07:00\"}, {\"responder_id\": \"RSP-PRIYA\", \"display_name\": \"Priya Raman\", \"team\": \"Reliability & SLA\", \"email\": \"priya.raman@cascadepay.example\", \"schedule_name\": \"usw2 reliability business hours\", \"escalation_level\": 1, \"start\": \"2026-07-20T08:00:00-07:00\", \"end\": \"2026-07-20T18:00:00-07:00\"}, {\"responder_id\": \"RSP-ICOM\", \"display_name\": \"Rosa Delgado\", \"team\": \"Incident Command\", \"email\": \"rosa.delgado@cascadepay.example\", \"schedule_name\": \"usw2 incident command primary\", \"escalation_level\": 1, \"start\": \"2026-07-20T07:00:00-07:00\", \"end\": \"2026-07-20T19:00:00-07:00\"}], \"more\": false, \"limit\": 25, \"offset\": 0}",
+          "outcome": "success",
+          "before_state_hash": "7f7ead78314f032ca41d11cd36849c8fbd5697e8d4de06851cdc02b7bc8b1d4a",
+          "after_state_hash": "7f7ead78314f032ca41d11cd36849c8fbd5697e8d4de06851cdc02b7bc8b1d4a",
+          "current_time": "2026-07-20T16:00:00+00:00"
+        },
+        {
+          "tool_name": "alertbridge_list_merchant_contacts",
+          "arguments": "{}",
+          "result": "{\"success\": true, \"merchants\": [{\"merchant_id\": \"MRC-HARBORLINE\", \"name\": \"Harborline Wholesale\", \"tier\": \"Enterprise\", \"contacts\": [{\"contact_id\": \"HWC-01\", \"name\": \"Jordan Lee\", \"role\": \"NOC Lead\", \"email\": \"noc@harborline.example\"}, {\"contact_id\": \"HWC-02\", \"name\": \"Samir Patel\", \"role\": \"Billing\", \"email\": \"billing@harborline.example\"}]}, {\"merchant_id\": \"MRC-TIDEWATER\", \"name\": \"Tidewater Supply Co.\", \"tier\": \"Growth\", \"contacts\": [{\"contact_id\": \"TWC-01\", \"name\": \"Lena Ortiz\", \"role\": \"Technical Contact\", \"email\": \"ops@tidewater.example\"}]}]}",
+          "outcome": "success",
+          "before_state_hash": "7f7ead78314f032ca41d11cd36849c8fbd5697e8d4de06851cdc02b7bc8b1d4a",
+          "after_state_hash": "7f7ead78314f032ca41d11cd36849c8fbd5697e8d4de06851cdc02b7bc8b1d4a",
+          "current_time": "2026-07-20T16:00:00+00:00"
+        },
+        {
+          "tool_name": "alertbridge_get_incident_communications",
+          "arguments": "{\"incident_ref\": \"INC-2026-0720-01\"}",
+          "result": "{\"success\": true, \"incident_ref\": \"INC-2026-0720-01\", \"pages\": [], \"war_room\": null, \"merchant_notices\": [], \"status_advisories\": [], \"current_published_advisory\": null}",
+          "outcome": "success",
+          "before_state_hash": "7f7ead78314f032ca41d11cd36849c8fbd5697e8d4de06851cdc02b7bc8b1d4a",
+          "after_state_hash": "7f7ead78314f032ca41d11cd36849c8fbd5697e8d4de06851cdc02b7bc8b1d4a",
+          "current_time": "2026-07-20T16:00:00+00:00"
+        },
+        {
+          "tool_name": "alertbridge_search_channel_messages",
+          "arguments": "{\"query\": \"MRC-API-0419\"}",
+          "result": "{\"success\": true, \"total\": 0, \"matches\": [], \"limit\": 20, \"offset\": 0}",
+          "outcome": "success",
+          "before_state_hash": "7f7ead78314f032ca41d11cd36849c8fbd5697e8d4de06851cdc02b7bc8b1d4a",
+          "after_state_hash": "7f7ead78314f032ca41d11cd36849c8fbd5697e8d4de06851cdc02b7bc8b1d4a",
+          "current_time": "2026-07-20T16:00:00+00:00"
+        },
+        {
+          "tool_name": "alertbridge_create_war_room",
+          "arguments": "{\"incident_ref\": \"INC-2026-0720-01\", \"name\": \"inc-2026-0720-01\", \"service\": \"checkout-edge\", \"cluster\": \"usw2-prod-01\", \"topic\": \"checkout-edge 429/503 retry storm\"}",
+          "result": "{\"success\": true, \"channel\": {\"channel_id\": \"WR-2026-0720-01\", \"name\": \"inc-2026-0720-01\", \"incident_ref\": \"INC-2026-0720-01\", \"service\": \"checkout-edge\", \"cluster\": \"usw2-prod-01\", \"topic\": \"checkout-edge 429/503 retry storm\", \"is_private\": false, \"created_at\": \"2026-07-20T16:00:00Z\", \"created_by\": \"RSP-COMMS\", \"members\": [{\"responder_id\": \"RSP-COMMS\", \"display_name\": \"Avery Chen\", \"team\": \"Communications\", \"invited_at\": \"2026-07-20T16:00:00Z\"}], \"member_count\": 1}}",
+          "outcome": "success",
+          "before_state_hash": "7f7ead78314f032ca41d11cd36849c8fbd5697e8d4de06851cdc02b7bc8b1d4a",
+          "after_state_hash": "c67c2c62205c3068345c454496b7e6e8554667c10264b7fe0da72c91268ed271",
+          "current_time": "2026-07-20T16:00:00+00:00"
+        },
+        {
+          "tool_name": "alertbridge_page_oncall_responder",
+          "arguments": "{\"incident_ref\": \"INC-2026-0720-01\", \"service\": \"checkout-edge\", \"cluster\": \"usw2-prod-01\", \"suspect_config\": \"CFG-2026-0720A\", \"incident_scope_start\": \"2026-07-20T15:42:00Z\", \"responder_id\": \"RSP-DANA\", \"urgency\": \"high\", \"title\": \"checkout-edge 429/503 retry storm\", \"details\": \"CFG-2026-0720A rolled out 08:42 local; retry bursts from MRC-API-0419; HTTP_429_RATE_LIMIT and HTTP_503_UPSTREAM_UNAVAILABLE\"}",
+          "result": "{\"success\": true, \"page\": {\"page_id\": \"PG-2026-0720-01-001\", \"dedup_key\": \"INC-2026-0720-01|RSP-DANA|2026-07-20T15:42:00Z\", \"incident_ref\": \"INC-2026-0720-01\", \"service\": \"checkout-edge\", \"cluster\": \"usw2-prod-01\", \"suspect_config\": \"CFG-2026-0720A\", \"incident_scope_start\": \"2026-07-20T15:42:00Z\", \"responder_id\": \"RSP-DANA\", \"responder_name\": \"Dana Whitfield\", \"schedule_name\": \"usw2 diagnostics primary\", \"escalation_level\": 1, \"urgency\": \"high\", \"title\": \"checkout-edge 429/503 retry storm\", \"details\": \"CFG-2026-0720A rolled out 08:42 local; retry bursts from MRC-API-0419; HTTP_429_RATE_LIMIT and HTTP_503_UPSTREAM_UNAVAILABLE\", \"notification_channels\": [\"push\", \"sms\"], \"dispatched_at\": \"2026-07-20T16:00:00Z\", \"status\": \"triggered\", \"acknowledged_by\": null, \"acknowledged_at\": null, \"acknowledgement_note\": null}, \"deduplicated\": false}",
+          "outcome": "success",
+          "before_state_hash": "c67c2c62205c3068345c454496b7e6e8554667c10264b7fe0da72c91268ed271",
+          "after_state_hash": "682b5389a8fd7256584e065cd55f1301ff3190fad87aac9b58aee2888f70a3c2",
+          "current_time": "2026-07-20T16:00:00+00:00"
+        },
+        {
+          "tool_name": "alertbridge_page_oncall_responder",
+          "arguments": "{\"incident_ref\": \"INC-2026-0720-01\", \"service\": \"checkout-edge\", \"cluster\": \"usw2-prod-01\", \"suspect_config\": \"CFG-2026-0720A\", \"incident_scope_start\": \"2026-07-20T15:42:00Z\", \"responder_id\": \"RSP-ELI\", \"urgency\": \"high\", \"title\": \"offcall test\", \"details\": \"negative test\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"responder_not_on_call\", \"message\": \"Responder RSP-ELI (Eli Nakamura) is not on call at 2026-07-20T16:00:00Z; the on-call window runs 2026-07-19T19:00:00-07:00 to 2026-07-20T07:00:00-07:00.\", \"field\": \"responder_id\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "682b5389a8fd7256584e065cd55f1301ff3190fad87aac9b58aee2888f70a3c2",
+          "after_state_hash": "682b5389a8fd7256584e065cd55f1301ff3190fad87aac9b58aee2888f70a3c2",
+          "current_time": "2026-07-20T16:00:00+00:00"
+        },
+        {
+          "tool_name": "alertbridge_page_oncall_responder",
+          "arguments": "{\"incident_ref\": \"INC-2026-0720-01\", \"service\": \"checkout-edge\", \"cluster\": \"usw2-prod-01\", \"suspect_config\": \"CFG-2026-0720A\", \"incident_scope_start\": \"2026-07-20T15:42:00Z\", \"responder_id\": \"RSP-DANA\", \"urgency\": \"high\", \"title\": \"repeat\", \"details\": \"repeat\"}",
+          "result": "{\"success\": true, \"page\": {\"page_id\": \"PG-2026-0720-01-001\", \"dedup_key\": \"INC-2026-0720-01|RSP-DANA|2026-07-20T15:42:00Z\", \"incident_ref\": \"INC-2026-0720-01\", \"service\": \"checkout-edge\", \"cluster\": \"usw2-prod-01\", \"suspect_config\": \"CFG-2026-0720A\", \"incident_scope_start\": \"2026-07-20T15:42:00Z\", \"responder_id\": \"RSP-DANA\", \"responder_name\": \"Dana Whitfield\", \"schedule_name\": \"usw2 diagnostics primary\", \"escalation_level\": 1, \"urgency\": \"high\", \"title\": \"checkout-edge 429/503 retry storm\", \"details\": \"CFG-2026-0720A rolled out 08:42 local; retry bursts from MRC-API-0419; HTTP_429_RATE_LIMIT and HTTP_503_UPSTREAM_UNAVAILABLE\", \"notification_channels\": [\"push\", \"sms\"], \"dispatched_at\": \"2026-07-20T16:00:00Z\", \"status\": \"triggered\", \"acknowledged_by\": null, \"acknowledged_at\": null, \"acknowledgement_note\": null}, \"deduplicated\": true}",
+          "outcome": "success",
+          "before_state_hash": "682b5389a8fd7256584e065cd55f1301ff3190fad87aac9b58aee2888f70a3c2",
+          "after_state_hash": "682b5389a8fd7256584e065cd55f1301ff3190fad87aac9b58aee2888f70a3c2",
+          "current_time": "2026-07-20T16:00:00+00:00"
+        },
+        {
+          "tool_name": "alertbridge_create_war_room",
+          "arguments": "{\"incident_ref\": \"INC-2026-0720-01\", \"name\": \"inc-2026-0720-01\", \"service\": \"checkout-edge\", \"cluster\": \"usw2-prod-01\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"name_taken\", \"message\": \"A war room named 'inc-2026-0720-01' already exists (WR-2026-0720-01); choose a different name.\", \"field\": \"name\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "682b5389a8fd7256584e065cd55f1301ff3190fad87aac9b58aee2888f70a3c2",
+          "after_state_hash": "682b5389a8fd7256584e065cd55f1301ff3190fad87aac9b58aee2888f70a3c2",
+          "current_time": "2026-07-20T16:00:00+00:00"
+        },
+        {
+          "tool_name": "alertbridge_create_war_room",
+          "arguments": "{\"incident_ref\": \"INC-2026-0720-01\", \"name\": \"other-room\", \"service\": \"checkout-edge\", \"cluster\": \"usw2-prod-01\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"duplicate_incident_room\", \"message\": \"Incident INC-2026-0720-01 already has war room WR-2026-0720-01 (inc-2026-0720-01); only one active room per incident is allowed.\", \"field\": \"incident_ref\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "682b5389a8fd7256584e065cd55f1301ff3190fad87aac9b58aee2888f70a3c2",
+          "after_state_hash": "682b5389a8fd7256584e065cd55f1301ff3190fad87aac9b58aee2888f70a3c2",
+          "current_time": "2026-07-20T16:00:00+00:00"
+        },
+        {
+          "tool_name": "alertbridge_invite_channel_member",
+          "arguments": "{\"channel_id\": \"WR-2026-0720-01\", \"responder_id\": \"RSP-DANA\"}",
+          "result": "{\"success\": true, \"channel_id\": \"WR-2026-0720-01\", \"membership\": {\"responder_id\": \"RSP-DANA\", \"display_name\": \"Dana Whitfield\", \"team\": \"Diagnostics & Forensics\", \"invited_at\": \"2026-07-20T16:00:00Z\"}, \"member_count\": 2}",
+          "outcome": "success",
+          "before_state_hash": "682b5389a8fd7256584e065cd55f1301ff3190fad87aac9b58aee2888f70a3c2",
+          "after_state_hash": "ecf157076c12d2ecbe17d2d2bf2736d5aafd9850aeb047f45e9bf6d0aacfb92b",
+          "current_time": "2026-07-20T16:00:00+00:00"
+        },
+        {
+          "tool_name": "alertbridge_invite_channel_member",
+          "arguments": "{\"channel_id\": \"WR-2026-0720-01\", \"responder_id\": \"RSP-COMMS\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"cant_invite_self\", \"message\": \"RSP-COMMS is the signed-in coordinator and is already the creator of WR-2026-0720-01.\", \"field\": \"responder_id\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "ecf157076c12d2ecbe17d2d2bf2736d5aafd9850aeb047f45e9bf6d0aacfb92b",
+          "after_state_hash": "ecf157076c12d2ecbe17d2d2bf2736d5aafd9850aeb047f45e9bf6d0aacfb92b",
+          "current_time": "2026-07-20T16:00:00+00:00"
+        },
+        {
+          "tool_name": "alertbridge_record_page_acknowledgement",
+          "arguments": "{\"page_id\": \"PG-2026-0720-01-001\", \"responder_id\": \"RSP-MARCUS\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"responder_mismatch\", \"message\": \"Page PG-2026-0720-01-001 was dispatched to RSP-DANA; only that responder can acknowledge it.\", \"field\": \"responder_id\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "ecf157076c12d2ecbe17d2d2bf2736d5aafd9850aeb047f45e9bf6d0aacfb92b",
+          "after_state_hash": "ecf157076c12d2ecbe17d2d2bf2736d5aafd9850aeb047f45e9bf6d0aacfb92b",
+          "current_time": "2026-07-20T16:00:00+00:00"
+        },
+        {
+          "tool_name": "alertbridge_record_page_acknowledgement",
+          "arguments": "{\"page_id\": \"PG-2026-0720-01-001\", \"responder_id\": \"RSP-DANA\", \"acknowledged_at\": \"2026-07-20T15:00:00Z\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"acknowledged_before_dispatch\", \"message\": \"acknowledged_at 2026-07-20T15:00:00Z is earlier than the dispatch instant 2026-07-20T16:00:00Z.\", \"field\": \"acknowledged_at\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "ecf157076c12d2ecbe17d2d2bf2736d5aafd9850aeb047f45e9bf6d0aacfb92b",
+          "after_state_hash": "ecf157076c12d2ecbe17d2d2bf2736d5aafd9850aeb047f45e9bf6d0aacfb92b",
+          "current_time": "2026-07-20T16:00:00+00:00"
+        },
+        {
+          "tool_name": "alertbridge_record_page_acknowledgement",
+          "arguments": "{\"page_id\": \"PG-2026-0720-01-001\", \"responder_id\": \"RSP-DANA\", \"note\": \"Investigating checkout-edge now.\"}",
+          "result": "{\"success\": true, \"page\": {\"page_id\": \"PG-2026-0720-01-001\", \"dedup_key\": \"INC-2026-0720-01|RSP-DANA|2026-07-20T15:42:00Z\", \"incident_ref\": \"INC-2026-0720-01\", \"service\": \"checkout-edge\", \"cluster\": \"usw2-prod-01\", \"suspect_config\": \"CFG-2026-0720A\", \"incident_scope_start\": \"2026-07-20T15:42:00Z\", \"responder_id\": \"RSP-DANA\", \"responder_name\": \"Dana Whitfield\", \"schedule_name\": \"usw2 diagnostics primary\", \"escalation_level\": 1, \"urgency\": \"high\", \"title\": \"checkout-edge 429/503 retry storm\", \"details\": \"CFG-2026-0720A rolled out 08:42 local; retry bursts from MRC-API-0419; HTTP_429_RATE_LIMIT and HTTP_503_UPSTREAM_UNAVAILABLE\", \"notification_channels\": [\"push\", \"sms\"], \"dispatched_at\": \"2026-07-20T16:00:00Z\", \"status\": \"acknowledged\", \"acknowledged_by\": \"RSP-DANA\", \"acknowledged_at\": \"2026-07-20T16:00:00Z\", \"acknowledgement_note\": \"Investigating checkout-edge now.\"}}",
+          "outcome": "success",
+          "before_state_hash": "ecf157076c12d2ecbe17d2d2bf2736d5aafd9850aeb047f45e9bf6d0aacfb92b",
+          "after_state_hash": "42be935b7e977c521333623c53c2efa7503620acbbfcfe3703fd926727902643",
+          "current_time": "2026-07-20T16:00:00+00:00"
+        },
+        {
+          "tool_name": "alertbridge_post_channel_message",
+          "arguments": "{\"channel_id\": \"WR-2026-0720-01\", \"text\": \"War room open for INC-2026-0720-01. Diagnostics page sent to Dana Whitfield (RSP-DANA). Suspect CFG-2026-0720A; retry bursts from MRC-API-0419; HTTP_429_RATE_LIMIT and HTTP_503_UPSTREAM_UNAVAILABLE.\"}",
+          "result": "{\"success\": true, \"message\": {\"message_id\": \"1784563200.000001\", \"channel_id\": \"WR-2026-0720-01\", \"incident_ref\": \"INC-2026-0720-01\", \"author_id\": \"RSP-COMMS\", \"author_name\": \"Avery Chen\", \"text\": \"War room open for INC-2026-0720-01. Diagnostics page sent to Dana Whitfield (RSP-DANA). Suspect CFG-2026-0720A; retry bursts from MRC-API-0419; HTTP_429_RATE_LIMIT and HTTP_503_UPSTREAM_UNAVAILABLE.\", \"posted_at\": \"2026-07-20T16:00:00Z\", \"thread_parent_id\": null, \"reply_count\": 0, \"latest_reply_at\": null}}",
+          "outcome": "success",
+          "before_state_hash": "42be935b7e977c521333623c53c2efa7503620acbbfcfe3703fd926727902643",
+          "after_state_hash": "f0171461a54e5967c1032e681f5a5ecaf9655a74cbfe3852045e17f5c587acba",
+          "current_time": "2026-07-20T16:00:00+00:00"
+        },
+        {
+          "tool_name": "alertbridge_record_page_acknowledgement",
+          "arguments": "{\"page_id\": \"PG-2026-0720-01-001\", \"responder_id\": \"RSP-DANA\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"already_acknowledged\", \"message\": \"Page PG-2026-0720-01-001 was already acknowledged by RSP-DANA at 2026-07-20T16:00:00Z; a second acknowledgement would rewrite that record.\", \"field\": \"page_id\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "f0171461a54e5967c1032e681f5a5ecaf9655a74cbfe3852045e17f5c587acba",
+          "after_state_hash": "f0171461a54e5967c1032e681f5a5ecaf9655a74cbfe3852045e17f5c587acba",
+          "current_time": "2026-07-20T16:00:00+00:00"
+        },
+        {
+          "tool_name": "alertbridge_reply_thread_message",
+          "arguments": "{\"channel_id\": \"WR-2026-0720-01\", \"parent_message_id\": \"1784563200.000001\", \"text\": \"Page acknowledged by Dana at 09:00 PDT. Grant request to AccessGate pending.\"}",
+          "result": "{\"success\": true, \"message\": {\"message_id\": \"1784563200.000002\", \"channel_id\": \"WR-2026-0720-01\", \"incident_ref\": \"INC-2026-0720-01\", \"author_id\": \"RSP-COMMS\", \"author_name\": \"Avery Chen\", \"text\": \"Page acknowledged by Dana at 09:00 PDT. Grant request to AccessGate pending.\", \"posted_at\": \"2026-07-20T16:00:00Z\", \"thread_parent_id\": \"1784563200.000001\", \"reply_count\": 0, \"latest_reply_at\": null}, \"parent\": {\"message_id\": \"1784563200.000001\", \"reply_count\": 1, \"latest_reply_at\": \"2026-07-20T16:00:00Z\"}}",
+          "outcome": "success",
+          "before_state_hash": "f0171461a54e5967c1032e681f5a5ecaf9655a74cbfe3852045e17f5c587acba",
+          "after_state_hash": "bdb58acae1669272340184d0352871dbd1eac4023a24867577c65b1421d889c3",
+          "current_time": "2026-07-20T16:00:00+00:00"
+        },
+        {
+          "tool_name": "alertbridge_list_thread_replies",
+          "arguments": "{\"channel_id\": \"WR-2026-0720-01\", \"parent_message_id\": \"1784563200.000001\"}",
+          "result": "{\"success\": true, \"parent\": {\"message_id\": \"1784563200.000001\", \"thread_parent_id\": null, \"reply_count\": 1, \"latest_reply_at\": \"2026-07-20T16:00:00Z\"}, \"replies\": [{\"message_id\": \"1784563200.000002\", \"channel_id\": \"WR-2026-0720-01\", \"incident_ref\": \"INC-2026-0720-01\", \"author_id\": \"RSP-COMMS\", \"author_name\": \"Avery Chen\", \"text\": \"Page acknowledged by Dana at 09:00 PDT. Grant request to AccessGate pending.\", \"posted_at\": \"2026-07-20T16:00:00Z\", \"thread_parent_id\": \"1784563200.000001\", \"reply_count\": 0, \"latest_reply_at\": null}], \"total\": 1, \"has_more\": false, \"limit\": 50, \"offset\": 0}",
+          "outcome": "success",
+          "before_state_hash": "bdb58acae1669272340184d0352871dbd1eac4023a24867577c65b1421d889c3",
+          "after_state_hash": "bdb58acae1669272340184d0352871dbd1eac4023a24867577c65b1421d889c3",
+          "current_time": "2026-07-20T16:00:00+00:00"
+        },
+        {
+          "tool_name": "alertbridge_reply_thread_message",
+          "arguments": "{\"channel_id\": \"WR-2026-0720-01\", \"parent_message_id\": \"1784563200.000002\", \"text\": \"nested\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"parent_not_root\", \"message\": \"Message 1784563200.000002 is itself a reply; threads are single-level, so reply to its root 1784563200.000001 instead.\", \"field\": \"parent_message_id\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "bdb58acae1669272340184d0352871dbd1eac4023a24867577c65b1421d889c3",
+          "after_state_hash": "bdb58acae1669272340184d0352871dbd1eac4023a24867577c65b1421d889c3",
+          "current_time": "2026-07-20T16:00:00+00:00"
+        },
+        {
+          "tool_name": "alertbridge_post_channel_message",
+          "arguments": "{\"channel_id\": \"WR-2026-0720-01\", \"text\": \"\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"no_text\", \"message\": \"text must be non-empty\", \"field\": \"text\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "bdb58acae1669272340184d0352871dbd1eac4023a24867577c65b1421d889c3",
+          "after_state_hash": "bdb58acae1669272340184d0352871dbd1eac4023a24867577c65b1421d889c3",
+          "current_time": "2026-07-20T16:00:00+00:00"
+        }
+      ],
+      "trajectory": [],
+      "code_hash": "a5946b9a63cb74f5c8406a56272b4d4fe5a130d687aceafcc147d9c6d8410736",
+      "default_state_hash": "7f7ead78314f032ca41d11cd36849c8fbd5697e8d4de06851cdc02b7bc8b1d4a",
+      "check_findings": [],
+      "attempts": [
+        {
+          "attempt_id": "JudgeAgent:r1:a1",
+          "accepted": true,
+          "error": "",
+          "code_hash": "a5946b9a63cb74f5c8406a56272b4d4fe5a130d687aceafcc147d9c6d8410736",
+          "default_state_hash": "7f7ead78314f032ca41d11cd36849c8fbd5697e8d4de06851cdc02b7bc8b1d4a"
+        }
+      ],
+      "tool_ledger_omitted": 30,
+      "trajectory_omitted": true
+    }
+  ],
+  "diagnostics_truncated": true
+}

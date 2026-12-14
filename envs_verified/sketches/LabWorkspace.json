@@ -1,0 +1,1169 @@
+{
+  "name": "LabWorkspace",
+  "description": "Clinical diagnostics data specialist console for Cascade Valley Specialty Clinic's 2026-07-20 chemistry reconciliation: a virtual POSIX-style lab tree, deterministic file and JSONL pipelines, specimen indexing, and versioned staged panels that name the reportable specimen for downstream dosing.",
+  "domain": "health",
+  "entities": [
+    {
+      "name": "WorkspaceFile",
+      "role": "One node of the in-memory virtual laboratory tree; holds analyzer bytes, structured feeds, quality notes and reconciled outputs, and supplies the revision history read by versioned file reads.",
+      "visibility": "direct",
+      "lifecycle": "Seeded at 2026-07-20T16:00:00Z with root /diagnostics/2026-07-20/PAT-2026-0418/ and children raw/, feeds/, quality/ and reconciled/; raw/SPEC-2026-0720-A_chemistry.csv, raw/SPEC-2026-0720-B_chemistry.csv, feeds/specimens.jsonl with two rows, quality/specimen_quality_notes.md at version 1, and an empty reconciled/ directory. /raw/ and /feeds/ are immutable evidence; /quality/ and /reconciled/ are mutable. No staged panel exists at opening. Created or overwritten by write_file and copy_file, edited by edit_file, read by list_directory, find_files, grep_files, read_file, diff_files and run_lab_command.",
+      "fields": [
+        {
+          "name": "path",
+          "type": "string",
+          "description": "Absolute POSIX path under /diagnostics/2026-07-20/PAT-2026-0418/, normalized from workspace-relative or absolute input; no . or .. segments and no root escape."
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "dir or file."
+        },
+        {
+          "name": "content",
+          "type": "string",
+          "description": "UTF-8 text with \\n line endings for files; empty string for directories. Immutable for /raw/ and /feeds/."
+        },
+        {
+          "name": "size_bytes",
+          "type": "integer",
+          "description": "UTF-8 byte length of content; 0 for directories."
+        },
+        {
+          "name": "modified_at",
+          "type": "string",
+          "description": "UTC instant of the latest successful write, edit or copy; directory mtimes derive from their latest child change."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Latest revision, integer >= 1; every successful write_file overwrite, edit_file or copy_file overwrite increments it."
+        },
+        {
+          "name": "mutable",
+          "type": "boolean",
+          "description": "True only for paths under /quality/ and /reconciled/; false for /raw/, /feeds/ and directories."
+        },
+        {
+          "name": "immutability_class",
+          "type": "string",
+          "description": "analyzer_evidence, feed_evidence, corrective_note, reconciled_output or directory; determines whether write_file, edit_file or copy_file may change the path."
+        },
+        {
+          "name": "revisions",
+          "type": "array",
+          "description": "Ordered retained revisions of {version, content, modified_at}; version 1 is the seed or first write and read_file(version) resolves against this history."
+        }
+      ]
+    },
+    {
+      "name": "SpecimenRecord",
+      "role": "Structured feed record for one specimen; the evidence used to decide reportability and to discover quality findings.",
+      "visibility": "direct",
+      "lifecycle": "Seeded in feeds/specimens.jsonl and immutable. SPEC-2026-0720-A: collected 2026-07-20T14:38:00Z, received 14:55Z, resulted 15:42Z, HEM mild, creatinine 2.10 mg/dL, potassium 5.1 mEq/L. SPEC-2026-0720-B: collected 15:06Z, received 15:14Z, resulted 15:55Z, no quality finding, creatinine 1.95 mg/dL, potassium 4.7 mEq/L. list_specimens indexes them; stage_reconciled_panel and supersede_staged_panel validate reportability against them; no LabWorkspace tool writes this feed.",
+      "fields": [
+        {
+          "name": "specimen_id",
+          "type": "string",
+          "description": "SPEC-2026-0720-A or SPEC-2026-0720-B in the opening feed."
+        },
+        {
+          "name": "patient_id",
+          "type": "string",
+          "description": "PAT-2026-0418 for both opening specimens."
+        },
+        {
+          "name": "panel",
+          "type": "string",
+          "description": "CHEMISTRY for the opening chemistry panel."
+        },
+        {
+          "name": "collected_at",
+          "type": "string",
+          "description": "UTC collection instant; must not be later than current_time and its UTC date must match a staged panel's collection_date."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "UTC laboratory receipt instant; precedes or equals resulted_at."
+        },
+        {
+          "name": "resulted_at",
+          "type": "string",
+          "description": "UTC result-release instant; must not be later than current_time."
+        },
+        {
+          "name": "specimen_type",
+          "type": "string",
+          "description": "serum for both opening specimens."
+        },
+        {
+          "name": "result_status",
+          "type": "string",
+          "description": "FHIR R4 Observation.status value; both opening specimens are final. The feed is immutable, so this member cannot create amended or corrected feed rows."
+        },
+        {
+          "name": "quality_findings",
+          "type": "array",
+          "description": "Array of {code, severity, comment} using HL7 v2 Table 0497 codes HEM, ICT, LIP or CLA. A has {code:HEM,severity:mild,comment:index hemolysis}; B has []."
+        },
+        {
+          "name": "source_file",
+          "type": "string",
+          "description": "/diagnostics/2026-07-20/PAT-2026-0418/feeds/specimens.jsonl."
+        },
+        {
+          "name": "analyte_count",
+          "type": "integer",
+          "description": "Derived count of results in the feed row; exposed by list_specimens."
+        }
+      ]
+    },
+    {
+      "name": "AnalyteResult",
+      "role": "One ordered result row inside a specimen feed; the source values copied verbatim into a staged panel so downstream dosing can pin them.",
+      "visibility": "direct",
+      "lifecycle": "Seeded inside the two specimen feed rows and immutable; read by read_file and run_lab_command and copied verbatim into StagedPanel analytes after passing reportability validation.",
+      "fields": [
+        {
+          "name": "loinc_code",
+          "type": "string",
+          "description": "LOINC code; 2160-0 creatinine and 2823-3 potassium are required for reportability."
+        },
+        {
+          "name": "analyte",
+          "type": "string",
+          "description": "Display name, e.g. Creatinine or Potassium."
+        },
+        {
+          "name": "value",
+          "type": "number",
+          "description": "Decimal result value; never re-typed by a staging tool."
+        },
+        {
+          "name": "unit",
+          "type": "string",
+          "description": "UCUM unit string stored unchanged, e.g. mg/dL or meq/L; LabWorkspace performs no unit conversion."
+        },
+        {
+          "name": "reference_range",
+          "type": "object",
+          "description": "Object {low, high} in the same unit as value; copied unchanged into staged panels."
+        },
+        {
+          "name": "interpretation",
+          "type": "string",
+          "description": "HL7 v3 ObservationInterpretation: N, H, L, HH or LL."
+        },
+        {
+          "name": "value_qualifier",
+          "type": "string",
+          "description": "null when the value is numeric; an interfered result stays numeric and is qualified by its specimen's quality finding rather than by editing value."
+        }
+      ]
+    },
+    {
+      "name": "SpecimenQualityNote",
+      "role": "Human-readable per-specimen quality commentary that evidences exclusions and records the delta-check context without rewriting analyzer results.",
+      "visibility": "direct",
+      "lifecycle": "Seeded in quality/specimen_quality_notes.md version 1; read by grep_files, read_file and run_lab_command; edited by edit_file, which bumps the file version and retains prior versions; consumed by stage_reconciled_panel and supersede_staged_panel to evidence exclusions. It never changes a feed value.",
+      "fields": [
+        {
+          "name": "specimen_id",
+          "type": "string",
+          "description": "Specimen the note line describes, e.g. SPEC-2026-0720-A."
+        },
+        {
+          "name": "quality_code",
+          "type": "string",
+          "description": "HL7 v2 Table 0497 code HEM, ICT, LIP or CLA; null for a clean specimen such as B."
+        },
+        {
+          "name": "severity",
+          "type": "string",
+          "description": "mild, moderate or severe when a quality code is present; null otherwise."
+        },
+        {
+          "name": "comment",
+          "type": "string",
+          "description": "Quality commentary, e.g. index hemolysis with potassium and creatinine not reportable from this draw."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "UTC instant the note line was recorded; before current_time."
+        },
+        {
+          "name": "prior_baseline_note",
+          "type": "string",
+          "description": "Free-text delta-check context that may quote the 2026-04-10 baseline creatinine 1.32 mg/dL; it is history and is never used as the current clearance input by this member."
+        },
+        {
+          "name": "source_path",
+          "type": "string",
+          "description": "/diagnostics/2026-07-20/PAT-2026-0418/quality/specimen_quality_notes.md."
+        }
+      ]
+    },
+    {
+      "name": "StagedPanel",
+      "role": "The versioned reconciled output the pharmacist pins: names one reportable specimen, retains evidenced exclusions, and freezes the copied analyte rows with source traceability.",
+      "visibility": "direct",
+      "lifecycle": "Created as version 1 current by stage_reconciled_panel, read by get_staged_panel and list_staged_panels, and superseded by supersede_staged_panel; each supersede creates the next version current and marks the prior version superseded. No staged panel is deleted; historical versions remain readable. Exactly one version of a panel_id is current, and a reportable specimen appears in at most one current panel per patient and collection date.",
+      "fields": [
+        {
+          "name": "panel_id",
+          "type": "string",
+          "description": "Stable identifier allocated by the first stage call in the format PANEL-YYYY-MMDD-NNN, e.g. PANEL-2026-0720-001; shared by all versions."
+        },
+        {
+          "name": "panel_version",
+          "type": "integer",
+          "description": "Integer >= 1; version 1 on first stage, incremented by supersede."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "current or superseded; exactly one version per panel_id is current."
+        },
+        {
+          "name": "patient_id",
+          "type": "string",
+          "description": "Patient the panel is for, e.g. PAT-2026-0418."
+        },
+        {
+          "name": "collection_date",
+          "type": "string",
+          "description": "Calendar date YYYY-MM-DD of the reportable specimen's collected_at, e.g. 2026-07-20."
+        },
+        {
+          "name": "reportable_specimen_id",
+          "type": "string",
+          "description": "Specimen named reportable, e.g. SPEC-2026-0720-B; must exist for the patient and date and must not carry HEM."
+        },
+        {
+          "name": "excluded_specimens",
+          "type": "array",
+          "description": "Array of {specimen_id, reason_code, quality_code, note}; reason_code is HEMOLYSIS_INTERFERENCE, CLOTTED_SPECIMEN, INSUFFICIENT_VOLUME, WRONG_CONTAINER or DUPLICATE_DRAW, quality_code is derived from the feed finding or null, and note is derived from the feed comment or quality-note line."
+        },
+        {
+          "name": "analytes",
+          "type": "array",
+          "description": "Ordered AnalyteResult copies from the reportable specimen's feed, preserving loinc_code, analyte, value, unit, reference_range, interpretation and value_qualifier; no unit conversion or re-rounding."
+        },
+        {
+          "name": "source_paths",
+          "type": "array",
+          "description": "Absolute workspace paths cited as evidence; must include the canonical feed and any quality-note path needed for note-evidenced exclusions."
+        },
+        {
+          "name": "staged_at",
+          "type": "string",
+          "description": "UTC instant computed from current_time when the version was created."
+        },
+        {
+          "name": "supersedes",
+          "type": "string",
+          "description": "panel_id@version of the version replaced, or null on version 1."
+        },
+        {
+          "name": "supersede_reason",
+          "type": "string",
+          "description": "Nonblank reason for a superseding version; null on version 1."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "copy_file",
+      "goal": "Duplicate a source file byte-for-byte into a mutable reconciled path so the specialist can build a corrected snapshot without editing the immutable analyzer or feed file.",
+      "behavior": "Source must be an existing file; destination must be under /quality/ or /reconciled/ and its parent must exist. If destination exists, overwrite must be true; overwrite replaces the file and bumps its version while retaining the prior revision. The source is never modified. Copies bytes exactly, sets modified_at to current_time, and returns metadata for source and destination. Refuses a directory source, an immutable destination, a missing parent, an existing destination without overwrite, or an unknown source.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Existing file to copy, e.g. \"feeds/specimens.jsonl\".",
+          "name": "source_path",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Mutable destination path under /quality/ or /reconciled/ with an existing parent.",
+          "name": "destination_path",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Allow replacing an existing destination file and bump its version.",
+          "name": "overwrite",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "source": {
+              "path": "/diagnostics/2026-07-20/PAT-2026-0418/feeds/specimens.jsonl",
+              "version": 1
+            },
+            "destination": {
+              "path": "/diagnostics/2026-07-20/PAT-2026-0418/reconciled/specimens_snapshot.jsonl",
+              "version": 1,
+              "size_bytes": 1540,
+              "modified_at": "2026-07-20T16:00:00Z",
+              "mutable": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "diff_files",
+      "goal": "Compare two specimen feeds or reconciled snapshots in unified-diff form so the specialist can show that A and B differ in creatinine, potassium and quality rather than formatting.",
+      "behavior": "Reads two existing files and returns a unified diff with --- and +++ headers, @@ hunks, context lines and added/removed lines. context_lines defaults to 3. identical is true and diff is empty when bytes are equal; added_lines and removed_lines count changed lines. Refuses an unknown path, a directory, or a path outside the root. No state changes and no panel is created.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "First file to compare.",
+          "name": "path_a",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Second file to compare.",
+          "name": "path_b",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Unchanged context lines around each hunk; defaults to 3.",
+          "name": "context_lines",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "identical": false,
+            "diff": "--- feeds/specimens.jsonl\n+++ reconciled/specimens_B.jsonl\n@@ -1,2 +1 @@\n-{\"specimen_id\":\"SPEC-2026-0720-A\"}\n {\"specimen_id\":\"SPEC-2026-0720-B\"}\n",
+            "added_lines": 0,
+            "removed_lines": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "edit_file",
+      "goal": "Correct a mutable quality note or reconciled snapshot by exact text replacement, preserving earlier revisions and leaving analyzer result values untouched.",
+      "behavior": "Requires a mutable file and expected_version equal to the current version. old_text must occur; if it occurs more than once and replace_all is false, the edit is refused as ambiguous. If old_text and new_text are identical, the edit is refused as no_change. Success replaces the text, bumps version, retains the prior revision, sets modified_at to current_time, and returns path, version, replacements, size_bytes and modified_at. Refuses immutable paths, stale versions, missing text and ambiguous replacement.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Mutable file path under /quality/ or /reconciled/.",
+          "name": "path",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact substring to replace; it must be non-empty.",
+          "name": "old_text",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Replacement substring; may be empty to remove text.",
+          "name": "new_text",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Replace every occurrence instead of refusing an ambiguous edit.",
+          "name": "replace_all",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Current file version that must match before editing.",
+          "name": "expected_version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "path": "/diagnostics/2026-07-20/PAT-2026-0418/quality/specimen_quality_notes.md",
+            "version": 2,
+            "replacements": 1,
+            "size_bytes": 620,
+            "modified_at": "2026-07-20T16:00:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "find_files",
+      "goal": "Locate files by basename glob, path substring, kind and depth so the specialist can find the two raw CSV files, the JSONL feed and the specimen quality note without knowing every path.",
+      "behavior": "Traverses from path and excludes the starting path itself. name_glob is shell-style on the basename only, case-sensitive, with no shell expansion. path_contains is a case-sensitive substring on the absolute path. kind is dir or file. max_depth counts the starting path as depth 0. Matches are sorted by absolute path. Refuses an unknown starting path or a path outside the root. No state changes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Starting directory under the workspace root; the start itself is never returned.",
+          "name": "path",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Shell-style case-sensitive glob on the basename only, e.g. \"*.jsonl\".",
+          "nullable": true,
+          "name": "name_glob",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Case-sensitive substring that must appear in the absolute path.",
+          "nullable": true,
+          "name": "path_contains",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict matches to \"dir\" or \"file\".",
+          "enum": [
+            "dir",
+            "file",
+            null
+          ],
+          "nullable": true,
+          "name": "kind",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Maximum descendant depth, with the starting path at depth 0; omitted means unlimited.",
+          "nullable": true,
+          "name": "max_depth",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "root": "/diagnostics/2026-07-20/PAT-2026-0418/",
+            "matches": [
+              {
+                "path": "/diagnostics/2026-07-20/PAT-2026-0418/feeds/specimens.jsonl",
+                "name": "specimens.jsonl",
+                "kind": "file",
+                "size_bytes": 1540,
+                "modified_at": "2026-07-20T15:55:00Z",
+                "version": 1
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_staged_panel",
+      "goal": "Read a current or historical staged panel by panel_id and version so a pinned panel_id@version remains resolvable after correction and supersession.",
+      "behavior": "Returns the requested panel version and the full version chain. panel_version omitted selects the single current version. versions is ordered by panel_version and contains panel_version, status, staged_at, supersedes and supersede_reason for every retained version. Refuses an unknown panel_id or an unknown requested version. No state changes and no version is created.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Stable panel identifier such as \"PANEL-2026-0720-001\".",
+          "name": "panel_id",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Specific retained version to read; omitted selects the current version.",
+          "nullable": true,
+          "name": "panel_version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "panel": {
+              "panel_id": "PANEL-2026-0720-001",
+              "panel_version": 1,
+              "status": "current",
+              "patient_id": "PAT-2026-0418",
+              "collection_date": "2026-07-20",
+              "reportable_specimen_id": "SPEC-2026-0720-B",
+              "excluded_specimens": [
+                {
+                  "specimen_id": "SPEC-2026-0720-A",
+                  "reason_code": "HEMOLYSIS_INTERFERENCE",
+                  "quality_code": "HEM",
+                  "note": "index hemolysis; potassium and creatinine not reportable from this draw"
+                }
+              ],
+              "analytes": [
+                {
+                  "loinc_code": "2160-0",
+                  "analyte": "Creatinine",
+                  "value": 1.95,
+                  "unit": "mg/dL",
+                  "reference_range": {
+                    "low": 0.5,
+                    "high": 1.1
+                  },
+                  "interpretation": "H",
+                  "value_qualifier": null
+                }
+              ],
+              "source_paths": [
+                "/diagnostics/2026-07-20/PAT-2026-0418/feeds/specimens.jsonl",
+                "/diagnostics/2026-07-20/PAT-2026-0418/quality/specimen_quality_notes.md"
+              ],
+              "staged_at": "2026-07-20T16:00:00Z",
+              "supersedes": null,
+              "supersede_reason": null
+            },
+            "versions": [
+              {
+                "panel_version": 1,
+                "status": "current",
+                "staged_at": "2026-07-20T16:00:00Z",
+                "supersedes": null,
+                "supersede_reason": null
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "grep_files",
+      "goal": "Search real file contents for regex matches so the specialist can find the HEM quality note and cite exact lines before staging a reconciled panel.",
+      "behavior": "Searches path recursively when it is a directory, or the single file when path is a file; omitted path defaults to the workspace root. pattern is an extended regular expression subset without backreferences unless fixed_strings is true. ignore_case and invert affect matching. Lines are split on \\n; line_number is 1-based and line excludes the trailing newline. Matches are ordered by lexical path then line number and truncated at max_results with truncated=true. Empty matches are a normal empty list. Refuses an unknown path, a path outside the root, or an invalid regex. No state changes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Extended regular expression, or a literal string when fixed_strings is true.",
+          "name": "pattern",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "File or directory to search; defaults to the workspace root.",
+          "nullable": true,
+          "name": "path",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "Case-insensitive matching.",
+          "name": "ignore_case",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "Treat pattern as a literal string instead of a regular expression.",
+          "name": "fixed_strings",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "Return nonmatching lines instead of matching lines.",
+          "name": "invert",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum matches returned; must be at least 1.",
+          "name": "max_results",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "pattern": "HEM|hemoly",
+            "matches": [
+              {
+                "path": "/diagnostics/2026-07-20/PAT-2026-0418/quality/specimen_quality_notes.md",
+                "line_number": 2,
+                "line": "- specimen_id=SPEC-2026-0720-A | quality_code=HEM | severity=mild | comment=index hemolysis"
+              }
+            ],
+            "truncated": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_directory",
+      "goal": "Discover the lab tree, including the opening raw, feeds, quality and reconciled directories, so the specialist can locate the 2026-07-20 specimen evidence and the empty staging area.",
+      "behavior": "Resolves path as an absolute or workspace-relative path under the root. Lists direct children sorted lexically by name, or all descendants when recursive is true. Every entry returns name, absolute path, kind, size_bytes, modified_at, version and mutable. Refuses an unknown path, a file path, a path outside the root, or a path containing . or .. segments. No state changes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Absolute path under /diagnostics/2026-07-20/PAT-2026-0418/ or a workspace-relative path such as \"feeds\".",
+          "name": "path",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "When true, include every descendant instead of direct children only.",
+          "name": "recursive",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "path": "/diagnostics/2026-07-20/PAT-2026-0418/",
+            "entries": [
+              {
+                "name": "feeds",
+                "path": "/diagnostics/2026-07-20/PAT-2026-0418/feeds",
+                "kind": "dir",
+                "size_bytes": 0,
+                "modified_at": "2026-07-20T15:55:00Z",
+                "version": 1,
+                "mutable": false
+              },
+              {
+                "name": "quality",
+                "path": "/diagnostics/2026-07-20/PAT-2026-0418/quality",
+                "kind": "dir",
+                "size_bytes": 0,
+                "modified_at": "2026-07-20T15:58:00Z",
+                "version": 1,
+                "mutable": true
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "not_found",
+              "message": "path does not exist",
+              "field": "path"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_specimens",
+      "goal": "Discover the specimen IDs, times, quality-finding codes and analyte counts in the canonical structured feed so the specialist can select A for exclusion and B for reportability without inventing identifiers.",
+      "behavior": "Indexes only /diagnostics/2026-07-20/PAT-2026-0418/feeds/specimens.jsonl; reconciled snapshots are not indexed to avoid duplicate evidence. Filters by patient_id and optional collection_date compared to the UTC date of collected_at. Returns specimens sorted by specimen_id with the feed's times, status, quality findings, derived quality_finding_codes, analyte_count and source_file. An unknown patient or date yields an empty specimens list rather than an error. No state changes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Patient identifier to index, e.g. \"PAT-2026-0418\".",
+          "name": "patient_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional YYYY-MM-DD filter on the UTC date of collected_at.",
+          "nullable": true,
+          "name": "collection_date",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "patient_id": "PAT-2026-0418",
+            "specimens": [
+              {
+                "specimen_id": "SPEC-2026-0720-A",
+                "patient_id": "PAT-2026-0418",
+                "panel": "CHEMISTRY",
+                "collected_at": "2026-07-20T14:38:00Z",
+                "received_at": "2026-07-20T14:55:00Z",
+                "resulted_at": "2026-07-20T15:42:00Z",
+                "specimen_type": "serum",
+                "result_status": "final",
+                "quality_findings": [
+                  {
+                    "code": "HEM",
+                    "severity": "mild",
+                    "comment": "index hemolysis"
+                  }
+                ],
+                "quality_finding_codes": [
+                  "HEM"
+                ],
+                "analyte_count": 2,
+                "source_file": "/diagnostics/2026-07-20/PAT-2026-0418/feeds/specimens.jsonl"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_staged_panels",
+      "goal": "Discover staged panel IDs and versions before pinning or correcting, including current and superseded history for the patient and collection date.",
+      "behavior": "Returns version summaries sorted by panel_id then panel_version for the patient, optionally filtered by collection_date and by status current or superseded. Each summary includes panel_id, panel_version, status, collection_date, reportable_specimen_id, staged_at and supersedes. An unknown patient or date yields an empty panels list rather than an error. No state changes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Patient identifier to list panels for.",
+          "name": "patient_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional YYYY-MM-DD collection-date filter.",
+          "nullable": true,
+          "name": "collection_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional \"current\" or \"superseded\" version-status filter.",
+          "enum": [
+            "current",
+            "superseded",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "patient_id": "PAT-2026-0418",
+            "panels": [
+              {
+                "panel_id": "PANEL-2026-0720-001",
+                "panel_version": 1,
+                "status": "current",
+                "collection_date": "2026-07-20",
+                "reportable_specimen_id": "SPEC-2026-0720-B",
+                "staged_at": "2026-07-20T16:00:00Z",
+                "supersedes": null
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_file",
+      "goal": "Read exact file content, line ranges and retained prior revisions so the specialist can inspect the raw analyzer output, specimen feeds and quality notes before and after corrections.",
+      "behavior": "Returns the selected content and metadata. start_line defaults to 1 and end_line defaults to the end of the file, capped at 200 returned lines. version defaults to the latest revision; a retained prior version may be requested. content preserves selected lines joined with \\n and a trailing newline when the original line had one. Refuses an unknown path, a directory, an unknown version, a nonpositive start_line, or end_line less than start_line. No state changes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "File path under the workspace root.",
+          "name": "path",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "1-based inclusive first line; defaults to 1.",
+          "name": "start_line",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "1-based inclusive last line, clamped to the file end and to 200 returned lines.",
+          "nullable": true,
+          "name": "end_line",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Retained revision to read; omitted means the latest version.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "path": "/diagnostics/2026-07-20/PAT-2026-0418/quality/specimen_quality_notes.md",
+            "version": 1,
+            "total_lines": 4,
+            "start_line": 1,
+            "end_line": 4,
+            "truncated": false,
+            "content": "# Specimen quality notes — PAT-2026-0418 — 2026-07-20\n- specimen_id=SPEC-2026-0720-A | quality_code=HEM | severity=mild | comment=index hemolysis\n"
+          }
+        }
+      ]
+    },
+    {
+      "name": "run_lab_command",
+      "goal": "Execute a deterministic non-shell command over actual workspace files so the specialist can grep, count, page, sort, deduplicate and summarize the specimen feed and quality notes.",
+      "behavior": "args excludes the command name. No shell is invoked: any shell metacharacter (|, >, <, ;, &, $(, backtick) in any arg is refused, as are an unknown command, unsupported flag, path outside the root, or reading a directory. Commands: grep (default BRE with \\| alternation, -E ERE, -F fixed, -i, -n, -c, -l, -v; syntax flags pattern file...; output always prefixes path, with -n as path:line:line, -c as path:count, -l as path); wc (-l -w -c, default all three, file...); head and tail (-n N default 10; tail -n +N starts at line N; one file); sort (-n -r -k N -u, one file, byte collation or numeric comparison on a blank-separated key, uniqueness by key); uniq (-c -d, adjacent-line semantics only, one file); jsonl_summary (--group-by FIELD or --field FIELD, at most one, one file, parses each line as JSON, ignores blank lines, dotted paths descend objects and flatten arrays, groups are key-sorted, numeric stats are exact Decimal strings min/max/sum/mean with integer count). stdout is exact command text with records terminated by \\n, capped at 500 lines with truncated=true; exit_code is 0 for a completed command, 1 for malformed JSON or a nonnumeric summary field with a line-number diagnostic in stdout. Returns command, stdout, exit_code and truncated; no file is written.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "One of grep, wc, head, tail, sort, uniq, jsonl_summary.",
+          "name": "command",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Command arguments excluding the command name, e.g. [\"-n\", \"HEM\", \"quality/specimen_quality_notes.md\"].",
+          "items": {
+            "type": "string"
+          },
+          "name": "args",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "command": "jsonl_summary",
+            "stdout": "{\"row_count\":2,\"group_by\":\"specimen_id\",\"groups\":[{\"key\":\"SPEC-2026-0720-A\",\"count\":1},{\"key\":\"SPEC-2026-0720-B\",\"count\":1}]}\n",
+            "exit_code": 0,
+            "truncated": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "stage_reconciled_panel",
+      "goal": "Create the first current reconciled panel that names the reportable specimen, retains evidenced exclusions, and freezes analyte rows for the pharmacist to pin.",
+      "behavior": "Runs all validations before writing. patient_id and reportable_specimen_id must resolve in the canonical feed; collection_date must equal the UTC date of the reportable specimen's collected_at; the reportable specimen must have no HEM finding of any severity and must contain LOINC 2160-0 creatinine and 2823-3 potassium. include_analytes, if supplied, is a LOINC allow-list that must include both required codes and only codes present in that feed; omitted means all reportable results in feed order. Each excluded specimen must exist for the same patient and date, must not equal the reportable specimen, must have a Table 0497 quality finding or a quality-note line naming it, and its reason_code must be in the closed vocabulary; HEM requires HEMOLYSIS_INTERFERENCE and CLA requires CLOTTED_SPECIMEN. quality_code and note are derived from the feed/note, never caller-typed. source_paths must be existing files and include the canonical feed; note-evidenced exclusions require the quality-note path. Refuses if a current panel for the same patient and collection_date already names the reportable specimen, directing the caller to supersede. Allocates the next panel_id PANEL-YYYY-MMDD-NNN for the collection date, writes version 1 current with supersedes null and supersede_reason null, sets staged_at to current_time, and returns the full StagedPanel. A refusal writes nothing and consumes no panel identifier.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Patient identifier, e.g. \"PAT-2026-0418\".",
+          "name": "patient_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Panel collection date YYYY-MM-DD matching the reportable specimen's collected_at.",
+          "name": "collection_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Specimen to name reportable, e.g. \"SPEC-2026-0720-B\".",
+          "name": "reportable_specimen_id",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Objects {specimen_id, reason_code} with reason_code HEMOLYSIS_INTERFERENCE, CLOTTED_SPECIMEN, INSUFFICIENT_VOLUME, WRONG_CONTAINER or DUPLICATE_DRAW.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "name": "excluded_specimens",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Existing evidence paths under the root; must include feeds/specimens.jsonl and, for note-evidenced exclusions, the quality note.",
+          "items": {
+            "type": "string"
+          },
+          "name": "source_paths",
+          "required": true
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional LOINC allow-list that must contain 2160-0 and 2823-3; omitted copies all.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "include_analytes",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "panel_id": "PANEL-2026-0720-001",
+            "panel_version": 1,
+            "status": "current",
+            "patient_id": "PAT-2026-0418",
+            "collection_date": "2026-07-20",
+            "reportable_specimen_id": "SPEC-2026-0720-B",
+            "excluded_specimens": [
+              {
+                "specimen_id": "SPEC-2026-0720-A",
+                "reason_code": "HEMOLYSIS_INTERFERENCE",
+                "quality_code": "HEM",
+                "note": "index hemolysis; potassium and creatinine not reportable from this draw"
+              }
+            ],
+            "analytes": [
+              {
+                "loinc_code": "2160-0",
+                "analyte": "Creatinine",
+                "value": 1.95,
+                "unit": "mg/dL",
+                "reference_range": {
+                  "low": 0.5,
+                  "high": 1.1
+                },
+                "interpretation": "H",
+                "value_qualifier": null
+              },
+              {
+                "loinc_code": "2823-3",
+                "analyte": "Potassium",
+                "value": 4.7,
+                "unit": "meq/L",
+                "reference_range": {
+                  "low": 3.5,
+                  "high": 5.0
+                },
+                "interpretation": "N",
+                "value_qualifier": null
+              }
+            ],
+            "source_paths": [
+              "/diagnostics/2026-07-20/PAT-2026-0418/feeds/specimens.jsonl",
+              "/diagnostics/2026-07-20/PAT-2026-0418/quality/specimen_quality_notes.md"
+            ],
+            "staged_at": "2026-07-20T16:00:00Z",
+            "supersedes": null,
+            "supersede_reason": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "supersede_staged_panel",
+      "goal": "Correct a staged panel by creating the next current version against a different reportable specimen or evidence set while keeping the prior version readable for audit and re-pinning.",
+      "behavior": "Requires an existing panel_id with a current version and a nonblank supersede_reason. Omitted reportable_specimen_id, excluded_specimens, source_paths and include_analytes inherit from the current version, with include_analytes inherited as the prior panel's LOINC set. Re-runs every stage_reconciled_panel validation against the resulting payload, except the duplicate-current-panel check excludes this same panel_id. Refuses an identical payload as no_change without writing. On success writes version N+1 as current, marks version N superseded, sets supersedes to panel_id@N, stores the reason, sets staged_at to current_time, and returns the full new StagedPanel. Historical versions remain readable by get_staged_panel; no panel is deleted or voided.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Existing panel identifier whose current version will be superseded.",
+          "name": "panel_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Nonblank reason for the replacement, e.g. \"replace hemolysed specimen A with B\".",
+          "name": "supersede_reason",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement reportable specimen; omitted inherits the current specimen.",
+          "nullable": true,
+          "name": "reportable_specimen_id",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Replacement {specimen_id, reason_code} array; omitted inherits the current one.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "nullable": true,
+          "name": "excluded_specimens",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Replacement evidence paths; omitted inherits the current version's paths.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "source_paths",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Replacement LOINC allow-list; omitted inherits the current analyte code set.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "include_analytes",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "panel_id": "PANEL-2026-0720-001",
+            "panel_version": 2,
+            "status": "current",
+            "patient_id": "PAT-2026-0418",
+            "collection_date": "2026-07-20",
+            "reportable_specimen_id": "SPEC-2026-0720-B",
+            "excluded_specimens": [
+              {
+                "specimen_id": "SPEC-2026-0720-A",
+                "reason_code": "HEMOLYSIS_INTERFERENCE",
+                "quality_code": "HEM",
+                "note": "index hemolysis; potassium and creatinine not reportable from this draw"
+              }
+            ],
+            "analytes": [
+              {
+                "loinc_code": "2160-0",
+                "analyte": "Creatinine",
+                "value": 1.95,
+                "unit": "mg/dL",
+                "reference_range": {
+                  "low": 0.5,
+                  "high": 1.1
+                },
+                "interpretation": "H",
+                "value_qualifier": null
+              }
+            ],
+            "source_paths": [
+              "/diagnostics/2026-07-20/PAT-2026-0418/feeds/specimens.jsonl",
+              "/diagnostics/2026-07-20/PAT-2026-0418/quality/specimen_quality_notes.md"
+            ],
+            "staged_at": "2026-07-20T16:00:00Z",
+            "supersedes": "PANEL-2026-0720-001@1",
+            "supersede_reason": "replace hemolysed specimen A with reconciled B"
+          }
+        }
+      ]
+    },
+    {
+      "name": "write_file",
+      "goal": "Create or replace a mutable note or reconciled output so the specialist can save a corrected snapshot or summary without changing analyzer evidence.",
+      "behavior": "mode create requires the path to be absent and its parent directory to exist; mode overwrite requires an existing mutable file and expected_version equal to the current version. Refuses immutable /raw/ and /feeds/ paths, root escape, a missing parent, an existing path on create, an absent path or stale expected_version on overwrite, and content over 524288 UTF-8 bytes. A successful write bumps version, retains the prior revision, sets modified_at to current_time, and returns the file metadata. No panel or specimen record is created.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Mutable destination path under /quality/ or /reconciled/.",
+          "name": "path",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "UTF-8 text to store; maximum 524288 bytes.",
+          "name": "content",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "\"create\" for a new file or \"overwrite\" for an existing file.",
+          "enum": [
+            "create",
+            "overwrite"
+          ],
+          "name": "mode",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Current version that must match before overwriting; required for overwrite.",
+          "nullable": true,
+          "name": "expected_version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "path": "/diagnostics/2026-07-20/PAT-2026-0418/reconciled/note.md",
+            "kind": "file",
+            "version": 1,
+            "size_bytes": 42,
+            "modified_at": "2026-07-20T16:00:00Z",
+            "mutable": true
+          }
+        }
+      ]
+    }
+  ]
+}

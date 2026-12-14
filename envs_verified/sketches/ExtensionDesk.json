@@ -1,0 +1,1783 @@
+{
+  "name": "ExtensionDesk",
+  "description": "Extension-request and decision register at Northbridge Evening School, used by the course administrator to file, correct, approve, decline, withdraw and supersede per-learner assignment extensions and to publish the effective due instant that hand-in and grading peers read.",
+  "domain": "academic",
+  "entities": [
+    {
+      "name": "TermCalendar",
+      "role": "Term, time-zone and extension-ceiling constants every deadline comparison reads.",
+      "visibility": "internal",
+      "lifecycle": "Seeded; never written; read by get_reference_data, file/correct request and every decision tool.",
+      "fields": [
+        {
+          "name": "term_code",
+          "type": "string",
+          "description": "SUMMER-2026; carried by roster mirrors and requests."
+        },
+        {
+          "name": "term_label",
+          "type": "string",
+          "description": "Summer 2026 evening term."
+        },
+        {
+          "name": "term_start_at",
+          "type": "string",
+          "description": "2026-07-06T04:00:00Z; earliest acceptable request receipt instant."
+        },
+        {
+          "name": "term_end_at",
+          "type": "string",
+          "description": "2026-08-29T03:59:00Z (2026-08-28 23:59 EDT)."
+        },
+        {
+          "name": "time_zone",
+          "type": "string",
+          "description": "America/New_York; all deadline arithmetic is local-calendar."
+        },
+        {
+          "name": "utc_offset",
+          "type": "string",
+          "description": "-04:00 for the whole term; used to render local deadline strings."
+        },
+        {
+          "name": "extension_ceiling_at",
+          "type": "string",
+          "description": "2026-08-29T03:59:00Z; a granted or requested deadline after it is refused."
+        },
+        {
+          "name": "school_name",
+          "type": "string",
+          "description": "Northbridge Evening School, New Haven, Connecticut, USA."
+        }
+      ]
+    },
+    {
+      "name": "LearnerRosterReference",
+      "role": "Mirrored RosterDesk fact proving learner, section, term, enrolment standing and tutor of record.",
+      "visibility": "indirect",
+      "lifecycle": "Created and versioned by mirror_roster_reference; newer version supersedes the live record which stays readable; read by filing, correction, approve, supersede and standing.",
+      "fields": [
+        {
+          "name": "learner_reference",
+          "type": "string",
+          "description": "e.g. NS-2026-00417; the identity every case and standing read uses."
+        },
+        {
+          "name": "learner_display_name",
+          "type": "string",
+          "description": "e.g. Maya Chen; display only."
+        },
+        {
+          "name": "term_code",
+          "type": "string",
+          "description": "SUMMER-2026; with learner_reference identifies the mirror."
+        },
+        {
+          "name": "section_reference",
+          "type": "string",
+          "description": "course_code + '-' + section_code, e.g. DATA-110-EN-01."
+        },
+        {
+          "name": "course_code",
+          "type": "string",
+          "description": "DATA-110-EN."
+        },
+        {
+          "name": "section_code",
+          "type": "string",
+          "description": "01."
+        },
+        {
+          "name": "enrollment_status",
+          "type": "string",
+          "description": "ACTIVE or INACTIVE; approve and supersede-to-APPROVED require ACTIVE."
+        },
+        {
+          "name": "tutor_reference",
+          "type": "string",
+          "description": "Assessor of record from RosterDesk, e.g. TUT-2026-0118; display only, never reassigned."
+        },
+        {
+          "name": "roster_version_number",
+          "type": "integer",
+          "description": "Monotonic; lower than live is stale, equal with different content is a conflict."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Instant the mirror was written."
+        },
+        {
+          "name": "superseded_at",
+          "type": "string",
+          "description": "Null while live; set when a newer roster version replaces it."
+        }
+      ]
+    },
+    {
+      "name": "AssignmentVersionReference",
+      "role": "Mirrored AssignmentBoard version that pins the marking basis, base due instant and citability.",
+      "visibility": "indirect",
+      "lifecycle": "Created/refreshed by mirror_assignment_version; read by filing, correction, approve, supersede and standing.",
+      "fields": [
+        {
+          "name": "assignment_ref",
+          "type": "string",
+          "description": "e.g. A3."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "Numbered published version, 1 for A3-v1."
+        },
+        {
+          "name": "version_label",
+          "type": "string",
+          "description": "e.g. A3-v1."
+        },
+        {
+          "name": "section_reference",
+          "type": "string",
+          "description": "DATA-110-EN-01."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Cleaning a Public Dataset."
+        },
+        {
+          "name": "base_due_at",
+          "type": "string",
+          "description": "2026-07-25T03:59:00Z for A3-v1; copied into a request and used as fallback effective deadline."
+        },
+        {
+          "name": "due_time_zone",
+          "type": "string",
+          "description": "America/New_York."
+        },
+        {
+          "name": "assignment_status",
+          "type": "string",
+          "description": "DRAFT, PUBLISHED or CLOSED."
+        },
+        {
+          "name": "version_citable",
+          "type": "boolean",
+          "description": "True only while AssignmentBoard reports the version published and not withdrawn/superseded; required for any APPROVED version."
+        },
+        {
+          "name": "mirrored_at",
+          "type": "string",
+          "description": "Last refresh instant from an AssignmentBoard read."
+        }
+      ]
+    },
+    {
+      "name": "ExtensionRequest",
+      "role": "Stable per-learner, per-assignment extension case with pinned basis, copied base due, reason, evidence and current standing.",
+      "visibility": "direct",
+      "lifecycle": "Filed by file_extension_request as REQUESTED; header corrected only by correct_extension_request before any decision; status and current_decision_version_number change only when a decision version is appended; never deleted; WITHDRAWN is terminal.",
+      "fields": [
+        {
+          "name": "extension_reference",
+          "type": "string",
+          "description": "EXT-YYYY-NNNN, e.g. EXT-2026-0311; minted once, never reused after withdrawal."
+        },
+        {
+          "name": "learner_reference",
+          "type": "string",
+          "description": "NS-2026-00417; must match the live roster mirror."
+        },
+        {
+          "name": "section_reference",
+          "type": "string",
+          "description": "DATA-110-EN-01."
+        },
+        {
+          "name": "assignment_ref",
+          "type": "string",
+          "description": "e.g. A3."
+        },
+        {
+          "name": "assignment_version_number",
+          "type": "integer",
+          "description": "Pinned marking basis; must be citable for any APPROVED version."
+        },
+        {
+          "name": "original_due_at",
+          "type": "string",
+          "description": "Base due copied from the pin, 2026-07-25T03:59:00Z for A3-v1; re-copied on re-pin; fallback effective deadline."
+        },
+        {
+          "name": "requested_due_at",
+          "type": "string",
+          "description": "Deadline the requester asked for; strictly after original_due_at and within the term."
+        },
+        {
+          "name": "request_received_at",
+          "type": "string",
+          "description": "2026-07-17T14:05:00Z for EXT-2026-0311; bounded by term start and current_time; floor for every decided_at."
+        },
+        {
+          "name": "request_channel",
+          "type": "string",
+          "description": "LEARNER_SELF_SERVICE or ADMINISTRATOR_RECORDED."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "MEDICAL, COMPASSIONATE, WORK_CONFLICT, TECHNICAL_FAILURE, RELIGIOUS_OBSERVANCE, OTHER_WITH_NOTE."
+        },
+        {
+          "name": "reason_note",
+          "type": "string",
+          "description": "Requester explanation; mandatory for OTHER_WITH_NOTE."
+        },
+        {
+          "name": "evidence_note",
+          "type": "string",
+          "description": "Optional evidence description, readable for the case's life."
+        },
+        {
+          "name": "evidence_attachment_name",
+          "type": "string",
+          "description": "Optional evidence file name, e.g. clinic_note.pdf."
+        },
+        {
+          "name": "evidence_sha256",
+          "type": "string",
+          "description": "Optional 64-hex SHA-256 of the evidence file."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "REQUESTED until decided, then the current decision version's status."
+        },
+        {
+          "name": "current_decision_version_number",
+          "type": "integer",
+          "description": "Null while REQUESTED; the number peers cite."
+        },
+        {
+          "name": "filed_after_due",
+          "type": "boolean",
+          "description": "Derived: request_received_at after original_due_at; post-deadline filing is accepted and flagged."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Filing instant."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Latest correction or decision instant."
+        }
+      ]
+    },
+    {
+      "name": "ExtensionDecisionVersion",
+      "role": "Immutable numbered decision per case; its current version is the standing peers read.",
+      "visibility": "direct",
+      "lifecycle": "Appended by approve_extension and decline_extension (version 1 on an undecided case), record_extension_withdrawal and supersede_extension_decision; never edited or deleted; supersession sets superseded_by_version_number on the replaced version.",
+      "fields": [
+        {
+          "name": "extension_reference",
+          "type": "string",
+          "description": "Chain the version belongs to; version numbers are unique only within a chain."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "1, 2, 3 ... per chain, strictly increasing, never reused."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "APPROVED, DECLINED or WITHDRAWN."
+        },
+        {
+          "name": "granted_due_at",
+          "type": "string",
+          "description": "2026-07-28T03:59:00Z for EXT-2026-0311; required for APPROVED, null otherwise."
+        },
+        {
+          "name": "granted_due_time_zone",
+          "type": "string",
+          "description": "America/New_York; renders the granted local deadline."
+        },
+        {
+          "name": "decided_by_staff_reference",
+          "type": "string",
+          "description": "STAFF-ADM-0031, the course administrator."
+        },
+        {
+          "name": "decided_at",
+          "type": "string",
+          "description": "Recording instant; not before the receipt instant or the replaced version, never after current_time."
+        },
+        {
+          "name": "decline_reason_code",
+          "type": "string",
+          "description": "EVIDENCE_INSUFFICIENT, NOT_WITHIN_POLICY, DUPLICATE_REQUEST, ASSIGNMENT_NOT_CITABLE, OTHER_WITH_NOTE; null unless DECLINED."
+        },
+        {
+          "name": "withdrawal_reason_code",
+          "type": "string",
+          "description": "REQUESTER_WITHDREW, FILED_IN_ERROR, SUPERSEDED_BY_NEW_REQUEST; null unless WITHDRAWN."
+        },
+        {
+          "name": "decision_note",
+          "type": "string",
+          "description": "Administrator explanation; mandatory for OTHER_WITH_NOTE and for FILED_IN_ERROR withdrawals."
+        },
+        {
+          "name": "change_reason",
+          "type": "string",
+          "description": "Why this version replaces the previous one; required above version 1."
+        },
+        {
+          "name": "supersedes_version_number",
+          "type": "integer",
+          "description": "Replaced version; null on version 1."
+        },
+        {
+          "name": "superseded_by_version_number",
+          "type": "integer",
+          "description": "Null while current; set to the replacing number, after which the version is reported superseded on its own chain."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Row write instant, equal to decided_at."
+        }
+      ]
+    },
+    {
+      "name": "ExtensionEvent",
+      "role": "Append-only audit trail for one case.",
+      "visibility": "indirect",
+      "lifecycle": "Appended by filing, correction and every decision tool; never edited; read by get_extension_request and list_extension_events.",
+      "fields": [
+        {
+          "name": "audit_reference",
+          "type": "string",
+          "description": "e.g. EVT-000412."
+        },
+        {
+          "name": "extension_reference",
+          "type": "string",
+          "description": "Case the event belongs to."
+        },
+        {
+          "name": "event_kind",
+          "type": "string",
+          "description": "REQUEST_FILED, REQUEST_CORRECTED, DECISION_APPROVED, DECISION_DECLINED, DECISION_WITHDRAWN."
+        },
+        {
+          "name": "occurred_at",
+          "type": "string",
+          "description": "UTC instant of the change."
+        },
+        {
+          "name": "local_time",
+          "type": "string",
+          "description": "Same instant in America/New_York, e.g. 2026-07-20T18:00:00-04:00."
+        },
+        {
+          "name": "changed_fields",
+          "type": "array",
+          "description": "Field names changed; empty for a filing."
+        },
+        {
+          "name": "resulting_decision_version_number",
+          "type": "integer",
+          "description": "Version produced; null for filing and correction."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Correction note, change reason or decision note."
+        }
+      ]
+    },
+    {
+      "name": "StaffIdentity",
+      "role": "The single signed-in course administrator who may decide, plus the fixed role vocabulary.",
+      "visibility": "internal",
+      "lifecycle": "Seeded; never written; stamped on every decision version and shown by get_reference_data.",
+      "fields": [
+        {
+          "name": "staff_reference",
+          "type": "string",
+          "description": "STAFF-ADM-0031."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Priya Raman (illustrative)."
+        },
+        {
+          "name": "staff_role",
+          "type": "string",
+          "description": "COURSE_ADMINISTRATOR; the only role that may decide here."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "approve_extension",
+      "goal": "Record the first APPROVED decision version on an undecided case with the granted due instant peers read as the effective deadline.",
+      "behavior": "Only while status REQUESTED, so it always writes version 1 (else DECISION_ALREADY_RECORDED; REQUEST_WITHDRAWN for a withdrawn case, which is terminal — file anew; a decided case changes only via supersede_extension_decision). Refusals: EXTENSION_NOT_FOUND; pin no longer citable (ASSIGNMENT_VERSION_NOT_CITABLE); live mirror not ACTIVE (LEARNER_NOT_ACTIVE); granted_due_at not strictly after original_due_at (GRANTED_DUE_NOT_AFTER_BASE) or past the ceiling (GRANTED_DUE_BEYOND_TERM); decided_at before request_received_at (DECIDED_BEFORE_RECEIPT) or after current_time (DECIDED_IN_FUTURE). On success writes version 1 with the administrator as decided_by, sets status APPROVED, current_decision_version_number 1, updated_at, and appends DECISION_APPROVED. No assignment record is edited.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Undecided case being approved.",
+          "name": "extension_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "New deadline with an offset, e.g. 2026-07-28T03:59:00Z; strictly after the pinned base due and at or before 2026-08-29T03:59:00Z.",
+          "name": "granted_due_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Recording instant; not before the request receipt, not after the register clock.",
+          "name": "decided_at",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Explanation stored on the version and the audit event. Returns the case standing with the appended ``decision_version``, its local granted deadline, the pinned original due and the resulting ``effective_due_at``; refuses ASSIGNMENT_VERSION_NOT_CITABLE, LEARNER_NOT_ACTIVE, GRANTED_DUE_NOT_AFTER_BASE or DECISION_ALREADY_RECORDED.",
+          "nullable": true,
+          "name": "decision_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "extension_reference": "EXT-2026-0312",
+            "status": "APPROVED",
+            "current_decision_version_number": 1,
+            "decision_version": {
+              "version_number": 1,
+              "status": "APPROVED",
+              "granted_due_at": "2026-07-28T03:59:00Z",
+              "granted_due_local": "2026-07-27T23:59:00-04:00",
+              "granted_due_time_zone": "America/New_York",
+              "decided_by_staff_reference": "STAFF-ADM-0031",
+              "decided_at": "2026-07-20T22:00:00Z",
+              "decline_reason_code": null,
+              "withdrawal_reason_code": null,
+              "decision_note": "Medical evidence accepted; deadline moved to 27 July.",
+              "change_reason": null,
+              "supersedes_version_number": null,
+              "superseded_by_version_number": null
+            },
+            "original_due_at": "2026-07-25T03:59:00Z",
+            "effective_due_at": "2026-07-28T03:59:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "GRANTED_DUE_NOT_AFTER_BASE",
+              "message": "An extension must move the deadline later than the pinned assignment due instant.",
+              "field": "granted_due_at"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_extension_request",
+      "goal": "Fix a wrong header or pin while the case is still undecided so bad values never reach a decision.",
+      "behavior": "Only while status REQUESTED and no decision version exists (else DECISION_ALREADY_RECORDED; a wrong subject learner is handled by withdrawing with FILED_IN_ERROR and filing anew). At least one field must be supplied (NOTHING_TO_CORRECT). A new learner must have a live mirror in the same section and must not create a second open case (ROSTER_NOT_FOUND / ROSTER_SECTION_MISMATCH / OPEN_REQUEST_EXISTS); a new pin must be citable and re-copies original_due_at (ASSIGNMENT_VERSION_NOT_CITABLE); requested_due_at must stay after the resulting original_due_at and within the term; reason_note mandatory for OTHER_WITH_NOTE. Recomputes filed_after_due, sets updated_at and appends REQUEST_CORRECTED with the changed fields; the extension_reference is unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case to correct, e.g. EXT-2026-0311.",
+          "name": "extension_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the header is corrected; stored on the audit event.",
+          "name": "correction_note",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Not accepted here; the subject learner is fixed at filing.",
+          "nullable": true,
+          "name": "learner_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Not accepted here; the case section is fixed at filing.",
+          "nullable": true,
+          "name": "section_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected assignment reference for the pin.",
+          "nullable": true,
+          "name": "assignment_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Corrected pin; must be citable and re-copies the base due.",
+          "nullable": true,
+          "name": "assignment_version_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected requested deadline with an offset.",
+          "nullable": true,
+          "name": "requested_due_at",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected receipt instant with an offset, within the term to date.",
+          "nullable": true,
+          "name": "request_received_at",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected channel value.",
+          "enum": [
+            "LEARNER_SELF_SERVICE",
+            "ADMINISTRATOR_RECORDED",
+            null
+          ],
+          "nullable": true,
+          "name": "request_channel",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected reason code from the closed set.",
+          "nullable": true,
+          "name": "reason_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected explanation; required if the result is OTHER_WITH_NOTE.",
+          "nullable": true,
+          "name": "reason_note",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected evidence description.",
+          "nullable": true,
+          "name": "evidence_note",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected evidence file name.",
+          "nullable": true,
+          "name": "evidence_attachment_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected 64-hex SHA-256. Returns the corrected case with the ``changed_fields`` list and the unchanged extension reference; refuses DECISION_ALREADY_RECORDED, NOTHING_TO_CORRECT, SUBJECT_CHANGE_NOT_PERMITTED, ASSIGNMENT_VERSION_NOT_CITABLE or OPEN_REQUEST_EXISTS.",
+          "nullable": true,
+          "name": "evidence_sha256",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "extension_reference": "EXT-2026-0312",
+            "learner_reference": "NS-2026-00417",
+            "section_reference": "DATA-110-EN-01",
+            "assignment_ref": "A3",
+            "assignment_version_number": 1,
+            "original_due_at": "2026-07-25T03:59:00Z",
+            "requested_due_at": "2026-07-28T03:59:00Z",
+            "request_received_at": "2026-07-20T21:10:00Z",
+            "request_channel": "LEARNER_SELF_SERVICE",
+            "reason_code": "MEDICAL",
+            "reason_note": "Clinic appointment on the due date.",
+            "status": "REQUESTED",
+            "current_decision_version_number": null,
+            "filed_after_due": false,
+            "updated_at": "2026-07-20T22:00:00Z",
+            "changed_fields": [
+              "requested_due_at"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DECISION_ALREADY_RECORDED",
+              "message": "The case already carries a decision version; supersede the decision instead of correcting the header.",
+              "field": "extension_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "decline_extension",
+      "goal": "Record the first DECLINED decision version on an undecided case, answering the request without moving the deadline.",
+      "behavior": "Only while status REQUESTED, so it always writes version 1 (else DECISION_ALREADY_RECORDED or REQUEST_WITHDRAWN). Refusals: EXTENSION_NOT_FOUND; pin no longer citable (ASSIGNMENT_VERSION_NOT_CITABLE); decline_reason_code outside the closed set (INVALID_DECLINE_REASON) or OTHER_WITH_NOTE without a note (NOTE_REQUIRED); decided_at before receipt (DECIDED_BEFORE_RECEIPT) or after current_time (DECIDED_IN_FUTURE). On success writes version 1 with granted_due_at null, sets status DECLINED, current_decision_version_number 1, updated_at, and appends DECISION_DECLINED. Effective deadline stays the pinned base due; no enrolment check is applied.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Undecided case being declined.",
+          "name": "extension_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "EVIDENCE_INSUFFICIENT, NOT_WITHIN_POLICY, DUPLICATE_REQUEST, ASSIGNMENT_NOT_CITABLE or OTHER_WITH_NOTE.",
+          "enum": [
+            "EVIDENCE_INSUFFICIENT",
+            "NOT_WITHIN_POLICY",
+            "DUPLICATE_REQUEST",
+            "ASSIGNMENT_NOT_CITABLE",
+            "OTHER_WITH_NOTE"
+          ],
+          "name": "decline_reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Recording instant; not before the request receipt, not after the register clock.",
+          "name": "decided_at",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Explanation; required when decline_reason_code is OTHER_WITH_NOTE. Returns the case standing with the appended ``decision_version``, the pinned original due and the unchanged ``effective_due_at``; refuses ASSIGNMENT_VERSION_NOT_CITABLE, NOTE_REQUIRED, DECIDED_BEFORE_PREDECESSOR or DECISION_ALREADY_RECORDED.",
+          "nullable": true,
+          "name": "decision_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "extension_reference": "EXT-2026-0313",
+            "status": "DECLINED",
+            "current_decision_version_number": 1,
+            "decision_version": {
+              "version_number": 1,
+              "status": "DECLINED",
+              "granted_due_at": null,
+              "granted_due_time_zone": null,
+              "decided_by_staff_reference": "STAFF-ADM-0031",
+              "decided_at": "2026-07-20T22:00:00Z",
+              "decline_reason_code": "EVIDENCE_INSUFFICIENT",
+              "withdrawal_reason_code": null,
+              "decision_note": "No supporting evidence supplied with the request.",
+              "change_reason": null,
+              "supersedes_version_number": null,
+              "superseded_by_version_number": null
+            },
+            "original_due_at": "2026-07-25T03:59:00Z",
+            "effective_due_at": "2026-07-25T03:59:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NOTE_REQUIRED",
+              "message": "A decision note is required when the reason code is OTHER_WITH_NOTE.",
+              "field": "decision_note"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "file_extension_request",
+      "goal": "Open a numbered extension case on a pinned published version so the administrator has a case to decide and peers have an identity to cite.",
+      "behavior": "Refusals: no live roster mirror (ROSTER_NOT_FOUND) or section mismatch (ROSTER_SECTION_MISMATCH); pin missing or not citable (ASSIGNMENT_VERSION_NOT_CITABLE); request_received_at outside term start..current_time (INVALID_RECEIPT_INSTANT); requested_due_at not strictly after the pinned base due (REQUESTED_DUE_NOT_AFTER_BASE) or past the ceiling (REQUESTED_DUE_BEYOND_TERM); reason_note missing for OTHER_WITH_NOTE (REASON_NOTE_REQUIRED); evidence_sha256 not 64 hex (INVALID_EVIDENCE_CHECKSUM); a second REQUESTED case for the same learner + assignment_ref + version (OPEN_REQUEST_EXISTS naming the existing reference). On success mints the next reference, copies original_due_at, derives filed_after_due, sets status REQUESTED with current_decision_version_number null, appends REQUEST_FILED. Filing moves no deadline.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Learner identity; must match the live roster mirror.",
+          "name": "learner_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Term code, SUMMER-2026.",
+          "name": "term_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must equal the live mirror's section reference.",
+          "name": "section_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Assignment identity, e.g. A3.",
+          "name": "assignment_ref",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version to pin; must be mirrored as citable.",
+          "name": "assignment_version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Requested deadline with an offset; strictly after the pinned base due and at or before 2026-08-29T03:59:00Z.",
+          "name": "requested_due_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Receipt instant with an offset; between the term start and the register clock.",
+          "name": "request_received_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "LEARNER_SELF_SERVICE or ADMINISTRATOR_RECORDED.",
+          "enum": [
+            "LEARNER_SELF_SERVICE",
+            "ADMINISTRATOR_RECORDED"
+          ],
+          "name": "request_channel",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "MEDICAL, COMPASSIONATE, WORK_CONFLICT, TECHNICAL_FAILURE, RELIGIOUS_OBSERVANCE or OTHER_WITH_NOTE.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Requester explanation; required when reason_code is OTHER_WITH_NOTE.",
+          "nullable": true,
+          "name": "reason_note",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional evidence description.",
+          "nullable": true,
+          "name": "evidence_note",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional evidence file name.",
+          "nullable": true,
+          "name": "evidence_attachment_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional 64-hex SHA-256 of the evidence file. Returns the new case with its minted extension reference, copied original due instant, derived filed_after_due flag and REQUESTED status; refuses OPEN_REQUEST_EXISTS naming the existing case, or ASSIGNMENT_VERSION_NOT_CITABLE when the pin is not the published basis.",
+          "nullable": true,
+          "name": "evidence_sha256",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "extension_reference": "EXT-2026-0312",
+            "learner_reference": "NS-2026-00417",
+            "section_reference": "DATA-110-EN-01",
+            "assignment_ref": "A3",
+            "assignment_version_number": 1,
+            "original_due_at": "2026-07-25T03:59:00Z",
+            "requested_due_at": "2026-07-28T03:59:00Z",
+            "request_received_at": "2026-07-20T21:10:00Z",
+            "request_channel": "LEARNER_SELF_SERVICE",
+            "reason_code": "MEDICAL",
+            "reason_note": "Clinic appointment on the due date.",
+            "evidence_note": "Clinic letter supplied.",
+            "evidence_attachment_name": "clinic_note.pdf",
+            "evidence_sha256": "3b1f0c9ad2e4f5a6b7c8d9e0f1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4",
+            "status": "REQUESTED",
+            "current_decision_version_number": null,
+            "filed_after_due": false,
+            "created_at": "2026-07-20T22:00:00Z",
+            "updated_at": "2026-07-20T22:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "OPEN_REQUEST_EXISTS",
+              "message": "An undecided extension request already exists for this learner and assignment version.",
+              "field": "assignment_version_number",
+              "existing_extension_reference": "EXT-2026-0311"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_extension_request",
+      "goal": "Read one case with its full decision chain and audit events so current standing and every superseded version stay independently inspectable.",
+      "behavior": "Returns the request with pin, original/requested due, receipt instant, reason and evidence fields, status and current_decision_version_number, plus decision_versions ordered by version number (each with superseded_by_version_number, change_reason and is_current) and events newest first. Refuses EXTENSION_NOT_FOUND. Pure read.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case to read, e.g. EXT-2026-0311. Returns the case header with its pin, original and requested due instants, reason and evidence fields, plus ``decision_versions`` ordered by version number with ``is_current`` and ``events`` newest first; refuses EXTENSION_NOT_FOUND.",
+          "name": "extension_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "extension_reference": "EXT-2026-0311",
+            "learner_reference": "NS-2026-00417",
+            "section_reference": "DATA-110-EN-01",
+            "assignment_ref": "A3",
+            "assignment_version_number": 1,
+            "original_due_at": "2026-07-25T03:59:00Z",
+            "requested_due_at": "2026-07-28T03:59:00Z",
+            "request_received_at": "2026-07-17T14:05:00Z",
+            "request_channel": "LEARNER_SELF_SERVICE",
+            "reason_code": "MEDICAL",
+            "reason_note": "Clinic appointment on the due date.",
+            "evidence_attachment_name": "clinic_note.pdf",
+            "status": "APPROVED",
+            "current_decision_version_number": 1,
+            "filed_after_due": false,
+            "created_at": "2026-07-17T14:12:00Z",
+            "updated_at": "2026-07-18T13:30:00Z",
+            "decision_versions": [
+              {
+                "version_number": 1,
+                "status": "APPROVED",
+                "granted_due_at": "2026-07-28T03:59:00Z",
+                "decided_by_staff_reference": "STAFF-ADM-0031",
+                "decided_at": "2026-07-18T13:30:00Z",
+                "change_reason": null,
+                "supersedes_version_number": null,
+                "superseded_by_version_number": null,
+                "is_current": true
+              }
+            ],
+            "events": [
+              {
+                "audit_reference": "EVT-000412",
+                "event_kind": "DECISION_APPROVED",
+                "occurred_at": "2026-07-18T13:30:00Z",
+                "local_time": "2026-07-18T09:30:00-04:00",
+                "resulting_decision_version_number": 1,
+                "changed_fields": [
+                  "status",
+                  "current_decision_version_number"
+                ],
+                "note": "Medical evidence accepted."
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "EXTENSION_NOT_FOUND",
+              "message": "No extension case exists with that reference.",
+              "field": "extension_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_extension_standing",
+      "goal": "The read peers cite: report the effective due instant, whether the extension is in force at an instant, replacement eligibility, and whether the decision version the caller cites is current on its own chain.",
+      "behavior": "Resolves the live roster mirror (ROSTER_NOT_FOUND), then selects the governing case for learner_reference + assignment_ref: among cases not WITHDRAWN, the one whose current decision version has the latest decided_at, ties broken by higher current version number then later extension_reference; if all cases are withdrawn or undecided, the latest request_received_at case governs with status REQUESTED. effective_due_at is the governing case's granted_due_at when its status is APPROVED, else the pinned base_due_at. as_of defaults to current_time and is compared in America/New_York; extension_in_force and replacement_eligible are true only for an APPROVED current version with as_of at or before its granted_due_at. cited_extension_reference + cited_decision_version_number are resolved only inside the cited chain: cited.is_current is true only when that chain's current_decision_version_number equals the cited number and the version's superseded_by_version_number is null, so an equal version number on a different chain never counts; superseded_by_version_number and chain_current_version_number are always returned. A cited version absent from the cited chain refuses CITED_VERSION_NOT_FOUND. Pure read: no submission label, no result, no state change.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Learner whose standing is read.",
+          "name": "learner_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Assignment to report the deadline for, e.g. A3.",
+          "name": "assignment_ref",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Instant to evaluate the window at, e.g. a submission receipt instant; defaults to the register clock.",
+          "nullable": true,
+          "name": "as_of",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Chain the caller is relying on; supply with cited_decision_version_number.",
+          "nullable": true,
+          "name": "cited_extension_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Version number the caller read, resolved inside the cited chain only. Returns the governing case's status, granted and effective due instants, the pin citability, ``extension_in_force`` and ``replacement_eligible`` at ``evaluated_at``, the live roster version and a ``cited`` block with ``is_current``; refuses ROSTER_NOT_FOUND or CITED_VERSION_NOT_FOUND.",
+          "nullable": true,
+          "name": "cited_decision_version_number",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "learner_reference": "NS-2026-00417",
+            "section_reference": "DATA-110-EN-01",
+            "assignment_ref": "A3",
+            "assignment_version_number": 1,
+            "pin_citable": true,
+            "extension_reference": "EXT-2026-0311",
+            "status": "APPROVED",
+            "current_decision_version_number": 1,
+            "original_due_at": "2026-07-25T03:59:00Z",
+            "granted_due_at": "2026-07-28T03:59:00Z",
+            "effective_due_at": "2026-07-28T03:59:00Z",
+            "effective_due_local": "2026-07-27T23:59:00-04:00",
+            "evaluated_at": "2026-07-20T22:00:00Z",
+            "extension_in_force": true,
+            "replacement_eligible": true,
+            "roster_version_number": 3,
+            "enrollment_status": "ACTIVE",
+            "tutor_reference": "TUT-2026-0118",
+            "cited": {
+              "extension_reference": "EXT-2026-0314",
+              "version_number": 2,
+              "is_current": false,
+              "superseded_by_version_number": 3,
+              "chain_current_version_number": 3,
+              "chain_status": "APPROVED",
+              "status": "APPROVED",
+              "granted_due_at": "2026-07-28T03:59:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CITED_VERSION_NOT_FOUND",
+              "message": "The cited decision version does not exist on the cited extension case.",
+              "field": "cited_decision_version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Expose code sets, term calendar, ceiling, time zone and clock before any write.",
+      "behavior": "Pure read; returns the signed-in administrator, term with start/end/ceiling, America/New_York with -04:00, current time in UTC and local, and every closed-set value accepted by write tools. Takes no parameters, changes nothing.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "current_time": "2026-07-20T22:00:00Z",
+            "current_time_local": "2026-07-20T18:00:00-04:00",
+            "school": "Northbridge Evening School",
+            "time_zone": "America/New_York",
+            "utc_offset": "-04:00",
+            "term": {
+              "term_code": "SUMMER-2026",
+              "term_label": "Summer 2026 evening term",
+              "term_start_at": "2026-07-06T04:00:00Z",
+              "term_end_at": "2026-08-29T03:59:00Z",
+              "extension_ceiling_at": "2026-08-29T03:59:00Z"
+            },
+            "operator": {
+              "staff_reference": "STAFF-ADM-0031",
+              "display_name": "Priya Raman",
+              "staff_role": "COURSE_ADMINISTRATOR"
+            },
+            "code_sets": {
+              "extension_status": [
+                "REQUESTED",
+                "APPROVED",
+                "DECLINED",
+                "WITHDRAWN"
+              ],
+              "reason_code": [
+                "MEDICAL",
+                "COMPASSIONATE",
+                "WORK_CONFLICT",
+                "TECHNICAL_FAILURE",
+                "RELIGIOUS_OBSERVANCE",
+                "OTHER_WITH_NOTE"
+              ],
+              "decline_reason_code": [
+                "EVIDENCE_INSUFFICIENT",
+                "NOT_WITHIN_POLICY",
+                "DUPLICATE_REQUEST",
+                "ASSIGNMENT_NOT_CITABLE",
+                "OTHER_WITH_NOTE"
+              ],
+              "withdrawal_reason_code": [
+                "REQUESTER_WITHDREW",
+                "FILED_IN_ERROR",
+                "SUPERSEDED_BY_NEW_REQUEST"
+              ],
+              "request_channel": [
+                "LEARNER_SELF_SERVICE",
+                "ADMINISTRATOR_RECORDED"
+              ],
+              "event_kind": [
+                "REQUEST_FILED",
+                "REQUEST_CORRECTED",
+                "DECISION_APPROVED",
+                "DECISION_DECLINED",
+                "DECISION_WITHDRAWN"
+              ],
+              "assignment_status": [
+                "DRAFT",
+                "PUBLISHED",
+                "CLOSED"
+              ],
+              "enrollment_status": [
+                "ACTIVE",
+                "INACTIVE"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_roster_reference",
+      "goal": "Read the live mirrored roster fact for a learner and term so the operator can confirm the case subject and tutor of record.",
+      "behavior": "Returns the live mirror (superseded_at null) plus superseded_versions newest first; refuses ROSTER_NOT_FOUND. Pure read.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Roster-issued learner identifier, e.g. NS-2026-00417.",
+          "name": "learner_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Term code, e.g. SUMMER-2026. Returns the live mirror row with enrolment status, section, tutor of record and roster version, plus ``superseded_versions`` newest first; refuses ROSTER_NOT_FOUND.",
+          "name": "term_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "learner_reference": "NS-2026-00417",
+            "learner_display_name": "Maya Chen",
+            "term_code": "SUMMER-2026",
+            "section_reference": "DATA-110-EN-01",
+            "course_code": "DATA-110-EN",
+            "section_code": "01",
+            "enrollment_status": "ACTIVE",
+            "tutor_reference": "TUT-2026-0118",
+            "roster_version_number": 3,
+            "recorded_at": "2026-07-06T13:00:00Z",
+            "superseded_at": null,
+            "superseded_versions": [
+              {
+                "roster_version_number": 2,
+                "enrollment_status": "ACTIVE",
+                "recorded_at": "2026-07-02T15:10:00Z",
+                "superseded_at": "2026-07-06T13:00:00Z"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ROSTER_NOT_FOUND",
+              "message": "No roster mirror exists for this learner and term.",
+              "field": "learner_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_extension_events",
+      "goal": "Read the append-only audit trail for one case or one learner so corrections, supersessions and withdrawals can be traced to the versions they produced.",
+      "behavior": "Exactly one of extension_reference or learner_reference must be supplied (else MISSING_SCOPE). Returns events newest first with total_count and page/page_size (default 25, maximum 100). An unknown scope value returns an empty items array with total_count 0. Pure read.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Trail of one case, e.g. EXT-2026-0311.",
+          "nullable": true,
+          "name": "extension_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Trails of every case for one learner.",
+          "nullable": true,
+          "name": "learner_reference",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "1-based page number; defaults to 1.",
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows per page; defaults to 25 and is capped at 100. Returns ``items`` newest first with ``total_count``, ``page`` and ``page_size``; supply exactly one scope, otherwise it refuses MISSING_SCOPE.",
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "audit_reference": "EVT-000418",
+                "extension_reference": "EXT-2026-0314",
+                "event_kind": "DECISION_APPROVED",
+                "occurred_at": "2026-07-20T22:00:00Z",
+                "local_time": "2026-07-20T18:00:00-04:00",
+                "changed_fields": [
+                  "status",
+                  "current_decision_version_number"
+                ],
+                "resulting_decision_version_number": 3,
+                "note": "Deadline corrected to the date on the clinic letter."
+              }
+            ],
+            "total_count": 1,
+            "page": 1,
+            "page_size": 25
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "MISSING_SCOPE",
+              "message": "Supply either an extension reference or a learner reference.",
+              "field": "extension_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_extension_requests",
+      "goal": "Give the administrator her queue and let peers find the case for a learner, section, assignment, status or receipt range.",
+      "behavior": "Pure read of request summaries with total_count, page and page_size. Optional filters combine with AND; received_from/received_to bound request_received_at inclusively; open_only=true returns only REQUESTED cases. Ordering is request_received_at descending then extension_reference descending. page_size defaults to 25 and is capped at 100; an out-of-range page returns an empty items array with the true total_count. Decided and withdrawn cases remain listable.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter to one learner.",
+          "nullable": true,
+          "name": "learner_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter to one section, e.g. DATA-110-EN-01.",
+          "nullable": true,
+          "name": "section_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter to one assignment, e.g. A3.",
+          "nullable": true,
+          "name": "assignment_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "REQUESTED, APPROVED, DECLINED or WITHDRAWN.",
+          "enum": [
+            "REQUESTED",
+            "APPROVED",
+            "DECLINED",
+            "WITHDRAWN",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive lower bound on the request receipt instant.",
+          "nullable": true,
+          "name": "received_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive upper bound on the request receipt instant.",
+          "nullable": true,
+          "name": "received_to",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, only undecided REQUESTED cases; defaults to false.",
+          "name": "open_only",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "1-based page number; defaults to 1.",
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows per page; defaults to 25 and is capped at 100. Returns ``items`` ordered by receipt instant then reference, both descending, with ``total_count``, ``page`` and ``page_size``; decided and withdrawn cases stay listable.",
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "extension_reference": "EXT-2026-0311",
+                "learner_reference": "NS-2026-00417",
+                "section_reference": "DATA-110-EN-01",
+                "assignment_ref": "A3",
+                "assignment_version_number": 1,
+                "status": "APPROVED",
+                "current_decision_version_number": 1,
+                "request_received_at": "2026-07-17T14:05:00Z",
+                "original_due_at": "2026-07-25T03:59:00Z",
+                "granted_due_at": "2026-07-28T03:59:00Z",
+                "filed_after_due": false
+              }
+            ],
+            "total_count": 1,
+            "page": 1,
+            "page_size": 25
+          }
+        }
+      ]
+    },
+    {
+      "name": "mirror_assignment_version",
+      "goal": "Record an AssignmentBoard version so an extension can be pinned to a citable basis and a later withdrawal of that version is visible.",
+      "behavior": "Creates or refreshes by assignment_ref + version_number + section_reference. base_due_at needs an explicit offset (INVALID_INSTANT); due_time_zone must be America/New_York (UNKNOWN_TIME_ZONE); assignment_status in DRAFT/PUBLISHED/CLOSED; version_citable=true refused ASSIGNMENT_VERSION_NOT_CITABLE unless PUBLISHED. A same-version refresh updates status, citability and mirrored_at only.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Assignment identity, e.g. A3.",
+          "name": "assignment_ref",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Numbered published version, 1 for A3-v1.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Version label, e.g. A3-v1.",
+          "name": "version_label",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Section the version belongs to, e.g. DATA-110-EN-01.",
+          "name": "section_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Assignment title.",
+          "name": "title",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Base due instant with an explicit offset, e.g. 2026-07-25T03:59:00Z.",
+          "name": "base_due_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Due time zone; America/New_York only.",
+          "name": "due_time_zone",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "DRAFT, PUBLISHED or CLOSED as reported by AssignmentBoard.",
+          "enum": [
+            "DRAFT",
+            "PUBLISHED",
+            "CLOSED"
+          ],
+          "name": "assignment_status",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "True only when the read reports the version published and not withdrawn. Returns the mirrored version with its local base due rendering and mirror instant; refuses INVALID_INSTANT, UNKNOWN_TIME_ZONE or ASSIGNMENT_VERSION_NOT_CITABLE.",
+          "name": "version_citable",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "assignment_ref": "A3",
+            "version_number": 1,
+            "version_label": "A3-v1",
+            "section_reference": "DATA-110-EN-01",
+            "title": "Cleaning a Public Dataset",
+            "base_due_at": "2026-07-25T03:59:00Z",
+            "base_due_local": "2026-07-24T23:59:00-04:00",
+            "due_time_zone": "America/New_York",
+            "assignment_status": "PUBLISHED",
+            "version_citable": true,
+            "mirrored_at": "2026-07-20T22:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ASSIGNMENT_VERSION_NOT_CITABLE",
+              "message": "A version that is not PUBLISHED cannot be mirrored as citable.",
+              "field": "version_citable"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "mirror_roster_reference",
+      "goal": "Record a roster read so filing and approval can prove active enrolment, with newer versions superseding older ones.",
+      "behavior": "term_code must equal the register's term (UNKNOWN_TERM); enrollment_status ACTIVE/INACTIVE (INVALID_ENROLLMENT_STATUS); section_reference derived from course_code + section_code. Creates the live record when none exists; identical same version returns unchanged; same version with different content refuses ROSTER_VERSION_CONFLICT; lower version refuses ROSTER_VERSION_STALE; higher version sets superseded_at on the old record (retained, readable) and inserts the new live record. No extension event.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Roster-issued learner identifier.",
+          "name": "learner_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Name as printed on the roster read.",
+          "name": "learner_display_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Term code; must equal the register's term, SUMMER-2026.",
+          "name": "term_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Course code, e.g. DATA-110-EN.",
+          "name": "course_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Section code, e.g. 01.",
+          "name": "section_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACTIVE or INACTIVE.",
+          "enum": [
+            "ACTIVE",
+            "INACTIVE"
+          ],
+          "name": "enrollment_status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Tutor of record from RosterDesk; display only.",
+          "name": "tutor_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version the read was taken from; must exceed the live version to supersede it. Returns the live mirror row with its derived section reference and the version numbers it superseded; refuses ROSTER_VERSION_STALE, ROSTER_VERSION_CONFLICT or UNKNOWN_TERM.",
+          "name": "roster_version_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "learner_reference": "NS-2026-00417",
+            "learner_display_name": "Maya Chen",
+            "term_code": "SUMMER-2026",
+            "section_reference": "DATA-110-EN-01",
+            "course_code": "DATA-110-EN",
+            "section_code": "01",
+            "enrollment_status": "ACTIVE",
+            "tutor_reference": "TUT-2026-0118",
+            "roster_version_number": 4,
+            "recorded_at": "2026-07-20T22:00:00Z",
+            "superseded_at": null,
+            "superseded_version_numbers": [
+              3
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ROSTER_VERSION_STALE",
+              "message": "The live roster mirror is already at version 4; a lower version cannot supersede it.",
+              "field": "roster_version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_extension_withdrawal",
+      "goal": "Record the requester's withdrawal as a WITHDRAWN version, dropping the extension from the effective-due read and voiding a wrongly filed case without deleting it.",
+      "behavior": "Only while status REQUESTED or APPROVED (else REQUEST_WITHDRAWN — terminal, never reopened). Refusals: EXTENSION_NOT_FOUND; withdrawal_reason_code outside the closed set (INVALID_WITHDRAWAL_REASON); FILED_IN_ERROR without a note (NOTE_REQUIRED); decided_at before the receipt instant or the replaced version (DECIDED_BEFORE_PREDECESSOR) or after current_time (DECIDED_IN_FUTURE). On success appends the next version with status WITHDRAWN, granted_due_at null and the reason code, marks the replaced version superseded, sets status WITHDRAWN, and appends DECISION_WITHDRAWN. The reference is retained and never recycled; effective deadline falls back to the pinned base due and already-received work inside a previously granted window is not rewritten.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case being withdrawn; must be REQUESTED or APPROVED.",
+          "name": "extension_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "REQUESTER_WITHDREW, FILED_IN_ERROR or SUPERSEDED_BY_NEW_REQUEST.",
+          "enum": [
+            "REQUESTER_WITHDREW",
+            "FILED_IN_ERROR",
+            "SUPERSEDED_BY_NEW_REQUEST"
+          ],
+          "name": "withdrawal_reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Recording instant; not before the receipt or the version it replaces, and not after the register clock.",
+          "name": "decided_at",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Explanation; required when the reason code is FILED_IN_ERROR. Returns the withdrawn case with the appended ``decision_version``, the pinned original due and the base ``effective_due_at`` now in force; refuses REQUEST_WITHDRAWN, NOTE_REQUIRED, INVALID_WITHDRAWAL_REASON or DECIDED_BEFORE_PREDECESSOR.",
+          "nullable": true,
+          "name": "decision_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "extension_reference": "EXT-2026-0314",
+            "status": "WITHDRAWN",
+            "current_decision_version_number": 2,
+            "decision_version": {
+              "version_number": 2,
+              "status": "WITHDRAWN",
+              "granted_due_at": null,
+              "granted_due_time_zone": null,
+              "decided_by_staff_reference": "STAFF-ADM-0031",
+              "decided_at": "2026-07-20T22:00:00Z",
+              "decline_reason_code": null,
+              "withdrawal_reason_code": "FILED_IN_ERROR",
+              "decision_note": "Case was filed against the wrong learner; a new request is filed for the correct learner.",
+              "change_reason": null,
+              "supersedes_version_number": 1,
+              "superseded_by_version_number": null
+            },
+            "original_due_at": "2026-07-25T03:59:00Z",
+            "effective_due_at": "2026-07-25T03:59:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "REQUEST_WITHDRAWN",
+              "message": "A withdrawn case is terminal and cannot be withdrawn again; file a new request.",
+              "field": "extension_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "supersede_extension_decision",
+      "goal": "Issue the next numbered decision version so a wrong granted instant, wrong pin or overturned decline is corrected without erasing the earlier version, giving peers a new current standing.",
+      "behavior": "Refusals: EXTENSION_NOT_FOUND; no current decision version (NO_DECISION_TO_SUPERSEDE); status WITHDRAWN (REQUEST_WITHDRAWN — terminal, file anew); missing change_reason (CHANGE_REASON_REQUIRED); for APPROVED, pin not citable (ASSIGNMENT_VERSION_NOT_CITABLE), learner not ACTIVE (LEARNER_NOT_ACTIVE), granted_due_at not strictly after original_due_at (GRANTED_DUE_NOT_AFTER_BASE) or past the ceiling (GRANTED_DUE_BEYOND_TERM); for DECLINED, decline_reason_code missing from the closed set (INVALID_DECLINE_REASON) and OTHER_WITH_NOTE requires a note; decided_at before the replaced version (DECIDED_BEFORE_PREDECESSOR) or after current_time (DECIDED_IN_FUTURE). On success appends version n+1, sets superseded_by_version_number on version n, updates request status, current_decision_version_number and updated_at, and appends the matching DECISION_* event. Version n stays readable and is always reported superseded on its own chain.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case whose current decision is replaced.",
+          "name": "extension_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "New version status, APPROVED or DECLINED.",
+          "enum": [
+            "APPROVED",
+            "DECLINED"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Recording instant; at or after the version it replaces and not after the register clock.",
+          "name": "decided_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the earlier decision is replaced; required.",
+          "name": "change_reason",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected deadline with an offset; required for APPROVED, strictly after the pinned base due and at or before 2026-08-29T03:59:00Z.",
+          "nullable": true,
+          "name": "granted_due_at",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Decline reason from the closed set; required for DECLINED.",
+          "nullable": true,
+          "name": "decline_reason_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Explanation; required for an OTHER_WITH_NOTE decline. Returns the case standing with the appended ``decision_version``, the new ``effective_due_at`` and the ``superseded_versions`` chain; refuses REQUEST_WITHDRAWN, CHANGE_REASON_REQUIRED, NO_DECISION_TO_SUPERSEDE or GRANTED_DUE_NOT_AFTER_BASE.",
+          "nullable": true,
+          "name": "decision_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "extension_reference": "EXT-2026-0314",
+            "status": "APPROVED",
+            "current_decision_version_number": 3,
+            "decision_version": {
+              "version_number": 3,
+              "status": "APPROVED",
+              "granted_due_at": "2026-07-29T03:59:00Z",
+              "granted_due_local": "2026-07-28T23:59:00-04:00",
+              "granted_due_time_zone": "America/New_York",
+              "decided_by_staff_reference": "STAFF-ADM-0031",
+              "decided_at": "2026-07-20T22:00:00Z",
+              "decline_reason_code": null,
+              "withdrawal_reason_code": null,
+              "decision_note": "Deadline corrected to the date on the clinic letter.",
+              "change_reason": "Version 2 granted 27 July; the letter supports 28 July.",
+              "supersedes_version_number": 2,
+              "superseded_by_version_number": null
+            },
+            "original_due_at": "2026-07-25T03:59:00Z",
+            "effective_due_at": "2026-07-29T03:59:00Z",
+            "superseded_versions": [
+              {
+                "version_number": 2,
+                "status": "APPROVED",
+                "granted_due_at": "2026-07-28T03:59:00Z",
+                "superseded_by_version_number": 3
+              },
+              {
+                "version_number": 1,
+                "status": "DECLINED",
+                "granted_due_at": null,
+                "superseded_by_version_number": 2
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CHANGE_REASON_REQUIRED",
+              "message": "A superseding decision version must state why it replaces the earlier version.",
+              "field": "change_reason"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,347 @@
+"""The same author-written workflow guides member builds and the independent EcoGrade."""
+
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from agents.tool_context import ToolContext
+
+from src.gen.eco_gen import EcoGen, EcoGenContext
+from src.gen.eco_gen.registry import load_ecosystems, save_ecosystems
+from src.gen.eco_gen.workflow_runner import WorkflowRunner
+from src.utils.hashing import sha256_json
+from tests.test_ecosystem_development import builds, gen
+from tests.test_ecosystem_grade import library
+from tests.test_ecosystem_handoffs import NATIVE_SOURCE
+
+
+WORKFLOW = """# Linked office workflow
+
+## Workflow
+Producer issues a calculated result with a business reference. The operator uses
+that reference to prepare a local order in Recipient and records the result there.
+
+## Coordination guidelines
+Recipient owns the local order. The operator can look up the recorded amount
+under the same business reference to confirm completion."""
+
+
+@pytest.mark.asyncio
+async def test_design_shares_authored_document_with_each_member(gen, monkeypatch, tmp_path):
+    gen.config.interface_folder = tmp_path / "published-interfaces"
+    gen.config.concurrency = 1
+    gen.design_agent = SimpleNamespace(name="Design")
+    gen._admit = lambda: ([], {})
+    gen.config.environment_config_path.write_text("{}")
+    proposal = {"name": "Linked", "description": "Two offices process calculated results.",
+                "environments": {"Producer": "Issues a result.", "Recipient": "Records the result."},
+                "keywords": ["offices"], "facts": "London, GBP, winter 2026.",
+                "initial_time": "2026-11-22T09:00:00+00:00", "workflow": WORKFLOW}
+
+    async def design_reply(_agent, **_kwargs):
+        return {"ecosystem": proposal}
+
+    async def operation(method, *args, **kwargs):
+        assert method == gen.design
+        return await EcoGen.design.__wrapped__(gen, EcoGenContext("workflow-design", gen.config), *args, **kwargs)
+
+    gen._run_stage, gen._operation = design_reply, operation
+    calls = builds(gen, monkeypatch, list(proposal["environments"]))
+    assert await gen.gen() == proposal
+    assert (gen.config.interface_folder / "Linked.md").read_text().strip() == WORKFLOW
+    assert load_ecosystems(gen.config.ecosystem_config_path)["Linked"] == proposal
+    assert {call.expected_name for call in calls} == set(proposal["environments"])
+    for call in calls:
+        assert WORKFLOW in call.environment_guidance
+
+
+def _inspection_source(wrong_result):
+    # Producer reports a failed inspection as "fail"; Recipient stores approval as "yes" or "no".
+    producer, recipient = NATIVE_SOURCE.split("class Recipient:")
+    producer = producer.replace('"value": quantity * 2', '"inspection": "fail"')
+    recipient = (recipient.replace("record_id", "reference").replace("value: int", "approval: str")
+                 .replace("value: Calculated source value.", "approval: Approval decision as yes or no.")
+                 .replace('"value": value', '"approved": "yes"' if wrong_result else '"approved": approval'))
+    return producer + "class Recipient:" + recipient
+
+
+async def _exercise_workflow(agent, context, case, objectives):
+    tools = {tool.name: tool for tool in agent.tools}
+
+    async def call(name, **arguments):
+        data = json.dumps(arguments)
+        ctx = ToolContext(context=context, tool_call_id="offline-call", tool_name=name, tool_arguments=data)
+        return json.loads(await tools[name].on_invoke_tool(ctx, data))
+
+
+    def result(text, passage, status, reason, calls):
+        return {"requirement": text, "passages": [passage], "status": status,
+                "reason": reason, "evidence": [event["id"] for event in calls]}
+
+    assert "call_tool" not in tools
+    descriptions = json.dumps(tools["recipient_receive"].params_json_schema)
+    assert "reference" in descriptions and "yes or no" in descriptions
+    issued = await call("producer_emit", quantity=3)
+    reference = issued["result"]["record_id"]
+    approval = {"pass": "yes", "fail": "no"}[issued["result"]["inspection"]]
+    assert approval == "no"
+
+    if case == "single_member":
+        # Both summaries claim success, but only one office was ever called.
+        rows = [result(text, f"P{i}", "passed", "The issue step ran.", [issued])
+                for i, text in enumerate(objectives, 1)]
+    elif case == "readonly_only":
+        # Two members called in one scenario, but neither changed state.
+        refused = await call("recipient_receive", reference="MISSING", approval="no")
+        readback = await call("recipient_lookup", business_id="MISSING")
+        assert not refused["state_changed"] and not readback["state_changed"]
+        # Re-start so Producer only has a refused non-mutating call alongside Recipient readback.
+        await call("start_scenario", label="readonly check")
+        bad_emit = await call("producer_emit", quantity=0)
+        readback2 = await call("recipient_lookup", business_id="MISSING")
+        assert not bad_emit["state_changed"] and not readback2["state_changed"]
+        rows = [result(objectives[0], "P1", "passed", "Checked both without writes.", [bad_emit, readback2]),
+                result(objectives[1], "P2", "passed", "Confirmed absent.", [readback2])]
+    else:
+        if case == "separate_worlds":
+            await call("start_scenario", label="different opening world")
+        prepared = await call("recipient_prepare", reference=reference)
+        received = await call("recipient_receive", reference=reference, approval=approval)
+        readback = await call("recipient_lookup", business_id=reference)
+        stored = readback["result"]["record"]["approved"]
+        rows = [result(objectives[0], "P1", "passed" if stored == approval else "failed",
+                       f"Inspection was fail. Recipient recorded approval={stored}.",
+                       [issued, prepared, received, readback])]
+        if case == "unassessed":
+            rows.append(result(objectives[1], "P2", "unassessed", "Withdrawal was not attempted.", []))
+        elif case == "optional_unassessed":
+            rows.append({**result(objectives[1], "P2", "unassessed", "Optional withdrawal branch had no sample.", []),
+                         "optional": True})
+        elif case == "optional_failed":
+            rows.append({**result(objectives[1], "P2", "failed", "Optional branch hit a secondary refusal.", [readback]),
+                         "optional": True})
+        elif case == "all_optional":
+            rows[0]["optional"] = True
+            rows.append({**result(objectives[1], "P2", "unassessed", "Optional branch skipped.", []), "optional": True})
+        else:
+            removed = await call("recipient_remove", business_id=reference)
+            after = await call("recipient_lookup", business_id=reference)
+            assert after["result"]["record"] is None
+            rows.append(result(objectives[1], "P2", "passed", "Withdrawn case is absent.", [removed, after]))
+    if case == "invented_id":
+        rows[-1]["evidence"] = ["E999"]
+    return {"grade": {"requirements": rows}}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case,expected", [
+    ("complete", "passed"), ("wrong_result", "failed"), ("malformed_verdict", "failed"),
+    ("missing_reason_recovered", "passed"), ("optional_unassessed", "passed"), ("optional_failed", "passed"),
+    ("all_optional", "incomplete"), ("unassessed", "incomplete"), ("invented_id", "incomplete"),
+    ("single_member", "incomplete"), ("separate_worlds", "incomplete"), ("readonly_only", "incomplete"),
+    ("missing_source", "incomplete"), ("edited_interface", "incomplete"), ("wrong_clock", "incomplete"),
+])
+async def test_workflow_grade_runs_the_document_once(tmp_path, monkeypatch, case, expected):
+    gen, spec, _, legacy_executions, entries = library(
+        tmp_path, monkeypatch, source=_inspection_source(case in {"wrong_result", "malformed_verdict"}))
+    objectives = [
+        "Use Producer's inspection decision to record the correct approval in Recipient, then look it up.",
+        "Withdraw that case and confirm it is absent from Recipient.",
+    ]
+    workflow = "# Inspection workflow\n\n" + "\n".join(f"- {text}" for text in [*objectives, "The office is in London."])
+    spec.pop("handoffs")
+    spec["workflow"] = workflow
+    if case == "wrong_clock":
+        spec["initial_time"] = "2026-07-21T14:00:00Z"
+    save_ecosystems(gen.config.ecosystem_config_path, {"Linked": spec})
+    gen.config.interface_folder = tmp_path / "interfaces"
+    gen.config.interface_folder.mkdir()
+    if case == "edited_interface":
+        (gen.config.interface_folder / "Linked.md").write_text(workflow + "\nEmail the final invoice.")
+    else:
+        (gen.config.interface_folder / "Linked.md").write_text(workflow + "\n")
+    path = Path(entries["Producer"]["path"])
+    if case == "missing_source":
+        path.unlink()
+    stages = []
+    completed = {}
+
+    async def grade_reply(agent, *, build_prompt, context, tags, **kwargs):
+        stages.append(agent.name)
+        if completed:
+            assert case in {"malformed_verdict", "missing_reason_recovered"} and not agent.tools
+            assert kwargs["id"] == completed["session"]
+            return completed["reply"]
+        packet = json.loads(build_prompt())
+        assert agent.name == "WorkflowExecutionAgent" and tags == ("grade",)
+        assert packet["workflow"] == workflow and list(packet["passages"]) == ["P1", "P2", "P3"]
+        assert packet["members"] == spec["environments"] and "recipient_receive" in packet["catalog"]["Recipient"]
+        reply = await _exercise_workflow(agent, context, case, objectives)
+        if case == "malformed_verdict":
+            completed.update(session=kwargs["id"], reply=reply)
+            raise AssertionError("Malformed grade") from json.JSONDecodeError("Extra data", "{}", 2)
+        if case == "missing_reason_recovered":
+            completed.update(session=kwargs["id"], reply=reply)
+            broken = {"grade": {"requirements": [{k: v for k, v in row.items() if k != "reason"}
+                                                 for row in reply["grade"]["requirements"]]}}
+            return broken
+        return reply
+
+    gen._load_model = lambda *args, **kwargs: "offline-grade-model"
+    gen._run_stage = grade_reply
+
+    def selectable(candidate=None):
+        registry = load_ecosystems(gen.config.ecosystem_config_path) if candidate is None else {"Linked": candidate}
+        return "Linked" in gen._usable(registry, list(entries))
+
+    assert not selectable()
+    report = await gen.grade(name="Linked")
+    assert report["status"] == expected, report
+    assert report["assessment"] == "workflow_execution"
+    stage_count = (0 if case in {"missing_source", "edited_interface", "wrong_clock"}
+                   else 2 if case in {"malformed_verdict", "missing_reason_recovered"} else 1)
+    assert stages == ["WorkflowExecutionAgent"] * stage_count
+    if stages:
+        assert (Path(report["artifact"]).parent / "interface.md").read_text().strip() == workflow
+    assert not legacy_executions and not report["member_grades"] and not gen.rubric_calls
+    saved = load_ecosystems(gen.config.ecosystem_config_path)["Linked"]
+    assert "handoff_validation" not in saved and selectable() == (expected == "passed")
+    if case in {"edited_interface", "wrong_clock"}:
+        assert any(f["code"] == "grade_error" for f in report["findings"])
+    if case == "unassessed":
+        assert [r["status"] for r in report["requirements"]] == ["passed", "unassessed"]
+    if case in {"optional_unassessed", "optional_failed"}:
+        expected_opt = "unassessed" if case == "optional_unassessed" else "failed"
+        assert [r["status"] for r in report["requirements"]] == ["passed", expected_opt]
+        assert len(report["warnings"]) == 1 and report["warnings"][0]["status"] == expected_opt
+        assert not report["findings"]
+    if expected in {"passed", "failed"} and case not in {"optional_unassessed", "optional_failed"}:
+        assert [r["status"] for r in report["requirements"]] == [expected, "passed"]
+        assert report["tool_ledger"][2]["arguments"]["approval"] == "no"
+        assert saved["workflow_grade"]["passed"] == (expected == "passed")
+    if case == "complete":
+        from scripts.analysis.ecosystem_quality_report import quality_rows
+        def current_quality():
+            return quality_rows({"Linked": saved}, entries, tmp_path,
+                                interface_folder=gen.config.interface_folder)[0][-1]
+        assert current_quality() == "passed"
+        document = gen.config.interface_folder / "Linked.md"
+        document.write_text(workflow + "\nNew required interaction.")
+        assert current_quality() == "unassessed"
+        document.write_text(workflow + "\n")
+        assert not selectable({**saved, "workflow": workflow + "\nAlso publish the receipt."})
+        path.write_text(path.read_text() + "\n# revised member\n")
+        assert not selectable()
+
+
+def test_runner_resets_every_member_and_records_only_real_calls():
+    sources = {member: NATIVE_SOURCE.replace("TOOL_CLASS = Producer", f"TOOL_CLASS = {member}").encode()
+               for member in ["Producer", "Recipient"]}
+    with WorkflowRunner(sources) as runtime:
+        assert "error" in runtime.call("unlisted", {})
+        assert "error" in runtime.call("producer_emit", [])
+        assert runtime.ledger == []
+        issued = runtime.call("producer_emit", {"quantity": 4})["result"]
+        received = {"record_id": issued["record_id"], "value": issued["value"]}
+        runtime.call("recipient_prepare", {"record_id": issued["record_id"]})
+        assert runtime.call("recipient_receive", received)["outcome"] == "ok"
+        assert runtime.ledger[-1]["state_changed"] is True
+        assert runtime.call("recipient_receive", received)["outcome"] == "refused"
+        assert runtime.ledger[-1]["state_changed"] is False
+
+        assert runtime.start_scenario("withdrawn alternative")["scenario"] == "S2"
+        assert runtime.call("producer_emit", {"quantity": 4})["result"] == issued
+        record = runtime.call("recipient_lookup", {"business_id": issued["record_id"]})
+        assert record["result"] == {"record": None}
+        assert record["state_changed"] is False
+        assert [row["scenario"] for row in runtime.ledger] == ["S1"] * 4 + ["S2"] * 2
+        assert [row["id"] for row in runtime.ledger] == [f"E{i}" for i in range(1, 7)]
+
+
+def test_runner_advances_all_member_clocks_together_and_resets_on_new_scenario():
+    clocked_source = '''
+from pydantic import BaseModel
+from src.utils.decorator import tool
+
+class ClockState(BaseModel):
+    current_time: str = "2026-07-20T08:00:00Z"
+    expired: bool = False
+
+DATABASE_SCHEMA = [ClockState]
+
+def advance(state: dict, new_time: str) -> dict:
+    updated = dict(state)
+    updated["current_time"] = new_time
+    if new_time >= "2026-07-23T14:00:00Z":
+        updated["expired"] = True
+    return updated
+
+class OfficeA:
+    def __init__(self, config=None):
+        self.config = ClockState(**(config or {}))
+
+    @tool
+    def check_clock(self) -> dict:
+        """Read current clock and expiry status."""
+        return {"current_time": self.config.current_time, "expired": self.config.expired}
+
+class OfficeB:
+    def __init__(self, config=None):
+        self.config = ClockState(**(config or {}))
+
+    @tool
+    def check_clock(self) -> dict:
+        """Read current clock."""
+        return {"current_time": self.config.current_time}
+
+TOOL_CLASS = OfficeA
+'''
+    sources = {
+        "OfficeA": clocked_source.encode(),
+        "OfficeB": clocked_source.replace("TOOL_CLASS = OfficeA", "TOOL_CLASS = OfficeB").encode(),
+    }
+    with WorkflowRunner(sources) as runtime:
+        assert "advance_time" in {t.name for t in runtime.tools}
+        # Backwards or equal clock is refused without mutating either member.
+        assert "error" in runtime.advance_time("2026-07-20T08:00:00Z")
+        assert "error" in runtime.advance_time("2026-07-19T00:00:00Z")
+        assert runtime.ledger == []
+
+        res = runtime.advance_time("2026-07-23T15:00:00Z")
+        assert res["scenario"] == "S1"
+        assert res["clocks"] == {"OfficeA": "2026-07-23T15:00:00Z", "OfficeB": "2026-07-23T15:00:00Z"}
+        assert runtime.ledger == []
+
+        a_now = runtime.call("officea_check_clock", {})["result"]
+        b_now = runtime.call("officeb_check_clock", {})["result"]
+        assert a_now == {"current_time": "2026-07-23T15:00:00Z", "expired": True}
+        assert b_now == {"current_time": "2026-07-23T15:00:00Z"}
+
+        runtime.start_scenario("fresh clock")
+        a_reset = runtime.call("officea_check_clock", {})["result"]
+        assert a_reset == {"current_time": "2026-07-20T08:00:00Z", "expired": False}
+
+
+@pytest.mark.asyncio
+async def test_workflow_repair_routes_to_independent_grade_without_model_calls(tmp_path, monkeypatch):
+    gen, spec, _, executions, _ = library(tmp_path, monkeypatch)
+    spec.pop("handoffs")
+    spec["workflow"] = WORKFLOW
+    save_ecosystems(gen.config.ecosystem_config_path, {"Linked": spec})
+    registry_before = gen.config.ecosystem_config_path.read_bytes()
+    report = await gen.repair(name="Linked")
+    assert report["outcome"] == "workflow_review_required"
+    assert not report["published"] and not report["receipt_published"]
+    assert executions == [] and gen.rubric_calls == []
+    assert gen.config.ecosystem_config_path.read_bytes() == registry_before
+
+
+@pytest.mark.parametrize("optional", ["false", "true", 1, [], None])
+def test_workflow_verdict_rejects_nonboolean_optional_requirement(optional):
+    from src.gen.eco_gen.workflow_grade import _finish
+    report = {"passages": {}, "tool_ledger": []}
+    verdict = {"requirements": [{"requirement": "Required readback", "status": "unassessed",
+                                 "reason": "No readback ran.", "optional": optional}]}
+    with pytest.raises(ValueError, match="optional must be a boolean"):
+        _finish(report, verdict, 1)

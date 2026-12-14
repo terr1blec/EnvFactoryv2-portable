@@ -1,0 +1,941 @@
+{
+  "name": "AmericanSportHorseRegistry",
+  "description": "The American Sport Horse Registry registrar console for the Bluegrass breeding network: it imports versioned foal registration applications from Bluegrass Broodmare Farm, reviews eligibility against its own studbook and name index, records review decisions, and exports versioned registration certificates (REGISTERED, CORRECTED, VOID).",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "RegistrationApplicationVersion",
+      "role": "The registry's immutable copy of one produced application wire received from Bluegrass Broodmare Farm; it is the sole evidence of foal identity, parentage, birth date, breeding method and declared fee that review decisions and certificates cite.",
+      "visibility": "direct",
+      "lifecycle": "Created only by import_registration_application, one row per registration_application_id + version, never edited; read by get_registration_application, list_registration_applications and check_registration_eligibility; consumed by record_registration_decision and export_registration_certificate, which cite the exact version. The highest version of a business ID is current; a version whose status is WITHDRAWN closes the whole business ID.",
+      "fields": [
+        {
+          "name": "registration_application_id",
+          "type": "string",
+          "description": "Stable producer business ID (e.g. REG-2027-0007); one ID holds many ordered versions."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "1 for the first received version, incremented by 1 on each later version of the same business ID."
+        },
+        {
+          "name": "predecessor_version",
+          "type": "integer",
+          "description": "Immediately prior version of the same business ID, or null for version 1."
+        },
+        {
+          "name": "registry_id",
+          "type": "string",
+          "description": "Registry the application is addressed to; must be REG-ASH to pass eligibility."
+        },
+        {
+          "name": "farm_id",
+          "type": "string",
+          "description": "Applicant farm (FRM-001 for the shared example)."
+        },
+        {
+          "name": "foal_id",
+          "type": "string",
+          "description": "Animal identity of the foal being registered; carried unchanged onto any certificate citing this version."
+        },
+        {
+          "name": "foal_name",
+          "type": "string",
+          "description": "Requested registered name; unique after trim/collapse-whitespace/casefold normalization and subject to ASH format limits."
+        },
+        {
+          "name": "sire_id",
+          "type": "string",
+          "description": "Stallion identity; must be an ASH-admitted STALLION in the studbook by the foal's birth year."
+        },
+        {
+          "name": "dam_id",
+          "type": "string",
+          "description": "Mare identity; must be an ASH-admitted MARE in the studbook by the foal's birth year."
+        },
+        {
+          "name": "birth_date",
+          "type": "string",
+          "description": "America/New_York calendar date of birth (YYYY-MM-DD); must not be later than the registry's current local date to be approved."
+        },
+        {
+          "name": "breeding_method",
+          "type": "string",
+          "description": "AI_FRESH_COOLED, AI_FROZEN or LIVE_COVER; copied to the certificate unchanged."
+        },
+        {
+          "name": "embryo_report_id",
+          "type": "string",
+          "description": "Declared reference to a lab report the registry never receives; null when none, and must be paired with embryo_report_version."
+        },
+        {
+          "name": "embryo_report_version",
+          "type": "integer",
+          "description": "Declared version of the referenced embryo report; null exactly when embryo_report_id is null."
+        },
+        {
+          "name": "fee_amount",
+          "type": "number",
+          "description": "Applicant-declared USD decimal registration fee; retained exactly as received and never rewritten by the registry."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Currency code; USD is the only accepted value for eligibility."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Producer-declared status: SUBMITTED, NEEDS_INFO, APPROVED, DENIED or WITHDRAWN. Only WITHDRAWN has a registry effect (terminal closure); the other values grant no registry authority."
+        }
+      ]
+    },
+    {
+      "name": "ReviewDecision",
+      "role": "The registrar's local adjudication of one application version and the only authority that permits a certificate to be exported for that version.",
+      "visibility": "direct",
+      "lifecycle": "Created or replaced by record_registration_decision for the current application version while no non-VOID certificate cites that version; read in get_registration_application; consumed by export_registration_certificate. A new application version renders the prior decision irrelevant because decisions are keyed by registration_application_version.",
+      "fields": [
+        {
+          "name": "registration_application_id",
+          "type": "string",
+          "description": "Application business ID the decision was made on."
+        },
+        {
+          "name": "registration_application_version",
+          "type": "integer",
+          "description": "Exact application version adjudicated; a decision authorizes only this version."
+        },
+        {
+          "name": "outcome",
+          "type": "string",
+          "description": "APPROVED, NEEDS_INFO or DENIED; only APPROVED allows certificate export for the version."
+        },
+        {
+          "name": "reason_codes",
+          "type": "array",
+          "description": "Zero or more codes from the registry's closed list (REGISTRY_MISMATCH, DAM_NOT_IN_STUDBOOK, SIRE_NOT_IN_STUDBOOK, FOAL_NOT_YET_BORN, NAME_IN_USE, NAME_INVALID_FORMAT, EMBRYO_REFERENCE_INCOMPLETE, FEE_AMOUNT_MISMATCH, DUPLICATE_REGISTRATION, APPLICATION_WITHDRAWN, APPLICATION_VERSION_NOT_CURRENT); empty for APPROVED."
+        },
+        {
+          "name": "decided_at",
+          "type": "string",
+          "description": "UTC ISO 8601 timestamp of the decision, taken from the registry clock when the decision is recorded."
+        }
+      ]
+    },
+    {
+      "name": "RegistrationCertificateVersion",
+      "role": "The registry's produced certificate wire for a registered foal: each version is a complete exportable payload carrying the registration number and issue date, and a VOID version is the terminal retirement of that certificate ID.",
+      "visibility": "direct",
+      "lifecycle": "Created by export_registration_certificate as version 1 REGISTERED, then as later CORRECTED versions or one terminal VOID version; read by get_registration_certificate; consumed by Bluegrass Broodmare Farm. The highest version is current; the cited application version governs authorization.",
+      "fields": [
+        {
+          "name": "registration_certificate_id",
+          "type": "string",
+          "description": "Registry-assigned certificate business ID, CERT-{issue year}-{4-digit per-year sequence}; one ID holds many versions."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "1 at first issuance, incremented by 1 for each CORRECTED or VOID version."
+        },
+        {
+          "name": "predecessor_version",
+          "type": "integer",
+          "description": "Immediately prior version of the same certificate ID, or null for version 1."
+        },
+        {
+          "name": "registration_application_id",
+          "type": "string",
+          "description": "Application business ID the certificate was issued against."
+        },
+        {
+          "name": "registration_application_version",
+          "type": "integer",
+          "description": "Exact application version evaluated; the certificate is authorized only while that version remains the application's current version."
+        },
+        {
+          "name": "registry_id",
+          "type": "string",
+          "description": "Always REG-ASH, copied from the cited application version."
+        },
+        {
+          "name": "foal_id",
+          "type": "string",
+          "description": "Registered animal identity, copied from the cited application version and never re-pointed to a different animal."
+        },
+        {
+          "name": "foal_name",
+          "type": "string",
+          "description": "Registered name, copied from the cited application version; reserved to this foal while any version of the certificate is not VOID."
+        },
+        {
+          "name": "sire_id",
+          "type": "string",
+          "description": "Sire identity, copied from the cited application version."
+        },
+        {
+          "name": "dam_id",
+          "type": "string",
+          "description": "Dam identity, copied from the cited application version."
+        },
+        {
+          "name": "registration_number",
+          "type": "string",
+          "description": "Registry-assigned studbook number ASH-{birth year}-{6-digit per-year sequence}; unique to the animal, retired permanently when voided or corrected, never transferred to another animal."
+        },
+        {
+          "name": "issued_date",
+          "type": "string",
+          "description": "America/New_York calendar date of issuance; between the cited birth_date and the registry's current local date, and correctable on a CORRECTED version."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "REGISTERED, CORRECTED or VOID; VOID is terminal and is never followed by another version of the same certificate ID."
+        },
+        {
+          "name": "void_reason",
+          "type": "string",
+          "description": "Registry-local reason stored on a VOID version (WRONG_ANIMAL_IDENTITY, WRONG_PARENTAGE, AUTHORIZING_VERSION_SUPERSEDED, DUPLICATE_REGISTRATION, ISSUED_IN_ERROR); null on REGISTERED and CORRECTED versions and never present on the exported wire."
+        }
+      ]
+    },
+    {
+      "name": "RegisteredAnimal",
+      "role": "The registry's own studbook of admitted breeding stock: it is the eligibility reference for dam_id and sire_id and a source of names already in use.",
+      "visibility": "direct",
+      "lifecycle": "Registry-owned reference rows seeded with the shared IDs MARE-2026-0147 Rosewood Bell and STL-2026-0021 Cedar's Comet plus other ASH-admitted animals; read by list_registered_animals and consumed by check_registration_eligibility and the name-uniqueness rule. No selected workflow creates or edits these rows.",
+      "fields": [
+        {
+          "name": "animal_id",
+          "type": "string",
+          "description": "Shared animal identity used as dam_id or sire_id on applications (e.g. MARE-2026-0147)."
+        },
+        {
+          "name": "registered_name",
+          "type": "string",
+          "description": "Name granted in the ASH studbook; counts as an in-use name for uniqueness checks."
+        },
+        {
+          "name": "sex",
+          "type": "string",
+          "description": "MARE or STALLION; a dam must be MARE and a sire must be STALLION."
+        },
+        {
+          "name": "registration_number",
+          "type": "string",
+          "description": "ASH studbook number of the admitted animal."
+        },
+        {
+          "name": "admitted_date",
+          "type": "string",
+          "description": "America/New_York calendar date the animal was admitted; admission year must be on or before the foal's birth year."
+        }
+      ]
+    },
+    {
+      "name": "AllocationSequence",
+      "role": "Internal per-year counters that make certificate IDs and registration numbers unique and increasing; supports registration number and certificate ID allocation.",
+      "visibility": "internal",
+      "lifecycle": "Advanced only by export_registration_certificate when it issues, corrects (new number) or retires a certificate; never exposed through any read.",
+      "fields": [
+        {
+          "name": "namespace",
+          "type": "string",
+          "description": "CERTIFICATE_ID or REGISTRATION_NUMBER."
+        },
+        {
+          "name": "year",
+          "type": "integer",
+          "description": "Issue year for CERTIFICATE_ID sequences, foal birth year for REGISTRATION_NUMBER sequences."
+        },
+        {
+          "name": "last_value",
+          "type": "integer",
+          "description": "Highest value already allocated for that namespace and year; the next allocation is last_value + 1, starting at 1 for a fresh year."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "check_registration_eligibility",
+      "goal": "Read-only preview of the registry's policy checks for one application version, so the registrar can see why an application is deficient before recording NEEDS_INFO, DENIED or APPROVED, and can confirm a certificate may be issued.",
+      "behavior": "Requires an existing registration_application_id and held version (VERSION_NOT_FOUND otherwise). Evaluates against the registry clock and its own studbook: version_is_current (cited version equals the highest held version); application_open (cited version status is not WITHDRAWN); registry_id_matches (registry_id is REG-ASH); dam_admitted and sire_admitted (a RegisteredAnimal with that animal_id exists, has sex MARE respectively STALLION, and its admitted_date year is on or before the application's birth_date year); foal_born (birth_date is not later than the current America/New_York calendar date); name_acceptable (foal_name is 1-20 characters, contains at least one letter, is not all digits and is not initials-only, and after trim/collapse-whitespace/casefold normalization is not held by a different animal_id in the studbook or by any non-VOID certificate); embryo_reference_paired (embryo_report_id and embryo_report_version are both null or both present); fee_acceptable (currency is USD and fee_amount is at least 125.00, the registry-local foal registration fee, which never rewrites the declared value); foal_not_registered (the foal_id has no non-VOID certificate). Returns registration_application_id, registration_application_version, current, registry_date, checks (object of booleans keyed by those check names), deficiencies (reason codes among REGISTRY_MISMATCH, DAM_NOT_IN_STUDBOOK, SIRE_NOT_IN_STUDBOOK, FOAL_NOT_YET_BORN, NAME_IN_USE, NAME_INVALID_FORMAT, EMBRYO_REFERENCE_INCOMPLETE, FEE_AMOUNT_MISMATCH, DUPLICATE_REGISTRATION, APPLICATION_WITHDRAWN, APPLICATION_VERSION_NOT_CURRENT) and eligible (true only when deficiencies is empty). Persists nothing; repeating after the clock advances returns a fresh evaluation.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Application business ID to evaluate.",
+          "name": "registration_application_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact held version to evaluate; decisions and certificates cite this version.",
+          "name": "version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "registration_application_id": "REG-2027-0007",
+            "registration_application_version": 1,
+            "current": true,
+            "registry_date": "2026-03-02",
+            "checks": {
+              "version_is_current": true,
+              "application_open": true,
+              "registry_id_matches": true,
+              "dam_admitted": true,
+              "sire_admitted": true,
+              "foal_born": false,
+              "name_acceptable": true,
+              "embryo_reference_paired": true,
+              "fee_acceptable": true,
+              "foal_not_registered": true
+            },
+            "deficiencies": [
+              "FOAL_NOT_YET_BORN"
+            ],
+            "eligible": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "VERSION_NOT_FOUND",
+              "message": "Version 3 of REG-2027-0007 is not held.",
+              "field": "version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_registration_certificate",
+      "goal": "Produce the versioned registration certificate wire for Bluegrass Broodmare Farm in REGISTERED, CORRECTED or VOID form, citing the exact application version evaluated; it is the registry's only outbound handoff and the only way corrections and retirements reach the farm.",
+      "behavior": "status REGISTERED (first issuance): registration_application_id, registration_application_version and issued_date are required, while registration_certificate_id, registration_number and void_reason must be omitted (INVALID_STATUS_TRANSITION otherwise). Checks in order: the application and version are held and the version is the highest held (APPLICATION_VERSION_NOT_CURRENT); the cited version status is not WITHDRAWN (APPLICATION_WITHDRAWN); the cited foal_id has no non-VOID certificate (DUPLICATE_REGISTRATION, which must be cleared by exporting a VOID version of that certificate); the local decision on that exact version is APPROVED (APPLICATION_NOT_APPROVED); eligibility re-evaluated at the current clock still passes (INELIGIBLE_APPLICATION naming the codes); issued_date lies between the cited birth_date and the current America/New_York date (INVALID_ISSUED_DATE). It then copies registry_id, foal_id, foal_name, sire_id and dam_id from the cited application version, allocates registration_certificate_id CERT-{issued year}-{4-digit per-year sequence} and registration_number ASH-{birth year}-{6-digit per-year sequence}, stores version 1 with predecessor_version null and status REGISTERED, and returns the 13-key wire object. status CORRECTED: registration_certificate_id is required and at least one of issued_date or registration_number must be supplied (NO_CORRECTION_SUPPLIED), while registration_application_id, registration_application_version and void_reason must be omitted; refuses CERTIFICATE_NOT_FOUND, CERTIFICATE_VOID when the highest version is already VOID, AUTHORIZATION_SUPERSEDED when the certificate's cited application version is no longer the application's current version (void the certificate and reissue instead), INVALID_ISSUED_DATE outside [birth_date, registry current date] and INVALID_REGISTRATION_NUMBER for a value not matching ASH-nnnn-nnnnnn or already held by another animal or another live certificate; it carries every other field over from the prior version, keeps the same cited application version, sets version = prior + 1, predecessor_version = prior and status CORRECTED, and returns the wire object while the prior version stays readable. status VOID: registration_certificate_id and void_reason are required from WRONG_ANIMAL_IDENTITY, WRONG_PARENTAGE, AUTHORIZING_VERSION_SUPERSEDED, DUPLICATE_REGISTRATION or ISSUED_IN_ERROR, and issued_date, registration_number, registration_application_id and registration_application_version must be omitted; refuses CERTIFICATE_NOT_FOUND and CERTIFICATE_VOID (already void) and otherwise stores a new version with version = prior + 1, predecessor_version = prior, status VOID, all other wire fields carried over, the reason kept locally, and permanently retires that registration number so no animal can receive it again. A VOID version is terminal: no later version of that certificate ID may be exported. Any refusal leaves all state unchanged, including allocation counters.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "REGISTERED, CORRECTED or VOID.",
+          "enum": [
+            "REGISTERED",
+            "CORRECTED",
+            "VOID"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Application business ID; required for REGISTERED only.",
+          "nullable": true,
+          "name": "registration_application_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Exact application version to certify; required for REGISTERED only.",
+          "nullable": true,
+          "name": "registration_application_version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Certificate business ID; required for CORRECTED and VOID.",
+          "nullable": true,
+          "name": "registration_certificate_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "America/New_York issuance date YYYY-MM-DD; required for REGISTERED, optional new value for CORRECTED, omitted for VOID. Must lie between the cited birth_date and the registry's current America/New_York date.",
+          "nullable": true,
+          "name": "issued_date",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Corrected studbook number ASH-nnnn-nnnnnn for CORRECTED only; must not be retired or held by another animal or another live certificate.",
+          "nullable": true,
+          "name": "registration_number",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "WRONG_ANIMAL_IDENTITY, WRONG_PARENTAGE, AUTHORIZING_VERSION_SUPERSEDED, DUPLICATE_REGISTRATION or ISSUED_IN_ERROR; required for VOID only.",
+          "nullable": true,
+          "name": "void_reason",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "registration_certificate_id": "CERT-2027-0001",
+            "version": 1,
+            "predecessor_version": null,
+            "registration_application_id": "REG-2027-0007",
+            "registration_application_version": 1,
+            "registry_id": "REG-ASH",
+            "foal_id": "FOAL-2027-0031",
+            "foal_name": "Rosewood Comet",
+            "sire_id": "STL-2026-0021",
+            "dam_id": "MARE-2026-0147",
+            "registration_number": "ASH-2027-000001",
+            "issued_date": "2027-05-15",
+            "status": "REGISTERED"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "DUPLICATE_REGISTRATION",
+              "message": "Foal FOAL-2027-0031 already holds certificate CERT-2027-0001; export a VOID version of it before registering again.",
+              "field": "registration_application_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_registration_application",
+      "goal": "Read every held version of one application business ID together with the registrar's local decisions, giving the full audit path for version currentness, withdrawals and corrections.",
+      "behavior": "Requires registration_application_id; an optional version narrows the response to that one held version. Returns current_version (highest held version), versions (ascending by version, each object carrying exactly the 16 stored wire keys), and decisions (ascending by registration_application_version, each with registration_application_version, outcome, reason_codes, decided_at). Refuses APPLICATION_NOT_FOUND for an unknown business ID and VERSION_NOT_FOUND when a requested version is not held. Pure read; it never persists expiry, staleness or any other change.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Business ID returned by import_registration_application or list_registration_applications.",
+          "name": "registration_application_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Optional single held version to narrow the returned versions list; omit to receive all held versions.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "registration_application_id": "REG-2027-0007",
+            "current_version": 1,
+            "versions": [
+              {
+                "registration_application_id": "REG-2027-0007",
+                "version": 1,
+                "predecessor_version": null,
+                "registry_id": "REG-ASH",
+                "farm_id": "FRM-001",
+                "foal_id": "FOAL-2027-0031",
+                "foal_name": "Rosewood Comet",
+                "sire_id": "STL-2026-0021",
+                "dam_id": "MARE-2026-0147",
+                "birth_date": "2027-04-22",
+                "breeding_method": "AI_FRESH_COOLED",
+                "embryo_report_id": "EMB-2026-0005",
+                "embryo_report_version": 1,
+                "fee_amount": 125.0,
+                "currency": "USD",
+                "status": "SUBMITTED"
+              }
+            ],
+            "decisions": [
+              {
+                "registration_application_version": 1,
+                "outcome": "NEEDS_INFO",
+                "reason_codes": [
+                  "FOAL_NOT_YET_BORN"
+                ],
+                "decided_at": "2026-03-02T13:10:00Z"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "APPLICATION_NOT_FOUND",
+              "message": "No application is held for REG-2027-9999.",
+              "field": "registration_application_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_registration_certificate",
+      "goal": "Read the certificate history by certificate ID, application ID or foal ID, including CORRECTED and VOID versions, so the registrar can see what the farm holds, what was retired and whether a certificate's authorizing application version is still current.",
+      "behavior": "At least one of registration_certificate_id, registration_application_id or foal_id is required (MISSING_FILTER otherwise); all supplied filters must match. Returns certificates, sorted by registration_certificate_id, each with registration_certificate_id, current_version, authorization_current (true only when the highest version is not VOID and its cited registration_application_version equals that application's current version) and versions ascending by version, each object carrying the 13 wire keys plus the registry-local void_reason. Unknown filters return a successful empty list. Pure read; nothing is persisted, and stale authorization is recomputed on every call.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Certificate business ID, e.g. CERT-2027-0001.",
+          "nullable": true,
+          "name": "registration_certificate_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Return certificates issued against this application ID.",
+          "nullable": true,
+          "name": "registration_application_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Return certificates issued for this animal identity.",
+          "nullable": true,
+          "name": "foal_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "certificates": [
+              {
+                "registration_certificate_id": "CERT-2027-0001",
+                "current_version": 2,
+                "authorization_current": false,
+                "versions": [
+                  {
+                    "registration_certificate_id": "CERT-2027-0001",
+                    "version": 1,
+                    "predecessor_version": null,
+                    "registration_application_id": "REG-2027-0007",
+                    "registration_application_version": 1,
+                    "registry_id": "REG-ASH",
+                    "foal_id": "FOAL-2027-0031",
+                    "foal_name": "Rosewood Comet",
+                    "sire_id": "STL-2026-0021",
+                    "dam_id": "MARE-2026-0147",
+                    "registration_number": "ASH-2027-000001",
+                    "issued_date": "2027-05-15",
+                    "status": "REGISTERED",
+                    "void_reason": null
+                  },
+                  {
+                    "registration_certificate_id": "CERT-2027-0001",
+                    "version": 2,
+                    "predecessor_version": 1,
+                    "registration_application_id": "REG-2027-0007",
+                    "registration_application_version": 1,
+                    "registry_id": "REG-ASH",
+                    "foal_id": "FOAL-2027-0031",
+                    "foal_name": "Rosewood Comet",
+                    "sire_id": "STL-2026-0021",
+                    "dam_id": "MARE-2026-0147",
+                    "registration_number": "ASH-2027-000001",
+                    "issued_date": "2027-05-15",
+                    "status": "VOID",
+                    "void_reason": "AUTHORIZING_VERSION_SUPERSEDED"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "MISSING_FILTER",
+              "message": "Supply registration_certificate_id, registration_application_id or foal_id.",
+              "field": "registration_certificate_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_registration_application",
+      "goal": "Receive one versioned registration application wire produced by Bluegrass Broodmare Farm, so the registry holds the evidence it needs to review and certify. It is the registry's only application intake and mirrors the producer's export_registration_application edge.",
+      "behavior": "Accepts the flat wire keys as top-level parameters (no payload object). Validates required keys, JSON types and closed enums (breeding_method AI_FRESH_COOLED|AI_FROZEN|LIVE_COVER, currency USD, status SUBMITTED|NEEDS_INFO|APPROVED|DENIED|WITHDRAWN, integer version, birth_date YYYY-MM-DD, embryo_report_id and embryo_report_version both null or both non-null; a mismatched pair is stored and flagged EMBRYO_REFERENCE_INCOMPLETE at review rather than refused). Version linkage: for a business ID with no held version, version must be 1 and predecessor_version null; otherwise version must equal highest held + 1 and predecessor_version must equal the highest held version (VERSION_LINKAGE_INVALID). Refuses an exact duplicate of a held ID+version+values with DUPLICATE_APPLICATION_VERSION and no write; refuses a different value set at an already-held version with VERSION_CONFLICT and no write. Refuses any new version of a business ID whose current version status is WITHDRAWN with WITHDRAWN_TERMINAL and no write. Stored values are preserved verbatim and never normalized; the tool stores nothing else. Returns the stored wire object with exactly the 16 wire keys.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Stable producer business ID, e.g. REG-2027-0007.",
+          "name": "registration_application_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version being delivered; 1 for the first, otherwise highest held plus 1.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Immediately prior version of the same ID, or null for version 1.",
+          "nullable": true,
+          "name": "predecessor_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Registry addressed; REG-ASH is the only value that passes review.",
+          "name": "registry_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Applicant farm ID, e.g. FRM-001.",
+          "name": "farm_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Animal identity of the foal to be registered.",
+          "name": "foal_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Requested registered name; uniqueness and format are checked at review.",
+          "name": "foal_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Stallion identity, e.g. STL-2026-0021.",
+          "name": "sire_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Mare identity, e.g. MARE-2026-0147.",
+          "name": "dam_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/New_York calendar date of birth, YYYY-MM-DD.",
+          "name": "birth_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "AI_FRESH_COOLED, AI_FROZEN or LIVE_COVER.",
+          "enum": [
+            "AI_FRESH_COOLED",
+            "AI_FROZEN",
+            "LIVE_COVER"
+          ],
+          "name": "breeding_method",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Declared lab embryo report ID, or null when none is declared.",
+          "nullable": true,
+          "name": "embryo_report_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Declared embryo report version, or null when no report is declared.",
+          "nullable": true,
+          "name": "embryo_report_version",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Applicant-declared USD fee decimal, retained exactly as received.",
+          "name": "fee_amount",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Currency code; USD is the only accepted value.",
+          "enum": [
+            "USD"
+          ],
+          "name": "currency",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SUBMITTED, NEEDS_INFO, APPROVED, DENIED or WITHDRAWN; WITHDRAWN is terminal.",
+          "enum": [
+            "SUBMITTED",
+            "NEEDS_INFO",
+            "APPROVED",
+            "DENIED",
+            "WITHDRAWN"
+          ],
+          "name": "status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "registration_application_id": "REG-2027-0007",
+            "version": 1,
+            "predecessor_version": null,
+            "registry_id": "REG-ASH",
+            "farm_id": "FRM-001",
+            "foal_id": "FOAL-2027-0031",
+            "foal_name": "Rosewood Comet",
+            "sire_id": "STL-2026-0021",
+            "dam_id": "MARE-2026-0147",
+            "birth_date": "2027-04-22",
+            "breeding_method": "AI_FRESH_COOLED",
+            "embryo_report_id": "EMB-2026-0005",
+            "embryo_report_version": 1,
+            "fee_amount": 125.0,
+            "currency": "USD",
+            "status": "SUBMITTED"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "DUPLICATE_APPLICATION_VERSION",
+              "message": "Version 1 of REG-2027-0007 is already held with identical values.",
+              "field": "version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_registered_animals",
+      "goal": "Search the registry's own studbook of admitted animals to confirm that a dam or sire was admitted by the foal's birth year and to see registered names already in use before a name is granted.",
+      "behavior": "Optional search performs a case-insensitive substring match on animal_id and registered_name; results are sorted by animal_id ascending and paged with limit (default 20, maximum 100) and offset (default 0). Returns total, limit, offset and animals, each with animal_id, registered_name, sex, registration_number and admitted_date. An unmatched search is a successful empty list. Pure read; the studbook is registry-owned reference data and this scope has no tool that edits it.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional case-insensitive substring of animal_id or registered_name, e.g. MARE-2026-0147, STL-2026-0021 or Rosewood.",
+          "nullable": true,
+          "name": "search",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, default 20, maximum 100.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of rows to skip, default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 2,
+            "limit": 20,
+            "offset": 0,
+            "animals": [
+              {
+                "animal_id": "MARE-2026-0147",
+                "registered_name": "Rosewood Bell",
+                "sex": "MARE",
+                "registration_number": "ASH-2021-000112",
+                "admitted_date": "2021-05-14"
+              },
+              {
+                "animal_id": "STL-2026-0021",
+                "registered_name": "Cedar's Comet",
+                "sex": "STALLION",
+                "registration_number": "ASH-2019-000048",
+                "admitted_date": "2019-04-02"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "VALIDATION_ERROR",
+              "message": "limit must be an integer between 1 and 100.",
+              "field": "limit"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_registration_applications",
+      "goal": "Discover applications by their current status or foal so the registrar can find the IDs and versions needed for review, decision and certificate issuance.",
+      "behavior": "Optional status filter matches the current (highest) version's status and must be one of SUBMITTED, NEEDS_INFO, APPROVED, DENIED, WITHDRAWN; optional foal_id matches exactly. Results are sorted by registration_application_id ascending and paged with limit (default 20, maximum 100) and offset (default 0). Each row is the complete current-version wire object (all 16 keys), not a summary. Returns total, limit, offset and applications. Empty result sets are a successful empty list; invalid status values are refused.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional filter on the current version's wire status: SUBMITTED, NEEDS_INFO, APPROVED, DENIED or WITHDRAWN.",
+          "enum": [
+            "SUBMITTED",
+            "NEEDS_INFO",
+            "APPROVED",
+            "DENIED",
+            "WITHDRAWN"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional exact foal identity filter.",
+          "nullable": true,
+          "name": "foal_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, default 20, maximum 100.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of rows to skip, default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 1,
+            "limit": 20,
+            "offset": 0,
+            "applications": [
+              {
+                "registration_application_id": "REG-2027-0007",
+                "version": 2,
+                "predecessor_version": 1,
+                "registry_id": "REG-ASH",
+                "farm_id": "FRM-001",
+                "foal_id": "FOAL-2027-0031",
+                "foal_name": "Rosewood Comet",
+                "sire_id": "STL-2026-0021",
+                "dam_id": "MARE-2026-0147",
+                "birth_date": "2027-04-22",
+                "breeding_method": "AI_FRESH_COOLED",
+                "embryo_report_id": "EMB-2026-0005",
+                "embryo_report_version": 1,
+                "fee_amount": 125.0,
+                "currency": "USD",
+                "status": "SUBMITTED"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "VALIDATION_ERROR",
+              "message": "status must be one of SUBMITTED, NEEDS_INFO, APPROVED, DENIED, WITHDRAWN.",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_registration_decision",
+      "goal": "Record the registrar's binding decision on one current application version; APPROVED is the only state that unlocks certificate export for that version, while NEEDS_INFO and DENIED close the version and wait for a corrected producer version.",
+      "behavior": "Requires a held registration_application_id and version, an outcome of APPROVED, NEEDS_INFO or DENIED, and reason_codes drawn from the closed list (REGISTRY_MISMATCH, DAM_NOT_IN_STUDBOOK, SIRE_NOT_IN_STUDBOOK, FOAL_NOT_YET_BORN, NAME_IN_USE, NAME_INVALID_FORMAT, EMBRYO_REFERENCE_INCOMPLETE, FEE_AMOUNT_MISMATCH, DUPLICATE_REGISTRATION, APPLICATION_WITHDRAWN, APPLICATION_VERSION_NOT_CURRENT); NEEDS_INFO and DENIED require at least one code (INVALID_REASON_CODES otherwise) and APPROVED requires an empty list. Refuses APPLICATION_VERSION_NOT_CURRENT when the cited version is not the highest held version, APPLICATION_WITHDRAWN when the cited version status is WITHDRAWN, INELIGIBLE_APPLICATION when outcome is APPROVED and check_registration_eligibility still reports any deficiency (the message names the codes), and DECISION_LOCKED when a non-VOID certificate cites this exact application version. Otherwise it stores or replaces the single decision for that version with decided_at taken from the current clock as a UTC ISO 8601 timestamp, allowing a mistaken or superseded decision on the same version to be corrected. Returns the stored decision object.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Application business ID being adjudicated.",
+          "name": "registration_application_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact version to bind; must be the highest held.",
+          "name": "registration_application_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "APPROVED, NEEDS_INFO or DENIED.",
+          "enum": [
+            "APPROVED",
+            "NEEDS_INFO",
+            "DENIED"
+          ],
+          "name": "outcome",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Deficiency codes from the registry's closed list; at least one for NEEDS_INFO or DENIED, empty or omitted for APPROVED.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "reason_codes",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "registration_application_id": "REG-2027-0007",
+            "registration_application_version": 1,
+            "outcome": "NEEDS_INFO",
+            "reason_codes": [
+              "FOAL_NOT_YET_BORN"
+            ],
+            "decided_at": "2026-03-02T13:10:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "INELIGIBLE_APPLICATION",
+              "message": "Application version 1 of REG-2027-0007 cannot be approved: FOAL_NOT_YET_BORN.",
+              "field": "outcome"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -8,9 +8,10 @@ _BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__fi
 if _BASE_DIR not in sys.path:
     sys.path.insert(0, _BASE_DIR)
 
-from flask import Blueprint, render_template, request, jsonify
+from flask import Blueprint, render_template, request, jsonify  # noqa: E402
 
-from src.utils.pricing import estimate_cost
+from src.utils.pricing import estimate_cost  # noqa: E402
+from src.utils.telemetry import BUCKET as TELEMETRY_BUCKET  # noqa: E402
 
 # Mounted at /logs by viewer.py, the single entry point for both viewers.
 log_bp = Blueprint('logs', __name__)
@@ -23,7 +24,10 @@ LOG_FILE_EXTENSION = ".json"
 # such as ``experiments/**/trace.json``, which would otherwise all collapse onto
 # the colliding ids "trace"/"result".
 _RUN_FILENAME_RE = re.compile(r'\d{8}_\d{6}')
-_LOG_ROOT = os.path.join(_BASE_DIR, "log")
+_LOG_ROOTS = (
+    os.path.join(_BASE_DIR, "log"),
+    os.path.join(_BASE_DIR, "log_v3"),
+)
 
 _scan_cache = {}              # cache_key -> {'files': [paths], 'ts': float}
 _SCAN_CACHE_TTL_SECONDS = 10
@@ -34,19 +38,22 @@ _MAX_LOG_CACHE_SIZE = 500
 
 # ---------- Log directory discovery ----------
 def get_available_log_directories():
-    """Return names of immediate sub-directories under ``log/``, sorted.
+    """Return names of immediate sub-directories under all log roots, sorted.
 
-    Logs are grouped per generator (``log/QueryGen_*``, ``log/EnvGen``, ...), so the
-    filter offers those groups rather than the single ``log/`` root.
+    Logs are grouped per generator (``log*/QueryGen_*``, ``log*/EnvGen``, ...), so
+    the filter offers those groups rather than the log roots. Same-named groups
+    across roots are exposed as one filter option.
     """
-    try:
-        return sorted(
-            name for name in os.listdir(_LOG_ROOT)
-            if os.path.isdir(os.path.join(_LOG_ROOT, name))
-        )
-    except OSError as e:
-        print(f"Error scanning for log directories: {e}")
-        return []
+    names = set()
+    for log_root in _LOG_ROOTS:
+        try:
+            names.update(
+                name for name in os.listdir(log_root)
+                if os.path.isdir(os.path.join(log_root, name))
+            )
+        except OSError as e:
+            print(f"Error scanning log root {log_root}: {e}")
+    return sorted(names)
 
 
 def resolve_selected_dirs(selected_log_dirs):
@@ -65,7 +72,11 @@ def resolve_selected_dirs(selected_log_dirs):
 def _selected_log_folders(selected_dirs):
     """Resolve selected dir names to existing absolute paths (None -> all dirs)."""
     names = get_available_log_directories() if selected_dirs is None else selected_dirs
-    folders = [os.path.join(_LOG_ROOT, name) for name in names]
+    folders = [
+        os.path.join(log_root, name)
+        for log_root in _LOG_ROOTS
+        for name in names
+    ]
     return [os.path.abspath(f) for f in folders if os.path.isdir(f)]
 
 
@@ -132,6 +143,13 @@ def _normalize_usage(usage):
         normalized['model'], normalized['prompt_tokens'],
         usage.get('cache_hit_tokens'), normalized['completion_tokens'],
     )
+    # Telemetry-priced logs record the configured price currency; logs from before
+    # that field were priced by the built-in USD table. A cost whose currency is
+    # unknown cannot be displayed or summed, so it counts as unpriced.
+    currency = usage['currency'] if 'currency' in usage else 'USD'
+    if normalized['cost'] is None or not isinstance(currency, str) or not currency.strip():
+        normalized['cost'], currency = None, None
+    normalized['currency'] = currency.strip() if currency else None
     return normalized
 
 
@@ -149,7 +167,7 @@ def parse_log_data(log_data, file_path=None):
 
     if isinstance(log_data, dict):
         for sub_id, entries in log_data.items():
-            if not isinstance(entries, list):
+            if not isinstance(entries, list) or sub_id == TELEMETRY_BUCKET:
                 continue
             items = []
             for entry in entries:
@@ -228,10 +246,10 @@ def _matches_agent(entry, selected_agent):
 def _matches_subq(sub_id, subq):
     """Segment-aware sub_id filter used by cross-links from the data viewer.
 
-    Sub_ids follow ``{Agent}:{turn}:{evolve_step}[:{attempt}]``; ``subq`` like
+    Sub_ids follow ``{Agent}:{turn}:{candidate_index}[:{attempt}]``; ``subq`` like
     ':0:1' matches sub_ids whose segments right after the agent name are
-    ('0', '1') — e.g. SolveAgent:0:1:3 and SelectAgent:0:1, but NOT
-    SolveAgent:0:10:3 (plain substring) or SolveAgent:0:0:1 (unanchored).
+    ('0', '1') — e.g. ProposeAgent:0:1:3 and BackwardJudgeAgent:0:1, but NOT
+    ProposeAgent:0:10:3 (plain substring) or ProposeAgent:0:0:1 (unanchored).
     """
     if not subq:
         return True
@@ -276,14 +294,24 @@ _USAGE_FIELDS = (
 def _sum_usage(items):
     """Sum the token usage fields across a list of entries."""
     usage = {field: sum(item['usage'].get(field, 0) for item in items) for field in _USAGE_FIELDS}
-    usage['cost'] = _sum_costs(item['usage'].get('cost') for item in items)
+    usage['costs'] = {}
+    usage['cost_unpriced'] = 0
+    for item in items:
+        cost, currency = item['usage'].get('cost'), item['usage'].get('currency')
+        if cost is None or not currency:
+            usage['cost_unpriced'] += 1
+        else:
+            usage['costs'][currency] = usage['costs'].get(currency, 0) + cost
     return usage
 
 
-def _sum_costs(costs):
-    """Sum known per-entry costs; None only when NO entry is priced."""
-    known = [c for c in costs if c is not None]
-    return sum(known) if known else None
+def _merge_costs(usages):
+    """Per-currency cost totals across already-summed usages; currencies never add together."""
+    merged = {}
+    for usage in usages:
+        for currency, amount in usage['costs'].items():
+            merged[currency] = merged.get(currency, 0) + amount
+    return merged
 
 
 def _cache_hit_rate(usage):
@@ -319,7 +347,21 @@ def build_run_outline(run_data, selected_sub_id, selected_agent, subq=''):
 
 def _with_hit_rate(usage):
     usage['cache_hit_rate'] = _cache_hit_rate(usage)
-    usage['cost_str'] = "N/A" if usage.get('cost') is None else f"${usage['cost']:.4f}"
+    # A total is a single amount only within one currency; mixed currencies have none.
+    costs = usage['costs']
+    usage['currency'], usage['cost'] = next(iter(costs.items())) if len(costs) == 1 else (None, None)
+    # An unpriced entry (unknown model) contributes nothing, so mark the total as a floor
+    unpriced = usage.get('cost_unpriced', 0)
+    if not costs:
+        usage['cost_str'] = "N/A"
+        return usage
+    if len(costs) > 1:
+        amount = f"N/A (mixed {'/'.join(sorted(costs))})"
+    elif usage['currency'] == 'USD':
+        amount = f"${usage['cost']:.4f}"
+    else:
+        amount = f"{usage['cost']:.4f} {usage['currency']}"
+    usage['cost_str'] = amount + (f" (+{unpriced} unpriced)" if unpriced else "")
     return usage
 
 def build_usage_summary(run_data, selected_sub_id, selected_agent, subq=''):
@@ -346,7 +388,8 @@ def build_usage_summary(run_data, selected_sub_id, selected_agent, subq=''):
             'subs': {sub_id: _with_hit_rate(_sum_usage(items)) for sub_id, items in subs.items()},
         }
     overall = {field: sum(g['total'][field] for g in groups.values()) for field in _USAGE_FIELDS}
-    overall['cost'] = _sum_costs(g['total']['cost'] for g in groups.values())
+    overall['costs'] = _merge_costs(g['total'] for g in groups.values())
+    overall['cost_unpriced'] = sum(g['total']['cost_unpriced'] for g in groups.values())
     return groups, _with_hit_rate(overall)
 
 

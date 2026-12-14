@@ -1,0 +1,2611 @@
+{
+  "name": "ReviewDesk",
+  "description": "Harlow Foods' health-FSA claims review desk in Ithaca, New York: the signed-in claims reviewer receives ClaimDesk's numbered review package, verifies the pinned coverage, receipt, card and prior-payment reads, reconciles the billed amount against posted card charges and earlier reimbursements, and issues numbered, supersedable determinations carrying the approved USD payout and the employee's review deadline for PayoutBook and the claimant.",
+  "domain": "finance",
+  "entities": [
+    {
+      "name": "ReviewSubmission",
+      "role": "The reviewer's own copy of the claim coordinator's numbered review package and the only thing adjudication rests on; carries the pinned coverage, receipt, card and prior-payment reads for one claim and holds the case until it is determined or returned.",
+      "visibility": "direct",
+      "lifecycle": "Created in state RECEIVED by record_review_submission; its header is repairable by correct_review_submission only while it is still RECEIVED; card evidence is appended by record_card_read_update, receipt evidence by record_receipt_read_update, coverage evidence by record_coverage_read_update, prior-payment evidence by record_prior_reimbursement_read / correct_prior_reimbursement_read / void_prior_reimbursement_read, and the plan-year paid read by record_plan_year_paid_read; issue_determination moves it to DETERMINED; return_submission moves it to RETURNED, which is terminal for that package and creates no determination; withdraw_determination of the case's live chain reverts it to RECEIVED so it can be corrected, returned or re-adjudicated under a new determination_reference. Never deleted.",
+      "fields": [
+        {
+          "name": "submission_reference",
+          "type": "string",
+          "description": "Local identity minted on intake as RS-YYYY-nnnn (for example RS-2026-0001); the handle every other ReviewDesk tool takes."
+        },
+        {
+          "name": "package_reference",
+          "type": "string",
+          "description": "ClaimDesk's package reference; with package_version it is the duplicate-receipt key."
+        },
+        {
+          "name": "package_version",
+          "type": "integer",
+          "description": "ClaimDesk's package version number, starting at 1; a resubmission after a return arrives as a new package_version and a new submission."
+        },
+        {
+          "name": "claim_reference",
+          "type": "string",
+          "description": "The claim this package is for; the identity PayoutBook and the claimant see, repairable while the submission is RECEIVED."
+        },
+        {
+          "name": "claim_version",
+          "type": "integer",
+          "description": "ClaimDesk's claim version carried on the package and copied onto every determination version as evidence."
+        },
+        {
+          "name": "employee_number",
+          "type": "string",
+          "description": "Harlow Foods employee number from the package, e.g. \"2481\"; scopes prior-payment reads and is mirrored onto determinations."
+        },
+        {
+          "name": "employee_display_name",
+          "type": "string",
+          "description": "Employee name as supplied by ClaimDesk, e.g. Elena Marsh."
+        },
+        {
+          "name": "plan_year",
+          "type": "integer",
+          "description": "Plan year of the package; must be 2026, the only plan year this desk adjudicates."
+        },
+        {
+          "name": "plan_code",
+          "type": "string",
+          "description": "Plan code of the package: FSA-HLTH is the only reviewable plan; MED-CHOICE and FSA-DEP packages are recorded but always fail the PLAN_NOT_REVIEWABLE gate."
+        },
+        {
+          "name": "service_date",
+          "type": "string",
+          "description": "America/New_York calendar date the service was incurred (2026-06-29 for the opening case); drives the filing deadline, the coverage gate and prior-payment matching."
+        },
+        {
+          "name": "provider_name",
+          "type": "string",
+          "description": "Provider named on the package, e.g. Riverbend Urgent Care; must match the accepted receipt's confirmed provider."
+        },
+        {
+          "name": "billed_amount_usd",
+          "type": "number",
+          "description": "Billed charge in USD to the cent as filed by the employee (486.00 for the opening case); the starting line of the reconciliation."
+        },
+        {
+          "name": "service_type",
+          "type": "string",
+          "description": "Expense category: URGENT_CARE, PHYSICIAN_OFFICE, HOSPITAL_OUTPATIENT, LAB, PRESCRIPTION, DENTAL, VISION or TELEHEALTH; any other value denies as INELIGIBLE_EXPENSE_TYPE."
+        },
+        {
+          "name": "filed_at",
+          "type": "string",
+          "description": "America/New_York calendar date the employee filed the claim; compared with filing_deadline for the FILED_AFTER_DEADLINE denial."
+        },
+        {
+          "name": "filing_deadline",
+          "type": "string",
+          "description": "Derived internally as service_date + 90 calendar days (2026-06-29 gives 2026-09-27) and recomputed whenever service_date is corrected; never caller-supplied."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "Instant ClaimDesk submitted the package; must not be later than the current time."
+        },
+        {
+          "name": "submission_note",
+          "type": "string",
+          "description": "Optional note from the claim coordinator, readable on the case."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "RECEIVED, DETERMINED or RETURNED; RETURNED is terminal for the package and carries no determination."
+        },
+        {
+          "name": "return_reason_codes",
+          "type": "array",
+          "description": "Gate codes derived by return_submission, e.g. [\"RECEIPT_NOT_ACCEPTED\"]; empty until the package is returned."
+        },
+        {
+          "name": "returned_at",
+          "type": "string",
+          "description": "Instant the package was returned to ClaimDesk; null until returned."
+        },
+        {
+          "name": "return_note",
+          "type": "string",
+          "description": "Optional reviewer note stored with the return and readable on the case."
+        },
+        {
+          "name": "coverage_reads",
+          "type": "array",
+          "description": "Append-only CoverageBook reads, each with coverage_version, coverage_status (ACTIVE, PENDING, TERMINATED), coverage_effective_date, coverage_termination_date (nullable), health_fsa_election_usd (2750.00 for the opening case) and read_at; the last element is current and governs the coverage gates and the election cap."
+        },
+        {
+          "name": "receipt_reads",
+          "type": "array",
+          "description": "Append-only ReceiptVault reads, each with receipt_reference, receipt_outcome (ACCEPTED or REJECTED), confirmed_provider, confirmed_service_date, confirmed_billed_total_usd and read_at; the last element is current and is the one a determination cites."
+        },
+        {
+          "name": "card_read_reference",
+          "type": "string",
+          "description": "Reference of the newest card read pinned to the case; null when no card read has been recorded, which fails the CARD_READ_MISSING gate."
+        },
+        {
+          "name": "card_total_posted_usd",
+          "type": "number",
+          "description": "Derived sum of the POSTED lines in the newest card read (148.00 for the opening case); never caller-supplied and recomputed on every new card read."
+        },
+        {
+          "name": "plan_year_paid_reads",
+          "type": "array",
+          "description": "Append-only payout-ledger reads of the plan-year amount already reimbursed for this employee and plan year, each with plan_year_paid_read_reference, plan_year_reimbursed_usd (0.00 for the opening case), source_reference and read_at; the last element governs the election balance, and a case with none fails PLAN_YEAR_PAID_READ_MISSING."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Intake instant, ISO-8601 with the America/New_York offset."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Instant of the most recent change to the submission."
+        }
+      ]
+    },
+    {
+      "name": "CardRead",
+      "role": "Append-only snapshot of one CardLedger card read for a case, giving the reviewer the posted benefits-card charges that offset the billed amount.",
+      "visibility": "indirect",
+      "lifecycle": "Appended by record_card_read_update whenever CardLedger posts, corrects or voids a charge; earlier reads stay readable through get_review_case; the newest read is the case's current card evidence and a live determination citing an older read is stale and non-payable until superseded. The desk never corrects a charge itself.",
+      "fields": [
+        {
+          "name": "card_read_reference",
+          "type": "string",
+          "description": "CardLedger's reference for the read, e.g. CR-2026-0088; unique per submission."
+        },
+        {
+          "name": "submission_reference",
+          "type": "string",
+          "description": "The case the read was pinned to."
+        },
+        {
+          "name": "read_at",
+          "type": "string",
+          "description": "Instant CardLedger produced the read; must not precede the previous read on the same case nor exceed the current time."
+        },
+        {
+          "name": "transactions",
+          "type": "array",
+          "description": "Card charge lines, each with transaction_reference, merchant_name, posted_date, amount_usd and status (POSTED, CORRECTED, VOIDED); only POSTED lines offset the billed amount."
+        },
+        {
+          "name": "card_total_posted_usd",
+          "type": "number",
+          "description": "Derived sum of the POSTED line amounts in this read."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Instant the read was recorded on this desk."
+        }
+      ]
+    },
+    {
+      "name": "PriorReimbursementRead",
+      "role": "The reviewer's record of what the reimbursement ledger has already paid for this employee and service date — both the duplicate-payment guard and the prior-reimbursement offset in the reconciliation.",
+      "visibility": "indirect",
+      "lifecycle": "Created POSTED by record_prior_reimbursement_read, including a 0.00 \"none on file\" basis read; amended by correct_prior_reimbursement_read while still POSTED; ended by void_prior_reimbursement_read, which sets VOIDED and removes its offset. Every read stays readable on the case and a live determination that no longer matches the current reads is stale until superseded.",
+      "fields": [
+        {
+          "name": "prior_read_reference",
+          "type": "string",
+          "description": "Local identity minted as PRR-YYYY-nnnn."
+        },
+        {
+          "name": "submission_reference",
+          "type": "string",
+          "description": "The case the read was taken for."
+        },
+        {
+          "name": "employee_number",
+          "type": "string",
+          "description": "Taken from the submission, never caller-set; scopes the read to the claimant."
+        },
+        {
+          "name": "service_date",
+          "type": "string",
+          "description": "Taken from the submission; prior reads match only when employee_number and service_date both match the case."
+        },
+        {
+          "name": "claim_reference",
+          "type": "string",
+          "description": "The claim the payout ledger attributes the payment to; a POSTED read on the case's own claim blocks issuance, a POSTED read on another claim for the same service date offsets the billed amount."
+        },
+        {
+          "name": "source_reference",
+          "type": "string",
+          "description": "The payout ledger's payment reference, or an explicit none-on-file basis reference such as PAYOUT-LEDGER:2481:2026-06-29:NONE."
+        },
+        {
+          "name": "paid_amount_usd",
+          "type": "number",
+          "description": "Amount already reimbursed for that claim and service date, USD to the cent; 0.00 for a none-on-file read."
+        },
+        {
+          "name": "payment_date",
+          "type": "string",
+          "description": "America/New_York calendar date the prior payment posted; null for a none-on-file read."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "POSTED offsets and blocks; VOIDED offsets nothing and no longer blocks."
+        },
+        {
+          "name": "read_at",
+          "type": "string",
+          "description": "Instant the read was recorded."
+        },
+        {
+          "name": "voided_at",
+          "type": "string",
+          "description": "Instant the read was voided; null while POSTED."
+        },
+        {
+          "name": "void_reason",
+          "type": "string",
+          "description": "Reviewer's stated reason for voiding the read; null while POSTED."
+        }
+      ]
+    },
+    {
+      "name": "Determination",
+      "role": "The numbered adjudication chain for one claim: the identity PayoutBook cites, the current version's approved USD payout and employee review deadline, and the chain's live/withdrawn standing.",
+      "visibility": "direct",
+      "lifecycle": "Minted by issue_determination with determination_reference DET-YYYY-nnnn, current_version 1 and standing LIVE; extended by supersede_determination, which adds version n+1, marks version n SUPERSEDED and keeps the header LIVE with current_version n+1 and refreshed approved amount and deadline; ended by withdraw_determination, which sets standing WITHDRAWN and makes every version unpayable. A withdrawn chain stays readable forever and a re-adjudication of the same case uses a new determination_reference.",
+      "fields": [
+        {
+          "name": "determination_reference",
+          "type": "string",
+          "description": "Stable chain identity, DET-2026-0001 style; mirrored by ClaimDesk and cited by PayoutBook."
+        },
+        {
+          "name": "claim_reference",
+          "type": "string",
+          "description": "Claim adjudicated by this chain; never changes after issuance."
+        },
+        {
+          "name": "employee_number",
+          "type": "string",
+          "description": "Employee the chain was issued for, copied from the basis submission."
+        },
+        {
+          "name": "employee_display_name",
+          "type": "string",
+          "description": "Employee name shown to the claimant, copied from the basis submission."
+        },
+        {
+          "name": "plan_year",
+          "type": "integer",
+          "description": "Plan year of the adjudicated expense, 2026."
+        },
+        {
+          "name": "plan_code",
+          "type": "string",
+          "description": "Always FSA-HLTH; the only reviewable plan."
+        },
+        {
+          "name": "service_date",
+          "type": "string",
+          "description": "America/New_York service date the chain covers; prior-payment matching and supersession identity use it."
+        },
+        {
+          "name": "provider_name",
+          "type": "string",
+          "description": "Provider of the adjudicated service."
+        },
+        {
+          "name": "current_version",
+          "type": "integer",
+          "description": "Highest issued version number; 1 at first issuance, incremented by each supersession."
+        },
+        {
+          "name": "standing",
+          "type": "string",
+          "description": "LIVE while the current version is the payable adjudication; WITHDRAWN once the chain is withdrawn. Per-version standing (LIVE, SUPERSEDED, WITHDRAWN) lives on DeterminationVersion."
+        },
+        {
+          "name": "outcome",
+          "type": "string",
+          "description": "Current version's outcome: APPROVED, PARTIALLY_APPROVED or DENIED."
+        },
+        {
+          "name": "approved_amount_usd",
+          "type": "number",
+          "description": "Current version's approved USD payout to the cent (338.00 for the opening case); 0.00 for a denial."
+        },
+        {
+          "name": "employee_review_deadline",
+          "type": "string",
+          "description": "Current version's employee review deadline, America/New_York calendar date, 30 days after that version's issue date (2026-08-19 for a 2026-07-20 issuance)."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "Issue instant of version 1, ISO-8601 with the local offset."
+        },
+        {
+          "name": "withdrawn_reason_code",
+          "type": "string",
+          "description": "ISSUED_IN_ERROR, WRONG_EMPLOYEE, WRONG_CLAIM or DUPLICATE_OF_EXISTING_DETERMINATION; null until withdrawn."
+        }
+      ]
+    },
+    {
+      "name": "DeterminationVersion",
+      "role": "Immutable numbered snapshot of one adjudication: the reconciliation arithmetic, the basis references it rests on, the outcome, reason codes and deadline that PayoutBook and the claimant read.",
+      "visibility": "direct",
+      "lifecycle": "Created by issue_determination as version 1 and by supersede_determination as version n+1 with supersedes_version set; never edited. Its standing is LIVE while it is the chain's current version, SUPERSEDED once a later version or a withdrawal exists, and WITHDRAWN if the chain was withdrawn on it. Staleness against newer card, receipt, coverage or prior-payment evidence is computed on read, never stored.",
+      "fields": [
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "1-based position in the chain; 'determination 1' means version 1."
+        },
+        {
+          "name": "determination_reference",
+          "type": "string",
+          "description": "Chain this snapshot belongs to."
+        },
+        {
+          "name": "standing",
+          "type": "string",
+          "description": "LIVE, SUPERSEDED or WITHDRAWN."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Version number this snapshot replaces; null for version 1."
+        },
+        {
+          "name": "supersession_reason_code",
+          "type": "string",
+          "description": "CARD_CHARGE_CORRECTED, CARD_CHARGE_VOIDED, PRIOR_PAYMENT_DISCOVERED, RECEIPT_REPLACED, COVERAGE_CORRECTED, HEADER_CORRECTED or ARITHMETIC_CORRECTION; null for version 1."
+        },
+        {
+          "name": "basis_submission_reference",
+          "type": "string",
+          "description": "ReviewDesk submission the version was computed from."
+        },
+        {
+          "name": "claim_version",
+          "type": "integer",
+          "description": "ClaimDesk claim version carried on the basis submission."
+        },
+        {
+          "name": "coverage_version",
+          "type": "string",
+          "description": "Pinned CoverageBook coverage version the version rests on."
+        },
+        {
+          "name": "receipt_reference",
+          "type": "string",
+          "description": "Accepted ReceiptVault receipt reference substantiating the expense; always present on an issued version."
+        },
+        {
+          "name": "card_read_reference",
+          "type": "string",
+          "description": "Card read whose POSTED lines were applied."
+        },
+        {
+          "name": "prior_read_references",
+          "type": "array",
+          "description": "Prior reimbursement read references applied or checked, including the none-on-file basis read."
+        },
+        {
+          "name": "plan_year_paid_read_reference",
+          "type": "string",
+          "description": "Payout-ledger plan-year paid read used for the election balance."
+        },
+        {
+          "name": "billed_amount_usd",
+          "type": "number",
+          "description": "Substantiated billed amount reconciled (486.00 for the opening case)."
+        },
+        {
+          "name": "card_total_applied_usd",
+          "type": "number",
+          "description": "Sum of POSTED card lines applied (148.00)."
+        },
+        {
+          "name": "prior_reimbursements_applied_usd",
+          "type": "number",
+          "description": "Sum of POSTED prior payments applied for the same employee and service date (0.00)."
+        },
+        {
+          "name": "eligible_out_of_pocket_usd",
+          "type": "number",
+          "description": "billed − card applied − prior applied, floored at 0.00 (338.00)."
+        },
+        {
+          "name": "fsa_election_usd",
+          "type": "number",
+          "description": "Health-FSA election from the pinned coverage read (2750.00)."
+        },
+        {
+          "name": "plan_year_reimbursed_usd",
+          "type": "number",
+          "description": "Plan-year amount already reimbursed per the recorded payout-ledger read (0.00)."
+        },
+        {
+          "name": "fsa_remaining_usd",
+          "type": "number",
+          "description": "election − plan-year reimbursed, floored at 0.00 (2750.00)."
+        },
+        {
+          "name": "approved_amount_usd",
+          "type": "number",
+          "description": "min(eligible out of pocket, FSA remaining) to the cent (338.00); 0.00 for a denial."
+        },
+        {
+          "name": "outcome",
+          "type": "string",
+          "description": "APPROVED when the full eligible amount is paid, PARTIALLY_APPROVED when the election cap reduces a positive amount, DENIED when 0.00."
+        },
+        {
+          "name": "reason_codes",
+          "type": "array",
+          "description": "Basis codes explaining the outcome: CARD_PAYMENT_OFFSET, PRIOR_REIMBURSEMENT_OFFSET, ELECTION_BALANCE_LIMIT, FILED_AFTER_DEADLINE, INELIGIBLE_EXPENSE_TYPE, NO_ELIGIBLE_BALANCE, ELECTION_EXHAUSTED."
+        },
+        {
+          "name": "basis_summary",
+          "type": "string",
+          "description": "Reviewer's plain-language basis statement, e.g. the offset applied; optional and never a substitute for the stored figures."
+        },
+        {
+          "name": "employee_review_deadline",
+          "type": "string",
+          "description": "30 calendar days after this version's issue local date (2026-08-19 for 2026-07-20)."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "Instant this version was issued; must not exceed the current time."
+        },
+        {
+          "name": "issued_by",
+          "type": "string",
+          "description": "Always claims_reviewer, the single signed-in operator of this desk."
+        }
+      ]
+    },
+    {
+      "name": "ReviewEvent",
+      "role": "Append-only trail of everything that happened to a review submission or determination chain, giving the reviewer and any later reader the correction, read, issuance, supersession, withdrawal and return history.",
+      "visibility": "indirect",
+      "lifecycle": "One event is appended by every mutating ReviewDesk tool; events are never edited or removed. Read through list_review_events by submission_reference or determination_reference.",
+      "fields": [
+        {
+          "name": "event_reference",
+          "type": "string",
+          "description": "Local identity minted as EV-YYYY-nnnnn."
+        },
+        {
+          "name": "submission_reference",
+          "type": "string",
+          "description": "Case the event belongs to; null only for events raised by an unknown-reference attempt, which are never stored."
+        },
+        {
+          "name": "determination_reference",
+          "type": "string",
+          "description": "Chain the event concerns when it is a determination event; null otherwise."
+        },
+        {
+          "name": "event_type",
+          "type": "string",
+          "description": "SUBMISSION_RECORDED, SUBMISSION_CORRECTED, CARD_READ_RECORDED, RECEIPT_READ_RECORDED, COVERAGE_READ_RECORDED, PRIOR_READ_RECORDED, PRIOR_READ_CORRECTED, PRIOR_READ_VOIDED, SUBMISSION_RETURNED, DETERMINATION_ISSUED, DETERMINATION_SUPERSEDED or DETERMINATION_WITHDRAWN."
+        },
+        {
+          "name": "occurred_at",
+          "type": "string",
+          "description": "Instant of the event, ISO-8601 with the America/New_York offset."
+        },
+        {
+          "name": "changed_fields",
+          "type": "array",
+          "description": "Field names the event changed, e.g. [\"service_date\", \"filing_deadline\"]."
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Caller-stated reason or code retained with the event, e.g. the correction or supersession reason; null when the event carries none."
+        },
+        {
+          "name": "summary",
+          "type": "string",
+          "description": "One-line human-readable description of the event."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "correct_prior_reimbursement_read",
+      "goal": "Repair a mis-keyed prior-payment read (wrong amount, wrong source reference or wrong payment date) so the offset and duplicate-payment guard rest on the right ledger fact.",
+      "behavior": "Requires the read to exist on the named case and still be POSTED; a VOIDED read is refused READ_ALREADY_VOIDED. At least one correctable field must be supplied and reason is mandatory. Applies the supplied paid_amount_usd, payment_date, source_reference or note, re-validates them like creation, keeps the read's prior_read_reference and status POSTED, appends a PRIOR_READ_CORRECTED event listing changed_fields and returns the corrected read with the case's current prior reads and total applied. A LIVE determination whose applied prior total no longer matches becomes stale on read and must be superseded; this tool never edits a determination.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case handle, e.g. RS-2026-0001.",
+          "name": "submission_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The read to correct, e.g. PRR-2026-0001.",
+          "name": "prior_read_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the read is being corrected; stored on the event.",
+          "name": "reason",
+          "required": true
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Corrected amount already reimbursed, USD to the cent.",
+          "nullable": true,
+          "name": "paid_amount_usd",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected payment date, YYYY-MM-DD; null when the corrected amount is 0.00.",
+          "nullable": true,
+          "name": "payment_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected payout-ledger source or none-on-file basis reference.",
+          "nullable": true,
+          "name": "source_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement reviewer note.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "prior_read": {
+              "prior_read_reference": "PRR-2026-0001",
+              "submission_reference": "RS-2026-0001",
+              "employee_number": "2481",
+              "service_date": "2026-06-29",
+              "claim_reference": "CLM-2026-0417",
+              "source_reference": "PAY-2026-0031",
+              "paid_amount_usd": 50.0,
+              "payment_date": "2026-07-16",
+              "status": "POSTED",
+              "read_at": "2026-07-20T10:20:00-04:00",
+              "voided_at": null,
+              "void_reason": null,
+              "note": "Ledger shows a 50.00 payment for this service date."
+            },
+            "prior_reads": [
+              {
+                "prior_read_reference": "PRR-2026-0001",
+                "source_reference": "PAY-2026-0031",
+                "paid_amount_usd": 50.0,
+                "status": "POSTED"
+              }
+            ],
+            "prior_reimbursements_applied_usd": 50.0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "READ_ALREADY_VOIDED",
+              "message": "Prior read PRR-2026-0001 is voided and cannot be corrected; record a new read instead.",
+              "field": "prior_read_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_review_submission",
+      "goal": "Repair a mis-keyed package header before or after adjudication, so a bad key never has to be carried into a determination and a header fact discovered wrong later forces a superseding version instead of a silent edit.",
+      "behavior": "Requires the submission to be in status RECEIVED or DETERMINED (a RETURNED package is closed; refused SUBMISSION_RETURNED). At least one correctable field must be supplied and reason is mandatory. While status RECEIVED, any of claim_reference, claim_version, employee_number, employee_display_name, service_date, provider_name, billed_amount_usd, service_type or filed_at may be corrected; changing employee_number or service_date does not re-key existing prior-reimbursement reads, so the case then fails PRIOR_PAYMENT_ON_FILE-style matching until new reads are recorded for the corrected identity. While status DETERMINED with a LIVE chain, only provider_name, billed_amount_usd, service_type and filed_at may be corrected; changing claim_reference, employee_number or service_date is refused IDENTITY_CHANGE_REQUIRES_WITHDRAWAL because that is a wrong-subject error cleared by withdraw_determination. Validates like intake (billed_amount_usd non-negative with at most two decimals; filed_at not later than the current local date; service_date not later than filed_at), recomputes filing_deadline = service_date + 90 days whenever service_date changes, appends a SUBMISSION_CORRECTED event listing changed_fields, and returns the corrected case. On a DETERMINED case the live chain becomes stale on read and must be superseded with HEADER_CORRECTED; this tool never edits a determination.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case handle, e.g. RS-2026-0001.",
+          "name": "submission_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the header is being corrected; stored on the event and readable later.",
+          "name": "reason",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement claim reference; refused once a live determination exists.",
+          "nullable": true,
+          "name": "claim_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Replacement ClaimDesk claim version.",
+          "nullable": true,
+          "name": "claim_version",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement employee number; refused once a live determination exists.",
+          "nullable": true,
+          "name": "employee_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement employee name.",
+          "nullable": true,
+          "name": "employee_display_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement service date, YYYY-MM-DD; recomputes filing_deadline; refused once a live determination exists.",
+          "nullable": true,
+          "name": "service_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement provider name.",
+          "nullable": true,
+          "name": "provider_name",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Replacement billed amount in USD to the cent.",
+          "nullable": true,
+          "name": "billed_amount_usd",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement expense category.",
+          "nullable": true,
+          "name": "service_type",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement filing date, YYYY-MM-DD, not later than today.",
+          "nullable": true,
+          "name": "filed_at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "submission_reference": "RS-2026-0001",
+            "claim_reference": "CLM-2026-0417",
+            "employee_number": "2481",
+            "service_date": "2026-06-29",
+            "provider_name": "Riverbend Urgent Care",
+            "billed_amount_usd": 486.0,
+            "service_type": "URGENT_CARE",
+            "filed_at": "2026-07-14",
+            "filing_deadline": "2026-09-27",
+            "status": "RECEIVED",
+            "changed_fields": [
+              "service_type"
+            ],
+            "updated_at": "2026-07-20T10:12:00-04:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "IDENTITY_CHANGE_REQUIRES_WITHDRAWAL",
+              "message": "service_date cannot be changed on submission RS-2026-0001 while a live determination exists; withdraw the determination first.",
+              "field": "service_date"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_determination",
+      "goal": "Read one determination chain in full — every numbered version, its reconciliation, basis references, standing and the freshness flag — so the reviewer can explain or defend the payout that was issued.",
+      "behavior": "Pure read by determination_reference. Returns the chain header plus every version in version order with its standing, basis references, reconciliation figures, outcome, reason codes, deadline and issue instant, and for the current LIVE version a freshness block computed on read: stale true when the case's current card read, receipt read, coverage version or plan-year paid read differs from the version's cited references, when the case's header figures differ from the version's basis, or when the version's own arithmetic does not follow from its stated lines; stale_reasons lists those causes. Refuses DETERMINATION_NOT_FOUND for an unknown reference.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The chain to read, e.g. DET-2026-0001.",
+          "name": "determination_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "determination_reference": "DET-2026-0001",
+            "claim_reference": "CLM-2026-0417",
+            "employee_number": "2481",
+            "employee_display_name": "Elena Marsh",
+            "plan_year": 2026,
+            "plan_code": "FSA-HLTH",
+            "service_date": "2026-06-29",
+            "provider_name": "Riverbend Urgent Care",
+            "current_version": 1,
+            "standing": "LIVE",
+            "outcome": "APPROVED",
+            "approved_amount_usd": 338.0,
+            "employee_review_deadline": "2026-08-19",
+            "issued_at": "2026-07-20T10:45:00-04:00",
+            "withdrawn_reason_code": null,
+            "versions": [
+              {
+                "version_number": 1,
+                "standing": "LIVE",
+                "supersedes_version": null,
+                "supersession_reason_code": null,
+                "basis_submission_reference": "RS-2026-0001",
+                "claim_version": 1,
+                "coverage_version": "COV-2026-2481-1",
+                "receipt_reference": "RCT-2026-0912",
+                "card_read_reference": "CR-2026-0088",
+                "prior_read_references": [
+                  "PRR-2026-0001"
+                ],
+                "plan_year_paid_read_reference": "PYP-2026-0001",
+                "billed_amount_usd": 486.0,
+                "card_total_applied_usd": 148.0,
+                "prior_reimbursements_applied_usd": 0.0,
+                "eligible_out_of_pocket_usd": 338.0,
+                "fsa_election_usd": 2750.0,
+                "plan_year_reimbursed_usd": 0.0,
+                "fsa_remaining_usd": 2750.0,
+                "approved_amount_usd": 338.0,
+                "outcome": "APPROVED",
+                "reason_codes": [
+                  "CARD_PAYMENT_OFFSET"
+                ],
+                "basis_summary": "Billed 486.00 less the 148.00 card charge.",
+                "employee_review_deadline": "2026-08-19",
+                "issued_at": "2026-07-20T10:45:00-04:00",
+                "issued_by": "claims_reviewer"
+              }
+            ],
+            "freshness": {
+              "stale": false,
+              "stale_reasons": [],
+              "arithmetic_consistent": true
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "DETERMINATION_NOT_FOUND",
+              "message": "No determination DET-2026-9999 on this desk.",
+              "field": "determination_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_determination_standing",
+      "goal": "Serve the payable standing of a named determination version to PayoutBook: whether that version is live and fresh enough to pay, its approved USD, the reconciliation it rests on, the claim and service date it covers, and whether a payment is already recorded for that service.",
+      "behavior": "Pure read by determination_reference with an optional version_number defaulting to the chain's current version. Returns payable true only when the chain standing is LIVE, the requested version is the chain's current version, the version's own arithmetic follows from its stated lines, and the case's current card, receipt, coverage and plan-year reads plus header figures still match the version's cited basis; otherwise payable is false with payable_reasons listing codes such as CHAIN_WITHDRAWN, VERSION_SUPERSEDED, STALE_CARD_EVIDENCE, STALE_RECEIPT_EVIDENCE, STALE_COVERAGE_EVIDENCE, STALE_PRIOR_EVIDENCE, STALE_PLAN_YEAR_READ, HEADER_CHANGED, ARITHMETIC_INCONSISTENT. Also returns payment_on_file true when a POSTED prior read exists on the case's own claim reference, with those payment references and the paid total, so the payout desk does not pay the same service twice. Refuses DETERMINATION_NOT_FOUND for an unknown chain and VERSION_NOT_FOUND for an unknown version number.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The chain whose standing is read, e.g. DET-2026-0001.",
+          "name": "determination_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Version to check; defaults to the chain's current version.",
+          "nullable": true,
+          "name": "version_number",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "determination_reference": "DET-2026-0001",
+            "version_number": 1,
+            "chain_standing": "LIVE",
+            "version_standing": "LIVE",
+            "payable": true,
+            "payable_reasons": [],
+            "claim_reference": "CLM-2026-0417",
+            "employee_number": "2481",
+            "plan_year": 2026,
+            "plan_code": "FSA-HLTH",
+            "service_date": "2026-06-29",
+            "provider_name": "Riverbend Urgent Care",
+            "outcome": "APPROVED",
+            "approved_amount_usd": 338.0,
+            "employee_review_deadline": "2026-08-19",
+            "issued_at": "2026-07-20T10:45:00-04:00",
+            "reconciliation": {
+              "billed_amount_usd": 486.0,
+              "card_total_applied_usd": 148.0,
+              "prior_reimbursements_applied_usd": 0.0,
+              "eligible_out_of_pocket_usd": 338.0,
+              "fsa_election_usd": 2750.0,
+              "plan_year_reimbursed_usd": 0.0,
+              "fsa_remaining_usd": 2750.0
+            },
+            "payment_on_file": false,
+            "payment_references": [],
+            "paid_total_usd": 0.0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "VERSION_NOT_FOUND",
+              "message": "Determination DET-2026-0001 has no version 3.",
+              "field": "version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Serve the closed catalogs and plan constants this desk enforces — plan codes, coverage statuses, outcomes, standing values, reason codes, service types and the plan-year, filing-window and review-window constants — so callers can form valid requests without guessing values.",
+      "behavior": "Pure read, no parameters. Returns the plan codes with which are reviewable, coverage statuses, determination outcomes and standings, basis reason codes, return codes, supersession reason codes, withdrawal reason codes, card line statuses, prior-read statuses, eligible service types, and the plan constants (plan year 2026-01-01..2026-12-31, 90-day filing window, 30-calendar-day employee review window, USD two decimals, America/New_York, office hours 08:00-17:00 Monday-Friday).",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "plan_codes": [
+              {
+                "code": "MED-CHOICE",
+                "label": "medical",
+                "reviewable": false
+              },
+              {
+                "code": "FSA-HLTH",
+                "label": "health FSA",
+                "reviewable": true
+              },
+              {
+                "code": "FSA-DEP",
+                "label": "dependent-care FSA",
+                "reviewable": false
+              }
+            ],
+            "coverage_statuses": [
+              "ACTIVE",
+              "PENDING",
+              "TERMINATED"
+            ],
+            "outcomes": [
+              "APPROVED",
+              "PARTIALLY_APPROVED",
+              "DENIED"
+            ],
+            "standings": [
+              "LIVE",
+              "SUPERSEDED",
+              "WITHDRAWN"
+            ],
+            "basis_reason_codes": [
+              "CARD_PAYMENT_OFFSET",
+              "PRIOR_REIMBURSEMENT_OFFSET",
+              "ELECTION_BALANCE_LIMIT",
+              "FILED_AFTER_DEADLINE",
+              "INELIGIBLE_EXPENSE_TYPE",
+              "NO_ELIGIBLE_BALANCE",
+              "ELECTION_EXHAUSTED"
+            ],
+            "return_codes": [
+              "COVERAGE_NOT_ACTIVE",
+              "SERVICE_OUTSIDE_COVERAGE",
+              "RECEIPT_NOT_ACCEPTED",
+              "RECEIPT_AMOUNT_MISMATCH",
+              "RECEIPT_PROVIDER_MISMATCH",
+              "CARD_READ_MISSING",
+              "PLAN_YEAR_PAID_READ_MISSING",
+              "PACKAGE_ALREADY_DETERMINED",
+              "PRIOR_PAYMENT_ON_FILE",
+              "PLAN_NOT_REVIEWABLE"
+            ],
+            "supersession_reason_codes": [
+              "CARD_CHARGE_CORRECTED",
+              "CARD_CHARGE_VOIDED",
+              "PRIOR_PAYMENT_DISCOVERED",
+              "RECEIPT_REPLACED",
+              "COVERAGE_CORRECTED",
+              "HEADER_CORRECTED",
+              "ARITHMETIC_CORRECTION"
+            ],
+            "withdrawal_reason_codes": [
+              "ISSUED_IN_ERROR",
+              "WRONG_EMPLOYEE",
+              "WRONG_CLAIM",
+              "DUPLICATE_OF_EXISTING_DETERMINATION"
+            ],
+            "card_line_statuses": [
+              "POSTED",
+              "CORRECTED",
+              "VOIDED"
+            ],
+            "prior_read_statuses": [
+              "POSTED",
+              "VOIDED"
+            ],
+            "service_types": [
+              "URGENT_CARE",
+              "PHYSICIAN_OFFICE",
+              "HOSPITAL_OUTPATIENT",
+              "LAB",
+              "PRESCRIPTION",
+              "DENTAL",
+              "VISION",
+              "TELEHEALTH"
+            ],
+            "plan_constants": {
+              "plan_year_start": "2026-01-01",
+              "plan_year_end": "2026-12-31",
+              "filing_window_days": 90,
+              "employee_review_window_days": 30,
+              "currency": "USD",
+              "amount_decimals": 2,
+              "time_zone": "America/New_York",
+              "office_hours": "08:00-17:00 Mon-Fri"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_review_case",
+      "goal": "Read one case in full: the package header, the current and earlier coverage, receipt, card and plan-year paid reads, every prior-reimbursement read and the determination chains, so the reviewer can see exactly what evidence an adjudication would rest on.",
+      "behavior": "Pure read by submission_reference. Returns the complete case with every coverage read, every receipt read, every card read in read order, every plan-year paid read, every prior read with its status, and each determination chain on the case with its header standing and each version's identity fields, standing and approved amount. Refuses SUBMISSION_NOT_FOUND for an unknown reference.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case handle returned by record_review_submission, e.g. RS-2026-0001.",
+          "name": "submission_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "submission_reference": "RS-2026-0001",
+            "claim_reference": "CLM-2026-0417",
+            "claim_version": 1,
+            "employee_number": "2481",
+            "employee_display_name": "Elena Marsh",
+            "plan_year": 2026,
+            "plan_code": "FSA-HLTH",
+            "service_date": "2026-06-29",
+            "provider_name": "Riverbend Urgent Care",
+            "billed_amount_usd": 486.0,
+            "service_type": "URGENT_CARE",
+            "filed_at": "2026-07-14",
+            "filing_deadline": "2026-09-27",
+            "status": "RECEIVED",
+            "return_reason_codes": [],
+            "returned_at": null,
+            "return_note": null,
+            "coverage_reads": [
+              {
+                "coverage_version": "COV-2026-2481-1",
+                "coverage_status": "ACTIVE",
+                "coverage_effective_date": "2026-01-01",
+                "coverage_termination_date": null,
+                "health_fsa_election_usd": 2750.0,
+                "read_at": "2026-07-20T09:30:00-04:00"
+              }
+            ],
+            "receipt_reads": [
+              {
+                "receipt_reference": "RCT-2026-0912",
+                "receipt_outcome": "ACCEPTED",
+                "confirmed_provider": "Riverbend Urgent Care",
+                "confirmed_service_date": "2026-06-29",
+                "confirmed_billed_total_usd": 486.0,
+                "read_at": "2026-07-20T09:32:00-04:00"
+              }
+            ],
+            "card_reads": [
+              {
+                "card_read_reference": "CR-2026-0088",
+                "read_at": "2026-07-20T09:35:00-04:00",
+                "card_total_posted_usd": 148.0,
+                "transactions": [
+                  {
+                    "transaction_reference": "TXN-2026-7741",
+                    "merchant_name": "Riverbend Urgent Care",
+                    "posted_date": "2026-06-29",
+                    "amount_usd": 148.0,
+                    "status": "POSTED"
+                  }
+                ]
+              }
+            ],
+            "plan_year_paid_reads": [
+              {
+                "plan_year_paid_read_reference": "PYP-2026-0001",
+                "plan_year_reimbursed_usd": 0.0,
+                "source_reference": "PAYOUT-LEDGER:2481:2026",
+                "read_at": "2026-07-20T09:36:00-04:00"
+              }
+            ],
+            "prior_reads": [],
+            "determinations": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "SUBMISSION_NOT_FOUND",
+              "message": "No review submission RS-2026-9999 on this desk.",
+              "field": "submission_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "issue_determination",
+      "goal": "Mint determination version 1 for a package whose gates all pass, computing the eligible out-of-pocket amount, applying the FSA election cap and stamping the employee review deadline that PayoutBook and the claimant read.",
+      "behavior": "Preconditions: submission exists, status RECEIVED, no LIVE chain on the case (refused PACKAGE_ALREADY_DETERMINED; a withdrawn chain does not block and a new determination_reference is minted), and every issuance gate passes — otherwise refused with the blocking gate codes and nothing is stored: PLAN_NOT_REVIEWABLE (plan_code not FSA-HLTH), COVERAGE_NOT_ACTIVE (current coverage read not ACTIVE), SERVICE_OUTSIDE_COVERAGE (service_date outside the current read's effective..termination range or outside 2026-01-01..2026-12-31), RECEIPT_NOT_ACCEPTED (current receipt read not ACCEPTED), RECEIPT_AMOUNT_MISMATCH (confirmed_billed_total_usd ≠ billed_amount_usd), RECEIPT_PROVIDER_MISMATCH (confirmed_provider ≠ provider_name or confirmed_service_date ≠ service_date), CARD_READ_MISSING, PLAN_YEAR_PAID_READ_MISSING, PRIOR_PAYMENT_ON_FILE (a POSTED prior read above 0.00 naming the case's own claim_reference). On success it computes from the case's current reads: card_total_applied_usd = POSTED lines of the newest card read; prior_reimbursements_applied_usd = sum of POSTED prior reads above 0.00 for the case's employee and service date; eligible_out_of_pocket_usd = max(0, billed − card applied − prior applied); fsa_remaining_usd = max(0, election − plan_year_reimbursed). Outcome: DENIED with 0.00 for FILED_AFTER_DEADLINE (filed_at later than filing_deadline), else INELIGIBLE_EXPENSE_TYPE (service_type outside the catalog), else NO_ELIGIBLE_BALANCE (eligible 0.00), else ELECTION_EXHAUSTED (remaining 0.00); otherwise approved_amount_usd = min(eligible, remaining) with APPROVED when it equals eligible and PARTIALLY_APPROVED when the cap reduced it. reason_codes carry the applied offsets (CARD_PAYMENT_OFFSET, PRIOR_REIMBURSEMENT_OFFSET), ELECTION_BALANCE_LIMIT when capped, and the denial code. employee_review_deadline = issue local date + 30 calendar days (2026-07-20 gives 2026-08-19). Stores the chain with standing LIVE and current_version 1, the immutable version 1 snapshot citing every basis reference, sets the submission to DETERMINED, appends a DETERMINATION_ISSUED event, and returns the determination.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case handle being adjudicated, e.g. RS-2026-0001.",
+          "name": "submission_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional plain-language basis statement stored on the version; it never overrides the computed figures.",
+          "nullable": true,
+          "name": "basis_summary",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "determination_reference": "DET-2026-0001",
+            "claim_reference": "CLM-2026-0417",
+            "employee_number": "2481",
+            "employee_display_name": "Elena Marsh",
+            "plan_year": 2026,
+            "plan_code": "FSA-HLTH",
+            "service_date": "2026-06-29",
+            "provider_name": "Riverbend Urgent Care",
+            "current_version": 1,
+            "standing": "LIVE",
+            "outcome": "APPROVED",
+            "approved_amount_usd": 338.0,
+            "employee_review_deadline": "2026-08-19",
+            "issued_at": "2026-07-20T10:45:00-04:00",
+            "withdrawn_reason_code": null,
+            "version": {
+              "version_number": 1,
+              "standing": "LIVE",
+              "supersedes_version": null,
+              "supersession_reason_code": null,
+              "basis_submission_reference": "RS-2026-0001",
+              "claim_version": 1,
+              "coverage_version": "COV-2026-2481-1",
+              "receipt_reference": "RCT-2026-0912",
+              "card_read_reference": "CR-2026-0088",
+              "prior_read_references": [
+                "PRR-2026-0001"
+              ],
+              "plan_year_paid_read_reference": "PYP-2026-0001",
+              "billed_amount_usd": 486.0,
+              "card_total_applied_usd": 148.0,
+              "prior_reimbursements_applied_usd": 0.0,
+              "eligible_out_of_pocket_usd": 338.0,
+              "fsa_election_usd": 2750.0,
+              "plan_year_reimbursed_usd": 0.0,
+              "fsa_remaining_usd": 2750.0,
+              "approved_amount_usd": 338.0,
+              "outcome": "APPROVED",
+              "reason_codes": [
+                "CARD_PAYMENT_OFFSET"
+              ],
+              "basis_summary": "Billed 486.00 less the 148.00 benefits-card charge posted at the same provider on the same date.",
+              "employee_review_deadline": "2026-08-19",
+              "issued_at": "2026-07-20T10:45:00-04:00",
+              "issued_by": "claims_reviewer"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "COVERAGE_NOT_ACTIVE",
+              "message": "The current coverage read on submission RS-2026-0001 is not ACTIVE for 2026-06-29.",
+              "field": "submission_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_determinations",
+      "goal": "Discover issued determinations by employee, claim, service-date window, standing or outcome, so the reviewer or a downstream reader can find the chain that governs a claim.",
+      "behavior": "Pure read. Filters chains on every supplied parameter with AND, orders by issued_at descending then determination_reference, and returns one page of chain summaries with pagination metadata. Rows are summaries; use get_determination for versions and freshness.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact employee number filter, e.g. \"2481\".",
+          "nullable": true,
+          "name": "employee_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact claim reference filter.",
+          "nullable": true,
+          "name": "claim_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive lower bound on service_date, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "service_date_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive upper bound on service_date, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "service_date_to",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "LIVE or WITHDRAWN, the chain's standing.",
+          "enum": [
+            "LIVE",
+            "WITHDRAWN",
+            null
+          ],
+          "nullable": true,
+          "name": "standing",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "APPROVED, PARTIALLY_APPROVED or DENIED, the current version's outcome.",
+          "enum": [
+            "APPROVED",
+            "PARTIALLY_APPROVED",
+            "DENIED",
+            null
+          ],
+          "nullable": true,
+          "name": "outcome",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "1-based page number, default 1.",
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows per page, 1 to 100, default 20.",
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "determination_reference": "DET-2026-0001",
+                "claim_reference": "CLM-2026-0417",
+                "employee_number": "2481",
+                "service_date": "2026-06-29",
+                "current_version": 1,
+                "standing": "LIVE",
+                "outcome": "APPROVED",
+                "approved_amount_usd": 338.0,
+                "employee_review_deadline": "2026-08-19",
+                "issued_at": "2026-07-20T10:45:00-04:00"
+              }
+            ],
+            "page": 1,
+            "page_size": 20,
+            "total": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "VALIDATION_ERROR",
+              "message": "standing must be LIVE or WITHDRAWN.",
+              "field": "standing"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_review_events",
+      "goal": "Read the append-only trail for a case or a determination chain — intake, corrections, reads, previews, return, issue, supersession and withdrawal — so the reviewer can see the history behind the current figures.",
+      "behavior": "Pure read. Requires exactly one of submission_reference or determination_reference; supplying both or neither is refused INVALID_FILTER. Returns events in occurred_at ascending order with pagination metadata. Each event carries its type, instant, changed fields, retained reason and summary. An unknown reference returns an empty page rather than an error, so a caller can check a chain id safely.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Case handle to trace, e.g. RS-2026-0001.",
+          "nullable": true,
+          "name": "submission_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Chain to trace, e.g. DET-2026-0001.",
+          "nullable": true,
+          "name": "determination_reference",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "1-based page number, default 1.",
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows per page, 1 to 200, default 50.",
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "event_reference": "EV-2026-00001",
+                "submission_reference": "RS-2026-0001",
+                "determination_reference": null,
+                "event_type": "SUBMISSION_RECORDED",
+                "occurred_at": "2026-07-20T10:00:00-04:00",
+                "changed_fields": [],
+                "reason": null,
+                "summary": "Package PKG-2026-0417-1 v1 received in state RECEIVED."
+              },
+              {
+                "event_reference": "EV-2026-00002",
+                "submission_reference": "RS-2026-0001",
+                "determination_reference": "DET-2026-0001",
+                "event_type": "DETERMINATION_ISSUED",
+                "occurred_at": "2026-07-20T10:45:00-04:00",
+                "changed_fields": [
+                  "status"
+                ],
+                "reason": null,
+                "summary": "Determination 1 issued APPROVED for 338.00, review deadline 2026-08-19."
+              }
+            ],
+            "page": 1,
+            "page_size": 50,
+            "total": 2
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "INVALID_FILTER",
+              "message": "Supply exactly one of submission_reference or determination_reference.",
+              "field": "determination_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_review_submissions",
+      "goal": "Discover the cases on the review desk by claim, employee, service-date window, provider, submission status or determination standing, so the reviewer can find the package she must adjudicate.",
+      "behavior": "Pure read. Filters the desk's submissions on every supplied parameter, combining them with AND; results are ordered by created_at descending and then submission_reference. Returns one page plus pagination metadata. Each row is a case summary, not the full case: use get_review_case for the reads and determinations.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact claim reference filter.",
+          "nullable": true,
+          "name": "claim_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact employee number filter, e.g. \"2481\".",
+          "nullable": true,
+          "name": "employee_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive lower bound on service_date, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "service_date_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive upper bound on service_date, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "service_date_to",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Case-insensitive substring match on provider_name.",
+          "nullable": true,
+          "name": "provider_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "RECEIVED, DETERMINED or RETURNED.",
+          "enum": [
+            "RECEIVED",
+            "DETERMINED",
+            "RETURNED",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "LIVE or WITHDRAWN for the case's chain, or NONE for cases with no chain.",
+          "enum": [
+            "LIVE",
+            "WITHDRAWN",
+            "NONE",
+            null
+          ],
+          "nullable": true,
+          "name": "determination_standing",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "1-based page number, default 1.",
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows per page, 1 to 100, default 20.",
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "submission_reference": "RS-2026-0001",
+                "claim_reference": "CLM-2026-0417",
+                "employee_number": "2481",
+                "employee_display_name": "Elena Marsh",
+                "service_date": "2026-06-29",
+                "provider_name": "Riverbend Urgent Care",
+                "billed_amount_usd": 486.0,
+                "status": "RECEIVED",
+                "determination_reference": null,
+                "determination_standing": null,
+                "current_version": null,
+                "approved_amount_usd": null
+              }
+            ],
+            "page": 1,
+            "page_size": 20,
+            "total": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "VALIDATION_ERROR",
+              "message": "page_size must be between 1 and 100.",
+              "field": "page_size"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "preview_determination",
+      "goal": "Show the reviewer the reconciliation and every failing gate for a case as it now stands, so she can see the arithmetic and the reason a package would be returned or denied before issuing anything.",
+      "behavior": "Pure read: issues nothing, changes nothing. Computes from the case's current reads: plan gate (plan_code FSA-HLTH), coverage gate (status ACTIVE, service_date within coverage_effective_date and coverage_termination_date, service_date within 2026-01-01..2026-12-31), receipt gate (current receipt ACCEPTED, confirmed_provider equal to provider_name, confirmed_service_date equal to service_date, confirmed_billed_total_usd equal to billed_amount_usd), card gate (a card read exists), plan-year paid read gate, prior-payment gate (no POSTED prior read with paid_amount_usd above 0.00 on the case's own claim_reference) and duplicate gate (no LIVE chain on the case). Returns blocking_gates with the code list, the arithmetic billed − card applied − prior applied = eligible out of pocket, election − plan-year reimbursed = FSA remaining, the would-be approved amount, outcome and reason codes, and the would-be employee review deadline computed as the current local date + 30 days. Refuses SUBMISSION_NOT_FOUND for an unknown case.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case handle, e.g. RS-2026-0001.",
+          "name": "submission_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "submission_reference": "RS-2026-0001",
+            "claim_reference": "CLM-2026-0417",
+            "blocking_gates": [],
+            "returnable": false,
+            "billed_amount_usd": 486.0,
+            "card_total_applied_usd": 148.0,
+            "prior_reimbursements_applied_usd": 0.0,
+            "eligible_out_of_pocket_usd": 338.0,
+            "fsa_election_usd": 2750.0,
+            "plan_year_reimbursed_usd": 0.0,
+            "fsa_remaining_usd": 2750.0,
+            "would_approve_amount_usd": 338.0,
+            "would_outcome": "APPROVED",
+            "would_reason_codes": [
+              "CARD_PAYMENT_OFFSET"
+            ],
+            "would_employee_review_deadline": "2026-08-19",
+            "coverage_version": "COV-2026-2481-1",
+            "receipt_reference": "RCT-2026-0912",
+            "card_read_reference": "CR-2026-0088",
+            "prior_read_references": [
+              "PRR-2026-0001"
+            ],
+            "plan_year_paid_read_reference": "PYP-2026-0001"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "SUBMISSION_NOT_FOUND",
+              "message": "No review submission RS-2026-9999 on this desk.",
+              "field": "submission_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_card_read_update",
+      "goal": "Pin a later CardLedger card read onto a case when the card program administrator posts, corrects or voids a charge, so the reviewer reconciles against the card's current state instead of a stale total.",
+      "behavior": "Requires an existing submission in status RECEIVED or DETERMINED and a card_read_reference not already recorded on that case (DUPLICATE_CARD_READ otherwise). read_at must not precede the newest existing read on the case and must not be later than the current time. The transaction lines are stored verbatim; only lines with status POSTED count toward card_total_posted_usd, CORRECTED lines offset nothing in this read and VOIDED lines offset nothing. Appends a CardRead, updates the case's card_read_reference and derived card_total_posted_usd, appends a CARD_READ_RECORDED event, and returns the case's card reads with the new total. An earlier read stays readable. A LIVE determination whose cited card read is no longer the newest becomes stale on read and must be superseded; this tool never edits a determination.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case handle, e.g. RS-2026-0001.",
+          "name": "submission_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CardLedger's reference for this read, e.g. CR-2026-0091; unique per case.",
+          "name": "card_read_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Instant CardLedger produced the read, ISO-8601 with offset; not earlier than the previous read and not later than now.",
+          "name": "read_at",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Card charge lines, each with transaction_reference, merchant_name, posted_date (YYYY-MM-DD), amount_usd and status (POSTED, CORRECTED or VOIDED). Empty array for a read with no transactions.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "boolean",
+                "integer",
+                "number",
+                "string",
+                "null"
+              ],
+              "nullable": true
+            }
+          },
+          "name": "transactions",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "submission_reference": "RS-2026-0001",
+            "card_read_reference": "CR-2026-0091",
+            "card_total_posted_usd": 0.0,
+            "card_reads": [
+              {
+                "card_read_reference": "CR-2026-0088",
+                "read_at": "2026-07-20T09:35:00-04:00",
+                "card_total_posted_usd": 148.0,
+                "transactions": [
+                  {
+                    "transaction_reference": "TXN-2026-7741",
+                    "merchant_name": "Riverbend Urgent Care",
+                    "posted_date": "2026-06-29",
+                    "amount_usd": 148.0,
+                    "status": "POSTED"
+                  }
+                ]
+              },
+              {
+                "card_read_reference": "CR-2026-0091",
+                "read_at": "2026-07-21T11:05:00-04:00",
+                "card_total_posted_usd": 0.0,
+                "transactions": [
+                  {
+                    "transaction_reference": "TXN-2026-7741",
+                    "merchant_name": "Riverbend Urgent Care",
+                    "posted_date": "2026-06-29",
+                    "amount_usd": 148.0,
+                    "status": "VOIDED"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "DUPLICATE_CARD_READ",
+              "message": "Card read CR-2026-0088 is already recorded on submission RS-2026-0001.",
+              "field": "card_read_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_coverage_read_update",
+      "goal": "Pin a later CoverageBook eligibility read onto a case when the enrollment coordinator issues a corrected coverage version, so the adjudication rests on the coverage standing current for the service date.",
+      "behavior": "Requires an existing submission in status RECEIVED or DETERMINED and a coverage_version not already recorded on that case (DUPLICATE_COVERAGE_READ otherwise). read_at must not be earlier than the newest existing coverage read nor later than the current time. Appends the read (coverage_version, coverage_status, coverage_effective_date, coverage_termination_date, health_fsa_election_usd), appends a COVERAGE_READ_RECORDED event, and returns the case's coverage reads; the newest read governs the coverage gates and the election cap, earlier reads stay readable. A LIVE determination citing an older coverage read or a different election becomes stale on read and must be superseded with COVERAGE_CORRECTED; this tool never edits a determination.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case handle, e.g. RS-2026-0001.",
+          "name": "submission_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CoverageBook's coverage version identifier, e.g. COV-2026-2481-2; unique per case.",
+          "name": "coverage_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACTIVE, PENDING or TERMINATED.",
+          "enum": [
+            "ACTIVE",
+            "PENDING",
+            "TERMINATED"
+          ],
+          "name": "coverage_status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "First date of coverage, YYYY-MM-DD.",
+          "name": "coverage_effective_date",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Health-FSA election for the plan year, USD to the cent.",
+          "name": "health_fsa_election_usd",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Instant the read was taken, ISO-8601 with offset; not earlier than the newest coverage read nor later than now.",
+          "name": "read_at",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Last date of coverage, YYYY-MM-DD, or null when coverage has no termination on record.",
+          "nullable": true,
+          "name": "coverage_termination_date",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "submission_reference": "RS-2026-0001",
+            "coverage_reads": [
+              {
+                "coverage_version": "COV-2026-2481-1",
+                "coverage_status": "ACTIVE",
+                "coverage_effective_date": "2026-01-01",
+                "coverage_termination_date": null,
+                "health_fsa_election_usd": 2750.0,
+                "read_at": "2026-07-20T09:30:00-04:00"
+              },
+              {
+                "coverage_version": "COV-2026-2481-2",
+                "coverage_status": "ACTIVE",
+                "coverage_effective_date": "2026-01-01",
+                "coverage_termination_date": null,
+                "health_fsa_election_usd": 3000.0,
+                "read_at": "2026-07-24T08:50:00-04:00"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "DUPLICATE_COVERAGE_READ",
+              "message": "Coverage version COV-2026-2481-1 is already recorded on submission RS-2026-0001.",
+              "field": "coverage_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_plan_year_paid_read",
+      "goal": "Record the payout ledger's current plan-year amount already reimbursed for this employee and plan year, which is the read the election cap is computed from.",
+      "behavior": "Requires an existing submission in status RECEIVED or DETERMINED. employee_number is taken from the submission. plan_year_reimbursed_usd must be non-negative with at most two decimals and must not be lower than the previous read for the same case (a decreasing figure is refused DECREASING_PLAN_YEAR_READ because posted payments are not reversible here). read_at must not be earlier than the newest existing plan-year read nor later than the current time. Appends the read with plan_year_paid_read_reference PYP-YYYY-nnnn, appends a PLAN_YEAR_PAID_READ_RECORDED event, and returns the case's plan-year reads. The newest read governs fsa_remaining_usd; a LIVE determination whose election balance was computed from an older read becomes stale on read and must be superseded.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case handle, e.g. RS-2026-0001.",
+          "name": "submission_reference",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Total already reimbursed under FSA-HLTH for the plan year per the payout ledger, USD to the cent; may not fall below the previous read on the case.",
+          "name": "plan_year_reimbursed_usd",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PayoutBook ledger reference for the figure, e.g. PAYOUT-LEDGER:2481:2026.",
+          "name": "source_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Instant the read was taken, ISO-8601 with offset; not earlier than the newest plan-year read nor later than now.",
+          "name": "read_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "submission_reference": "RS-2026-0001",
+            "plan_year_paid_reads": [
+              {
+                "plan_year_paid_read_reference": "PYP-2026-0001",
+                "plan_year_reimbursed_usd": 0.0,
+                "source_reference": "PAYOUT-LEDGER:2481:2026",
+                "read_at": "2026-07-20T10:05:00-04:00"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "DECREASING_PLAN_YEAR_READ",
+              "message": "plan_year_reimbursed_usd 0.00 is below the recorded 338.00 for this plan year.",
+              "field": "plan_year_reimbursed_usd"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_prior_reimbursement_read",
+      "goal": "Record what the reimbursement ledger has already paid for this employee and service date — including an explicit none-on-file read — so the reviewer offsets prior payments and refuses to pay the same expense twice.",
+      "behavior": "Requires an existing submission in status RECEIVED or DETERMINED. employee_number and service_date are taken from the submission, never from the caller. paid_amount_usd must be non-negative with at most two decimals; a 0.00 read with a basis source_reference is the legitimate none-on-file record and payment_date is then null; a positive read requires payment_date not later than the current local date. status may only be recorded as POSTED at creation. Appends a PriorReimbursementRead in status POSTED with prior_read_reference PRR-YYYY-nnnn, appends a PRIOR_READ_RECORDED event and returns the read together with the case's current prior reads and their total applied. Every POSTED read with paid_amount_usd above 0.00 on the case's employee and service date offsets the billed amount; a POSTED read above 0.00 naming the case's own claim_reference additionally blocks first issuance as PRIOR_PAYMENT_ON_FILE, and on supersession it is applied as an offset so the same expense is never paid twice.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case handle, e.g. RS-2026-0001.",
+          "name": "submission_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The claim the ledger attributes the prior payment to; use the case's own claim when the payment was for this claim.",
+          "name": "claim_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PayoutBook payment reference, or an explicit none-on-file basis reference such as PAYOUT-LEDGER:2481:2026-06-29:NONE.",
+          "name": "source_reference",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Amount already reimbursed, USD to the cent; 0.00 records the none-on-file basis.",
+          "name": "paid_amount_usd",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Date the prior payment posted, YYYY-MM-DD; required when paid_amount_usd is above 0.00 and null for a none-on-file read.",
+          "nullable": true,
+          "name": "payment_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional reviewer note stored with the read.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "prior_read": {
+              "prior_read_reference": "PRR-2026-0001",
+              "submission_reference": "RS-2026-0001",
+              "employee_number": "2481",
+              "service_date": "2026-06-29",
+              "claim_reference": "CLM-2026-0417",
+              "source_reference": "PAYOUT-LEDGER:2481:2026-06-29:NONE",
+              "paid_amount_usd": 0.0,
+              "payment_date": null,
+              "status": "POSTED",
+              "read_at": "2026-07-20T10:20:00-04:00",
+              "voided_at": null,
+              "void_reason": null,
+              "note": "Ledger shows no payment for this service date."
+            },
+            "prior_reads": [
+              {
+                "prior_read_reference": "PRR-2026-0001",
+                "source_reference": "PAYOUT-LEDGER:2481:2026-06-29:NONE",
+                "paid_amount_usd": 0.0,
+                "status": "POSTED"
+              }
+            ],
+            "prior_reimbursements_applied_usd": 0.0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "VALIDATION_ERROR",
+              "message": "payment_date is required when paid_amount_usd is above 0.00.",
+              "field": "payment_date"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_receipt_read_update",
+      "goal": "Pin a later ReceiptVault receipt read onto a case when the document clerk replaces or re-reviews the itemized statement, so a determination cites the receipt version that actually substantiates the billed total.",
+      "behavior": "Requires an existing submission in status RECEIVED or DETERMINED and a receipt_reference not already recorded on that case (DUPLICATE_RECEIPT_READ otherwise). read_at must not be earlier than the newest existing receipt read nor later than the current time. Appends the read (receipt_reference, receipt_outcome, confirmed_provider, confirmed_service_date, confirmed_billed_total_usd), appends a RECEIPT_READ_RECORDED event, and returns the case's receipt reads. The newest read is the current one used by the gates; earlier reads stay readable. A LIVE determination citing a superseded receipt read becomes stale on read and must be superseded.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case handle, e.g. RS-2026-0001.",
+          "name": "submission_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ReceiptVault's reference for the read, e.g. RCT-2026-0933; unique per case.",
+          "name": "receipt_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACCEPTED or REJECTED as decided by the document clerk.",
+          "enum": [
+            "ACCEPTED",
+            "REJECTED"
+          ],
+          "name": "receipt_outcome",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Provider the clerk confirmed on the document.",
+          "name": "confirmed_provider",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Service date the clerk confirmed, YYYY-MM-DD.",
+          "name": "confirmed_service_date",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Billed total the clerk confirmed, USD to the cent.",
+          "name": "confirmed_billed_total_usd",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Instant the read was taken, ISO-8601 with offset; not earlier than the newest receipt read nor later than now.",
+          "name": "read_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "submission_reference": "RS-2026-0001",
+            "receipt_reads": [
+              {
+                "receipt_reference": "RCT-2026-0912",
+                "receipt_outcome": "ACCEPTED",
+                "confirmed_provider": "Riverbend Urgent Care",
+                "confirmed_service_date": "2026-06-29",
+                "confirmed_billed_total_usd": 486.0,
+                "read_at": "2026-07-20T09:32:00-04:00"
+              },
+              {
+                "receipt_reference": "RCT-2026-0933",
+                "receipt_outcome": "ACCEPTED",
+                "confirmed_provider": "Riverbend Urgent Care",
+                "confirmed_service_date": "2026-06-29",
+                "confirmed_billed_total_usd": 461.0,
+                "read_at": "2026-07-22T09:15:00-04:00"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "DUPLICATE_RECEIPT_READ",
+              "message": "Receipt read RCT-2026-0912 is already recorded on submission RS-2026-0001.",
+              "field": "receipt_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_review_submission",
+      "goal": "Mirror the claim coordinator's numbered review package into ReviewDesk so a case exists to adjudicate; the returned submission_reference is the handle for every later ReviewDesk tool and for the reviewer's reconciliation.",
+      "behavior": "Validates the package: plan_code must be one of MED-CHOICE, FSA-HLTH, FSA-DEP (a non-FSA-HLTH package is stored and can only ever be returned with PLAN_NOT_REVIEWABLE); plan_year must be 2026; service_date must not be later than filed_at, and filed_at must not be later than submitted_at, which must not be later than the current time; money must be a non-negative USD amount with at most two decimals. Refuses a duplicate (package_reference, package_version) with DUPLICATE_PACKAGE and stores nothing. Derives filing_deadline = service_date + 90 calendar days (2026-06-29 gives 2026-09-27) and card_total_posted_usd = sum of the POSTED lines in the supplied card read (0.00 when no card read is supplied). Creates the submission with status RECEIVED, stores the coverage read, receipt read and card read as the case's first reads, appends a SUBMISSION_RECORDED event, and returns the stored case. It never decides eligibility, substantiation or the amount.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "ClaimDesk's package reference; with package_version it is the duplicate-receipt key.",
+          "name": "package_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "ClaimDesk's package version, starting at 1; a resubmission arrives as a new version.",
+          "name": "package_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ClaimDesk's claim reference, e.g. CLM-2026-0417.",
+          "name": "claim_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "ClaimDesk's claim version carried on the package.",
+          "name": "claim_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Harlow Foods employee number, e.g. \"2481\".",
+          "name": "employee_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Employee name as supplied by ClaimDesk, e.g. Elena Marsh.",
+          "name": "employee_display_name",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Plan year of the package; must be 2026.",
+          "name": "plan_year",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "MED-CHOICE, FSA-HLTH or FSA-DEP; only FSA-HLTH can be adjudicated.",
+          "name": "plan_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/New_York service date, YYYY-MM-DD, not later than filed_at.",
+          "name": "service_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Provider named on the package.",
+          "name": "provider_name",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Billed charge in USD to the cent, non-negative.",
+          "name": "billed_amount_usd",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Expense category; a value outside the eligible catalog later denies.",
+          "name": "service_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Date the employee filed the claim, YYYY-MM-DD, not later than the submission date.",
+          "name": "filed_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Instant ClaimDesk submitted the package, ISO-8601 with offset, not later than now.",
+          "name": "submitted_at",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Pinned CoverageBook read with coverage_version, coverage_status (ACTIVE, PENDING, TERMINATED), coverage_effective_date, coverage_termination_date (date or null), health_fsa_election_usd and optional read_at.",
+          "additionalProperties": {
+            "type": [
+              "boolean",
+              "integer",
+              "number",
+              "string",
+              "null"
+            ],
+            "nullable": true
+          },
+          "name": "coverage_read",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Pinned ReceiptVault read with receipt_reference, receipt_outcome (ACCEPTED, REJECTED), confirmed_provider, confirmed_service_date, confirmed_billed_total_usd and optional read_at.",
+          "additionalProperties": {
+            "type": [
+              "boolean",
+              "integer",
+              "number",
+              "string",
+              "null"
+            ],
+            "nullable": true
+          },
+          "name": "receipt_read",
+          "required": true
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Pinned CardLedger read with card_read_reference, read_at and transactions (each transaction_reference, merchant_name, posted_date, amount_usd, status in POSTED/CORRECTED/VOIDED); omit or null when none was pinned.",
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": [
+                      "boolean",
+                      "integer",
+                      "number",
+                      "string",
+                      "null"
+                    ],
+                    "nullable": true
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "nullable": true
+          },
+          "nullable": true,
+          "name": "card_read",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional note from the claim coordinator.",
+          "nullable": true,
+          "name": "submission_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "submission_reference": "RS-2026-0001",
+            "status": "RECEIVED",
+            "package_reference": "PKG-2026-0417-1",
+            "package_version": 1,
+            "claim_reference": "CLM-2026-0417",
+            "claim_version": 1,
+            "employee_number": "2481",
+            "employee_display_name": "Elena Marsh",
+            "plan_year": 2026,
+            "plan_code": "FSA-HLTH",
+            "service_date": "2026-06-29",
+            "provider_name": "Riverbend Urgent Care",
+            "billed_amount_usd": 486.0,
+            "service_type": "URGENT_CARE",
+            "filed_at": "2026-07-14",
+            "filing_deadline": "2026-09-27",
+            "submitted_at": "2026-07-20T09:40:00-04:00",
+            "submission_note": null,
+            "coverage": {
+              "coverage_version": "COV-2026-2481-1",
+              "coverage_status": "ACTIVE",
+              "coverage_effective_date": "2026-01-01",
+              "coverage_termination_date": null,
+              "health_fsa_election_usd": 2750.0,
+              "read_at": "2026-07-20T09:30:00-04:00"
+            },
+            "receipt": {
+              "receipt_reference": "RCT-2026-0912",
+              "receipt_outcome": "ACCEPTED",
+              "confirmed_provider": "Riverbend Urgent Care",
+              "confirmed_service_date": "2026-06-29",
+              "confirmed_billed_total_usd": 486.0,
+              "read_at": "2026-07-20T09:32:00-04:00"
+            },
+            "card_read_reference": "CR-2026-0088",
+            "card_total_posted_usd": 148.0,
+            "created_at": "2026-07-20T10:00:00-04:00",
+            "updated_at": "2026-07-20T10:00:00-04:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "DUPLICATE_PACKAGE",
+              "message": "Package PKG-2026-0417-1 version 1 has already been received on this desk.",
+              "field": "package_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "return_submission",
+      "goal": "Send a package back to ClaimDesk with the coded reason a gate failed, so the claim coordinator fixes the coverage, receipt or card evidence instead of the reviewer deciding on it.",
+      "behavior": "Requires the submission to be in status RECEIVED with no LIVE determination chain (otherwise refused SUBMISSION_LOCKED). Evaluates the same gates as preview_determination: PLAN_NOT_REVIEWABLE, COVERAGE_NOT_ACTIVE, SERVICE_OUTSIDE_COVERAGE, RECEIPT_NOT_ACCEPTED, RECEIPT_AMOUNT_MISMATCH, RECEIPT_PROVIDER_MISMATCH, CARD_READ_MISSING, PLAN_YEAR_PAID_READ_MISSING, PRIOR_PAYMENT_ON_FILE, PACKAGE_ALREADY_DETERMINED. If no gate fails the call is refused NO_BLOCKING_GATE and the reviewer must issue or deny instead. Sets status RETURNED, stores the derived return_reason_codes, returned_at and the optional note, appends a SUBMISSION_RETURNED event, creates no determination and makes nothing payable. A later corrected package from ClaimDesk arrives as a new package_version through record_review_submission.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case handle, e.g. RS-2026-0001.",
+          "name": "submission_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional note to the claim coordinator, stored as return_note and readable on the case.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "submission_reference": "RS-2026-0001",
+            "status": "RETURNED",
+            "return_reason_codes": [
+              "RECEIPT_AMOUNT_MISMATCH"
+            ],
+            "returned_at": "2026-07-20T10:30:00-04:00",
+            "return_note": "Statement totals 461.00, package bills 486.00; resend the corrected statement."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "NO_BLOCKING_GATE",
+              "message": "Submission RS-2026-0001 passes every gate; issue a determination instead of returning it.",
+              "field": "submission_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "supersede_determination",
+      "goal": "Issue version n+1 of a live determination on corrected card, receipt, coverage, prior-payment, plan-year or header evidence, recomputing every line and a fresh employee review deadline while version n becomes SUPERSEDED and unpayable.",
+      "behavior": "Preconditions: the determination exists with standing LIVE (WITHDRAWN is refused CHAIN_WITHDRAWN), the basis submission is DETERMINED, and supersession_reason_code is supplied. Re-evaluates the coverage, plan, receipt and card gates; if the corrected evidence now fails one of them (for example coverage terminated before the service date or the receipt is no longer accepted) the call is refused with those gate codes and the reviewer must withdraw the chain instead. It then recomputes the reconciliation from the case's current reads; a POSTED prior read on the case's own claim is not a blocker here but is applied as a prior-reimbursement offset, so the new version's approved amount never exceeds what is still unreimbursed. Refuses NO_SUPERSESSION_BASIS when the recomputed figures, basis references and deadline would be identical to the current version. Stores version n+1 with supersedes_version = current_version, the new basis references, recomputed lines, outcome and a fresh deadline (new issue local date + 30 days), marks version n SUPERSEDED, updates the header's current_version, outcome, approved_amount_usd and employee_review_deadline, appends a DETERMINATION_SUPERSEDED event, and returns the updated chain with every version's identity fields and the new reconciliation. Version n stays readable and is no longer payable.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The live chain to supersede, e.g. DET-2026-0001.",
+          "name": "determination_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CARD_CHARGE_CORRECTED, CARD_CHARGE_VOIDED, PRIOR_PAYMENT_DISCOVERED, RECEIPT_REPLACED, COVERAGE_CORRECTED, HEADER_CORRECTED or ARITHMETIC_CORRECTION.",
+          "enum": [
+            "CARD_CHARGE_CORRECTED",
+            "CARD_CHARGE_VOIDED",
+            "PRIOR_PAYMENT_DISCOVERED",
+            "RECEIPT_REPLACED",
+            "COVERAGE_CORRECTED",
+            "HEADER_CORRECTED",
+            "ARITHMETIC_CORRECTION"
+          ],
+          "name": "supersession_reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional plain-language basis for the new version, stored with it.",
+          "nullable": true,
+          "name": "basis_summary",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "determination_reference": "DET-2026-0001",
+            "claim_reference": "CLM-2026-0417",
+            "service_date": "2026-06-29",
+            "current_version": 2,
+            "standing": "LIVE",
+            "outcome": "APPROVED",
+            "approved_amount_usd": 486.0,
+            "employee_review_deadline": "2026-08-20",
+            "versions": [
+              {
+                "version_number": 1,
+                "standing": "SUPERSEDED",
+                "approved_amount_usd": 338.0,
+                "employee_review_deadline": "2026-08-19",
+                "issued_at": "2026-07-20T10:45:00-04:00"
+              },
+              {
+                "version_number": 2,
+                "standing": "LIVE",
+                "supersedes_version": 1,
+                "supersession_reason_code": "CARD_CHARGE_VOIDED",
+                "basis_submission_reference": "RS-2026-0001",
+                "claim_version": 1,
+                "coverage_version": "COV-2026-2481-1",
+                "receipt_reference": "RCT-2026-0912",
+                "card_read_reference": "CR-2026-0091",
+                "prior_read_references": [
+                  "PRR-2026-0001"
+                ],
+                "plan_year_paid_read_reference": "PYP-2026-0001",
+                "billed_amount_usd": 486.0,
+                "card_total_applied_usd": 0.0,
+                "prior_reimbursements_applied_usd": 0.0,
+                "eligible_out_of_pocket_usd": 486.0,
+                "fsa_election_usd": 2750.0,
+                "plan_year_reimbursed_usd": 0.0,
+                "fsa_remaining_usd": 2750.0,
+                "approved_amount_usd": 486.0,
+                "outcome": "APPROVED",
+                "reason_codes": [],
+                "basis_summary": "Card charge TXN-2026-7741 was voided, so nothing offsets the billed amount.",
+                "employee_review_deadline": "2026-08-20",
+                "issued_at": "2026-07-21T11:20:00-04:00",
+                "issued_by": "claims_reviewer"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "NO_SUPERSESSION_BASIS",
+              "message": "Recomputation for DET-2026-0001 matches the current version; nothing would change.",
+              "field": "determination_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_prior_reimbursement_read",
+      "goal": "Retire a prior-payment read that was recorded against the wrong claim, employee or service date, so it stops offsetting the billed amount and stops blocking issuance.",
+      "behavior": "Requires the read to exist on the named case and be POSTED; a second void is refused READ_ALREADY_VOIDED. reason is mandatory. Sets status VOIDED, voided_at and void_reason, keeps the read and its original figures readable, appends a PRIOR_READ_VOIDED event and returns the voided read with the case's remaining POSTED reads and recomputed total applied. A LIVE determination that had applied the voided amount becomes stale on read and must be superseded with PRIOR_PAYMENT_DISCOVERED when a replacement payment is found; nothing is deleted.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case handle, e.g. RS-2026-0001.",
+          "name": "submission_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The read to void, e.g. PRR-2026-0002.",
+          "name": "prior_read_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the read is being voided; stored as void_reason and on the event.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "prior_read": {
+              "prior_read_reference": "PRR-2026-0002",
+              "submission_reference": "RS-2026-0001",
+              "employee_number": "2481",
+              "service_date": "2026-06-29",
+              "claim_reference": "CLM-2026-0398",
+              "source_reference": "PAY-2026-0031",
+              "paid_amount_usd": 50.0,
+              "payment_date": "2026-07-16",
+              "status": "VOIDED",
+              "read_at": "2026-07-20T10:25:00-04:00",
+              "voided_at": "2026-07-20T10:40:00-04:00",
+              "void_reason": "Payment was for the 2026-06-12 visit, not this service date.",
+              "note": null
+            },
+            "prior_reads": [
+              {
+                "prior_read_reference": "PRR-2026-0001",
+                "source_reference": "PAYOUT-LEDGER:2481:2026-06-29:NONE",
+                "paid_amount_usd": 0.0,
+                "status": "POSTED"
+              },
+              {
+                "prior_read_reference": "PRR-2026-0002",
+                "source_reference": "PAY-2026-0031",
+                "paid_amount_usd": 50.0,
+                "status": "VOIDED"
+              }
+            ],
+            "prior_reimbursements_applied_usd": 0.0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "READ_ALREADY_VOIDED",
+              "message": "Prior read PRR-2026-0002 is already voided.",
+              "field": "prior_read_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_determination",
+      "goal": "End a determination chain that was issued on a wholly wrong basis (wrong employee, wrong claim, mistaken service date or a duplicate), leaving it readable and permanently unpayable.",
+      "behavior": "Preconditions: the determination exists with standing LIVE; an already withdrawn chain is refused CHAIN_WITHDRAWN. reason_code must be one of ISSUED_IN_ERROR, WRONG_EMPLOYEE, WRONG_CLAIM or DUPLICATE_OF_EXISTING_DETERMINATION, and note is mandatory. Sets the chain's standing WITHDRAWN, withdrawn_reason_code, the withdrawal instant and note, marks the current version WITHDRAWN while earlier SUPERSEDED versions keep that standing, appends a DETERMINATION_WITHDRAWN event, and returns the withdrawn chain. If the case is the right one, the basis submission reverts to RECEIVED so its header can be corrected or the package returned; a re-adjudication of that case then mints a new determination_reference. Nothing is deleted and the withdrawal is visible to any later standing read.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The chain to withdraw, e.g. DET-2026-0001.",
+          "name": "determination_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISSUED_IN_ERROR, WRONG_EMPLOYEE, WRONG_CLAIM or DUPLICATE_OF_EXISTING_DETERMINATION.",
+          "enum": [
+            "ISSUED_IN_ERROR",
+            "WRONG_EMPLOYEE",
+            "WRONG_CLAIM",
+            "DUPLICATE_OF_EXISTING_DETERMINATION"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Reviewer's explanation of the withdrawal, stored with the chain and readable later.",
+          "name": "note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "determination_reference": "DET-2026-0001",
+            "claim_reference": "CLM-2026-0417",
+            "employee_number": "2481",
+            "service_date": "2026-06-29",
+            "current_version": 1,
+            "standing": "WITHDRAWN",
+            "outcome": "APPROVED",
+            "approved_amount_usd": 338.0,
+            "employee_review_deadline": "2026-08-19",
+            "withdrawn_reason_code": "WRONG_CLAIM",
+            "withdrawn_at": "2026-07-21T09:10:00-04:00",
+            "withdrawal_note": "Package belonged to claim CLM-2026-0418, a different visit.",
+            "submission_status": "RECEIVED"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "CHAIN_WITHDRAWN",
+              "message": "Determination DET-2026-0001 is already withdrawn.",
+              "field": "determination_reference"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

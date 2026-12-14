@@ -1,0 +1,1082 @@
+{
+  "name": "Workbench",
+  "description": "The analyst's analysis workspace at Bellwether Data Workshop: one working directory per engagement case holding placed inputs, the analysis program and generated charts, plus a runner that executes the program in that directory and returns its real exit status, stdout, stderr and the files it created, changed or deleted.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "CaseWorkspace",
+      "role": "The analyst's working directory for one engagement case: the root path every run executes in and the place where placed inputs, program files and generated outputs live. It holds the case's run pointers so the delivery lead can see which run currently passes.",
+      "visibility": "direct",
+      "lifecycle": "Does not exist at 2026-07-20T14:00:00+00:00; created by the first successful place_file for a case reference and never by a read. get_workspace reads it; place_file, run_analysis and void_file_revision update file_count and last_modified_at; run_analysis updates run_count and last_run_reference. current_successful_run_reference is not stored: it is derived at read time from the case's runs, so voiding or superseding a run moves the pointer without editing any run. Case references are an opaque key owned by the workshop's brief desk: Workbench stores them verbatim, refuses a blank one with case_reference_invalid, and never re-keys a workspace (a mistaken reference is corrected by placing files under the right reference and voiding the stray ones).",
+      "fields": [
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "Opaque engagement case reference issued by the brief desk (e.g. HAL-2026-Q2-001); stored and cited verbatim, never validated against brief facts."
+        },
+        {
+          "name": "workspace_root",
+          "type": "string",
+          "description": "Path label of the case directory, always cases/<case_reference>/; the working directory echoed on every run in the case."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO-8601 UTC instant (millisecond precision) of the placement that created the workspace."
+        },
+        {
+          "name": "last_modified_at",
+          "type": "string",
+          "description": "ISO-8601 UTC instant of the most recent placement, completed run or void in this workspace."
+        },
+        {
+          "name": "file_count",
+          "type": "integer",
+          "description": "Number of paths that currently hold a file (current, non-voided revision); a path whose file a run deleted drops out of the count while its revisions stay readable."
+        },
+        {
+          "name": "run_count",
+          "type": "integer",
+          "description": "Number of analysis runs recorded for the case, including failed, timed-out and voided runs; drives the next attempt_number."
+        },
+        {
+          "name": "last_run_reference",
+          "type": "string",
+          "description": "Most recent run reference, null before the first run."
+        },
+        {
+          "name": "current_successful_run_reference",
+          "type": "string",
+          "description": "Derived at read: the latest run with status succeeded that is neither voided nor superseded, else null; the pointer the delivery lead cites as 'the run passed'."
+        }
+      ]
+    },
+    {
+      "name": "WorkspaceFile",
+      "role": "One immutable revision of one file in a case working directory, whether the analyst placed it (input CSV, analyze.py) or a run generated it (per-terminal CSV, chart image, analyze.log). Revisions let a run be shown to have used exactly one revision and keep earlier content readable.",
+      "visibility": "direct",
+      "lifecycle": "place_file appends revision_number max+1 for a relative_path and marks the previous current revision is_current=false without deleting it; run_analysis marks every revision in its input manifest status used and writes new generated revisions with origin generated; void_file_revision voids a revision only while its status is still placed. A used revision is immutable. Statuses: placed (never consumed by a run), used (consumed by at least one run), voided (retired before any run consumed it). When a run deletes a path, all its revisions become is_current=false and the path has no current file until the next placement.",
+      "fields": [
+        {
+          "name": "file_revision_reference",
+          "type": "string",
+          "description": "Immutable revision identifier in fr_000001 form, assigned in creation order across the environment."
+        },
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "Case whose workspace holds the file."
+        },
+        {
+          "name": "relative_path",
+          "type": "string",
+          "description": "Path inside the workspace root, e.g. analyze.py, input/dwell_by_terminal_reason.csv, out/dwell_DUL.png; never absolute and never containing a .. segment."
+        },
+        {
+          "name": "revision_number",
+          "type": "integer",
+          "description": "1-based revision counter per relative_path within the case."
+        },
+        {
+          "name": "content_kind",
+          "type": "string",
+          "description": "text (content is UTF-8 text) or base64 (content is base64-encoded bytes, as for generated PNG charts)."
+        },
+        {
+          "name": "media_type",
+          "type": "string",
+          "description": "One of text/csv, text/x-python, image/png, application/json, text/plain."
+        },
+        {
+          "name": "size_bytes",
+          "type": "integer",
+          "description": "Decoded byte length of the stored content."
+        },
+        {
+          "name": "sha256",
+          "type": "string",
+          "description": "Hex SHA-256 of the decoded content; used for change detection and for pinning a run's input manifest."
+        },
+        {
+          "name": "content",
+          "type": "string",
+          "description": "Stored bytes as text or base64 per content_kind; returned by get_file and never changed after creation."
+        },
+        {
+          "name": "origin",
+          "type": "string",
+          "description": "placed (written by place_file) or generated (written by a successful analysis run)."
+        },
+        {
+          "name": "source_reference",
+          "type": "string",
+          "description": "Upstream reference the values came from, e.g. a QueryBench query version or CalcDesk calculation reference; carried verbatim, never validated or unit-converted here, null for program and generated files."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "placed, used or voided as described in the lifecycle."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "True for the newest non-voided revision of a path that the workspace still holds; the revision get_workspace lists and a run snapshots."
+        },
+        {
+          "name": "placed_at",
+          "type": "string",
+          "description": "ISO-8601 UTC instant the revision was created (placement or run generation)."
+        },
+        {
+          "name": "void_reason_code",
+          "type": "string",
+          "description": "One of wrong_input_file, wrong_case_reference, superseded_by_rerun, abandoned_premise when the revision is voided, else null."
+        },
+        {
+          "name": "voided_at",
+          "type": "string",
+          "description": "ISO-8601 UTC instant of the void, else null."
+        }
+      ]
+    },
+    {
+      "name": "AnalysisRun",
+      "role": "The single synchronous execution record per run: what command ran, in which directory, against which frozen file revisions, with what exit status, timings, captures and file changes. It is the evidence the delivery lead cites and the object a corrected input supersedes.",
+      "visibility": "direct",
+      "lifecycle": "Created and finished inside one run_analysis call (no queued or running state is ever stored): status succeeded when exit_code is 0, failed when exit_code is 1/2/3/126/127, timed_out with exit_code 124 when the simulated duration exceeds timeout_seconds. get_run and list_runs read it, read_run_output reads its captures, void_run retires it with a reason code, and a later successful run_analysis naming it as supersedes_run_reference sets superseded_by_run_reference. Runs and their captures are never edited or deleted.",
+      "fields": [
+        {
+          "name": "run_reference",
+          "type": "string",
+          "description": "Run identifier in run_000001 form, assigned globally in creation order; attempt_number orders runs within the case."
+        },
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "Case whose workspace was run."
+        },
+        {
+          "name": "attempt_number",
+          "type": "integer",
+          "description": "1-based position of the run among all runs recorded for the case, failed and timed-out runs included."
+        },
+        {
+          "name": "command_line",
+          "type": "string",
+          "description": "Command plus arguments joined by single spaces, e.g. 'python3 analyze.py --input input/dwell_by_terminal_reason.csv'."
+        },
+        {
+          "name": "command",
+          "type": "string",
+          "description": "Executable as supplied; python3 runs the simulated analysis program, anything else is recorded as a failed run with exit 127."
+        },
+        {
+          "name": "args",
+          "type": "array",
+          "description": "Argument strings as supplied, e.g. [\"analyze.py\", \"--input\", \"input/dwell_by_terminal_reason.csv\"]."
+        },
+        {
+          "name": "working_directory",
+          "type": "string",
+          "description": "Always the workspace root cases/<case_reference>/."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "succeeded (exit_code 0), failed (any other non-zero exit) or timed_out (exit_code 124)."
+        },
+        {
+          "name": "exit_code",
+          "type": "integer",
+          "description": "Integer exit status: 0 success, 1 missing required column, 2 missing input/empty input/unknown option, 3 malformed data row, 124 timeout, 127 command outside the runnable set."
+        },
+        {
+          "name": "started_at",
+          "type": "string",
+          "description": "ISO-8601 UTC instant (millisecond precision) the run started, taken from the environment clock."
+        },
+        {
+          "name": "ended_at",
+          "type": "string",
+          "description": "started_at plus duration_ms, ISO-8601 UTC with millisecond precision."
+        },
+        {
+          "name": "duration_ms",
+          "type": "integer",
+          "description": "Whole milliseconds derived from recorded start and end instants: 300 + 40 x data rows parsed, or exactly timeout_seconds x 1000 when timed out."
+        },
+        {
+          "name": "input_manifest",
+          "type": "array",
+          "description": "Frozen snapshot ordered by relative_path: every current non-voided file at start with relative_path, file_revision_reference, sha256 and source_reference; the only record of what the run consumed."
+        },
+        {
+          "name": "change_count",
+          "type": "integer",
+          "description": "Number of entries in the run's changed-file list; zero is a legitimate outcome."
+        },
+        {
+          "name": "output_truncated",
+          "type": "boolean",
+          "description": "True when either capture exceeded the retained capture limit and was stored truncated."
+        },
+        {
+          "name": "supersedes_run_reference",
+          "type": "string",
+          "description": "Run this run was intended to replace, set at creation from the supersedes_run_reference parameter, else null."
+        },
+        {
+          "name": "superseded_by_run_reference",
+          "type": "string",
+          "description": "Run that actually replaced this one: set only when that replacement run succeeded, so a failed attempt never retires the run it meant to replace."
+        },
+        {
+          "name": "superseded_at",
+          "type": "string",
+          "description": "ISO-8601 UTC instant of supersession, else null."
+        },
+        {
+          "name": "voided",
+          "type": "boolean",
+          "description": "True once void_run retires the run; a voided run stays readable."
+        },
+        {
+          "name": "void_reason_code",
+          "type": "string",
+          "description": "One of wrong_input_file, wrong_case_reference, superseded_by_rerun, abandoned_premise when voided, else null."
+        },
+        {
+          "name": "voided_at",
+          "type": "string",
+          "description": "ISO-8601 UTC instant of the void, else null."
+        }
+      ]
+    },
+    {
+      "name": "RunOutputCapture",
+      "role": "The immutable captured stdout and stderr of one run, kept as two separate named streams so a failed run's real error text is readable and a truncated capture shows that text was withheld.",
+      "visibility": "indirect",
+      "lifecycle": "Written once when run_analysis finishes, one record per stream that produced bytes (an empty stream still yields a record with byte_count 0). read_run_output returns the text with counts and truncation metadata; get_run and list_runs expose only the capture metadata. Never edited or deleted; a capture beyond the retained limit stores head and tail slices with truncated=true and the original byte_count.",
+      "fields": [
+        {
+          "name": "run_reference",
+          "type": "string",
+          "description": "Run whose output this is."
+        },
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "Case of the run."
+        },
+        {
+          "name": "stream",
+          "type": "string",
+          "description": "stdout or stderr."
+        },
+        {
+          "name": "text",
+          "type": "string",
+          "description": "Retained capture text; when truncated, the first and last 4000 characters joined by a '... [truncated] ...' marker."
+        },
+        {
+          "name": "byte_count",
+          "type": "integer",
+          "description": "Full byte length of the original stream before truncation."
+        },
+        {
+          "name": "line_count",
+          "type": "integer",
+          "description": "Number of newline-terminated lines in the original stream."
+        },
+        {
+          "name": "truncated",
+          "type": "boolean",
+          "description": "True when byte_count exceeded the 20000-byte retained limit."
+        },
+        {
+          "name": "captured_at",
+          "type": "string",
+          "description": "ISO-8601 UTC instant equal to the run's ended_at."
+        }
+      ]
+    },
+    {
+      "name": "RunFileChange",
+      "role": "One line of a run's file effect, produced by diffing the workspace snapshot before and after the command, so the analyst and delivery lead can see exactly which CSV, chart and log files the run created, changed or deleted.",
+      "visibility": "indirect",
+      "lifecycle": "Created only by run_analysis when it finishes, by comparing the pre-run and post-run snapshots; files the command did not touch are not listed. Read through get_run's changes array; never edited afterwards. A deleted entry means the program removed a stale generated chart, and that path then has no current revision.",
+      "fields": [
+        {
+          "name": "run_reference",
+          "type": "string",
+          "description": "Run that produced the change."
+        },
+        {
+          "name": "relative_path",
+          "type": "string",
+          "description": "Path inside the workspace root, e.g. out/dwell_by_terminal.csv."
+        },
+        {
+          "name": "change_kind",
+          "type": "string",
+          "description": "added, modified or deleted."
+        },
+        {
+          "name": "size_bytes_after",
+          "type": "integer",
+          "description": "Byte size after the run, 0 for a deleted path."
+        },
+        {
+          "name": "sha256_after",
+          "type": "string",
+          "description": "SHA-256 after the run, null for a deleted path."
+        },
+        {
+          "name": "file_revision_reference",
+          "type": "string",
+          "description": "Revision created for an added or modified path, null for a deleted path."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_file",
+      "goal": "Reads the content and metadata of one file revision, so the analyst can confirm the exact header line the program will parse, inspect a chart image a run generated, or show a delivery lead what an earlier revision contained.",
+      "behavior": "Reads only. Without revision_number it returns the current revision of relative_path; with revision_number it returns that exact revision even if it is voided or no longer current. Returns content in the stored content_kind (text or base64) with size_bytes, sha256, media_type, origin, source_reference, status, is_current and placed_at. Refusals: blank case_reference -> case_reference_invalid; unknown workspace -> workspace_not_found; path escaping the root -> path_outside_workspace; unknown path -> file_not_found; unknown revision number -> revision_not_found.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case whose workspace holds the file.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Path inside the workspace root, e.g. analyze.py or out/dwell_by_terminal.csv.",
+          "name": "relative_path",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Specific revision to read, 1-based; omitted reads the current revision.",
+          "nullable": true,
+          "name": "revision_number",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_reference": "HAL-2026-Q2-001",
+            "relative_path": "input/dwell_by_terminal_reason.csv",
+            "file_revision_reference": "fr_000003",
+            "revision_number": 1,
+            "content_kind": "text",
+            "media_type": "text/csv",
+            "size_bytes": 412,
+            "sha256": "5c1f8a0d3e7b2469c8a1f0b7d3e5926c4a8f1b0d7c3e6a92b5d8f4c1a7e0b369",
+            "content": "terminal,reason_code,dwell_hours,shipment_count\nDUL,WX,1.85,42\nDUL,,2.10,17\n",
+            "origin": "placed",
+            "source_reference": "qv_HAL-2026-Q2-001_0002",
+            "status": "used",
+            "is_current": true,
+            "placed_at": "2026-07-20T14:31:07.882Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_run",
+      "goal": "Full readback of one run — command, working directory, input manifest with checksums and cited upstream references, status, exit code, timings, changed files and supersession links — so the delivery lead can confirm the run passed against the current dataset version.",
+      "behavior": "Reads only. Returns the complete AnalysisRun record including the input manifest, the change list, capture metadata for stdout and stderr (byte_count, line_count, truncated) and the supersession/void links; capture text itself comes from read_run_output. A voided or superseded run is still returned in full with its flags set. Refusals: blank case_reference -> case_reference_invalid; unknown run reference or a run belonging to another case -> run_not_found.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case the run belongs to.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Run identifier such as run_000002, from run_analysis or list_runs.",
+          "name": "run_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "run_reference": "run_000002",
+            "case_reference": "HAL-2026-Q2-001",
+            "attempt_number": 2,
+            "command_line": "python3 analyze.py --input input/dwell_by_terminal_reason.csv --out-dir out",
+            "command": "python3",
+            "args": [
+              "analyze.py",
+              "--input",
+              "input/dwell_by_terminal_reason.csv",
+              "--out-dir",
+              "out"
+            ],
+            "working_directory": "cases/HAL-2026-Q2-001/",
+            "status": "succeeded",
+            "exit_code": 0,
+            "started_at": "2026-07-21T14:52:03.140Z",
+            "ended_at": "2026-07-21T14:52:04.420Z",
+            "duration_ms": 1280,
+            "input_manifest": [
+              {
+                "relative_path": "input/dwell_by_terminal_reason.csv",
+                "file_revision_reference": "fr_000009",
+                "sha256": "b71e0c9a4d2f8631c0e5a7b9d1f3e84620c9b5a7e3d1f8624a0c9b5e7d3f1a862",
+                "source_reference": "qv_HAL-2026-Q2-001_0004"
+              }
+            ],
+            "changes": [
+              {
+                "relative_path": "out/dwell_by_terminal.csv",
+                "change_kind": "added",
+                "size_bytes": 274,
+                "sha256_after": "3e7f1a9c2b5d8406c9a3f1e7b0d2c4a685e9f1b3d7c0a2e486f9b1d5c3a7e0f2",
+                "file_revision_reference": "fr_000011"
+              }
+            ],
+            "change_count": 1,
+            "captures": [
+              {
+                "stream": "stdout",
+                "byte_count": 141,
+                "line_count": 4,
+                "truncated": false
+              },
+              {
+                "stream": "stderr",
+                "byte_count": 0,
+                "line_count": 0,
+                "truncated": false
+              }
+            ],
+            "output_truncated": false,
+            "supersedes_run_reference": "run_000001",
+            "superseded_by_run_reference": null,
+            "superseded_at": null,
+            "voided": false,
+            "void_reason_code": null,
+            "voided_at": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_workspace",
+      "goal": "Reads one case working directory: its root path, counters, run pointers and the current revision of every file in it, so the analyst can see exactly what a run would consume and the delivery lead can see which run currently passes.",
+      "behavior": "Reads only. Returns the workspace record with files listed by relative_path, each entry being the current (newest non-voided) revision only; older revisions are reached through list_file_revisions and get_file. current_successful_run_reference is derived at read time: the latest succeeded run that is neither voided nor superseded and whose placed-origin input revisions are still current, else null. A blank case_reference is refused with case_reference_invalid; a reference with no workspace is refused with workspace_not_found naming the reference (it never returns an empty workspace).",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Opaque case reference issued by the brief desk, e.g. HAL-2026-Q2-001; the workspace key.",
+          "name": "case_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_reference": "HAL-2026-Q2-001",
+            "workspace_root": "cases/HAL-2026-Q2-001/",
+            "created_at": "2026-07-20T14:12:03.410Z",
+            "last_modified_at": "2026-07-20T15:02:41.118Z",
+            "file_count": 3,
+            "run_count": 1,
+            "last_run_reference": "run_000001",
+            "current_successful_run_reference": null,
+            "files": [
+              {
+                "name": "analyze.py",
+                "relative_path": "analyze.py",
+                "type": "file",
+                "size_bytes": 1842,
+                "media_type": "text/x-python",
+                "sha256": "9f2c0d7a3b1e4c58a0d6f2b9c1e7a48d3f6b0c92e1a4d7b83c5f9a0e2d6b4c17",
+                "revision_number": 1,
+                "file_revision_reference": "fr_000001",
+                "origin": "placed",
+                "source_reference": null,
+                "status": "used",
+                "placed_at": "2026-07-20T14:12:03.410Z",
+                "last_modified_at": "2026-07-20T14:12:03.410Z"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "workspace_not_found",
+              "message": "No workspace exists for case reference HAL-2026-Q2-001.",
+              "field": "case_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_file_revisions",
+      "goal": "Shows every revision ever placed or generated at a path, so the analyst can prove which revision a run consumed and show a superseded input revision without losing the current one.",
+      "behavior": "Reads only. Returns revisions for one relative_path newest first, voided and non-current revisions included, with status, origin, sha256, size_bytes, source_reference, placed_at, void_reason_code and a superseded flag (true when is_current is false). Refusals: blank case_reference -> case_reference_invalid; unknown workspace -> workspace_not_found; unknown path -> file_not_found; path escaping the root -> path_outside_workspace.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case whose workspace holds the file.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Path whose revision history is requested, e.g. input/dwell_by_terminal_reason.csv.",
+          "name": "relative_path",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_reference": "HAL-2026-Q2-001",
+            "relative_path": "input/dwell_by_terminal_reason.csv",
+            "revision_count": 2,
+            "revisions": [
+              {
+                "revision_number": 2,
+                "file_revision_reference": "fr_000009",
+                "sha256": "b71e0c9a4d2f8631c0e5a7b9d1f3e84620c9b5a7e3d1f8624a0c9b5e7d3f1a862",
+                "size_bytes": 431,
+                "origin": "placed",
+                "source_reference": "qv_HAL-2026-Q2-001_0004",
+                "status": "used",
+                "is_current": true,
+                "superseded": false,
+                "void_reason_code": null,
+                "placed_at": "2026-07-21T09:48:12.204Z"
+              },
+              {
+                "revision_number": 1,
+                "file_revision_reference": "fr_000003",
+                "sha256": "5c1f8a0d3e7b2469c8a1f0b7d3e5926c4a8f1b0d7c3e6a92b5d8f4c1a7e0b369",
+                "size_bytes": 412,
+                "origin": "placed",
+                "source_reference": "qv_HAL-2026-Q2-001_0002",
+                "status": "used",
+                "is_current": false,
+                "superseded": true,
+                "void_reason_code": null,
+                "placed_at": "2026-07-20T14:31:07.882Z"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_runs",
+      "goal": "Lists a case's runs newest first with status, exit code, attempt number, supersession and void links, so the analyst and the delivery lead can find the clean run against the current dataset version and the failed attempts behind it.",
+      "behavior": "Reads only. Returns runs of one case ordered by attempt_number descending, voided and superseded runs included with their flags; filter_status narrows to one of succeeded, failed, timed_out. total_count is the number of matching runs before limit is applied; limit outside 1-100 is refused with invalid_argument. An existing workspace with no runs returns runs: [] and total_count 0; an unknown case reference is refused with workspace_not_found.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case whose runs are listed.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional status filter: succeeded, failed or timed_out; omitted lists every run.",
+          "enum": [
+            "succeeded",
+            "failed",
+            "timed_out",
+            null
+          ],
+          "nullable": true,
+          "name": "filter_status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum runs returned, 1-100; default 20.",
+          "name": "limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_reference": "HAL-2026-Q2-001",
+            "total_count": 2,
+            "runs": [
+              {
+                "run_reference": "run_000002",
+                "attempt_number": 2,
+                "command_line": "python3 analyze.py --input input/dwell_by_terminal_reason.csv --out-dir out",
+                "status": "succeeded",
+                "exit_code": 0,
+                "started_at": "2026-07-21T14:52:03.140Z",
+                "duration_ms": 1280,
+                "change_count": 3,
+                "supersedes_run_reference": "run_000001",
+                "superseded_by_run_reference": null,
+                "voided": false,
+                "void_reason_code": null
+              },
+              {
+                "run_reference": "run_000001",
+                "attempt_number": 1,
+                "command_line": "python3 analyze.py --input input/dwell_by_terminal_reason.csv --out-dir out",
+                "status": "failed",
+                "exit_code": 1,
+                "started_at": "2026-07-21T14:39:22.507Z",
+                "duration_ms": 300,
+                "change_count": 0,
+                "supersedes_run_reference": null,
+                "superseded_by_run_reference": "run_000002",
+                "voided": false,
+                "void_reason_code": null
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_workspaces",
+      "goal": "Discovery entry point for the analyst and delivery lead: shows which case working directories already exist in Workbench, so a case reference obtained from the brief desk can be checked against what has actually been placed and run here.",
+      "behavior": "Reads only; never creates a workspace. Returns workspaces sorted by created_at ascending, filtered by an optional case-reference prefix. total_count is the number of workspaces matching the filter before limit is applied. limit outside 1-100 or a non-integer limit is refused with invalid_argument naming limit. An empty registry returns workspaces: [] with total_count 0, not an error.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Case-insensitive prefix filter on case_reference, e.g. \"HAL-\"; omitted or empty matches every workspace.",
+          "nullable": true,
+          "name": "case_reference_prefix",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum workspaces returned, 1-100; default 20.",
+          "name": "limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "workspaces": [
+              {
+                "case_reference": "HAL-2026-Q2-001",
+                "workspace_root": "cases/HAL-2026-Q2-001/",
+                "created_at": "2026-07-20T14:12:03.410Z",
+                "last_modified_at": "2026-07-20T15:02:41.118Z",
+                "file_count": 4,
+                "run_count": 1,
+                "last_run_reference": "run_000001",
+                "current_successful_run_reference": null
+              }
+            ],
+            "total_count": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "place_file",
+      "goal": "Writes an analyst-supplied file into the case working directory — the grouped dwell values handed over from the query desk, the unit-labeled figures from the calculator, or the analysis program itself — creating the workspace on first use and keeping every earlier revision readable.",
+      "behavior": "Creates the workspace if none exists for case_reference, then appends revision_number = previous maximum + 1 for relative_path (201-create semantics on a new path, 200-overwrite semantics on an existing one) and marks the previous current revision is_current=false without deleting it. Refusals, leaving state unchanged: blank case_reference -> case_reference_invalid; absolute path, a path with any '..' segment, an empty path, a trailing slash or the workspace root itself -> path_outside_workspace; empty content -> invalid_argument; content_kind other than text|base64, media_type outside text/csv, text/x-python, image/png, application/json, text/plain, or base64 content that does not decode -> invalid_argument; decoded content larger than 1048576 bytes -> output_limit_exceeded. source_reference is stored verbatim and never validated. When media_type is omitted it is inferred from the extension (.py -> text/x-python, .csv -> text/csv, .png -> image/png, .json -> application/json, otherwise text/plain). Side effects: workspace created_at/last_modified_at/file_count, and the new revision with origin placed and status placed. Placing a revision at a path a run previously deleted makes it current again.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case reference the file belongs to; the workspace is created under cases/<case_reference>/ if absent.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Path inside the workspace root, e.g. analyze.py or input/dwell_by_terminal_reason.csv; forward slashes, no leading slash, no '..'.",
+          "name": "relative_path",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "File bytes as UTF-8 text when content_kind is text, base64 when it is base64.",
+          "name": "content",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "text or base64; default text.",
+          "enum": [
+            "text",
+            "base64"
+          ],
+          "name": "content_kind",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "One of text/csv, text/x-python, image/png, application/json, text/plain; omitted infers it from the extension.",
+          "enum": [
+            "text/csv",
+            "text/x-python",
+            "image/png",
+            "application/json",
+            "text/plain",
+            null
+          ],
+          "nullable": true,
+          "name": "media_type",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Upstream reference the values came from, e.g. a query version or calculator reference; carried verbatim into run manifests.",
+          "nullable": true,
+          "name": "source_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "workspace_created": true,
+            "previous_revision_number": null,
+            "file": {
+              "relative_path": "input/dwell_by_terminal_reason.csv",
+              "file_revision_reference": "fr_000003",
+              "revision_number": 1,
+              "case_reference": "HAL-2026-Q2-001",
+              "content_kind": "text",
+              "media_type": "text/csv",
+              "size_bytes": 412,
+              "sha256": "5c1f8a0d3e7b2469c8a1f0b7d3e5926c4a8f1b0d7c3e6a92b5d8f4c1a7e0b369",
+              "origin": "placed",
+              "source_reference": "qv_HAL-2026-Q2-001_0002",
+              "status": "placed",
+              "is_current": true,
+              "placed_at": "2026-07-20T14:31:07.882Z"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_run_output",
+      "goal": "Returns the real stdout or stderr text of one run with byte and line counts and a truncation flag, so a failed run's error text (for example a renamed column) can be read and quoted before the input is fixed and the program rerun.",
+      "behavior": "Reads only. Returns the retained text of the requested stream, plus byte_count and line_count of the original stream and truncated. When the original exceeded the 20000-byte retained limit the text holds the first and last 4000 characters joined by '... [truncated] ...' and truncated is true. An empty stream returns text '' with zero counts. Refusals: blank case_reference -> case_reference_invalid; unknown run or a run of another case -> run_not_found; stream other than stdout or stderr -> invalid_argument.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case the run belongs to.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Run whose capture is read, e.g. run_000001.",
+          "name": "run_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "stdout or stderr; default stdout.",
+          "enum": [
+            "stdout",
+            "stderr"
+          ],
+          "name": "stream",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "run_reference": "run_000001",
+            "case_reference": "HAL-2026-Q2-001",
+            "stream": "stderr",
+            "text": "Traceback (most recent call last):\n  File \"analyze.py\", line 24, in <module>\nKeyError: missing required column 'terminal_code' (expected 'terminal')\n",
+            "byte_count": 158,
+            "line_count": 4,
+            "truncated": false,
+            "captured_at": "2026-07-21T14:39:22.807Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "run_analysis",
+      "goal": "Executes the analysis program in the case working directory and returns the finished run: exit status, stdout, stderr, timing and the files it created, changed or deleted — the evidence that the per-terminal CSV and chart images actually exist and the source of a failed run's real error text.",
+      "behavior": "Preconditions: the case workspace must exist and hold a current revision of the program path named as the first argument (default analyze.py) -> otherwise refused with workspace_not_found or command_not_found and no run record is written. A command other than python3 is not runnable: it is still recorded as a run with exit_code 127, status failed and stderr 'python3: command not found'. The call freezes the input manifest from the current non-voided files, executes synchronously with the workspace root as working directory, and returns the finished run with stdout and stderr text, change list and input manifest; the returned run is the same object get_run reads. Program contract (simulator adaptation, not a vendor fact): python3 <program> [--input <path>] [--out-dir <dir>] [--fail-on-empty]. The input CSV (default input/dwell_by_terminal_reason.csv) must have a header containing terminal, reason_code, dwell_hours and shipment_count; a missing or renamed column exits 1 with stderr naming it; a missing input or unknown option exits 2; a data row whose dwell_hours is not numeric exits 3 with the line number; a blank reason_code is a legitimate group labelled '(blank)'. On exit 0 the program writes <out-dir>/dwell_by_terminal.csv (header terminal,reason_code,dwell_hours,shipment_count,weighted_dwell_hours) and <out-dir>/dwell_<TERMINAL>.png per terminal, and appends to <out-dir>/analyze.log; those appear as added/modified files. If duration_ms exceeds timeout_seconds the run is recorded as timed_out with exit_code 124, duration exactly timeout_seconds x 1000 and no files written. Concurrent runs for the same case are not possible: a call while another call for that case is still executing is refused with run_in_progress and writes nothing. Refusals: blank case_reference -> case_reference_invalid; non-integer or out-of-range timeout_seconds (1-600) -> invalid_argument; supersedes_run_reference from another case or unknown -> invalid_argument. Side effects: run record, two captures, change list, generated file revisions with origin generated, input revisions marked used, workspace run_count/last_run_reference, and supersession links when a successful run names a supersedes_run_reference.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case whose workspace is the working directory.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Executable; only python3 runs the simulated analysis program, any other value is recorded as a failed run with exit 127.",
+          "name": "command",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Arguments after the executable; the first is the program file inside the workspace, e.g. [\"analyze.py\", \"--input\", \"input/dwell_by_terminal_reason.csv\", \"--out-dir\", \"out\"]. Only --input, --out-dir and --fail-on-empty are accepted.",
+          "items": {
+            "type": "string"
+          },
+          "name": "args",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Simulated run budget in seconds, 1-600; a run whose derived duration exceeds it is recorded as timed_out with exit 124. Default 60.",
+          "name": "timeout_seconds",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Earlier run of the same case this attempt replaces; it is marked superseded only if this run succeeds.",
+          "nullable": true,
+          "name": "supersedes_run_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "run_reference": "run_000002",
+            "case_reference": "HAL-2026-Q2-001",
+            "attempt_number": 2,
+            "command_line": "python3 analyze.py --input input/dwell_by_terminal_reason.csv --out-dir out",
+            "command": "python3",
+            "args": [
+              "analyze.py",
+              "--input",
+              "input/dwell_by_terminal_reason.csv",
+              "--out-dir",
+              "out"
+            ],
+            "working_directory": "cases/HAL-2026-Q2-001/",
+            "status": "succeeded",
+            "exit_code": 0,
+            "started_at": "2026-07-21T14:52:03.140Z",
+            "ended_at": "2026-07-21T14:52:04.420Z",
+            "duration_ms": 1280,
+            "input_manifest": [
+              {
+                "relative_path": "analyze.py",
+                "file_revision_reference": "fr_000001",
+                "sha256": "9f2c0d7a3b1e4c58a0d6f2b9c1e7a48d3f6b0c92e1a4d7b83c5f9a0e2d6b4c17",
+                "source_reference": null
+              },
+              {
+                "relative_path": "input/dwell_by_terminal_reason.csv",
+                "file_revision_reference": "fr_000009",
+                "sha256": "b71e0c9a4d2f8631c0e5a7b9d1f3e84620c9b5a7e3d1f8624a0c9b5e7d3f1a862",
+                "source_reference": "qv_HAL-2026-Q2-001_0004"
+              }
+            ],
+            "stdout": "parsed 9 rows from input/dwell_by_terminal_reason.csv\nwrote out/dwell_by_terminal.csv (9 rows)\nwrote out/dwell_DUL.png\nwrote out/dwell_SUP.png\n",
+            "stderr": "",
+            "changes": [
+              {
+                "relative_path": "out/analyze.log",
+                "change_kind": "added",
+                "size_bytes": 186,
+                "sha256_after": "1a4d7c0e9b2f5638c1a0e7b4d2f8c6395a1b0e7d4c2f8a63b9d5e1c7a0f4b283",
+                "file_revision_reference": "fr_000010"
+              },
+              {
+                "relative_path": "out/dwell_by_terminal.csv",
+                "change_kind": "added",
+                "size_bytes": 274,
+                "sha256_after": "3e7f1a9c2b5d8406c9a3f1e7b0d2c4a685e9f1b3d7c0a2e486f9b1d5c3a7e0f2",
+                "file_revision_reference": "fr_000011"
+              },
+              {
+                "relative_path": "out/dwell_DUL.png",
+                "change_kind": "added",
+                "size_bytes": 812,
+                "sha256_after": "7b0d3f1a5c9e28406a1f3b7d0e5c9a2486d1b3f7a0e2c4b8d6f9a1c3e5b7d0f2",
+                "file_revision_reference": "fr_000012"
+              }
+            ],
+            "change_count": 3,
+            "output_truncated": false,
+            "supersedes_run_reference": "run_000001",
+            "superseded_by_run_reference": null,
+            "voided": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_file_revision",
+      "goal": "Retires a wrong or abandoned placed file revision with a stated reason before any run consumes it, so a known-bad input never becomes a run's pinned evidence and the corrected revision stands alone as current.",
+      "behavior": "Voids exactly one revision: revision_number must identify a placed-origin revision whose status is still placed. Effect: status becomes voided, is_current becomes false, void_reason_code and voided_at are set, and workspace last_modified_at/file_count are refreshed. Refusals leaving state unchanged: blank case_reference -> case_reference_invalid; unknown workspace -> workspace_not_found; unknown path or revision -> file_not_found / revision_not_found; reason_code outside wrong_input_file, wrong_case_reference, superseded_by_rerun, abandoned_premise -> invalid_argument; a revision already consumed by a run (status used) or generated by a run -> revision_immutable; a revision already voided -> revision_already_voided. After voiding, placing a corrected revision at the same path is the only way to restore a current file there, and a run started before the void keeps its original manifest.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case whose workspace holds the revision.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Path of the revision to void.",
+          "name": "relative_path",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "1-based revision number to void.",
+          "name": "revision_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "wrong_input_file, wrong_case_reference, superseded_by_rerun or abandoned_premise.",
+          "enum": [
+            "wrong_input_file",
+            "wrong_case_reference",
+            "superseded_by_rerun",
+            "abandoned_premise"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional operator note stored with the void, e.g. 'Superior rows carried DUL'.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_reference": "HAL-2026-Q2-001",
+            "relative_path": "input/dwell_by_terminal_reason.csv",
+            "revision_number": 1,
+            "file_revision_reference": "fr_000003",
+            "status": "voided",
+            "is_current": false,
+            "void_reason_code": "wrong_input_file",
+            "voided_at": "2026-07-20T14:44:51.630Z",
+            "note": "DUL/SUP totals were swapped in the handed-over file.",
+            "current_revision_number": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_run",
+      "goal": "Retires a run built on a wrong input file, a mistaken case reference or an abandoned premise with a stated reason, so the delivery lead never cites a stale run while the run, its captures and its change list stay readable.",
+      "behavior": "Marks the run voided with void_reason_code, voided_at and note; the record, its captures and its change list remain readable and are never deleted. If the voided run was the workspace's current_successful_run_reference, that pointer falls back to the latest remaining succeeded run that is neither voided nor superseded, else null. Refusals leaving state unchanged: blank case_reference -> case_reference_invalid; unknown run or a run of another case -> run_not_found; reason_code outside wrong_input_file, wrong_case_reference, superseded_by_rerun, abandoned_premise -> invalid_argument; a run already voided -> run_already_voided. Superseding a run is not this call: it happens when a later successful run names it in supersedes_run_reference, and it stays readable as before.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case the run belongs to.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Run to retire, e.g. run_000003.",
+          "name": "run_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "wrong_input_file, wrong_case_reference, superseded_by_rerun or abandoned_premise.",
+          "enum": [
+            "wrong_input_file",
+            "wrong_case_reference",
+            "superseded_by_rerun",
+            "abandoned_premise"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional operator note stored with the void.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "run_reference": "run_000003",
+            "case_reference": "HAL-2026-Q2-001",
+            "status": "succeeded",
+            "exit_code": 0,
+            "voided": true,
+            "void_reason_code": "abandoned_premise",
+            "voided_at": "2026-07-22T15:10:44.092Z",
+            "note": "Superseded query premise; figures quoted from run_000004.",
+            "current_successful_run_reference": "run_000002"
+          }
+        }
+      ]
+    }
+  ]
+}

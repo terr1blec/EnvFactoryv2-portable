@@ -1,0 +1,2543 @@
+{
+  "name": "BriefDesk",
+  "description": "The engagement manager's client-and-brief desk at Bellwether Data Workshop, Duluth: registers client organizations and contacts, opens engagement cases with the analysis window, terminal and reason-code scope, capture and reporting units and deliverable commitments, issues numbered brief versions, and records delivery acknowledgement, client acceptance and revision requests.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "ClientOrganization",
+      "role": "The client of record for whom engagement cases are opened; owns contacts and cases and supplies the client_reference that contacts and cases cite.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_client_organization with a client_reference allocated once and immutable; corrected or archived by update_client_organization with a stated reason, each correction appending a revision so earlier values stay readable; read by list_client_organizations. Archiving is the only retirement path: archived clients keep their contacts and cases readable but refuse new contacts and new cases.",
+      "fields": [
+        {
+          "name": "client_reference",
+          "type": "string",
+          "description": "Desk identifier CLI-NNNN, allocated once at creation, never reused, cited by contacts and cases."
+        },
+        {
+          "name": "legal_name",
+          "type": "string",
+          "description": "Registered legal name, e.g. Halverson Freight."
+        },
+        {
+          "name": "short_name",
+          "type": "string",
+          "description": "Short working name used in lists, e.g. Halverson."
+        },
+        {
+          "name": "sector",
+          "type": "string",
+          "description": "Industry descriptor, e.g. regional less-than-truckload carrier."
+        },
+        {
+          "name": "city",
+          "type": "string",
+          "description": "Head-office city, e.g. Duluth."
+        },
+        {
+          "name": "region",
+          "type": "string",
+          "description": "State or province, e.g. Minnesota."
+        },
+        {
+          "name": "country",
+          "type": "string",
+          "description": "Country name, e.g. USA."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "ISO 4217 code; only USD is supported on this desk, all engagement amounts are USD."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "active or archived; archived replaces deletion and blocks new contacts and cases."
+        },
+        {
+          "name": "revisions",
+          "type": "array",
+          "description": "Append-only correction log, each entry {revised_at, change_reason, changed_fields, previous_values}, written by update_client_organization so superseded values remain readable."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "RFC 3339 UTC instant the client was registered, from the desk clock."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "RFC 3339 UTC instant of the most recent correction or status change."
+        }
+      ]
+    },
+    {
+      "name": "ClientContact",
+      "role": "A named person at the client whom the desk addresses; supplies the recipient of a delivery acknowledgement and the stated-by party of an acceptance or revision request.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_client_contact as active; corrected by update_client_contact with a stated reason (revision appended) or superseded by an explicitly named replacement contact. Superseded contacts stay readable, keep the acknowledgements and responses that name them, and can no longer receive deliveries or state responses.",
+      "fields": [
+        {
+          "name": "contact_reference",
+          "type": "string",
+          "description": "Desk identifier CON-NNNN, allocated once at creation."
+        },
+        {
+          "name": "client_reference",
+          "type": "string",
+          "description": "The client organization this person belongs to."
+        },
+        {
+          "name": "role_code",
+          "type": "string",
+          "description": "engagement_sponsor, data_owner, finance or other, from the reference catalogue; data_owner is the traffic manager who reports corrected inputs."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Person's full name."
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Email address, unique among a client's active contacts."
+        },
+        {
+          "name": "phone",
+          "type": "string",
+          "description": "Telephone number as supplied."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "active or superseded; superseded contacts are readable but unusable for new records."
+        },
+        {
+          "name": "superseded_by",
+          "type": "string",
+          "description": "contact_reference of the active replacement, or null while active."
+        },
+        {
+          "name": "superseded_at",
+          "type": "string",
+          "description": "RFC 3339 UTC instant the contact was superseded, or null."
+        },
+        {
+          "name": "revisions",
+          "type": "array",
+          "description": "Correction log entries {revised_at, change_reason, changed_fields, previous_values} written by update_client_contact."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "RFC 3339 UTC instant the contact was created."
+        }
+      ]
+    },
+    {
+      "name": "EngagementCase",
+      "role": "The case of record and the shared handoff key: it carries the case_reference every other member cites and the lifecycle status that gates amendments, delivery acknowledgements and client responses.",
+      "visibility": "direct",
+      "lifecycle": "Opened by open_engagement_case together with brief version 1; the case_reference is allocated once and never reused, even after voiding. Status moves open to awaiting_client on a delivery acknowledgement, to accepted on an acceptance, to revision_requested when an open revision request names a delivered version, then to closed by close_engagement_case, or to voided by void_engagement_case. Closed and voided cases refuse amendments, acknowledgements and responses but stay readable with all brief versions and events.",
+      "fields": [
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "CASE-YYYY-NNNN, allocated once at open, immutable and never reallocated after voiding; the value DataShelf, QueryBench, CalcDesk, Workbench and ReportDesk cite."
+        },
+        {
+          "name": "client_reference",
+          "type": "string",
+          "description": "The client organization the case belongs to."
+        },
+        {
+          "name": "engagement_title",
+          "type": "string",
+          "description": "Short description of the engagement, e.g. Halverson Freight Q2 2026 crossdock dwell."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "open, awaiting_client, revision_requested, accepted, closed or voided."
+        },
+        {
+          "name": "current_brief_version",
+          "type": "integer",
+          "description": "Version number of the brief currently in force; advanced only by amend_case_brief."
+        },
+        {
+          "name": "opened_at",
+          "type": "string",
+          "description": "RFC 3339 UTC instant the case and brief version 1 were issued, from the desk clock."
+        },
+        {
+          "name": "closed_at",
+          "type": "string",
+          "description": "RFC 3339 UTC instant of closing or voiding, or null."
+        },
+        {
+          "name": "void_reason_code",
+          "type": "string",
+          "description": "wrong_client, duplicate_case, withdrawn_by_client or other; null unless voided."
+        },
+        {
+          "name": "void_note",
+          "type": "string",
+          "description": "Required explanatory text supplied when the case was voided; null otherwise."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "RFC 3339 UTC instant of creation."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "RFC 3339 UTC instant of the last status or brief change."
+        }
+      ]
+    },
+    {
+      "name": "BriefVersion",
+      "role": "Numbered, immutable snapshot of what the engagement manager committed to (window, terminal scope, reason-code scope, units, deliverables and due instants); the only way to change a case's brief is to issue a new version.",
+      "visibility": "direct",
+      "lifecycle": "Version 1 is created with the case by open_engagement_case; version n+1 is created by amend_case_brief with a change_reason, superseding but never editing version n, and the case's current_brief_version advances. Each version is readable by get_brief_version and echoed as the current brief by get_engagement_case; superseded versions stay readable forever.",
+      "fields": [
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Brief version number, starting at 1 and increasing by one per amendment; identity is case_reference + version."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "RFC 3339 UTC instant the version was issued, from the desk clock."
+        },
+        {
+          "name": "change_reason",
+          "type": "string",
+          "description": "Why this version exists; for version 1 the opening brief statement, for n+1 the stated reason for the change."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "The version this one replaces; null for version 1."
+        },
+        {
+          "name": "client_request_reference",
+          "type": "string",
+          "description": "RSP reference of the open client request that prompted this version, or null; required when the case has an open revision request."
+        },
+        {
+          "name": "analysis_window_start",
+          "type": "string",
+          "description": "Inclusive first calendar date of the analysis window (ISO date), e.g. 2026-04-01, interpreted in engagement_time_zone."
+        },
+        {
+          "name": "analysis_window_end",
+          "type": "string",
+          "description": "Inclusive last calendar date of the analysis window (ISO date), e.g. 2026-06-30; never earlier than the start."
+        },
+        {
+          "name": "engagement_time_zone",
+          "type": "string",
+          "description": "IANA zone the window and due times are read in, e.g. America/Chicago."
+        },
+        {
+          "name": "dwell_capture_unit",
+          "type": "string",
+          "description": "Unit the source captures dwell in: minutes or hours (minutes for this engagement)."
+        },
+        {
+          "name": "dwell_reporting_unit",
+          "type": "string",
+          "description": "Unit the client reads dwell in: minutes or hours (hours for this engagement); must share the time dimension with the capture unit."
+        },
+        {
+          "name": "weight_unit",
+          "type": "string",
+          "description": "Weight unit: pounds or kilograms (pounds for this engagement)."
+        },
+        {
+          "name": "distance_unit",
+          "type": "string",
+          "description": "Distance unit: miles or kilometres (miles for this engagement)."
+        },
+        {
+          "name": "terminal_scope",
+          "type": "array",
+          "description": "Ordered list of {terminal_code (uppercase, unique in this version), terminal_name, sequence}; the closed terminal scope peers report against, e.g. DUL/Duluth, SUP/Superior, CLQ/Cloquet."
+        },
+        {
+          "name": "reason_code_scope",
+          "type": "array",
+          "description": "List of {reason_code (uppercase, unique in this version, except the documented blank category whose code is exactly \"blank\"), description, allows_blank}; e.g. WX, DRV, DOCK, MECH, CUST plus one blank entry with allows_blank true."
+        },
+        {
+          "name": "deliverables",
+          "type": "array",
+          "description": "List of {deliverable_code (unique, e.g. workbook, pdf), format_code (xlsx|pdf), media_type, quantity, due_local_date (ISO date), due_local_time (HH:MM 24h), due_time_zone (IANA), due_utc (RFC 3339 instant resolved from the zone offset for that date), outside_workshop_hours (true when the local due time falls outside 08:30-17:30 Monday-Friday), acceptance_note}."
+        },
+        {
+          "name": "in_scope_note",
+          "type": "string",
+          "description": "Free statement of what the analysis covers, recorded at issuance and retained per version; null when omitted."
+        }
+      ]
+    },
+    {
+      "name": "DeliveryAcknowledgement",
+      "role": "The desk's own evidence that a named delivered artifact version actually reached a named client contact; it is the precondition for any acceptance of that version.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_delivery_acknowledgement; it is the only evidence that a delivery happened, so a caller's claim alone cannot satisfy acceptance. It is retired (never deleted) by void_client_record with record_type delivery_acknowledgement, which blocks acceptance of that version until a valid acknowledgement exists.",
+      "fields": [
+        {
+          "name": "delivery_reference",
+          "type": "string",
+          "description": "Desk identifier DEL-NNNN, allocated once at creation."
+        },
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "The case the delivery belongs to."
+        },
+        {
+          "name": "deliverable_version_reference",
+          "type": "string",
+          "description": "Opaque ReportDesk reference for the delivered artifact version, e.g. DLVR-2026-001; stored verbatim, unique among non-voided acknowledgements on the case."
+        },
+        {
+          "name": "recipient_contact_reference",
+          "type": "string",
+          "description": "Active contact of the case's client who received the artifact."
+        },
+        {
+          "name": "delivered_at",
+          "type": "string",
+          "description": "RFC 3339 UTC instant the artifact reached the recipient; not before the case opened_at and not after the desk clock."
+        },
+        {
+          "name": "method_code",
+          "type": "string",
+          "description": "email or secure_link."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "RFC 3339 UTC instant the desk recorded the acknowledgement, from the desk clock."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Delivery note recorded with the acknowledgement (e.g. the message subject); null when omitted."
+        },
+        {
+          "name": "voided_at",
+          "type": "string",
+          "description": "RFC 3339 UTC instant the acknowledgement was retired, or null while valid."
+        },
+        {
+          "name": "void_reason",
+          "type": "string",
+          "description": "mis_keyed, wrong_recipient, wrong_version, duplicate_record or other; null while valid."
+        }
+      ]
+    },
+    {
+      "name": "ClientResponse",
+      "role": "The client's acceptance of a delivered version or a revision request/correction on the case; the record that moves a case to accepted or revision_requested and supplies the request reference a superseding dataset version or brief version cites.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_client_acceptance (response_type accepted) or record_client_revision_request (response_type revision_requested, with or without a delivered version). An open revision request is closed by resolve_client_request as addressed or withdrawn, or automatically marked addressed by amend_case_brief when that amendment cites it. A mis-recorded response is retired by void_client_record. All states stay readable.",
+      "fields": [
+        {
+          "name": "response_reference",
+          "type": "string",
+          "description": "Desk identifier RSP-NNNN, allocated once at creation; the value a corrected dataset version or amended brief cites."
+        },
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "The case the response belongs to."
+        },
+        {
+          "name": "response_type",
+          "type": "string",
+          "description": "accepted or revision_requested."
+        },
+        {
+          "name": "deliverable_version_reference",
+          "type": "string",
+          "description": "Opaque delivered-version reference the response is about; null for a mid-engagement correction raised before anything was delivered."
+        },
+        {
+          "name": "stated_by_contact_reference",
+          "type": "string",
+          "description": "Active contact of the client who stated the response."
+        },
+        {
+          "name": "stated_at",
+          "type": "string",
+          "description": "RFC 3339 UTC instant the client stated the response; not before the case opened_at, not before the acknowledged delivered_at when a version is named, and not after the desk clock."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "RFC 3339 UTC instant the desk recorded the response, from the desk clock."
+        },
+        {
+          "name": "request_category",
+          "type": "string",
+          "description": "For revision requests: data_correction, scope_change, deadline_change or other; null for an acceptance."
+        },
+        {
+          "name": "reason_text",
+          "type": "string",
+          "description": "The client's stated reason; required for a revision request."
+        },
+        {
+          "name": "affected_area",
+          "type": "string",
+          "description": "What the request is about, e.g. \"Superior crossdock rows coded DUL\"; null when omitted."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "open (revision request awaiting action), addressed (resolved, or an acceptance which has nothing pending) or withdrawn (client retracted it); voided records keep their status plus voided_at."
+        },
+        {
+          "name": "addressed_by_brief_version",
+          "type": "integer",
+          "description": "Brief version that answered the request, when the resolution was an amendment; null otherwise."
+        },
+        {
+          "name": "resolution_reason",
+          "type": "string",
+          "description": "Text supplied when the request was marked addressed or withdrawn; null while open."
+        },
+        {
+          "name": "voided_at",
+          "type": "string",
+          "description": "RFC 3339 UTC instant a mis-recorded response was retired, or null."
+        },
+        {
+          "name": "void_reason",
+          "type": "string",
+          "description": "mis_keyed, wrong_recipient, wrong_version, duplicate_record or other; null unless voided."
+        }
+      ]
+    },
+    {
+      "name": "CaseEvent",
+      "role": "Append-only audit of every write on the desk, so the case's history of brief versions, deliveries, responses and status changes can be reconstructed with peer references.",
+      "visibility": "direct",
+      "lifecycle": "Appended by every mutating tool; never edited or deleted, and voiding is itself an event. Read chronologically by list_case_events. Events written for client and contact records before any case exists carry case_reference null and name the client or contact in subject_reference.",
+      "fields": [
+        {
+          "name": "event_reference",
+          "type": "string",
+          "description": "EVT-NNNNNN, monotonically increasing per write."
+        },
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "Case the event concerns, or null for client/contact registration and correction."
+        },
+        {
+          "name": "event_type",
+          "type": "string",
+          "description": "client_created, client_updated, contact_created, contact_updated, case_opened, brief_amended, delivery_acknowledged, acceptance_recorded, revision_requested, request_resolved, record_voided, case_closed or case_voided."
+        },
+        {
+          "name": "subject_reference",
+          "type": "string",
+          "description": "Reference of the record the event wrote: case, brief (CASE-...-v2), delivery, response, client or contact."
+        },
+        {
+          "name": "occurred_at",
+          "type": "string",
+          "description": "RFC 3339 UTC instant of the write, from the desk clock."
+        },
+        {
+          "name": "local_time",
+          "type": "string",
+          "description": "The same instant rendered in the engagement or desk time zone, e.g. 2026-07-20T09:00:00-05:00."
+        },
+        {
+          "name": "actor",
+          "type": "string",
+          "description": "The signed-in engagement manager this desk serves."
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Change reason, void reason or resolution reason supplied with the write; null when none was required."
+        },
+        {
+          "name": "changed_fields",
+          "type": "array",
+          "description": "Field names the write changed, empty for pure creations beyond the created record."
+        },
+        {
+          "name": "peer_reference",
+          "type": "string",
+          "description": "Opaque peer value involved, e.g. the deliverable version or client request reference; null when none."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "amend_case_brief",
+      "goal": "Issue brief version n+1 with a stated change reason when the window, terminal scope, reason-code scope, units or due date must change, without editing any earlier version; it is the only route to change an open case's brief.",
+      "behavior": "Preconditions: the case exists and is not closed or voided; the supplied change_reason is non-empty. The new version copies any field not supplied from the current version, then applies the same validations as open_engagement_case to the resulting complete brief (window order, unique uppercase terminal and reason codes with at most one blank entry, dimensionally compatible units, at least one deliverable, and each deliverable's due_utc resolved from the zone offset in force on its local date and strictly after the desk clock). A supplied deliverable list replaces the previous list as a whole. When the case has an open revision request, client_request_reference must name that request; the amendment then records addressed_by_brief_version on it and marks it addressed. On success it stores the new immutable version, advances current_brief_version, sets updated_at and appends a brief_amended event citing the client request. Refuses a closed or voided case (case_not_amendable), a missing change_reason, invalid resulting fields, and a missing or non-open client_request_reference while a request is open.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case whose brief is amended, e.g. CASE-2026-0001.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the brief changes; stored on the new version and the event.",
+          "name": "change_reason",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "RSP reference of the open request this amendment answers.",
+          "nullable": true,
+          "name": "client_request_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New inclusive first date; omit to keep the current value.",
+          "nullable": true,
+          "name": "analysis_window_start",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New inclusive last date; omit to keep the current value.",
+          "nullable": true,
+          "name": "analysis_window_end",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New IANA engagement zone; omit to keep the current value.",
+          "nullable": true,
+          "name": "engagement_time_zone",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "minutes or hours; omit to keep the current value.",
+          "enum": [
+            "minutes",
+            "hours",
+            null
+          ],
+          "nullable": true,
+          "name": "dwell_capture_unit",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "minutes or hours; omit to keep the current value.",
+          "enum": [
+            "minutes",
+            "hours",
+            null
+          ],
+          "nullable": true,
+          "name": "dwell_reporting_unit",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "pounds or kilograms; omit to keep the current value.",
+          "enum": [
+            "pounds",
+            "kilograms",
+            null
+          ],
+          "nullable": true,
+          "name": "weight_unit",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "miles or kilometres; omit to keep the current value.",
+          "enum": [
+            "miles",
+            "kilometres",
+            null
+          ],
+          "nullable": true,
+          "name": "distance_unit",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Replacement list of {terminal_code, terminal_name, sequence}.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "integer",
+                "string"
+              ]
+            }
+          },
+          "nullable": true,
+          "name": "terminal_scope",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Replacement list of {reason_code, description, allows_blank}.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "boolean",
+                "string"
+              ]
+            }
+          },
+          "nullable": true,
+          "name": "reason_code_scope",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Replacement list of {deliverable_code, format_code, quantity, due_local_date, due_local_time, due_time_zone, acceptance_note}.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "integer",
+                "string",
+                "null"
+              ],
+              "nullable": true
+            }
+          },
+          "nullable": true,
+          "name": "deliverables",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement in-scope statement; omit to keep the current value.",
+          "nullable": true,
+          "name": "in_scope_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "success": true,
+            "case": {
+              "case_reference": "CASE-2026-0001",
+              "status": "revision_requested",
+              "current_brief_version": 2,
+              "updated_at": "2026-07-22T16:00:00+00:00"
+            },
+            "brief": {
+              "version": 2,
+              "supersedes_version": 1,
+              "change_reason": "Superior rows were miscoded DUL; Superior reported separately per RSP-0001",
+              "client_request_reference": "RSP-0001",
+              "analysis_window_start": "2026-04-01",
+              "analysis_window_end": "2026-06-30",
+              "terminal_scope": [
+                {
+                  "terminal_code": "DUL",
+                  "terminal_name": "Duluth",
+                  "sequence": 1
+                },
+                {
+                  "terminal_code": "SUP",
+                  "terminal_name": "Superior",
+                  "sequence": 2
+                },
+                {
+                  "terminal_code": "CLQ",
+                  "terminal_name": "Cloquet",
+                  "sequence": 3
+                }
+              ],
+              "deliverables": [
+                {
+                  "deliverable_code": "workbook",
+                  "format_code": "xlsx",
+                  "due_local_date": "2026-07-24",
+                  "due_local_time": "17:00",
+                  "due_time_zone": "America/Chicago",
+                  "due_utc": "2026-07-24T22:00:00+00:00",
+                  "outside_workshop_hours": false
+                }
+              ]
+            },
+            "client_request": {
+              "response_reference": "RSP-0001",
+              "status": "addressed",
+              "addressed_by_brief_version": 2
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "client_request_required",
+              "message": "CASE-2026-0001 has open revision request RSP-0001; cite it as client_request_reference.",
+              "field": "client_request_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "close_engagement_case",
+      "goal": "Close a completed case after the client has accepted the delivered version, ending the engagement while keeping the case, its brief versions, deliveries and responses readable.",
+      "behavior": "Preconditions: the case exists, is not already closed or voided, and its status is accepted. Sets status closed and closed_at from the desk clock, refreshes updated_at and appends a case_closed event. No revision request may still be open on the case. Refuses case_not_found, case_already_closed, case_voided, case_not_accepted and open_revision_request_exists.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case to close, e.g. CASE-2026-0001.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional closing statement stored on the event.",
+          "nullable": true,
+          "name": "closure_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "success": true,
+            "case": {
+              "case_reference": "CASE-2026-0001",
+              "client_reference": "CLI-0001",
+              "engagement_title": "Halverson Freight Q2 2026 crossdock dwell",
+              "status": "closed",
+              "current_brief_version": 1,
+              "opened_at": "2026-07-20T14:12:00+00:00",
+              "closed_at": "2026-07-24T15:30:00+00:00",
+              "void_reason_code": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "case_not_accepted",
+              "message": "CASE-2026-0001 is awaiting_client; only an accepted case can be closed.",
+              "field": "case_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_client_contact",
+      "goal": "Add a named person at a client — sponsor, data owner (traffic manager) or finance contact — so a case can be opened and later deliveries and responses can name a real recipient.",
+      "behavior": "Creates an active contact CON-NNNN under the given non-archived client and appends a contact_created CaseEvent (case_reference null). role_code must be from the contact_roles catalogue. Refuses an unknown or archived client, a blank name, a malformed email, and a duplicate email already used by an active contact of the same client (duplicate_contact).",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Client the person belongs to, from create_client_organization.",
+          "name": "client_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "engagement_sponsor, data_owner (traffic manager), finance or other.",
+          "enum": [
+            "engagement_sponsor",
+            "data_owner",
+            "finance",
+            "other"
+          ],
+          "name": "role_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Person's full name.",
+          "name": "name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Email address used for delivery and correspondence.",
+          "name": "email",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Telephone number as supplied, e.g. +1-218-555-0142.",
+          "name": "phone",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "success": true,
+            "contact": {
+              "contact_reference": "CON-0002",
+              "client_reference": "CLI-0001",
+              "role_code": "data_owner",
+              "name": "Dana Whitcomb",
+              "email": "dana.whitcomb@halversonfreight.com",
+              "phone": "+1-218-555-0142",
+              "status": "active",
+              "superseded_by": null,
+              "superseded_at": null,
+              "created_at": "2026-07-20T14:05:00+00:00"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "duplicate_contact",
+              "message": "An active contact with this email already exists as CON-0002.",
+              "field": "email"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_client_organization",
+      "goal": "Register the client of record so contacts and the engagement case can cite its client_reference; the operator calls it before creating any contact or case.",
+      "behavior": "Creates an active client with a new CLI-NNNN reference, created_at/updated_at from the desk clock, and appends a client_created CaseEvent (case_reference null, subject_reference = the new client). Refuses a blank legal_name, a currency other than USD (unsupported_currency), and a likely duplicate — same legal_name and city, case-insensitive, among non-archived clients — returning duplicate_client with the existing client_reference in the message and creating nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Registered legal name, e.g. Halverson Freight.",
+          "name": "legal_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Short working name used in lists, e.g. Halverson.",
+          "name": "short_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Industry descriptor, e.g. regional less-than-truckload carrier.",
+          "name": "sector",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Head-office city, e.g. Duluth.",
+          "name": "city",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "State or province, e.g. Minnesota.",
+          "name": "region",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Country name, e.g. USA.",
+          "name": "country",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 4217 code; USD is the only supported value.",
+          "name": "currency",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "success": true,
+            "client": {
+              "client_reference": "CLI-0001",
+              "legal_name": "Halverson Freight",
+              "short_name": "Halverson",
+              "sector": "regional less-than-truckload carrier",
+              "city": "Duluth",
+              "region": "Minnesota",
+              "country": "USA",
+              "currency": "USD",
+              "status": "active",
+              "created_at": "2026-07-20T14:00:00+00:00",
+              "updated_at": "2026-07-20T14:00:00+00:00"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "duplicate_client",
+              "message": "An active client with this legal name and city already exists as CLI-0001; update that record instead.",
+              "field": "legal_name"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_brief_version",
+      "goal": "Read one exact brief version so the operator and peers can see what was committed at any point in the engagement, including a superseded version.",
+      "behavior": "Pure read by case_reference plus version. Returns that immutable version with its resolved due_utc values and outside_workshop_hours flags, plus is_current (true when the version equals the case's current_brief_version). Refuses an unknown case (case_not_found) or a version the case never issued (brief_version_not_found).",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case the brief belongs to, e.g. CASE-2026-0001.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Brief version number starting at 1.",
+          "name": "version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_reference": "CASE-2026-0001",
+            "is_current": false,
+            "brief": {
+              "version": 1,
+              "supersedes_version": null,
+              "created_at": "2026-07-20T14:12:00+00:00",
+              "change_reason": "Opening brief",
+              "client_request_reference": null,
+              "analysis_window_start": "2026-04-01",
+              "analysis_window_end": "2026-06-30",
+              "engagement_time_zone": "America/Chicago",
+              "dwell_capture_unit": "minutes",
+              "dwell_reporting_unit": "hours",
+              "weight_unit": "pounds",
+              "distance_unit": "miles",
+              "terminal_scope": [
+                {
+                  "terminal_code": "DUL",
+                  "terminal_name": "Duluth",
+                  "sequence": 1
+                }
+              ],
+              "reason_code_scope": [
+                {
+                  "reason_code": "blank",
+                  "description": "client left the reason code empty",
+                  "allows_blank": true
+                }
+              ],
+              "deliverables": [
+                {
+                  "deliverable_code": "pdf",
+                  "format_code": "pdf",
+                  "media_type": "application/pdf",
+                  "quantity": 1,
+                  "due_local_date": "2026-07-24",
+                  "due_local_time": "17:00",
+                  "due_time_zone": "America/Chicago",
+                  "due_utc": "2026-07-24T22:00:00+00:00",
+                  "outside_workshop_hours": false,
+                  "acceptance_note": "Client signs off on the PDF"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_client_organization",
+      "goal": "Read one client with its contacts and revision history, so the operator can confirm the reference, pick an active recipient and see what was corrected.",
+      "behavior": "Pure read by client_reference. Returns the client, all its contacts including superseded ones (with superseded_by and the acknowledgements/responses that name them counted), and its revision log newest first. Refuses an unknown reference with client_not_found.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Reference of the client to read, e.g. CLI-0001.",
+          "name": "client_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "client": {
+              "client_reference": "CLI-0001",
+              "legal_name": "Halverson Freight",
+              "status": "active",
+              "currency": "USD",
+              "city": "Duluth",
+              "region": "Minnesota",
+              "country": "USA",
+              "created_at": "2026-07-20T14:00:00+00:00",
+              "updated_at": "2026-07-20T14:00:00+00:00"
+            },
+            "contacts": [
+              {
+                "contact_reference": "CON-0001",
+                "role_code": "engagement_sponsor",
+                "name": "Marta Halverson",
+                "email": "marta.halverson@halversonfreight.com",
+                "phone": "+1-218-555-0100",
+                "status": "active",
+                "superseded_by": null,
+                "created_at": "2026-07-20T14:03:00+00:00"
+              }
+            ],
+            "case_references": [
+              "CASE-2026-0001"
+            ],
+            "revisions": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_engagement_case",
+      "goal": "Read back one case with its current brief, open client requests and latest delivery and response pointers, so peers and the manager confirm the shared case reference, scope, units and due instants.",
+      "behavior": "Pure read by case_reference. Returns the case, its current brief version in full (including terminal_scope, reason_code_scope and each deliverable's resolved due_utc), every non-voided delivery acknowledgement with its deliverable_version_reference, all client responses newest first with status, the list of all brief versions (version, created_at, change_reason, supersedes_version), and the count of open revision requests. Refuses an unknown reference with case_not_found.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Reference allocated by open_engagement_case, e.g. CASE-2026-0001.",
+          "name": "case_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case": {
+              "case_reference": "CASE-2026-0001",
+              "client_reference": "CLI-0001",
+              "engagement_title": "Halverson Freight Q2 2026 crossdock dwell",
+              "status": "open",
+              "current_brief_version": 1,
+              "opened_at": "2026-07-20T14:12:00+00:00",
+              "closed_at": null
+            },
+            "brief": {
+              "version": 1,
+              "analysis_window_start": "2026-04-01",
+              "analysis_window_end": "2026-06-30",
+              "engagement_time_zone": "America/Chicago",
+              "dwell_capture_unit": "minutes",
+              "dwell_reporting_unit": "hours",
+              "weight_unit": "pounds",
+              "distance_unit": "miles",
+              "terminal_scope": [
+                {
+                  "terminal_code": "DUL",
+                  "terminal_name": "Duluth",
+                  "sequence": 1
+                }
+              ],
+              "reason_code_scope": [
+                {
+                  "reason_code": "WX",
+                  "description": "weather",
+                  "allows_blank": false
+                }
+              ],
+              "deliverables": [
+                {
+                  "deliverable_code": "workbook",
+                  "format_code": "xlsx",
+                  "due_local_date": "2026-07-24",
+                  "due_local_time": "17:00",
+                  "due_time_zone": "America/Chicago",
+                  "due_utc": "2026-07-24T22:00:00+00:00",
+                  "outside_workshop_hours": false
+                }
+              ]
+            },
+            "brief_versions": [
+              {
+                "version": 1,
+                "created_at": "2026-07-20T14:12:00+00:00",
+                "change_reason": "Opening brief",
+                "supersedes_version": null
+              }
+            ],
+            "deliveries": [],
+            "responses": [],
+            "open_revision_requests": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Return the desk's closed catalogues (units and conversion factors, deliverable formats and media types, time zones, contact roles, delivery methods, response types and request categories, case statuses and void reasons) so the operator picks codes rather than inventing them before any write.",
+      "behavior": "Pure read; no state change. With no `catalogue` argument it returns every catalogue; with one, only that catalogue. An unknown catalogue value is refused with invalid_catalogue and no state change. Unit factors are exact: pounds->kilograms 0.45359237, miles->kilometres 1.609344, hours->minutes 60. Terminal codes and reason codes are NOT in this catalogue because they are per-case scope recorded on the brief.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional single catalogue: units, deliverable_formats, time_zones, contact_roles, delivery_methods, response_types, request_categories, case_statuses or void_reasons. Omit for every catalogue.",
+          "nullable": true,
+          "name": "catalogue",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "units": [
+              {
+                "code": "minutes",
+                "dimension": "time",
+                "factor_to_base": 1
+              },
+              {
+                "code": "hours",
+                "dimension": "time",
+                "factor_to_base": 60
+              },
+              {
+                "code": "pounds",
+                "dimension": "mass",
+                "factor_to_base": 1
+              },
+              {
+                "code": "kilograms",
+                "dimension": "mass",
+                "factor_to_base": 0.45359237
+              },
+              {
+                "code": "miles",
+                "dimension": "length",
+                "factor_to_base": 1
+              },
+              {
+                "code": "kilometres",
+                "dimension": "length",
+                "factor_to_base": 1.609344
+              }
+            ],
+            "deliverable_formats": [
+              {
+                "format_code": "xlsx",
+                "media_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+              },
+              {
+                "format_code": "pdf",
+                "media_type": "application/pdf"
+              }
+            ],
+            "time_zones": [
+              {
+                "zone_id": "America/Chicago",
+                "label": "Central",
+                "utc_offset_july": "-05:00",
+                "utc_offset_january": "-06:00"
+              }
+            ],
+            "contact_roles": [
+              "engagement_sponsor",
+              "data_owner",
+              "finance",
+              "other"
+            ],
+            "delivery_methods": [
+              "email",
+              "secure_link"
+            ],
+            "response_types": [
+              "accepted",
+              "revision_requested"
+            ],
+            "request_categories": [
+              "data_correction",
+              "scope_change",
+              "deadline_change",
+              "other"
+            ],
+            "case_statuses": [
+              "open",
+              "awaiting_client",
+              "revision_requested",
+              "accepted",
+              "closed",
+              "voided"
+            ],
+            "void_reasons": [
+              "mis_keyed",
+              "wrong_recipient",
+              "wrong_version",
+              "duplicate_record",
+              "other"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "invalid_catalogue",
+              "message": "Unknown catalogue 'billing_rates'.",
+              "field": "catalogue"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_case_events",
+      "goal": "Read the chronological audit of a case — or of the desk's client and contact registrations — so the manager can show every brief version, delivery, response, void and status change with its peer reference.",
+      "behavior": "Pure read. Requires case_reference unless include_desk_events is true, which also returns the client_created, client_updated, contact_created and contact_updated events that carry no case reference. Filters by event_type when supplied, orders oldest first, and supports paging; limit 1-200 default 50, offset default 0. Each event carries occurred_at in UTC and local_time in America/Chicago. Refuses case_not_found for an unknown case reference.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Case whose events are read; omit only when include_desk_events is true.",
+          "nullable": true,
+          "name": "case_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional single event type such as brief_amended or record_voided.",
+          "enum": [
+            "client_created",
+            "client_updated",
+            "contact_created",
+            "contact_updated",
+            "case_opened",
+            "brief_amended",
+            "delivery_acknowledged",
+            "acceptance_recorded",
+            "revision_requested",
+            "request_resolved",
+            "record_voided",
+            "case_closed",
+            "case_voided",
+            null
+          ],
+          "nullable": true,
+          "name": "event_type",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, also return client_created, client_updated, contact_created and contact_updated events, which carry no case reference.",
+          "name": "include_desk_events",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size 1-200; default 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of events to skip; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 2,
+            "limit": 50,
+            "offset": 0,
+            "events": [
+              {
+                "event_reference": "EVT-000003",
+                "case_reference": "CASE-2026-0001",
+                "event_type": "case_opened",
+                "subject_reference": "CASE-2026-0001-v1",
+                "occurred_at": "2026-07-20T14:12:00+00:00",
+                "local_time": "2026-07-20T09:12:00-05:00",
+                "actor": "engagement manager",
+                "reason": "Opening brief",
+                "changed_fields": [],
+                "peer_reference": null
+              },
+              {
+                "event_reference": "EVT-000007",
+                "case_reference": "CASE-2026-0001",
+                "event_type": "revision_requested",
+                "subject_reference": "RSP-0001",
+                "occurred_at": "2026-07-22T14:25:00+00:00",
+                "local_time": "2026-07-22T09:25:00-05:00",
+                "actor": "engagement manager",
+                "reason": "Shipments from the Superior crossdock were coded DUL in the export.",
+                "changed_fields": [
+                  "status"
+                ],
+                "peer_reference": "RSP-0001"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_client_organizations",
+      "goal": "Discover registered clients and their references before opening a case or adding a contact, including whether a client already exists.",
+      "behavior": "Pure read. Filters by a case-insensitive substring of legal_name, short_name or city when `query` is given, and excludes archived clients unless include_archived is true. Returns clients newest first with total count and paging; limit 1-100 default 20, offset default 0.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional case-insensitive substring of legal_name, short_name or city.",
+          "nullable": true,
+          "name": "query",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, archived clients are included; default false.",
+          "name": "include_archived",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size 1-100; default 20.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of matching clients to skip; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 1,
+            "limit": 20,
+            "offset": 0,
+            "clients": [
+              {
+                "client_reference": "CLI-0001",
+                "legal_name": "Halverson Freight",
+                "short_name": "Halverson",
+                "city": "Duluth",
+                "region": "Minnesota",
+                "country": "USA",
+                "currency": "USD",
+                "status": "active",
+                "created_at": "2026-07-20T14:00:00+00:00"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_engagement_cases",
+      "goal": "Discover cases and their references when the operator needs to find a case by client, status or date before amending, recording a response or delivering.",
+      "behavior": "Pure read. Filters by client_reference, status, an inclusive opened_at date range (opened_from/opened_to as ISO dates read in America/Chicago), an inclusive due_utc range (due_from/due_to as RFC 3339 instants matched against any current-brief deliverable), and a case-insensitive substring of case_reference or engagement_title in `query`. Returns cases newest first with case_reference, client_reference, engagement_title, status, current_brief_version, earliest current due_utc and open_revision_requests, plus total and paging; limit 1-100 default 20, offset default 0.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one client's cases.",
+          "nullable": true,
+          "name": "client_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "open, awaiting_client, revision_requested, accepted, closed or voided.",
+          "enum": [
+            "open",
+            "awaiting_client",
+            "revision_requested",
+            "accepted",
+            "closed",
+            "voided",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive earliest opened date, e.g. 2026-07-20.",
+          "nullable": true,
+          "name": "opened_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive latest opened date, e.g. 2026-07-31.",
+          "nullable": true,
+          "name": "opened_to",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "RFC 3339 instant; matches cases with a current deliverable due at or after it.",
+          "nullable": true,
+          "name": "due_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "RFC 3339 instant; matches cases with a current deliverable due at or before it.",
+          "nullable": true,
+          "name": "due_to",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Case-insensitive substring of case_reference or engagement_title.",
+          "nullable": true,
+          "name": "query",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size 1-100; default 20.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of matching cases to skip; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 1,
+            "limit": 20,
+            "offset": 0,
+            "cases": [
+              {
+                "case_reference": "CASE-2026-0001",
+                "client_reference": "CLI-0001",
+                "engagement_title": "Halverson Freight Q2 2026 crossdock dwell",
+                "status": "open",
+                "current_brief_version": 1,
+                "opened_at": "2026-07-20T14:12:00+00:00",
+                "next_due_utc": "2026-07-24T22:00:00+00:00",
+                "open_revision_requests": 0
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "open_engagement_case",
+      "goal": "Allocate the case_reference every peer cites and issue brief version 1 in one act, recording the analysis window, terminal scope, reason-code scope, units and deliverable commitments with their resolved due instants.",
+      "behavior": "Preconditions: the client exists and is active, and at least one active contact exists for that client. Validates the brief: analysis_window_start <= analysis_window_end; at least one terminal entry and at least one reason-code entry with terminal_code and reason_code uppercase and unique within the version (exactly one entry may use reason_code \"blank\" with allows_blank true, and any entry with allows_blank true must use \"blank\"); dwell_capture_unit and dwell_reporting_unit from the same dimension (minutes/hours), weight_unit pounds or kilograms, distance_unit miles or kilometres; at least one deliverable with format_code xlsx or pdf, quantity >= 1, a valid due_local_date/due_local_time/due_time_zone, and a due_utc resolved from the zone offset in force on that local date that is strictly after the desk clock. Each deliverable stores due_utc and outside_workshop_hours (true when the local due time is outside 08:30-17:30 Monday-Friday). On success it creates the case (status open, current_brief_version 1), brief version 1, and a case_opened event, and returns the case with its brief including resolved due_utc values. Refuses unknown/archived client, no active contact, reversed or empty window, empty/duplicate/mixed-case terminal or reason lists, dimensionally incompatible units, missing deliverables, a due instant not in the future, and a malformed IANA zone — with no state created and no reference consumed.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Active client the case is opened for, e.g. CLI-0001.",
+          "name": "client_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Short description, e.g. Halverson Freight Q2 2026 crossdock dwell.",
+          "name": "engagement_title",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "What the opening brief commits to, stored as version 1's reason.",
+          "name": "change_reason",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inclusive first date, e.g. 2026-04-01.",
+          "name": "analysis_window_start",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inclusive last date, e.g. 2026-06-30.",
+          "name": "analysis_window_end",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "IANA zone the window and due times are read in.",
+          "name": "engagement_time_zone",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "minutes or hours, the source dwell unit.",
+          "enum": [
+            "minutes",
+            "hours"
+          ],
+          "name": "dwell_capture_unit",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "minutes or hours, the unit the client reads.",
+          "enum": [
+            "minutes",
+            "hours"
+          ],
+          "name": "dwell_reporting_unit",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "pounds or kilograms.",
+          "enum": [
+            "pounds",
+            "kilograms"
+          ],
+          "name": "weight_unit",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "miles or kilometres.",
+          "enum": [
+            "miles",
+            "kilometres"
+          ],
+          "name": "distance_unit",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Objects {terminal_code, terminal_name, sequence}; at least one.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "integer",
+                "string"
+              ]
+            }
+          },
+          "name": "terminal_scope",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Objects {reason_code, description, allows_blank}; at least one.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "boolean",
+                "string"
+              ]
+            }
+          },
+          "name": "reason_code_scope",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Objects {deliverable_code, format_code, quantity, due_local_date, due_local_time, due_time_zone, acceptance_note}; at least one.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "integer",
+                "string",
+                "null"
+              ],
+              "nullable": true
+            }
+          },
+          "name": "deliverables",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional free statement of what the analysis covers.",
+          "nullable": true,
+          "name": "in_scope_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "success": true,
+            "case": {
+              "case_reference": "CASE-2026-0001",
+              "client_reference": "CLI-0001",
+              "engagement_title": "Halverson Freight Q2 2026 crossdock dwell",
+              "status": "open",
+              "current_brief_version": 1,
+              "opened_at": "2026-07-20T14:12:00+00:00",
+              "closed_at": null,
+              "void_reason_code": null
+            },
+            "brief": {
+              "version": 1,
+              "supersedes_version": null,
+              "analysis_window_start": "2026-04-01",
+              "analysis_window_end": "2026-06-30",
+              "engagement_time_zone": "America/Chicago",
+              "dwell_capture_unit": "minutes",
+              "dwell_reporting_unit": "hours",
+              "weight_unit": "pounds",
+              "distance_unit": "miles",
+              "terminal_scope": [
+                {
+                  "terminal_code": "DUL",
+                  "terminal_name": "Duluth",
+                  "sequence": 1
+                },
+                {
+                  "terminal_code": "SUP",
+                  "terminal_name": "Superior",
+                  "sequence": 2
+                },
+                {
+                  "terminal_code": "CLQ",
+                  "terminal_name": "Cloquet",
+                  "sequence": 3
+                }
+              ],
+              "reason_code_scope": [
+                {
+                  "reason_code": "WX",
+                  "description": "weather",
+                  "allows_blank": false
+                },
+                {
+                  "reason_code": "DRV",
+                  "description": "driver",
+                  "allows_blank": false
+                },
+                {
+                  "reason_code": "DOCK",
+                  "description": "dock",
+                  "allows_blank": false
+                },
+                {
+                  "reason_code": "MECH",
+                  "description": "mechanical",
+                  "allows_blank": false
+                },
+                {
+                  "reason_code": "CUST",
+                  "description": "customer hold",
+                  "allows_blank": false
+                },
+                {
+                  "reason_code": "blank",
+                  "description": "client left the reason code empty",
+                  "allows_blank": true
+                }
+              ],
+              "deliverables": [
+                {
+                  "deliverable_code": "workbook",
+                  "format_code": "xlsx",
+                  "media_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                  "quantity": 1,
+                  "due_local_date": "2026-07-24",
+                  "due_local_time": "17:00",
+                  "due_time_zone": "America/Chicago",
+                  "due_utc": "2026-07-24T22:00:00+00:00",
+                  "outside_workshop_hours": false,
+                  "acceptance_note": "Client signs off on the workbook"
+                },
+                {
+                  "deliverable_code": "pdf",
+                  "format_code": "pdf",
+                  "media_type": "application/pdf",
+                  "quantity": 1,
+                  "due_local_date": "2026-07-24",
+                  "due_local_time": "17:00",
+                  "due_time_zone": "America/Chicago",
+                  "due_utc": "2026-07-24T22:00:00+00:00",
+                  "outside_workshop_hours": false,
+                  "acceptance_note": "Client signs off on the PDF"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "analysis_window_reversed",
+              "message": "analysis_window_end 2026-04-01 is earlier than analysis_window_start 2026-06-30.",
+              "field": "analysis_window_end"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_client_acceptance",
+      "goal": "Record the client's acceptance of one named delivered version, which completes the engagement on the case and is the outcome the manager reads back on the BriefDesk case.",
+      "behavior": "Preconditions: the case exists and is not closed or voided; a non-voided delivery acknowledgement exists on the case for the same deliverable_version_reference; the stating contact is active and belongs to the case's client; stated_at is not earlier than that acknowledgement's delivered_at and not later than the desk clock; no non-voided acceptance already exists for that version; and no open revision request names that same version. On success it stores RSP-NNNN with response_type accepted, status addressed, request_category null, moves the case to accepted, refreshes updated_at and appends an acceptance_recorded event citing the peer reference. Refuses case_not_found, case_not_open_for_records, delivery_acknowledgement_missing, invalid_contact, stated_at_before_delivery, stated_at_in_future, acceptance_already_recorded and open_revision_request_exists.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case the acceptance belongs to, e.g. CASE-2026-0001.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The delivered version being accepted, e.g. DLVR-2026-001.",
+          "name": "deliverable_version_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Active contact of the case's client who accepted.",
+          "name": "stated_by_contact_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "RFC 3339 instant the client stated acceptance.",
+          "name": "stated_at",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional text, e.g. who signed off.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "success": true,
+            "response": {
+              "response_reference": "RSP-0002",
+              "case_reference": "CASE-2026-0001",
+              "response_type": "accepted",
+              "deliverable_version_reference": "DLVR-2026-001",
+              "stated_by_contact_reference": "CON-0001",
+              "stated_at": "2026-07-24T15:00:00+00:00",
+              "received_at": "2026-07-24T15:05:00+00:00",
+              "request_category": null,
+              "reason_text": null,
+              "status": "addressed"
+            },
+            "case_status": "accepted"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "delivery_acknowledgement_missing",
+              "message": "No valid delivery acknowledgement exists on CASE-2026-0001 for DLVR-2026-001.",
+              "field": "deliverable_version_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_client_revision_request",
+      "goal": "Record a client revision request or a mid-engagement correction — such as Superior rows miscoded as DUL — and return the RSP reference that a superseding dataset version or amended brief version cites.",
+      "behavior": "Preconditions: the case exists and is not closed or voided; the stating contact is active and belongs to the case's client; request_category is data_correction, scope_change, deadline_change or other; reason_text is non-empty; stated_at is not earlier than the case opened_at and not later than the desk clock; when deliverable_version_reference is supplied it must match a non-voided delivery acknowledgement on the case and stated_at must not be earlier than that acknowledgement's delivered_at. On success it stores RSP-NNNN with response_type revision_requested and status open, sets the case to revision_requested when any non-voided delivery acknowledgement exists on the case and leaves it open when nothing has been delivered, refreshes updated_at and appends a revision_requested event citing the peer reference. It never edits or retires a delivered artifact. Refuses case_not_found, case_not_open_for_records, invalid_contact, invalid_request_category, reason_text_required, stated_at_before_case_open, stated_at_in_future and delivery_acknowledgement_missing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case the request concerns, e.g. CASE-2026-0001.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Active contact of the case's client who stated it.",
+          "name": "stated_by_contact_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "data_correction, scope_change, deadline_change or other.",
+          "enum": [
+            "data_correction",
+            "scope_change",
+            "deadline_change",
+            "other"
+          ],
+          "name": "request_category",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The client's stated reason, recorded verbatim.",
+          "name": "reason_text",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "RFC 3339 instant the client stated the request.",
+          "name": "stated_at",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional delivered version being rejected.",
+          "nullable": true,
+          "name": "deliverable_version_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional description, e.g. \"Superior crossdock rows coded DUL\".",
+          "nullable": true,
+          "name": "affected_area",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "success": true,
+            "response": {
+              "response_reference": "RSP-0001",
+              "case_reference": "CASE-2026-0001",
+              "response_type": "revision_requested",
+              "deliverable_version_reference": null,
+              "stated_by_contact_reference": "CON-0002",
+              "stated_at": "2026-07-22T14:20:00+00:00",
+              "received_at": "2026-07-22T14:25:00+00:00",
+              "request_category": "data_correction",
+              "reason_text": "Shipments from the Superior crossdock were coded DUL in the export.",
+              "affected_area": "Superior crossdock rows coded DUL",
+              "status": "open",
+              "addressed_by_brief_version": null
+            },
+            "case_status": "open"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "reason_text_required",
+              "message": "A revision request must carry the client's stated reason.",
+              "field": "reason_text"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_delivery_acknowledgement",
+      "goal": "Record the desk's own evidence that a named delivered artifact version reached a named client contact, which is the precondition for that version's acceptance.",
+      "behavior": "Preconditions: the case exists and is not closed or voided; the recipient is an active contact of the case's client; delivered_at is not earlier than the case opened_at and not later than the desk clock; method_code is email or secure_link; no non-voided acknowledgement already exists for the same deliverable_version_reference on this case. On success it stores DEL-NNNN, moves the case from open to awaiting_client (other non-terminal statuses are left as they are except that accepted is kept), refreshes updated_at and appends a delivery_acknowledged event citing the peer reference. Refuses case_not_found, case_not_open_for_records, invalid_recipient, delivered_at_before_case_open, delivered_at_in_future and duplicate_delivery.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case the delivery belongs to, e.g. CASE-2026-0001.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Opaque peer reference, e.g. DLVR-2026-001; stored verbatim.",
+          "name": "deliverable_version_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Active contact of the case's client, e.g. CON-0001.",
+          "name": "recipient_contact_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "RFC 3339 instant the artifact reached the recipient; between the case opened_at and the desk clock.",
+          "name": "delivered_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "email or secure_link.",
+          "enum": [
+            "email",
+            "secure_link"
+          ],
+          "name": "method_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional delivery note, e.g. the message subject line.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "success": true,
+            "delivery": {
+              "delivery_reference": "DEL-0001",
+              "case_reference": "CASE-2026-0001",
+              "deliverable_version_reference": "DLVR-2026-001",
+              "recipient_contact_reference": "CON-0001",
+              "delivered_at": "2026-07-23T20:30:00+00:00",
+              "method_code": "email",
+              "recorded_at": "2026-07-23T20:35:00+00:00",
+              "note": "Workbook and PDF sent",
+              "voided_at": null,
+              "void_reason": null
+            },
+            "case_status": "awaiting_client"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "invalid_recipient",
+              "message": "CON-0004 is not an active contact of the case's client.",
+              "field": "recipient_contact_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "resolve_client_request",
+      "goal": "Close an open client revision request as addressed or withdrawn when the fix was made outside the brief (a superseding dataset version and rerun) or when the client retracts it, so the case can proceed to delivery and acceptance.",
+      "behavior": "Preconditions: the case exists and is not voided; the response exists on that case, is response_type revision_requested and is still status open. Sets status to addressed or withdrawn with the supplied resolution_reason and appends a request_resolved event. An addressed request may name addressed_by_brief_version, which must be a version the case has issued; if omitted, addressed_by_brief_version stays null, meaning the fix came from a peer's superseding dataset version or rerun. When no other open revision request remains on the case, the case returns from revision_requested to open (a case already accepted, awaiting_client or closed keeps its status). Refuses case_not_found, case_voided, response_not_found, response_not_a_revision_request and request_already_closed.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case the request belongs to, e.g. CASE-2026-0001.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "RSP reference of the open revision request, e.g. RSP-0001.",
+          "name": "response_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "addressed or withdrawn.",
+          "enum": [
+            "addressed",
+            "withdrawn"
+          ],
+          "name": "resolution",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "What resolved or retracted the request, e.g. which rerun answered it.",
+          "name": "resolution_reason",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Optional brief version that answered the request.",
+          "nullable": true,
+          "name": "addressed_by_brief_version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "success": true,
+            "response": {
+              "response_reference": "RSP-0001",
+              "case_reference": "CASE-2026-0001",
+              "response_type": "revision_requested",
+              "request_category": "data_correction",
+              "status": "addressed",
+              "addressed_by_brief_version": null,
+              "resolution_reason": "Dataset version 2 superseded version 1 and both queries and the run were rerun against it."
+            },
+            "case_status": "open",
+            "open_revision_requests": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "request_already_closed",
+              "message": "RSP-0001 is already addressed.",
+              "field": "response_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_client_contact",
+      "goal": "Repair a mis-keyed contact detail, supersede a person who left with a named replacement, or reactivate a contact, so later deliveries and responses name the right person.",
+      "behavior": "Applies only supplied fields and appends a revision {revised_at, change_reason, changed_fields, previous_values} plus a contact_updated CaseEvent. To supersede, pass status=superseded together with superseded_by naming another active contact of the same client; the old contact stays readable and keeps acknowledgements and responses that already name it. Refuses an unknown contact, a replacement that is not an active contact of the same client, a replacement pointing at itself, a duplicate email, and a call with no changed field. Reactivating sets status=active and clears superseded_by/superseded_at.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Contact to change, e.g. CON-0002.",
+          "name": "contact_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Stated reason for the change.",
+          "name": "change_reason",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected name; omit to leave unchanged.",
+          "nullable": true,
+          "name": "name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected role; omit to leave unchanged.",
+          "enum": [
+            "engagement_sponsor",
+            "data_owner",
+            "finance",
+            "other",
+            null
+          ],
+          "nullable": true,
+          "name": "role_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected email; omit to leave unchanged.",
+          "nullable": true,
+          "name": "email",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected phone; omit to leave unchanged.",
+          "nullable": true,
+          "name": "phone",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "active or superseded; omit to leave unchanged.",
+          "enum": [
+            "active",
+            "superseded",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement contact reference; required when status is superseded.",
+          "nullable": true,
+          "name": "superseded_by",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "success": true,
+            "contact": {
+              "contact_reference": "CON-0002",
+              "client_reference": "CLI-0001",
+              "role_code": "data_owner",
+              "name": "Dana Whitcomb",
+              "email": "dana.whitcomb@halversonfreight.com",
+              "phone": "+1-218-555-0142",
+              "status": "superseded",
+              "superseded_by": "CON-0004",
+              "superseded_at": "2026-07-22T15:10:00+00:00",
+              "created_at": "2026-07-20T14:05:00+00:00"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "invalid_replacement_contact",
+              "message": "CON-0004 is not an active contact of client CLI-0001.",
+              "field": "superseded_by"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_client_organization",
+      "goal": "Repair or archive the client of record after a mis-keyed name, sector, location or currency, or retire a client that should no longer receive new contacts or cases.",
+      "behavior": "Applies only the supplied fields, appends a revision {revised_at, change_reason, changed_fields, previous_values} so the earlier values stay readable, refreshes updated_at, and appends a client_updated CaseEvent. Refuses an unknown or voided case's client, a blank legal_name, a non-USD currency, a change that would duplicate another non-archived client's legal_name+city, and a call that supplies no changed field (no_change_requested). Setting status to archived is the only retirement path: it blocks new contacts and new cases but leaves existing cases and their history usable and readable; status may be set back to active.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Reference from create_client_organization or list_client_organizations.",
+          "name": "client_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Stated reason for the correction or archive.",
+          "name": "change_reason",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected legal name; omit to leave unchanged.",
+          "nullable": true,
+          "name": "legal_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected short name; omit to leave unchanged.",
+          "nullable": true,
+          "name": "short_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected sector; omit to leave unchanged.",
+          "nullable": true,
+          "name": "sector",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected city; omit to leave unchanged.",
+          "nullable": true,
+          "name": "city",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected state or province; omit to leave unchanged.",
+          "nullable": true,
+          "name": "region",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected country; omit to leave unchanged.",
+          "nullable": true,
+          "name": "country",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "active or archived; omit to leave unchanged.",
+          "enum": [
+            "active",
+            "archived",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "success": true,
+            "client": {
+              "client_reference": "CLI-0001",
+              "legal_name": "Halverson Freight Lines",
+              "short_name": "Halverson",
+              "sector": "regional less-than-truckload carrier",
+              "city": "Duluth",
+              "region": "Minnesota",
+              "country": "USA",
+              "currency": "USD",
+              "status": "active",
+              "updated_at": "2026-07-20T14:06:00+00:00",
+              "latest_revision": {
+                "revised_at": "2026-07-20T14:06:00+00:00",
+                "change_reason": "Engagement letter spells the name Freight Lines",
+                "changed_fields": [
+                  "legal_name"
+                ],
+                "previous_values": {
+                  "legal_name": "Halverson Freight"
+                }
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "unsupported_currency",
+              "message": "Only USD is supported on this desk.",
+              "field": "currency"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_client_record",
+      "goal": "Retire a mis-recorded delivery acknowledgement or client response with a stated reason so the record stays readable but stops counting, and re-record the correct fact afterwards.",
+      "behavior": "Preconditions: the case exists and is not voided; the named record belongs to that case and is not already voided; void_reason is one of mis_keyed, wrong_recipient, wrong_version, duplicate_record, other. Sets voided_at from the desk clock and void_reason on the record, appends a record_voided event, and appends an entry to that record's audit trail; nothing is deleted. Voiding a delivery acknowledgement leaves any acceptance already recorded against the same version in place but blocks new acceptance of that version until a valid acknowledgement exists; voiding an acceptance that left the case accepted returns the case to awaiting_client when a valid acknowledgement remains, otherwise to open. Voiding an open revision request leaves the case open when no other open request remains. Refuses case_not_found, case_voided, record_not_found, record_already_voided and invalid_void_reason.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case the record belongs to, e.g. CASE-2026-0001.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "delivery_acknowledgement or client_response.",
+          "enum": [
+            "delivery_acknowledgement",
+            "client_response"
+          ],
+          "name": "record_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "DEL-NNNN or RSP-NNNN of the record to retire.",
+          "name": "record_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "mis_keyed, wrong_recipient, wrong_version, duplicate_record or other.",
+          "enum": [
+            "mis_keyed",
+            "wrong_recipient",
+            "wrong_version",
+            "duplicate_record",
+            "other"
+          ],
+          "name": "void_reason",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Explanation; required when void_reason is other.",
+          "nullable": true,
+          "name": "void_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "success": true,
+            "record_type": "delivery_acknowledgement",
+            "record": {
+              "delivery_reference": "DEL-0001",
+              "case_reference": "CASE-2026-0001",
+              "deliverable_version_reference": "DLVR-2026-001",
+              "recipient_contact_reference": "CON-0004",
+              "delivered_at": "2026-07-23T20:30:00+00:00",
+              "voided_at": "2026-07-23T20:50:00+00:00",
+              "void_reason": "wrong_recipient"
+            },
+            "case_status": "open"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "record_already_voided",
+              "message": "DEL-0001 was already voided at 2026-07-23T20:50:00+00:00.",
+              "field": "record_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_engagement_case",
+      "goal": "Retire a case opened against the wrong client, duplicated, or withdrawn by the client, so it keeps its reference and history but can no longer receive amendments, deliveries or responses.",
+      "behavior": "Preconditions: the case exists and is not already voided. Sets status voided, closed_at and void_reason_code (wrong_client, duplicate_case, withdrawn_by_client or other) with a required void_note, refreshes updated_at and appends a case_voided event. The case_reference is never reallocated or reused, and every brief version, acknowledgement and response stays readable; open revision requests remain readable but are not resolved. Refuses case_not_found, case_already_voided and invalid_void_reason.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case to void, e.g. CASE-2026-0002.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "wrong_client, duplicate_case, withdrawn_by_client or other.",
+          "enum": [
+            "wrong_client",
+            "duplicate_case",
+            "withdrawn_by_client",
+            "other"
+          ],
+          "name": "void_reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required explanation of why the case is voided.",
+          "name": "void_note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "success": true,
+            "case": {
+              "case_reference": "CASE-2026-0002",
+              "client_reference": "CLI-0001",
+              "engagement_title": "Halverson Q2 dwell (duplicate intake)",
+              "status": "voided",
+              "current_brief_version": 1,
+              "opened_at": "2026-07-20T15:00:00+00:00",
+              "closed_at": "2026-07-20T15:10:00+00:00",
+              "void_reason_code": "duplicate_case",
+              "void_note": "Duplicate of CASE-2026-0001; reference retained, not reused."
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "case_already_voided",
+              "message": "CASE-2026-0002 is already voided.",
+              "field": "case_reference"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

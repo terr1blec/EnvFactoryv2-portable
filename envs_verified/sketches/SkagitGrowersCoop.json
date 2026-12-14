@@ -1,0 +1,1702 @@
+{
+  "name": "SkagitGrowersCoop",
+  "description": "SkagitGrowersCoop is the field production manager's console for the 2026 Skagit Valley spinach-seed certification program. It maintains fields, plantings, inspection-request drafts and versions, harvest lots and lot-delivery drafts and versions, and receives versioned field-inspection results and certification decisions.",
+  "domain": "agriculture",
+  "entities": [
+    {
+      "name": "MemberFarm",
+      "role": "Read-only reference row for a cooperative member farm that owns fields; member farms are records, not separate consoles.",
+      "visibility": "direct",
+      "lifecycle": "Seeded reference data; read through list_fields; never created or edited by a tool.",
+      "fields": [
+        {
+          "name": "farm_id",
+          "type": "string",
+          "description": "Stable farm identifier; FARM-SGC is the seeded Skagit Growers Cooperative."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Member farm name exactly as used on field records."
+        }
+      ]
+    },
+    {
+      "name": "Field",
+      "role": "Grower-owned land unit and unit of certification; source of field identity for inspection requests, harvest lots and lot deliveries.",
+      "visibility": "direct",
+      "lifecycle": "Created or updated by save_field; listed by list_fields; referenced by plantings, requests, lots and deliveries. Updates never retroactively change an already-sent wire.",
+      "fields": [
+        {
+          "name": "field_id",
+          "type": "string",
+          "description": "Business identifier such as FLD-SK-0142; allocated as FLD-SK-#### on create when omitted."
+        },
+        {
+          "name": "program_id",
+          "type": "string",
+          "description": "Always SKAGIT-SEED-2026."
+        },
+        {
+          "name": "member_farm_id",
+          "type": "string",
+          "description": "References MemberFarm.farm_id."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Field name, e.g. Riverbend Spinach Block 7."
+        },
+        {
+          "name": "acreage",
+          "type": "number",
+          "description": "Field acreage in acres as a JSON number; 12.5 for FLD-SK-0142; stored without rounding."
+        }
+      ]
+    },
+    {
+      "name": "Planting",
+      "role": "Crop-year assignment that supplies crop, variety, planting date and planted acres for a field-inspection request.",
+      "visibility": "direct",
+      "lifecycle": "Created or updated by save_planting; listed within list_fields; consumed by export_field_inspection_request and create_harvest_lot. Edits do not change already-sent wires.",
+      "fields": [
+        {
+          "name": "planting_id",
+          "type": "string",
+          "description": "Local business identifier such as PLT-2026-0142; allocated as PLT-2026-#### on create."
+        },
+        {
+          "name": "field_id",
+          "type": "string",
+          "description": "Owning field; cannot change on update."
+        },
+        {
+          "name": "program_id",
+          "type": "string",
+          "description": "Always SKAGIT-SEED-2026."
+        },
+        {
+          "name": "crop_code",
+          "type": "string",
+          "description": "One of SPINACH, BEET, CABBAGE; SPINACH for the seeded planting."
+        },
+        {
+          "name": "variety",
+          "type": "string",
+          "description": "Variety name; Olympia for the seeded spinach planting."
+        },
+        {
+          "name": "acres_planted",
+          "type": "number",
+          "description": "Planted acres in acres as a JSON number; source of request acreage; stored without rounding."
+        },
+        {
+          "name": "planting_date",
+          "type": "string",
+          "description": "Date YYYY-MM-DD in America/Los_Angeles; source of request planting_date."
+        }
+      ]
+    },
+    {
+      "name": "FieldInspectionRequest",
+      "role": "Grower-owned versioned request for official field inspection; the grower's only operational record present at opening.",
+      "visibility": "direct",
+      "lifecycle": "Drafts are created or updated by save_field_inspection_request_draft and discarded by discard_field_inspection_request_draft. export_field_inspection_request turns a draft into v1 SUBMITTED or emits later SUBMITTED or WITHDRAWN versions for an existing request_id. Listed by list_field_inspection_requests. A non-VOID result consumes the request. The supplied opening record FIR-2026-0042 v1 is seeded SUBMITTED with the shared wire values.",
+      "fields": [
+        {
+          "name": "draft_id",
+          "type": "string",
+          "description": "Local draft identifier DRF-####; null after export; never on the wire."
+        },
+        {
+          "name": "request_id",
+          "type": "string",
+          "description": "Wire business ID such as FIR-2026-0042; null while a draft."
+        },
+        {
+          "name": "request_version",
+          "type": "integer",
+          "description": "Wire version; null while a draft; higher is newer."
+        },
+        {
+          "name": "program_id",
+          "type": "string",
+          "description": "Always SKAGIT-SEED-2026."
+        },
+        {
+          "name": "field_id",
+          "type": "string",
+          "description": "Field under inspection."
+        },
+        {
+          "name": "planting_id",
+          "type": "string",
+          "description": "Local planting link used to derive a first version; not on the wire."
+        },
+        {
+          "name": "crop_code",
+          "type": "string",
+          "description": "One of SPINACH, BEET, CABBAGE; copied from the planting for a new request and preserved on later versions."
+        },
+        {
+          "name": "variety",
+          "type": "string",
+          "description": "Copied from the planting for a new request and preserved on later versions."
+        },
+        {
+          "name": "acreage",
+          "type": "number",
+          "description": "Planted acres from the planting for a new request; preserved on later versions; JSON number without rounding."
+        },
+        {
+          "name": "planting_date",
+          "type": "string",
+          "description": "Date YYYY-MM-DD copied from the planting for a new request; preserved on later versions."
+        },
+        {
+          "name": "requested_inspection_date",
+          "type": "string",
+          "description": "Requested inspection date YYYY-MM-DD; must be 2026-06-01 through 2026-07-31 inclusive in America/Los_Angeles for a SUBMITTED version."
+        },
+        {
+          "name": "isolation_declaration",
+          "type": "boolean",
+          "description": "Applicant attestation; explicit JSON boolean."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "DRAFT locally; wire SUBMITTED or WITHDRAWN."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant set by export_field_inspection_request for each sent version; null while a draft; equivalent offsets preserve the instant."
+        },
+        {
+          "name": "supersedes_request_version",
+          "type": "integer",
+          "description": "Null only on v1; exact predecessor request_version on later versions."
+        }
+      ]
+    },
+    {
+      "name": "FieldInspectionResult",
+      "role": "Received, peer-owned inspection evidence stored verbatim; its current PASS result is the grower's gate to harvest-lot release.",
+      "visibility": "direct",
+      "lifecycle": "Created only by import_field_inspection_result; listed by list_received_field_inspection_results. Never edited locally. Currentness is per inspection_id; a VOID version is terminal and blocks the PASS gate.",
+      "fields": [
+        {
+          "name": "inspection_id",
+          "type": "string",
+          "description": "Peer business ID such as INSP-2026-0088."
+        },
+        {
+          "name": "result_version",
+          "type": "integer",
+          "description": "Peer version; higher is newer."
+        },
+        {
+          "name": "request_id",
+          "type": "string",
+          "description": "Grower request business ID cited by the result."
+        },
+        {
+          "name": "request_version",
+          "type": "integer",
+          "description": "Exact grower request version cited by the result."
+        },
+        {
+          "name": "program_id",
+          "type": "string",
+          "description": "Always SKAGIT-SEED-2026."
+        },
+        {
+          "name": "field_id",
+          "type": "string",
+          "description": "Field inspected; must match the cited request version."
+        },
+        {
+          "name": "crop_code",
+          "type": "string",
+          "description": "One of SPINACH, BEET, CABBAGE; must match the cited request version."
+        },
+        {
+          "name": "variety",
+          "type": "string",
+          "description": "Must match the cited request version."
+        },
+        {
+          "name": "result",
+          "type": "string",
+          "description": "One of PASS, CONDITIONAL, FAIL; only PASS permits harvest-lot release."
+        },
+        {
+          "name": "inspected_on",
+          "type": "string",
+          "description": "Physical inspection date YYYY-MM-DD in America/Los_Angeles."
+        },
+        {
+          "name": "inspector_id",
+          "type": "string",
+          "description": "Program inspector identifier such as WSCIA-INS-014."
+        },
+        {
+          "name": "conditions",
+          "type": "string",
+          "description": "Free text when conditions apply; null when none."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "One of FINAL, CORRECTED, VOID."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant; equivalent offsets preserve the instant."
+        },
+        {
+          "name": "supersedes_result_version",
+          "type": "integer",
+          "description": "Null only on v1; exact predecessor result_version on later versions."
+        }
+      ]
+    },
+    {
+      "name": "HarvestLot",
+      "role": "Grower-owned harvested lot cut from one field and planting; the local source of lot identity and delivery weight and moisture.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_harvest_lot only against a current PASS result; weight, moisture and evidence reference updated by update_harvest_lot; retired by void_harvest_lot; listed by list_harvest_lots and referenced by lot deliveries.",
+      "fields": [
+        {
+          "name": "lot_id",
+          "type": "string",
+          "description": "Business identifier such as LOT-SK-2026-0142; allocated as LOT-SK-2026-#### on create."
+        },
+        {
+          "name": "field_id",
+          "type": "string",
+          "description": "Field from which the lot was harvested; immutable."
+        },
+        {
+          "name": "planting_id",
+          "type": "string",
+          "description": "Planting from which the lot was harvested; immutable."
+        },
+        {
+          "name": "program_id",
+          "type": "string",
+          "description": "Always SKAGIT-SEED-2026."
+        },
+        {
+          "name": "crop_code",
+          "type": "string",
+          "description": "One of SPINACH, BEET, CABBAGE; immutable."
+        },
+        {
+          "name": "variety",
+          "type": "string",
+          "description": "Variety harvested; immutable."
+        },
+        {
+          "name": "harvest_date",
+          "type": "string",
+          "description": "Physical harvest date YYYY-MM-DD in America/Los_Angeles; immutable."
+        },
+        {
+          "name": "gross_weight_lb",
+          "type": "number",
+          "description": "Gross weight in pounds as a JSON number; stored without rounding."
+        },
+        {
+          "name": "moisture_percent",
+          "type": "number",
+          "description": "Moisture percentage as a JSON number 0-100; stored without rounding."
+        },
+        {
+          "name": "field_inspection_result_id",
+          "type": "string",
+          "description": "Exact inspection_id selected to support this lot."
+        },
+        {
+          "name": "field_inspection_result_version",
+          "type": "integer",
+          "description": "Exact result_version selected to support this lot."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE or VOID; VOID is terminal and blocks new drafts and deliveries."
+        }
+      ]
+    },
+    {
+      "name": "LotDelivery",
+      "role": "Grower-owned versioned delivery wire to the conditioning plant; carries lot identity, field identity, weight, moisture and exact inspection evidence.",
+      "visibility": "direct",
+      "lifecycle": "Drafts are saved by save_lot_delivery_draft and discarded by discard_lot_delivery_draft. export_lot_delivery sends v1 DELIVERED, later DELIVERED corrections, or WITHDRAWN versions. Listed by list_lot_deliveries. Only one current non-WITHDRAWN delivery may exist per lot.",
+      "fields": [
+        {
+          "name": "draft_id",
+          "type": "string",
+          "description": "Local draft identifier DLD-####; null after export; never on the wire."
+        },
+        {
+          "name": "delivery_id",
+          "type": "string",
+          "description": "Wire business ID such as DEL-2026-0017; null while a draft."
+        },
+        {
+          "name": "delivery_version",
+          "type": "integer",
+          "description": "Wire version; null while a draft; higher is newer."
+        },
+        {
+          "name": "program_id",
+          "type": "string",
+          "description": "Always SKAGIT-SEED-2026."
+        },
+        {
+          "name": "field_id",
+          "type": "string",
+          "description": "Field identity from the lot."
+        },
+        {
+          "name": "lot_id",
+          "type": "string",
+          "description": "Harvest lot delivered."
+        },
+        {
+          "name": "crop_code",
+          "type": "string",
+          "description": "One of SPINACH, BEET, CABBAGE; from the lot."
+        },
+        {
+          "name": "variety",
+          "type": "string",
+          "description": "Variety from the lot."
+        },
+        {
+          "name": "gross_weight_lb",
+          "type": "number",
+          "description": "Gross weight in pounds from the lot; JSON number without rounding."
+        },
+        {
+          "name": "moisture_percent",
+          "type": "number",
+          "description": "Moisture percentage from the lot; JSON number 0-100 without rounding."
+        },
+        {
+          "name": "field_inspection_result_id",
+          "type": "string",
+          "description": "Exact inspection_id from the lot's current PASS evidence."
+        },
+        {
+          "name": "field_inspection_result_version",
+          "type": "integer",
+          "description": "Exact result_version from the lot's current PASS evidence."
+        },
+        {
+          "name": "delivered_at",
+          "type": "string",
+          "description": "Physical delivery instant as timezone-aware ISO 8601; equivalent offsets preserve the instant."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "DRAFT locally; wire DELIVERED or WITHDRAWN."
+        },
+        {
+          "name": "supersedes_delivery_version",
+          "type": "integer",
+          "description": "Null only on v1; exact predecessor delivery_version on later versions."
+        }
+      ]
+    },
+    {
+      "name": "CertificationDecision",
+      "role": "Received, peer-owned certification decision and tag range; authority for CERTIFIED status and the named tag range, not for shipment.",
+      "visibility": "direct",
+      "lifecycle": "Created only by import_certification_decision; listed by list_received_certification_decisions. Never edited locally. Currentness is per decision_id; a VOID version is terminal. The grower keeps this as read-only evidence and takes no certification or shipping action from it.",
+      "fields": [
+        {
+          "name": "decision_id",
+          "type": "string",
+          "description": "Peer business ID such as CD-2026-0088."
+        },
+        {
+          "name": "decision_version",
+          "type": "integer",
+          "description": "Peer version; higher is newer."
+        },
+        {
+          "name": "program_id",
+          "type": "string",
+          "description": "Always SKAGIT-SEED-2026."
+        },
+        {
+          "name": "lot_id",
+          "type": "string",
+          "description": "Grower lot the decision names."
+        },
+        {
+          "name": "field_id",
+          "type": "string",
+          "description": "Field named by the decision; must match the grower lot."
+        },
+        {
+          "name": "crop_code",
+          "type": "string",
+          "description": "One of SPINACH, BEET, CABBAGE; must match the grower lot."
+        },
+        {
+          "name": "variety",
+          "type": "string",
+          "description": "Must match the grower lot."
+        },
+        {
+          "name": "certification_class",
+          "type": "string",
+          "description": "One of CERTIFIED, BREEDER, FOUNDATION, REGISTERED."
+        },
+        {
+          "name": "decision",
+          "type": "string",
+          "description": "One of CERTIFIED, CONDITIONAL, REJECTED, WITHDRAWN."
+        },
+        {
+          "name": "analysis_report_id",
+          "type": "string",
+          "description": "Peer lab report identifier cited by the decision; not held by this console."
+        },
+        {
+          "name": "analysis_report_version",
+          "type": "integer",
+          "description": "Peer lab report version cited by the decision."
+        },
+        {
+          "name": "field_inspection_result_id",
+          "type": "string",
+          "description": "Inspection result identifier cited by the decision."
+        },
+        {
+          "name": "field_inspection_result_version",
+          "type": "integer",
+          "description": "Inspection result version cited by the decision."
+        },
+        {
+          "name": "tag_prefix",
+          "type": "string",
+          "description": "Tag prefix such as WA-2026-."
+        },
+        {
+          "name": "tag_start_number",
+          "type": "integer",
+          "description": "First tag number in the named range."
+        },
+        {
+          "name": "tag_end_number",
+          "type": "integer",
+          "description": "Last tag number in the named range."
+        },
+        {
+          "name": "tag_count",
+          "type": "integer",
+          "description": "Count of tags in the named range."
+        },
+        {
+          "name": "valid_through",
+          "type": "string",
+          "description": "Validity end date YYYY-MM-DD in America/Los_Angeles."
+        },
+        {
+          "name": "conditions",
+          "type": "string",
+          "description": "Free text when conditions apply; null when none."
+        },
+        {
+          "name": "decided_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 decision instant; equivalent offsets preserve the instant."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "One of FINAL, CORRECTED, VOID."
+        },
+        {
+          "name": "supersedes_decision_version",
+          "type": "integer",
+          "description": "Null only on v1; exact predecessor decision_version on later versions."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "create_harvest_lot",
+      "goal": "Record a harvest lot against a field and planting once a current PASS inspection result exists, creating the grower-owned lot identity used for delivery.",
+      "behavior": "Requires field_id and planting_id to exist and match. harvest_date must not be after the current America/Los_Angeles date and must not be before the cited inspected_on. gross_weight_lb must be greater than zero. moisture_percent must be 0-100. The cited inspection_id and result_version must be the current non-VOID version of that inspection, have status FINAL or CORRECTED, have result PASS, and match the lot's field, crop and variety. CONDITIONAL, FAIL and VOID results do not permit lot creation. Allocates LOT-SK-2026-####, status ACTIVE, and stores the exact inspection reference. Returns the lot. Refusals use the shared error envelope.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Field ID from list_fields.",
+          "name": "field_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Planting ID for the same field.",
+          "name": "planting_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Physical harvest date YYYY-MM-DD, not after today.",
+          "format": "date",
+          "name": "harvest_date",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Gross weight in pounds as a JSON number greater than zero.",
+          "name": "gross_weight_lb",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Moisture percentage as a JSON number 0-100.",
+          "name": "moisture_percent",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inspection ID from list_received_field_inspection_results.",
+          "name": "field_inspection_result_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact result version selected for the lot.",
+          "name": "field_inspection_result_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "lot_id": "LOT-SK-2026-0142",
+            "field_id": "FLD-SK-0142",
+            "planting_id": "PLT-2026-0142",
+            "program_id": "SKAGIT-SEED-2026",
+            "crop_code": "SPINACH",
+            "variety": "Olympia",
+            "harvest_date": "2026-08-10",
+            "gross_weight_lb": 8420.0,
+            "moisture_percent": 9.4,
+            "field_inspection_result_id": "INSP-2026-0088",
+            "field_inspection_result_version": 1,
+            "status": "ACTIVE"
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_field_inspection_request_draft",
+      "goal": "Discard an unsent request draft so the operator can start over without sending known-wrong values.",
+      "behavior": "Requires draft_id of an existing DRAFT; deletes it and returns the discarded draft_id. Refuses an unknown draft or an already-exported draft. No wire or business ID is consumed. Refusals use the shared error envelope.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Unsent draft ID returned by save_field_inspection_request_draft.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DRF-2026-0007",
+            "discarded": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_lot_delivery_draft",
+      "goal": "Discard an unsent lot-delivery draft without sending or consuming a delivery ID.",
+      "behavior": "Requires draft_id of an existing DRAFT; deletes it and returns the discarded draft_id. Refuses an unknown draft or an already-exported draft. No wire or business ID is consumed. Refusals use the shared error envelope.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Unsent draft ID returned by save_lot_delivery_draft.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DLD-2026-0003",
+            "discarded": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_field_inspection_request",
+      "goal": "Send a new or versioned field-inspection request wire to WashingtonSeedCertification; this is the declared producing tool and also emits WITHDRAWN versions through the same edge.",
+      "behavior": "Exactly one of draft_id or request_id must be supplied. With draft_id and status SUBMITTED, allocate a new request_id if needed, set version 1, supersedes_request_version null, submitted_at to current_time, derive crop_code, variety, acreage and planting_date from the draft's planting, and delete the draft. A new request is refused while a current SUBMITTED version without a non-VOID result exists for the same field and planting. With request_id and status SUBMITTED, produce the next version only if the current version is SUBMITTED and no non-VOID result exists for any version of that request_id; preserve field_id, crop_code, variety, acreage and planting_date from the current request, and require at least one change to requested_inspection_date or isolation_declaration. With request_id and status WITHDRAWN, produce the next version only if the current version is SUBMITTED and no non-VOID result exists for any version of that request_id; overrides are refused and the current payload is carried except status, version, supersedes_request_version and submitted_at. Every SUBMITTED version must have requested_inspection_date in 2026-06-01 through 2026-07-31 inclusive and not before the current America/Los_Angeles date. Returns the complete wire with exactly the agreed keys. Refusals use the shared error envelope.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "SUBMITTED or WITHDRAWN; a new request from a draft accepts only SUBMITTED.",
+          "enum": [
+            "SUBMITTED",
+            "WITHDRAWN"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Unsent draft to send as request version 1.",
+          "nullable": true,
+          "name": "draft_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Existing request business ID to correct or withdraw.",
+          "nullable": true,
+          "name": "request_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional SUBMITTED-correction override, YYYY-MM-DD.",
+          "nullable": true,
+          "format": "date",
+          "name": "requested_inspection_date",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "Optional SUBMITTED-correction override.",
+          "nullable": true,
+          "name": "isolation_declaration",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "request_id": "FIR-2026-0042",
+            "request_version": 2,
+            "program_id": "SKAGIT-SEED-2026",
+            "field_id": "FLD-SK-0142",
+            "crop_code": "SPINACH",
+            "variety": "Olympia",
+            "acreage": 12.5,
+            "planting_date": "2025-09-12",
+            "requested_inspection_date": "2026-07-07",
+            "isolation_declaration": true,
+            "status": "SUBMITTED",
+            "submitted_at": "2026-07-01T15:00:00Z",
+            "supersedes_request_version": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_lot_delivery",
+      "goal": "Send a new or versioned lot-delivery wire to ValleySeedConditioning; this is the declared producing tool and also emits WITHDRAWN versions through the same edge.",
+      "behavior": "Exactly one of draft_id or delivery_id must be supplied. With draft_id and status DELIVERED, allocate a new delivery_id if needed, set version 1 and supersedes_delivery_version null, take field_id, lot_id, crop_code, variety, gross_weight_lb, moisture_percent and inspection reference from the lot, require the lot ACTIVE with a current PASS result, require no current non-WITHDRAWN delivery for the lot, require delivered_at on or after harvest_date and the cited inspected_on and not after current_time, then delete the draft. With delivery_id and status DELIVERED, produce the next version only for the current DELIVERED delivery; preserve delivered_at, require the lot ACTIVE with a current PASS result, and require at least one of gross_weight_lb, moisture_percent or the inspection reference to differ from the current wire. With delivery_id and status WITHDRAWN, produce a new version with status WITHDRAWN preserving all other values; this is allowed even if the inspection result is no longer PASS and is the only way to free the lot. Refuses an already-WITHDRAWN delivery, no-change correction, future or too-early delivery, duplicate current delivery, or unknown record. Returns the complete wire with exactly the agreed keys. Refusals use the shared error envelope.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "DELIVERED or WITHDRAWN; a new delivery from a draft accepts only DELIVERED.",
+          "enum": [
+            "DELIVERED",
+            "WITHDRAWN"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Unsent delivery draft to send as delivery version 1.",
+          "nullable": true,
+          "name": "draft_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Existing delivery business ID to correct or withdraw.",
+          "nullable": true,
+          "name": "delivery_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "delivery_id": "DEL-2026-0017",
+            "delivery_version": 1,
+            "program_id": "SKAGIT-SEED-2026",
+            "field_id": "FLD-SK-0142",
+            "lot_id": "LOT-SK-2026-0142",
+            "crop_code": "SPINACH",
+            "variety": "Olympia",
+            "gross_weight_lb": 8420.0,
+            "moisture_percent": 9.4,
+            "field_inspection_result_id": "INSP-2026-0088",
+            "field_inspection_result_version": 1,
+            "delivered_at": "2026-08-12T16:20:00Z",
+            "status": "DELIVERED",
+            "supersedes_delivery_version": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_certification_decision",
+      "goal": "Accept the declared certification-decision wire as the grower's local read-only copy; the decision is authority for CERTIFIED status and the named tag range, not for shipment.",
+      "behavior": "Accepts the wire keys as top-level parameters. lot_id must be held by this grower, and field_id, crop_code and variety must match that lot. v1 must be FINAL with decision_version 1 and supersedes_decision_version null. Later versions must be CORRECTED or VOID with version equal to the current non-VOID version plus one and supersedes_decision_version equal to that current version; a VOID version is terminal. decided_at must not be after current_time. valid_through must not be before decided_at's America/Los_Angeles date. An exact or conflicting duplicate of decision_id plus decision_version is refused with no write. conditions and supersedes_decision_version are accepted as null where the wire allows. Returns the stored wire with exactly the agreed keys. Refusals use the shared error envelope.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Peer business ID such as CD-2026-0088.",
+          "name": "decision_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Peer version, at least 1; higher is newer.",
+          "name": "decision_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be SKAGIT-SEED-2026.",
+          "name": "program_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Grower harvest lot the decision names.",
+          "name": "lot_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Field named by the decision; must match the lot.",
+          "name": "field_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SPINACH, BEET or CABBAGE; must match the lot.",
+          "enum": [
+            "SPINACH",
+            "BEET",
+            "CABBAGE"
+          ],
+          "name": "crop_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Variety; must match the lot.",
+          "name": "variety",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CERTIFIED, BREEDER, FOUNDATION or REGISTERED.",
+          "enum": [
+            "CERTIFIED",
+            "BREEDER",
+            "FOUNDATION",
+            "REGISTERED"
+          ],
+          "name": "certification_class",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CERTIFIED, CONDITIONAL, REJECTED or WITHDRAWN.",
+          "enum": [
+            "CERTIFIED",
+            "CONDITIONAL",
+            "REJECTED",
+            "WITHDRAWN"
+          ],
+          "name": "decision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Peer lab report ID cited by the decision.",
+          "name": "analysis_report_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Peer lab report version cited by the decision.",
+          "name": "analysis_report_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inspection result ID cited by the decision.",
+          "name": "field_inspection_result_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Inspection result version cited by the decision.",
+          "name": "field_inspection_result_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Tag prefix such as WA-2026-.",
+          "name": "tag_prefix",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "First tag number in the named range.",
+          "name": "tag_start_number",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Last tag number in the named range.",
+          "name": "tag_end_number",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Count of tags in the named range.",
+          "name": "tag_count",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Validity end date YYYY-MM-DD in America/Los_Angeles.",
+          "format": "date",
+          "name": "valid_through",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Free text when conditions apply, otherwise null.",
+          "nullable": true,
+          "name": "conditions",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 decision instant, not after current_time.",
+          "format": "date-time",
+          "name": "decided_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "FINAL, CORRECTED or VOID.",
+          "enum": [
+            "FINAL",
+            "CORRECTED",
+            "VOID"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Null only on v1; exact predecessor version later.",
+          "nullable": true,
+          "name": "supersedes_decision_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "decision_id": "CD-2026-0088",
+            "decision_version": 1,
+            "program_id": "SKAGIT-SEED-2026",
+            "lot_id": "LOT-SK-2026-0142",
+            "field_id": "FLD-SK-0142",
+            "crop_code": "SPINACH",
+            "variety": "Olympia",
+            "certification_class": "CERTIFIED",
+            "decision": "CERTIFIED",
+            "analysis_report_id": "SAR-2026-0214",
+            "analysis_report_version": 1,
+            "field_inspection_result_id": "INSP-2026-0088",
+            "field_inspection_result_version": 1,
+            "tag_prefix": "WA-2026-",
+            "tag_start_number": 4201,
+            "tag_end_number": 4356,
+            "tag_count": 156,
+            "valid_through": "2027-06-30",
+            "conditions": null,
+            "decided_at": "2026-08-21T17:00:00Z",
+            "status": "FINAL",
+            "supersedes_decision_version": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_field_inspection_result",
+      "goal": "Accept the declared field-inspection result wire from WashingtonSeedCertification and store every version verbatim; current PASS results gate harvest-lot release.",
+      "behavior": "Accepts the wire keys as top-level parameters. request_id and request_version must be held by this grower, and field_id, crop_code and variety must match that request version. v1 must be FINAL with result_version 1 and supersedes_result_version null. Later versions must be CORRECTED or VOID with version equal to the current non-VOID version plus one and supersedes_result_version equal to that current version; a VOID version is terminal. For every later version inspected_on must equal the predecessor inspected_on. inspected_on must be on or after the cited request submitted_at date in America/Los_Angeles and not after the current America/Los_Angeles date. issued_at must be on or after inspected_on and not after current_time. An exact or conflicting duplicate of inspection_id plus result_version is refused with no write. conditions and supersedes_result_version are accepted as null where the wire allows. Returns the stored wire with exactly the agreed keys. Refusals use the shared error envelope.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Peer business ID such as INSP-2026-0088.",
+          "name": "inspection_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Peer version, at least 1; higher is newer.",
+          "name": "result_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Grower request business ID held by this console.",
+          "name": "request_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact sent request version cited by the result.",
+          "name": "request_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be SKAGIT-SEED-2026.",
+          "name": "program_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inspected field; must match the cited request version.",
+          "name": "field_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SPINACH, BEET or CABBAGE; must match the cited request version.",
+          "enum": [
+            "SPINACH",
+            "BEET",
+            "CABBAGE"
+          ],
+          "name": "crop_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Variety; must match the cited request version.",
+          "name": "variety",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PASS, CONDITIONAL or FAIL.",
+          "enum": [
+            "PASS",
+            "CONDITIONAL",
+            "FAIL"
+          ],
+          "name": "result",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Physical inspection date YYYY-MM-DD in America/Los_Angeles.",
+          "format": "date",
+          "name": "inspected_on",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Program inspector identifier.",
+          "name": "inspector_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Free text when conditions apply, otherwise null.",
+          "nullable": true,
+          "name": "conditions",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "FINAL, CORRECTED or VOID.",
+          "enum": [
+            "FINAL",
+            "CORRECTED",
+            "VOID"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant the result was issued.",
+          "format": "date-time",
+          "name": "issued_at",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Null only on v1; exact predecessor version later.",
+          "nullable": true,
+          "name": "supersedes_result_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "inspection_id": "INSP-2026-0088",
+            "result_version": 1,
+            "request_id": "FIR-2026-0042",
+            "request_version": 1,
+            "program_id": "SKAGIT-SEED-2026",
+            "field_id": "FLD-SK-0142",
+            "crop_code": "SPINACH",
+            "variety": "Olympia",
+            "result": "PASS",
+            "inspected_on": "2026-07-06",
+            "inspector_id": "WSCIA-INS-014",
+            "conditions": null,
+            "status": "FINAL",
+            "issued_at": "2026-07-07T17:30:00Z",
+            "supersedes_result_version": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_field_inspection_requests",
+      "goal": "Read all unsent request drafts and every sent request version with wire values and predecessor chain.",
+      "behavior": "Returns drafts and requests, optionally filtered by request_id or field_id. Drafts include draft_id, field_id, planting_id, requested_inspection_date, isolation_declaration and status DRAFT. Sent rows retain every wire key with no aliases and are ordered by request_id and request_version. Returns all matching rows without pagination. No writes. An unknown filter returns empty drafts and requests lists.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional sent request ID to filter; drafts then list empty.",
+          "nullable": true,
+          "name": "request_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional field ID to filter.",
+          "nullable": true,
+          "name": "field_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "drafts": [],
+            "requests": [
+              {
+                "request_id": "FIR-2026-0042",
+                "request_version": 1,
+                "program_id": "SKAGIT-SEED-2026",
+                "field_id": "FLD-SK-0142",
+                "crop_code": "SPINACH",
+                "variety": "Olympia",
+                "acreage": 12.5,
+                "planting_date": "2025-09-12",
+                "requested_inspection_date": "2026-07-06",
+                "isolation_declaration": true,
+                "status": "SUBMITTED",
+                "submitted_at": "2026-06-29T15:00:00Z",
+                "supersedes_request_version": null
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_fields",
+      "goal": "Read fields and their plantings so the operator can find IDs and verify values before drafting requests or lots.",
+      "behavior": "Returns all fields with nested plantings, optionally filtered by field_id. Each field includes member_farm_id and acreage; each planting includes crop_code, variety, acres_planted and planting_date. Returns all matching rows without pagination. No writes. An unknown filter returns an empty fields list, not an error.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional field ID to filter; an unknown ID returns an empty list.",
+          "nullable": true,
+          "name": "field_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "fields": [
+              {
+                "field_id": "FLD-SK-0142",
+                "program_id": "SKAGIT-SEED-2026",
+                "member_farm_id": "FARM-SGC",
+                "name": "Riverbend Spinach Block 7",
+                "acreage": 12.5,
+                "plantings": [
+                  {
+                    "planting_id": "PLT-2026-0142",
+                    "crop_code": "SPINACH",
+                    "variety": "Olympia",
+                    "acres_planted": 12.5,
+                    "planting_date": "2025-09-12"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_harvest_lots",
+      "goal": "Read harvest lots to find lot IDs, inspection references and status before drafting or correcting deliveries.",
+      "behavior": "Returns lots, optionally filtered by lot_id or field_id. Each row includes every HarvestLot field, including status ACTIVE or VOID. Returns all matching rows without pagination. No writes. An unknown filter returns an empty lots list.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional harvest lot ID to filter.",
+          "nullable": true,
+          "name": "lot_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional field ID to filter; an unknown ID returns an empty list.",
+          "nullable": true,
+          "name": "field_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "lots": [
+              {
+                "lot_id": "LOT-SK-2026-0142",
+                "field_id": "FLD-SK-0142",
+                "planting_id": "PLT-2026-0142",
+                "program_id": "SKAGIT-SEED-2026",
+                "crop_code": "SPINACH",
+                "variety": "Olympia",
+                "harvest_date": "2026-08-10",
+                "gross_weight_lb": 8420.0,
+                "moisture_percent": 9.4,
+                "field_inspection_result_id": "INSP-2026-0088",
+                "field_inspection_result_version": 1,
+                "status": "ACTIVE"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_lot_deliveries",
+      "goal": "Read all unsent delivery drafts and every sent delivery version with wire values and predecessor chain.",
+      "behavior": "Returns drafts and deliveries, optionally filtered by delivery_id or lot_id. Drafts include draft_id, lot_id, delivered_at and status DRAFT. Sent rows retain every wire key with no aliases and are ordered by delivery_id and delivery_version. Returns all matching rows without pagination. No writes. An unknown filter returns empty drafts and deliveries lists.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional sent delivery ID to filter; drafts then list empty.",
+          "nullable": true,
+          "name": "delivery_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional harvest lot ID to filter.",
+          "nullable": true,
+          "name": "lot_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "drafts": [],
+            "deliveries": [
+              {
+                "delivery_id": "DEL-2026-0017",
+                "delivery_version": 1,
+                "program_id": "SKAGIT-SEED-2026",
+                "field_id": "FLD-SK-0142",
+                "lot_id": "LOT-SK-2026-0142",
+                "crop_code": "SPINACH",
+                "variety": "Olympia",
+                "gross_weight_lb": 8420.0,
+                "moisture_percent": 9.4,
+                "field_inspection_result_id": "INSP-2026-0088",
+                "field_inspection_result_version": 1,
+                "delivered_at": "2026-08-12T16:20:00Z",
+                "status": "DELIVERED",
+                "supersedes_delivery_version": null
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_received_certification_decisions",
+      "goal": "Read every received certification-decision version so the operator can verify CERTIFIED status and the named tag range for a lot.",
+      "behavior": "Returns all stored decision versions, optionally filtered by decision_id or lot_id. Each row retains every wire key exactly, including null conditions and supersedes_decision_version, with no local aliases. Rows are ordered by decision_id and decision_version. Returns all matching rows without pagination. No writes. An unknown filter returns an empty decisions list.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional decision ID to filter.",
+          "nullable": true,
+          "name": "decision_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional harvest lot ID to filter.",
+          "nullable": true,
+          "name": "lot_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "decisions": [
+              {
+                "decision_id": "CD-2026-0088",
+                "decision_version": 1,
+                "program_id": "SKAGIT-SEED-2026",
+                "lot_id": "LOT-SK-2026-0142",
+                "field_id": "FLD-SK-0142",
+                "crop_code": "SPINACH",
+                "variety": "Olympia",
+                "certification_class": "CERTIFIED",
+                "decision": "CERTIFIED",
+                "analysis_report_id": "SAR-2026-0214",
+                "analysis_report_version": 1,
+                "field_inspection_result_id": "INSP-2026-0088",
+                "field_inspection_result_version": 1,
+                "tag_prefix": "WA-2026-",
+                "tag_start_number": 4201,
+                "tag_end_number": 4356,
+                "tag_count": 156,
+                "valid_through": "2027-06-30",
+                "conditions": null,
+                "decided_at": "2026-08-21T17:00:00Z",
+                "status": "FINAL",
+                "supersedes_decision_version": null
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_received_field_inspection_results",
+      "goal": "Read every received inspection-result version so the operator can verify the current PASS gate and retain all wire values.",
+      "behavior": "Returns all stored result versions, optionally filtered by inspection_id, request_id or field_id. Each row retains every wire key exactly, including null conditions and supersedes_result_version, with no local aliases. Rows are ordered by inspection_id and result_version. Returns all matching rows without pagination. No writes. An unknown filter returns an empty results list.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional inspection ID to filter.",
+          "nullable": true,
+          "name": "inspection_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional grower request ID to filter.",
+          "nullable": true,
+          "name": "request_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional field ID to filter.",
+          "nullable": true,
+          "name": "field_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "results": [
+              {
+                "inspection_id": "INSP-2026-0088",
+                "result_version": 1,
+                "request_id": "FIR-2026-0042",
+                "request_version": 1,
+                "program_id": "SKAGIT-SEED-2026",
+                "field_id": "FLD-SK-0142",
+                "crop_code": "SPINACH",
+                "variety": "Olympia",
+                "result": "PASS",
+                "inspected_on": "2026-07-06",
+                "inspector_id": "WSCIA-INS-014",
+                "conditions": null,
+                "status": "FINAL",
+                "issued_at": "2026-07-07T17:30:00Z",
+                "supersedes_result_version": null
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "save_field",
+      "goal": "Create or update a grower field so it can carry plantings, inspection requests and harvest lots.",
+      "behavior": "If field_id is omitted, allocate FLD-SK-#### and create; if present, update that field. member_farm_id must be a known MemberFarm; acreage must be greater than zero. program_id is fixed to SKAGIT-SEED-2026. Returns the field. Updates never alter sent request or delivery wires. Refuses an unknown field or farm, nonpositive acreage, or duplicate generated ID. Refusals use the shared error envelope.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Known member farm ID; FARM-SGC is Skagit Growers Cooperative.",
+          "name": "member_farm_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Field name exactly as it should appear on records.",
+          "name": "name",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Field acreage in acres as a JSON number greater than zero.",
+          "name": "acreage",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Existing field ID to update; omit to create a new FLD-SK-#### field.",
+          "nullable": true,
+          "name": "field_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "field_id": "FLD-SK-0142",
+            "program_id": "SKAGIT-SEED-2026",
+            "member_farm_id": "FARM-SGC",
+            "name": "Riverbend Spinach Block 7",
+            "acreage": 12.5
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unknown_member_farm",
+              "message": "member_farm_id is not a known member farm.",
+              "field": "member_farm_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "save_field_inspection_request_draft",
+      "goal": "Create or edit an unsent field-inspection request draft for a field and planting; drafts are invisible to the certifier until exported.",
+      "behavior": "If draft_id is omitted, create DRF-####; if present, update that DRAFT. field_id and planting_id must exist and match. requested_inspection_date must be 2026-06-01 through 2026-07-31 inclusive in America/Los_Angeles. isolation_declaration is a required boolean. Stores no request_id or request_version. Returns the draft. Refuses a sent or nonexistent draft, mismatched field and planting, or a date outside the 2026 inspection window. Does not send anything. Refusals use the shared error envelope.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Field ID from list_fields; must match the planting's field.",
+          "name": "field_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Planting ID from list_fields for that field.",
+          "name": "planting_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "YYYY-MM-DD, 2026-06-01 through 2026-07-31 inclusive.",
+          "format": "date",
+          "name": "requested_inspection_date",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Applicant isolation attestation as a JSON boolean.",
+          "name": "isolation_declaration",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Existing unsent draft to update; omit to create a new DRF-2026-####.",
+          "nullable": true,
+          "name": "draft_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DRF-2026-0007",
+            "status": "DRAFT",
+            "field_id": "FLD-SK-0142",
+            "planting_id": "PLT-2026-0142",
+            "requested_inspection_date": "2026-07-06",
+            "isolation_declaration": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "save_lot_delivery_draft",
+      "goal": "Create or edit an unsent lot-delivery draft carrying the lot and physical delivery instant; drafts are invisible to the conditioning plant until exported.",
+      "behavior": "If draft_id is omitted, create DLD-####; if present, update that DRAFT. lot_id must exist and be ACTIVE with a current PASS inspection reference. delivered_at must be on or after the lot harvest_date and the cited inspected_on. delivered_at may be future in a draft, but export will refuse a future instant. Weight and moisture are not draft fields; they come from the lot at export. Returns the draft. Refuses a sent or nonexistent draft, unknown or VOID lot, missing current PASS, or too-early delivered_at. Refusals use the shared error envelope.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "ACTIVE harvest lot ID from list_harvest_lots.",
+          "name": "lot_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Physical delivery instant as timezone-aware ISO 8601, on or after the lot harvest_date and the cited inspected_on.",
+          "format": "date-time",
+          "name": "delivered_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Existing unsent draft to update; omit to create a new DLD-2026-####.",
+          "nullable": true,
+          "name": "draft_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DLD-2026-0003",
+            "status": "DRAFT",
+            "lot_id": "LOT-SK-2026-0142",
+            "delivered_at": "2026-08-12T16:20:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "save_planting",
+      "goal": "Create or update the crop-year planting that supplies an inspection request's crop, variety, planting date and planted acreage.",
+      "behavior": "If planting_id is omitted, allocate PLT-2026-#### and create; if present, update that planting. field_id must exist and cannot change on update. crop_code is one of SPINACH, BEET, CABBAGE. variety must be nonempty. acres_planted must be greater than zero. planting_date is YYYY-MM-DD. Returns the planting. Edits do not retroactively change sent wires. Refuses unknown field or planting, a changed field on update, or invalid values. Refusals use the shared error envelope.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Owning field ID from list_fields.",
+          "name": "field_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of SPINACH, BEET, CABBAGE.",
+          "enum": [
+            "SPINACH",
+            "BEET",
+            "CABBAGE"
+          ],
+          "name": "crop_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Variety name; Olympia for the seeded spinach planting.",
+          "name": "variety",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Planted acres as a JSON number greater than zero.",
+          "name": "acres_planted",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Planting date YYYY-MM-DD in America/Los_Angeles.",
+          "format": "date",
+          "name": "planting_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Existing planting ID to update; omit to create a new PLT-2026-####.",
+          "nullable": true,
+          "name": "planting_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "planting_id": "PLT-2026-0142",
+            "field_id": "FLD-SK-0142",
+            "program_id": "SKAGIT-SEED-2026",
+            "crop_code": "SPINACH",
+            "variety": "Olympia",
+            "acres_planted": 12.5,
+            "planting_date": "2025-09-12"
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_harvest_lot",
+      "goal": "Correct a harvest lot's weight, moisture or current-PASS evidence reference without changing its lot identity or harvest event.",
+      "behavior": "Requires an ACTIVE lot. gross_weight_lb and moisture_percent replace stored values with the same bounds and no rounding. If either inspection reference parameter is supplied, both must be supplied and must identify a current non-VOID PASS result for the lot's field and planting; omitting both leaves the reference unchanged. Field, planting, crop, variety and harvest_date cannot be changed; void the lot and create a new lot ID instead. Returns the lot. Refuses an unknown or VOID lot, invalid values, or mismatched or non-PASS evidence. Refusals use the shared error envelope.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "ACTIVE harvest lot ID from list_harvest_lots.",
+          "name": "lot_id",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Replacement gross weight in pounds, greater than zero.",
+          "name": "gross_weight_lb",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Replacement moisture percentage, 0-100.",
+          "name": "moisture_percent",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Optional replacement inspection ID, current PASS only.",
+          "nullable": true,
+          "name": "field_inspection_result_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Version that must accompany the replacement ID.",
+          "nullable": true,
+          "name": "field_inspection_result_version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "lot_id": "LOT-SK-2026-0142",
+            "field_id": "FLD-SK-0142",
+            "planting_id": "PLT-2026-0142",
+            "program_id": "SKAGIT-SEED-2026",
+            "crop_code": "SPINACH",
+            "variety": "Olympia",
+            "harvest_date": "2026-08-10",
+            "gross_weight_lb": 8400.0,
+            "moisture_percent": 9.4,
+            "field_inspection_result_id": "INSP-2026-0088",
+            "field_inspection_result_version": 1,
+            "status": "ACTIVE"
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_harvest_lot",
+      "goal": "Retire a wrong harvest lot so a replacement lot can be created under a new ID while preserving the old audit record.",
+      "behavior": "Requires an ACTIVE lot and no current non-WITHDRAWN delivery for it. Sets status VOID and returns the lot. Refuses an unknown or already-VOID lot or a lot with a current delivery; withdraw the delivery first through export_lot_delivery with status WITHDRAWN. VOID lots remain readable in list_harvest_lots but cannot be used for new drafts or deliveries. Refusals use the shared error envelope.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "ACTIVE harvest lot ID to retire.",
+          "name": "lot_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "lot_id": "LOT-SK-2026-0142",
+            "field_id": "FLD-SK-0142",
+            "planting_id": "PLT-2026-0142",
+            "program_id": "SKAGIT-SEED-2026",
+            "crop_code": "SPINACH",
+            "variety": "Olympia",
+            "harvest_date": "2026-08-10",
+            "gross_weight_lb": 8400.0,
+            "moisture_percent": 9.4,
+            "field_inspection_result_id": "INSP-2026-0088",
+            "field_inspection_result_version": 1,
+            "status": "VOID"
+          }
+        }
+      ]
+    }
+  ]
+}
