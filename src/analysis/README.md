@@ -64,15 +64,31 @@ python3 -m pytest tests/
 
 The wider suite needs the repository's test dependencies. The standalone report itself does not need those dependencies.
 
-## HPC4 ecosystem construction
+## Ecosystem Atlas
 
 Open the [live ecosystem atlas](http://127.0.0.1:8765/). To start the viewer on your Mac, run this from the ToolAgent root.
 
 ```bash
-python3 src/analysis/ecosystem_atlas.py --ssh hkust-hpc4
+python3 src/analysis/ecosystem_atlas.py --ssh hkust-hpc4 --library verified --port 8765
 ```
 
-The viewer reads the HPC4 checkout at `/data/user/hxu827/Envfactory/ToolAgent` via SSH when the page requests an update. The page refreshes every 15 seconds while visible. Its [single HTML file](templates/ecosystem_atlas.html) also contains the design map and index for offline use.
+The viewer reads `envs_verified` from `/data/user/hxu827/Envfactory/ToolAgent` on HPC4 via SSH (or locally without `--ssh`). Keep the Atlas script current on both checkouts so the local server can request progress, ecosystem details, and the global catalog from HPC4. The page checks for updates every 15 seconds while visible.
+
+The library view shows admission and grade records, member roles, and public tool signatures. The catalog searches environments and tools and links results to the relevant member. The Benchmark view shows proposed coverage and the native environment index. These two Benchmark resources are also available in the [standalone HTML file](templates/ecosystem_atlas.html).
+
+### Tool distribution
+
+[EnvFactory VR · 工具分布](http://127.0.0.1:8765/#distribution) opens the heatmap. The [bar chart](http://127.0.0.1:8765/#distribution/bar) compares a selected type or parameter group across the current library and all six benchmark configurations. The dashed line marks the library value. Differences are benchmark minus library, in percentage points or counts. The [donut chart](http://127.0.0.1:8765/#distribution/pie) shows each catalog's composition and the selected value in the center. For parameters, each ring shows either the argument-count groups or the requiredness groups to avoid double counting.
+
+Select a category or slice to change the focus. Select a benchmark to inspect its tools alongside the library. Local results link to the environment and its public signature. The three views keep the current ecosystem, comparison and unit. On narrow screens only the heatmap switches to a single benchmark picker.
+
+The library tab counts tools declared in sketches. Distribution counts parsed public functions, excludes missing signatures, and counts shared members once per scope. Tool types are rule-based primary labels from service, operation, parameters, and write metadata. The parameter view counts top-level arguments and treats defaults as optional. An operation can have multiple signatures in a benchmark. The family view deduplicates service and name, while the parameter view counts those variants separately.
+
+The page reuses the last successful catalog while it checks the HPC4 progress snapshot. Changes to membership or admission versions trigger a catalog refresh. The six reference menus are the 2026-12-12 analysis snapshot embedded in the template as `tool-baselines`. Each row contains service, function name, family, parameter count and required count. The banking column covers initial tools only. Distributions describe interface supply, not task success.
+
+### EcoGen batch progress
+
+Use `--library new` in the startup command to inspect the `envs_new` batch when it is present on HPC4.
 
 For direct scheduling, `envs_verified/logs/direct/status.json` supplies process IDs, the current concurrency limit, API errors and a heartbeat. A queued retry shows the previous exit code. Its PID appears when the next process starts. A stale heartbeat marks unfinished rows unknown. For an array run without a direct manifest, Slurm supplies the latest task state. Member counts use `configs/environment_config.json` and `configs/ecosystem_config.json`. For a design with handoffs, joint validation requires a passing receipt for the registered member versions. The direct dashboard counts an ecosystem as complete when independent Grade also passes for the same member sources and handoff contract. The table shows queued repairs, active repairs, and pending or incomplete grades separately. During grading or repair, its PID column follows the active worker. Build errors come from `envs_verified/reports/ecosystem/<name>/<operation>/build.json`. An interrupted connection keeps the last snapshot and its timestamp. Benchmark links describe intended coverage. EcoGen grading and benchmark evaluation are separate runs. When the batch delivery audit writes `envs_verified/logs/direct/quality.json`, selecting an ecosystem shows its source-bound admission evidence, independent Grade status and the recorded failure attempts for unpublished members. The delivery panel shows the affected member, its latest business replay and the repair status. When another ecosystem takes the same repair slot, the previous ecosystem still shows its most recent repair.
 
