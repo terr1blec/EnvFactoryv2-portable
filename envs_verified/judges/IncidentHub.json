@@ -1,0 +1,3442 @@
+{
+  "env_name": "IncidentHub",
+  "registered": true,
+  "run_id": "20261213_182753_db20d469",
+  "outcome": "admitted",
+  "reason": "",
+  "iterations": 2,
+  "judge_rounds": 1,
+  "member_cases_used": 2,
+  "incomplete": false,
+  "code_sha256": "4fa054ec90eb07e77e19b8c3f1609665ba38ac981fefeaf0f70fd19aa3e4480b",
+  "finished_at": "2026-12-13T10:29:52Z",
+  "operation_id": "94e592b3841043179af6704859da6ac3",
+  "artifact": "ecosystem_pilot/envs/judges/IncidentHub.json",
+  "static_grade": {
+    "status": "unassessed",
+    "reason": "not_run"
+  },
+  "history": {
+    "version": 1,
+    "events": [
+      {
+        "sequence": 1,
+        "kind": "judge",
+        "judge_round": 1,
+        "iteration": 1,
+        "code_sha256": "4fa054ec90eb07e77e19b8c3f1609665ba38ac981fefeaf0f70fd19aa3e4480b",
+        "sketch_sha256": "ce4cc1827a84dddb12b23be49f2a61dfe89ab81c03a1acee1a304891946fb71f",
+        "default_state_sha256": "6922442b3913373991931673963d073a3dd676279b3f5afd4e1003fafc8d437c",
+        "status": "complete",
+        "incomplete": false,
+        "reason": "",
+        "decision": true,
+        "checklist": [
+          {
+            "id": "S1",
+            "decision": true
+          },
+          {
+            "id": "L1",
+            "decision": true
+          },
+          {
+            "id": "L2",
+            "decision": true
+          },
+          {
+            "id": "L3",
+            "decision": true
+          },
+          {
+            "id": "L4",
+            "decision": true
+          },
+          {
+            "id": "L5",
+            "decision": true
+          },
+          {
+            "id": "L6",
+            "decision": true
+          },
+          {
+            "id": "G1",
+            "decision": true
+          },
+          {
+            "id": "G2",
+            "decision": true
+          },
+          {
+            "id": "G3",
+            "decision": true
+          },
+          {
+            "id": "G4",
+            "decision": true
+          }
+        ],
+        "resolutions": [],
+        "detail": {
+          "decision": true,
+          "feedback": "",
+          "checklist_items": [
+            {
+              "id": "S1",
+              "decision": true,
+              "evidence": "Single coherent security-domain console: 16 tools over 7 entities (Incident, TimelineEntry, EvidenceReference, RunbookArticle[TRUNCATED]"
+            },
+            {
+              "id": "L1",
+              "decision": true,
+              "evidence": "Every exposed tool produced a legitimate success: open_incident (INC-2026-0720-01 and auto-allocated INC-2026-0720-02), get_i[TRUNCATED]"
+            },
+            {
+              "id": "L2",
+              "decision": true,
+              "evidence": "Open->resolved only via resolve_incident after a fresh digest and four active required kinds; revoked path reachable via reop[TRUNCATED]"
+            },
+            {
+              "truncated_items": 8
+            }
+          ],
+          "truncated_fields": 8,
+          "truncated": true
+        },
+        "truncated": true
+      }
+    ]
+  },
+  "guidelines": [
+    "Every incident write uses the same incident_key; peer evidence is stored only as kind-derived source_member, opaque external_ref, standing, window and a short summary, and IncidentHub never parses or restates peer internals.",
+    "Each non-digest mutation increments Incident.revision and makes earlier digests stale; resolve_incident requires the latest digest at the current revision and timeline sequence, so compile_incident_digest must follow the last evidence change.",
+    "A required evidence kind supports closure only while it has an active reference; a retired required-kind reference blocks closure until a same-kind active successor is recorded, and any active impact_calculation or status_advisory must carry the incident's exact current impact window.",
+    "reopen_incident preserves prior timeline entries, references and digest versions; the reopened case must compile a new fresh digest and satisfy every closure condition again before it can be resolved."
+  ],
+  "draft_sketch": {
+    "name": "IncidentHub",
+    "description": "Incident commander console for CascadePay Cloud Operations. It owns numbered production incident cases, a seeded runbook and postmortem corpus with BM25 retrieval, a service-dependency and failure-signature graph, and versioned timeline and digest memory with typed peer evidence references and closure checks.",
+    "domain": "security",
+    "entities": [
+      {
+        "name": "Incident",
+        "role": "The numbered production incident case owned by the incident commander.",
+        "visibility": "direct",
+        "lifecycle": "Created by open_incident (the incident list is empty at opening), read by get_incident and list_incidents, mutated by update_incident, append_timeline_entry, record_mitigation_reference, update_reference_standing, resolve_incident and reopen_incident. revision increments on every mutation except digest compilation. state moves open to resolved only through resolve_incident and back only through reopen_incident; resolution_history is append-only.",
+        "fields": [
+          {
+            "name": "incident_key",
+            "type": "string",
+            "description": "Immutable business key matching INC-YYYY-MMDD-NN, for example INC-2026-0720-01."
+          },
+          {
+            "name": "incident_number",
+            "type": "integer",
+            "description": "Monotonic local display number assigned when the case is created."
+          },
+          {
+            "name": "title",
+            "type": "string",
+            "description": "Human-readable incident title."
+          },
+          {
+            "name": "severity",
+            "type": "string",
+            "description": "Closed enum SEV-1, SEV-2, SEV-3, SEV-4; SEV-2 is major degradation with containment available."
+          },
+          {
+            "name": "service",
+            "type": "string",
+            "description": "Affected service, for example checkout-edge."
+          },
+          {
+            "name": "cluster",
+            "type": "string",
+            "description": "Affected production cluster, for example usw2-prod-01."
+          },
+          {
+            "name": "suspected_change",
+            "type": "string",
+            "nullable": true,
+            "description": "Suspected change identifier, for example CFG-2026-0720A; null when not identified."
+          },
+          {
+            "name": "suspect_principal",
+            "type": "string",
+            "nullable": true,
+            "description": "Suspected integration principal business key, for example MRC-API-0419."
+          },
+          {
+            "name": "affected_merchant",
+            "type": "string",
+            "nullable": true,
+            "description": "Affected merchant name, for example Harborline Wholesale."
+          },
+          {
+            "name": "detected_at",
+            "type": "string",
+            "description": "UTC instant when the incident was detected; timeline entries cannot predate it."
+          },
+          {
+            "name": "opened_at",
+            "type": "string",
+            "description": "UTC instant when the case was opened; server-assigned."
+          },
+          {
+            "name": "impact_window_start",
+            "type": "string",
+            "description": "UTC start instant of the shared impact window."
+          },
+          {
+            "name": "impact_window_end",
+            "type": "string",
+            "description": "UTC end instant of the shared impact window."
+          },
+          {
+            "name": "state",
+            "type": "string",
+            "description": "Closed enum open or resolved."
+          },
+          {
+            "name": "summary",
+            "type": "string",
+            "nullable": true,
+            "description": "Short working summary supplied at creation or update."
+          },
+          {
+            "name": "hypothesis",
+            "type": "string",
+            "nullable": true,
+            "description": "Current working hypothesis; read in get_incident and digest content."
+          },
+          {
+            "name": "root_cause",
+            "type": "string",
+            "nullable": true,
+            "description": "Root cause stored with the current resolution; copied into resolution_history and cleared on reopen."
+          },
+          {
+            "name": "resolution_summary",
+            "type": "string",
+            "nullable": true,
+            "description": "Current resolution summary; copied into resolution_history and cleared on reopen."
+          },
+          {
+            "name": "revision",
+            "type": "integer",
+            "description": "Starts at 1 and increments on every non-digest mutation; digests record the revision they cover."
+          },
+          {
+            "name": "resolved_at",
+            "type": "string",
+            "nullable": true,
+            "description": "UTC resolution instant; null while open."
+          },
+          {
+            "name": "resolved_digest_version",
+            "type": "integer",
+            "nullable": true,
+            "description": "Digest version that satisfied closure when the case was last resolved; null while open."
+          },
+          {
+            "name": "reopen_count",
+            "type": "integer",
+            "description": "Number of times the case has been reopened."
+          },
+          {
+            "name": "resolution_history",
+            "type": "array",
+            "description": "Append-only objects with resolution_summary, root_cause, resolved_at and digest_version for each past resolution.",
+            "items": {
+              "type": "object"
+            }
+          }
+        ]
+      },
+      {
+        "name": "TimelineEntry",
+        "role": "An immutable typed observation or state change attached to one incident.",
+        "visibility": "direct",
+        "lifecycle": "Appended by append_timeline_entry and automatically by open_incident, update_incident window changes, record_mitigation_reference, resolve_incident and reopen_incident. Read by list_timeline_entries and embedded in digest content. Entries are never edited; a correction is a new entry whose corrects_entry_id points at the original, which is marked superseded_by_entry_id but remains readable.",
+        "fields": [
+          {
+            "name": "entry_id",
+            "type": "string",
+            "description": "Local immutable timeline entry identifier."
+          },
+          {
+            "name": "incident_key",
+            "type": "string",
+            "description": "Owning incident business key."
+          },
+          {
+            "name": "sequence",
+            "type": "integer",
+            "description": "1-based append order within the incident."
+          },
+          {
+            "name": "entry_type",
+            "type": "string",
+            "description": "Closed enum opened, investigating, hypothesis, containment, remediation, verification, communication, impact_update, state_change, note."
+          },
+          {
+            "name": "source_member",
+            "type": "string",
+            "description": "Closed enum IncidentHub, AccessGate, ForensicBox, TelemetryCalc, AlertBridge indicating the contributing member."
+          },
+          {
+            "name": "body",
+            "type": "string",
+            "description": "Observation text, 1 to 4000 characters."
+          },
+          {
+            "name": "happened_at",
+            "type": "string",
+            "description": "UTC instant the observation occurred; may be backdated to detected_at but never future-dated."
+          },
+          {
+            "name": "recorded_at",
+            "type": "string",
+            "description": "Server-assigned UTC instant the entry was recorded."
+          },
+          {
+            "name": "corrects_entry_id",
+            "type": "string",
+            "nullable": true,
+            "description": "Entry this new entry corrects, if any."
+          },
+          {
+            "name": "superseded_by_entry_id",
+            "type": "string",
+            "nullable": true,
+            "description": "Later correction entry that superseded this entry, if any."
+          },
+          {
+            "name": "related_reference_ids",
+            "type": "array",
+            "description": "Local evidence reference ids linked to this entry.",
+            "items": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      {
+        "name": "EvidenceReference",
+        "role": "The commander's link to a peer-owned authorization, forensic, calculation or communication record.",
+        "visibility": "direct",
+        "lifecycle": "Created by record_mitigation_reference, retired by update_reference_standing or by a later same-kind reference that supersedes it, and read by get_incident and digest content. Standing moves one-way from active to superseded, withdrawn, revoked, voided or failed. A reference that already has a successor cannot be re-pointed; a retired reference without a successor may be replaced once by a new same-kind reference.",
+        "fields": [
+          {
+            "name": "reference_id",
+            "type": "string",
+            "description": "Local immutable evidence reference identifier."
+          },
+          {
+            "name": "incident_key",
+            "type": "string",
+            "description": "Owning incident business key."
+          },
+          {
+            "name": "reference_kind",
+            "type": "string",
+            "description": "Closed enum access_containment, access_grant, forensic_diagnostic_run, forensic_patch, impact_calculation, merchant_notice, status_advisory."
+          },
+          {
+            "name": "source_member",
+            "type": "string",
+            "description": "Derived from reference_kind: access_containment and access_grant are AccessGate; forensic_diagnostic_run and forensic_patch are ForensicBox; impact_calculation is TelemetryCalc; merchant_notice and status_advisory are AlertBridge."
+          },
+          {
+            "name": "external_ref",
+            "type": "string",
+            "description": "Opaque peer-owned business key, 1 to 128 characters with no whitespace; IncidentHub does not parse it."
+          },
+          {
+            "name": "summary",
+            "type": "string",
+            "nullable": true,
+            "description": "Short human-readable claim about the peer record, at most 500 characters."
+          },
+          {
+            "name": "applies_to_window_start",
+            "type": "string",
+            "nullable": true,
+            "description": "UTC start of the window the peer record covers; set for impact_calculation and status_advisory."
+          },
+          {
+            "name": "applies_to_window_end",
+            "type": "string",
+            "nullable": true,
+            "description": "UTC end of the window the peer record covers; set for impact_calculation and status_advisory."
+          },
+          {
+            "name": "standing",
+            "type": "string",
+            "description": "Closed enum active, superseded, withdrawn, revoked, voided, failed."
+          },
+          {
+            "name": "standing_changed_reason",
+            "type": "string",
+            "nullable": true,
+            "description": "Reason supplied when standing was retired, or the automatic supersession explanation."
+          },
+          {
+            "name": "captured_at",
+            "type": "string",
+            "description": "UTC instant the peer record was captured; supplied or defaulted to current time and never future-dated."
+          },
+          {
+            "name": "recorded_at",
+            "type": "string",
+            "description": "Server-assigned UTC instant the reference was recorded."
+          },
+          {
+            "name": "supersedes_reference_id",
+            "type": "string",
+            "nullable": true,
+            "description": "Prior same-kind reference this record replaces, if any."
+          },
+          {
+            "name": "superseded_by_reference_id",
+            "type": "string",
+            "nullable": true,
+            "description": "Later same-kind reference that replaced this record, if any."
+          }
+        ]
+      },
+      {
+        "name": "RunbookArticle",
+        "role": "A seeded operational runbook, prior postmortem or reference article used for triage and response guidance.",
+        "visibility": "direct",
+        "lifecycle": "Seeded immutably at opening with 14 articles: runbooks RB-014, RB-021, RB-033, RB-041, RB-052, RB-063 and RB-077; postmortems PM-2025-0311, PM-2025-0617, PM-2026-0109, PM-2024-1120 and PM-2026-0512; references REF-002 and REF-005. Runbooks carry Symptoms, Preconditions, Immediate Actions, Verification, Rollback and Escalation sections; postmortems carry Impact, Trigger, Detection, Response, Root Cause, Resolution, Action Items and Lessons Learned sections; references carry Summary and Details. Read by search_runbooks and get_runbook only.",
+        "fields": [
+          {
+            "name": "slug",
+            "type": "string",
+            "description": "Stable article identifier such as RB-014, PM-2025-0311 or REF-002."
+          },
+          {
+            "name": "doc_type",
+            "type": "string",
+            "description": "Closed enum runbook, postmortem, reference."
+          },
+          {
+            "name": "title",
+            "type": "string",
+            "description": "Article title."
+          },
+          {
+            "name": "service_tags",
+            "type": "array",
+            "description": "Service names the article applies to.",
+            "items": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "signal_tags",
+            "type": "array",
+            "description": "Symptom, error-class and failure-signature tags used by search.",
+            "items": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "severity_scope",
+            "type": "string",
+            "description": "Severity range the article addresses, for example SEV-2 to SEV-1."
+          },
+          {
+            "name": "revision",
+            "type": "integer",
+            "description": "Seeded article revision number."
+          },
+          {
+            "name": "published_at",
+            "type": "string",
+            "description": "UTC publication instant."
+          },
+          {
+            "name": "sections",
+            "type": "object",
+            "description": "Structured section object keyed by the doc_type-specific section names listed in lifecycle."
+          },
+          {
+            "name": "prior_incident_key",
+            "type": "string",
+            "nullable": true,
+            "description": "Prior incident business key for postmortems; null otherwise."
+          },
+          {
+            "name": "related_slugs",
+            "type": "array",
+            "description": "Cross-referenced article slugs.",
+            "items": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      {
+        "name": "GraphNode",
+        "role": "A seeded service-dependency or failure-signature knowledge graph node.",
+        "visibility": "direct",
+        "lifecycle": "Seeded at opening with services checkout-edge, edge-rate-limiter, auth-token-service, ledger-core, merchant-webhook-dispatcher and routing-config-service; clusters usw2-prod-01 and usw2-prod-02; config bundles CFG-2026-0720A and CFG-2026-0706C; signatures HTTP_429_RATE_LIMIT, HTTP_503_UPSTREAM_UNAVAILABLE, RETRY_STORM_AMPLIFICATION and P99_LATENCY_CLIFF; principals MRC-API-0419, MRC-API-0231 and MRC-API-0774; merchant HARBORLINE_WHOLESALE; SLO checkout-edge-availability-99.9; prior incidents INC-2025-0311 and INC-2025-0617; and runbook nodes RB-052, RB-021 and PM-2025-0617. Read by search_graph_nodes and get_node_relations only.",
+        "fields": [
+          {
+            "name": "node_id",
+            "type": "string",
+            "description": "Stable namespaced identifier such as service:checkout-edge or signature:HTTP_429_RATE_LIMIT."
+          },
+          {
+            "name": "node_kind",
+            "type": "string",
+            "description": "Closed enum service, cluster, config_bundle, error_signature, integration_principal, merchant, slo, prior_incident, runbook."
+          },
+          {
+            "name": "name",
+            "type": "string",
+            "description": "Display name."
+          },
+          {
+            "name": "aliases",
+            "type": "array",
+            "description": "Search synonyms and alternate labels.",
+            "items": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "attributes",
+            "type": "object",
+            "description": "Typed attributes such as owner team, tier, protocol, http_status, change_class or rolled_out_at."
+          },
+          {
+            "name": "runbook_slug",
+            "type": "string",
+            "nullable": true,
+            "description": "Linked runbook article slug for runbook nodes; null otherwise."
+          }
+        ]
+      },
+      {
+        "name": "GraphRelation",
+        "role": "A seeded directed graph edge with a documented inverse relation label.",
+        "visibility": "direct",
+        "lifecycle": "Seeded at opening with dependency, hosting, routing, governance, signature, containment, mitigation, merchant, authentication and recurrence edges, including checkout-edge depends_on edge-rate-limiter, auth-token-service and ledger-core; checkout-edge hosted_on usw2-prod-01; checkout-edge routes_via routing-config-service; checkout-edge governed_by slo:checkout-edge-availability-99.9; checkout-edge exhibits_signature the 429, 503, retry-storm and p99 signatures; principal MRC-API-0419 authenticated_as checkout-edge and serves_merchant HARBORLINE_WHOLESALE; CFG-2026-0720A governed_by edge-rate-limiter; and prior incidents mitigated_by RB-052. Read by get_node_relations only.",
+        "fields": [
+          {
+            "name": "from_node_id",
+            "type": "string",
+            "description": "Source graph node id."
+          },
+          {
+            "name": "to_node_id",
+            "type": "string",
+            "description": "Target graph node id."
+          },
+          {
+            "name": "relation_type",
+            "type": "string",
+            "description": "Closed enum depends_on, hosted_on, routes_via, governed_by, exhibits_signature, contained_by, mitigated_by, serves_merchant, authenticated_as, recurred_as."
+          },
+          {
+            "name": "inverse_relation_type",
+            "type": "string",
+            "description": "Documented inverse: dependency_of, hosts, routes, governs, signature_observed_on, contains, mitigates, served_by, authenticates, recurrence_of."
+          },
+          {
+            "name": "attributes",
+            "type": "object",
+            "nullable": true,
+            "description": "Optional edge attributes such as criticality or observed_since."
+          }
+        ]
+      },
+      {
+        "name": "IncidentDigest",
+        "role": "An immutable versioned snapshot of incident context used for resolution and handoff.",
+        "visibility": "direct",
+        "lifecycle": "Created by compile_incident_digest in either open or resolved state; read by get_incident_digest and summarized in get_incident. Digests are immutable and do not change Incident.revision. A digest is stale at read time when its incident_revision or timeline_through_sequence is behind the incident's current values.",
+        "fields": [
+          {
+            "name": "incident_key",
+            "type": "string",
+            "description": "Owning incident business key."
+          },
+          {
+            "name": "digest_version",
+            "type": "integer",
+            "description": "1-based version, incremented per compilation."
+          },
+          {
+            "name": "compiled_at",
+            "type": "string",
+            "description": "Server-assigned UTC compilation instant."
+          },
+          {
+            "name": "incident_revision",
+            "type": "integer",
+            "description": "Incident revision covered by this digest."
+          },
+          {
+            "name": "timeline_through_sequence",
+            "type": "integer",
+            "description": "Highest timeline sequence covered by this digest."
+          },
+          {
+            "name": "content_hash",
+            "type": "string",
+            "description": "SHA-256 hex digest of canonical serialized content."
+          },
+          {
+            "name": "content",
+            "type": "object",
+            "description": "Sections: header with incident identity and revision, impact_window, hypothesis, chronological timeline, evidence grouped by reference kind with standing, open_items, blocking_gaps."
+          },
+          {
+            "name": "is_stale",
+            "type": "boolean",
+            "description": "Computed at read time, never stored: true when incident_revision is below current revision or timeline_through_sequence is below the latest sequence."
+          }
+        ]
+      }
+    ],
+    "tools": [
+      {
+        "name": "open_incident",
+        "goal": "Create the numbered incident case that other IncidentHub tools and peer members reference.",
+        "behavior": "Creates an open incident with revision 1, incident_number equal to the next local monotonic number, opened_at equal to current_time, empty resolution_history and timeline entry sequence 1 of type opened. If incident_key is omitted, allocate INC-<America/Los_Angeles local date YYYY-MMDD>-NN using the next available NN. If supplied, incident_key must match INC-\\d{4}-\\d{4}-\\d{2} and must not already exist. detected_at must be at or before impact_window_start; impact_window_end must be after impact_window_start; impact_window_end must not be after current_time. A service or cluster absent from the graph is returned as a warning, not a refusal. Unknown severity or empty title is refused.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "title",
+            "type": "string",
+            "description": "Incident title; non-empty.",
+            "required": true
+          },
+          {
+            "name": "service",
+            "type": "string",
+            "description": "Affected service, for example checkout-edge.",
+            "required": true
+          },
+          {
+            "name": "cluster",
+            "type": "string",
+            "description": "Affected production cluster, for example usw2-prod-01.",
+            "required": true
+          },
+          {
+            "name": "severity",
+            "type": "string",
+            "description": "One of SEV-1, SEV-2, SEV-3, SEV-4.",
+            "required": true
+          },
+          {
+            "name": "detected_at",
+            "type": "string",
+            "description": "UTC ISO-8601 detection instant at or before impact_window_start.",
+            "required": true
+          },
+          {
+            "name": "impact_window_start",
+            "type": "string",
+            "description": "UTC ISO-8601 start of the shared impact window.",
+            "required": true
+          },
+          {
+            "name": "impact_window_end",
+            "type": "string",
+            "description": "UTC ISO-8601 end of the shared impact window, no later than current_time.",
+            "required": true
+          },
+          {
+            "name": "incident_key",
+            "type": "string",
+            "description": "Optional business key matching INC-YYYY-MMDD-NN; omitted means auto-allocate.",
+            "required": false
+          },
+          {
+            "name": "suspected_change",
+            "type": "string",
+            "description": "Optional suspected change identifier such as CFG-2026-0720A.",
+            "required": false
+          },
+          {
+            "name": "suspect_principal",
+            "type": "string",
+            "description": "Optional suspected integration principal such as MRC-API-0419.",
+            "required": false
+          },
+          {
+            "name": "affected_merchant",
+            "type": "string",
+            "description": "Optional affected merchant name.",
+            "required": false
+          },
+          {
+            "name": "summary",
+            "type": "string",
+            "description": "Optional short working summary.",
+            "required": false
+          },
+          {
+            "name": "hypothesis",
+            "type": "string",
+            "description": "Optional initial working hypothesis.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "incident": {
+                "incident_key": "INC-2026-0720-01",
+                "incident_number": 1,
+                "title": "checkout-edge elevated 429/503 on usw2-prod-01",
+                "severity": "SEV-2",
+                "service": "checkout-edge",
+                "cluster": "usw2-prod-01",
+                "suspected_change": "CFG-2026-0720A",
+                "suspect_principal": "MRC-API-0419",
+                "affected_merchant": "Harborline Wholesale",
+                "detected_at": "2026-07-20T15:42:00Z",
+                "opened_at": "2026-07-20T16:00:00Z",
+                "impact_window_start": "2026-07-20T15:42:00Z",
+                "impact_window_end": "2026-07-20T16:00:00Z",
+                "state": "open",
+                "summary": null,
+                "hypothesis": null,
+                "root_cause": null,
+                "resolution_summary": null,
+                "revision": 1,
+                "resolved_at": null,
+                "resolved_digest_version": null,
+                "reopen_count": 0,
+                "resolution_history": []
+              },
+              "warnings": []
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "validation_error",
+                "message": "impact_window_end must be after impact_window_start and no later than current_time",
+                "field": "impact_window_end"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_incident",
+        "goal": "Read the complete incident case, its evidence grouped by kind, latest digest freshness and closure gaps.",
+        "behavior": "Refuses an unknown incident_key. Returns all Incident fields, references_by_kind keyed by reference_kind with each reference including standing, supersession links, external_ref, summary and windows, latest_digest with digest_version, compiled_at, incident_revision and is_stale (null when no digest exists), timeline_count, resolution_history and blocking_gaps. blocking_gaps is computed from the current state and includes STALE_DIGEST, MISSING_ACTIVE_REFERENCE, RETIRED_REFERENCE_WITHOUT_SUCCESSOR and WINDOW_MISMATCH. A set affected_merchant with no active merchant_notice yields a warning, not a refusal.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "incident_key",
+            "type": "string",
+            "description": "Business key returned by open_incident or list_incidents.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "incident": {
+                "incident_key": "INC-2026-0720-01",
+                "incident_number": 1,
+                "title": "checkout-edge elevated 429/503 on usw2-prod-01",
+                "severity": "SEV-2",
+                "service": "checkout-edge",
+                "cluster": "usw2-prod-01",
+                "state": "open",
+                "revision": 7,
+                "resolved_at": null
+              },
+              "references_by_kind": {
+                "access_containment": [
+                  {
+                    "reference_id": "ref_01",
+                    "external_ref": "AG-CONT-2026-0720-01",
+                    "source_member": "AccessGate",
+                    "standing": "active",
+                    "summary": "Quarantined principal MRC-API-0419",
+                    "captured_at": "2026-07-20T16:05:00Z",
+                    "superseded_by_reference_id": null
+                  }
+                ]
+              },
+              "latest_digest": {
+                "digest_version": 2,
+                "compiled_at": "2026-07-20T16:20:00Z",
+                "incident_revision": 7,
+                "is_stale": false
+              },
+              "timeline_count": 9,
+              "blocking_gaps": [],
+              "warnings": []
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "not_found",
+                "message": "Unknown incident_key",
+                "field": "incident_key"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "list_incidents",
+        "goal": "Discover incident cases and their summary state without knowing a key in advance.",
+        "behavior": "Returns incidents filtered by exact state, exact service, exact severity, opened_after and opened_before on opened_at, with pagination. limit defaults to 20 and must be 1 to 100; offset defaults to 0. Each row contains incident_key, incident_number, title, severity, service, cluster, state, opened_at, impact_window_start, impact_window_end, revision and resolved_at. total is the matching count before limit and offset. The list is empty at opening.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "state",
+            "type": "string",
+            "description": "Optional filter: open or resolved.",
+            "required": false
+          },
+          {
+            "name": "service",
+            "type": "string",
+            "description": "Optional exact service filter.",
+            "required": false
+          },
+          {
+            "name": "severity",
+            "type": "string",
+            "description": "Optional exact filter: SEV-1, SEV-2, SEV-3 or SEV-4.",
+            "required": false
+          },
+          {
+            "name": "opened_after",
+            "type": "string",
+            "description": "Optional inclusive UTC opened_at lower bound.",
+            "required": false
+          },
+          {
+            "name": "opened_before",
+            "type": "string",
+            "description": "Optional inclusive UTC opened_at upper bound.",
+            "required": false
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Page size, 1 to 100; default 20.",
+            "required": false,
+            "default": 20
+          },
+          {
+            "name": "offset",
+            "type": "integer",
+            "description": "Number of matching rows to skip; default 0.",
+            "required": false,
+            "default": 0
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "incidents": [
+                {
+                  "incident_key": "INC-2026-0720-01",
+                  "incident_number": 1,
+                  "title": "checkout-edge elevated 429/503 on usw2-prod-01",
+                  "severity": "SEV-2",
+                  "service": "checkout-edge",
+                  "cluster": "usw2-prod-01",
+                  "state": "open",
+                  "opened_at": "2026-07-20T16:00:00Z",
+                  "impact_window_start": "2026-07-20T15:42:00Z",
+                  "impact_window_end": "2026-07-20T16:00:00Z",
+                  "revision": 1,
+                  "resolved_at": null
+                }
+              ],
+              "total": 1,
+              "limit": 20,
+              "offset": 0
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "validation_error",
+                "message": "limit must be between 1 and 100",
+                "field": "limit"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "update_incident",
+        "goal": "Correct or refine case fields while the incident remains open.",
+        "behavior": "Requires state open; a resolved case must be reopened first. At least one mutable field must be supplied. Changing impact_window_start or impact_window_end requires a non-empty change_reason and validates that detected_at is at or before the new start, the new end is after the start, and the new end is not after current_time. Any mistyped title, severity, service-adjacent fields or window can be corrected here without recreating the case. A window change writes an automatic impact_update timeline entry naming old and new values plus the reason; other changes do not append a timeline entry. Every successful call increments revision. change_reason supplied without a window change is refused as unused.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "incident_key",
+            "type": "string",
+            "description": "Business key of the open incident.",
+            "required": true
+          },
+          {
+            "name": "severity",
+            "type": "string",
+            "description": "Optional replacement severity: SEV-1, SEV-2, SEV-3 or SEV-4.",
+            "required": false
+          },
+          {
+            "name": "title",
+            "type": "string",
+            "description": "Optional replacement non-empty title.",
+            "required": false
+          },
+          {
+            "name": "summary",
+            "type": "string",
+            "description": "Optional replacement summary; explicit null clears it.",
+            "required": false,
+            "nullable": true
+          },
+          {
+            "name": "hypothesis",
+            "type": "string",
+            "description": "Optional replacement hypothesis; explicit null clears it.",
+            "required": false,
+            "nullable": true
+          },
+          {
+            "name": "suspected_change",
+            "type": "string",
+            "description": "Optional replacement suspected change; explicit null clears it.",
+            "required": false,
+            "nullable": true
+          },
+          {
+            "name": "suspect_principal",
+            "type": "string",
+            "description": "Optional replacement suspect principal; explicit null clears it.",
+            "required": false,
+            "nullable": true
+          },
+          {
+            "name": "affected_merchant",
+            "type": "string",
+            "description": "Optional replacement affected merchant; explicit null clears it.",
+            "required": false,
+            "nullable": true
+          },
+          {
+            "name": "impact_window_start",
+            "type": "string",
+            "description": "Optional replacement UTC window start.",
+            "required": false
+          },
+          {
+            "name": "impact_window_end",
+            "type": "string",
+            "description": "Optional replacement UTC window end.",
+            "required": false
+          },
+          {
+            "name": "change_reason",
+            "type": "string",
+            "description": "Required explanation when either impact window bound changes; otherwise refused as unused.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "incident": {
+                "incident_key": "INC-2026-0720-01",
+                "revision": 3,
+                "impact_window_start": "2026-07-20T15:42:00Z",
+                "impact_window_end": "2026-07-20T16:00:00Z"
+              },
+              "timeline_entry": {
+                "entry_id": "tle_02",
+                "sequence": 2,
+                "entry_type": "impact_update",
+                "body": "Impact window changed from 15:42Z-15:58Z to 15:42Z-16:00Z; reason: late telemetry batch",
+                "happened_at": "2026-07-20T16:00:00Z",
+                "recorded_at": "2026-07-20T16:06:00Z",
+                "source_member": "IncidentHub"
+              }
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "invalid_state",
+                "message": "Resolved incidents must be reopened before update",
+                "field": "incident_key"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "append_timeline_entry",
+        "goal": "Record an immutable typed observation, hypothesis, decision or correction on an incident.",
+        "behavior": "Requires state open. body is 1 to 4000 characters. happened_at defaults to current_time and must be at or after detected_at and at or before current_time. source_member defaults to IncidentHub and must be one of the five members. related_reference_ids must all exist on the same incident. corrects_entry_id must reference an earlier entry on the same incident that has not already been corrected; the original remains readable and receives superseded_by_entry_id. Appends the next sequence, records recorded_at as current_time, increments revision and returns the entry plus incident_revision. A resolved incident, future happened_at, pre-detection happened_at or cross-incident correction is refused.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "incident_key",
+            "type": "string",
+            "description": "Business key of the open incident.",
+            "required": true
+          },
+          {
+            "name": "entry_type",
+            "type": "string",
+            "description": "One of opened, investigating, hypothesis, containment, remediation, verification, communication, impact_update, state_change, note.",
+            "required": true
+          },
+          {
+            "name": "body",
+            "type": "string",
+            "description": "Observation text, 1 to 4000 characters.",
+            "required": true
+          },
+          {
+            "name": "happened_at",
+            "type": "string",
+            "description": "Optional UTC occurrence instant; omitted means current_time.",
+            "required": false
+          },
+          {
+            "name": "source_member",
+            "type": "string",
+            "description": "Contributing member: IncidentHub, AccessGate, ForensicBox, TelemetryCalc or AlertBridge; default IncidentHub.",
+            "required": false,
+            "default": "IncidentHub"
+          },
+          {
+            "name": "related_reference_ids",
+            "type": "array",
+            "description": "Optional existing same-incident evidence reference ids to link.",
+            "required": false,
+            "items": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "corrects_entry_id",
+            "type": "string",
+            "description": "Optional earlier same-incident entry being corrected.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "timeline_entry": {
+                "entry_id": "tle_03",
+                "incident_key": "INC-2026-0720-01",
+                "sequence": 3,
+                "entry_type": "hypothesis",
+                "source_member": "IncidentHub",
+                "body": "CFG-2026-0720A rate-limit policy amplified retries from MRC-API-0419",
+                "happened_at": "2026-07-20T15:42:00Z",
+                "recorded_at": "2026-07-20T16:02:00Z",
+                "corrects_entry_id": null,
+                "superseded_by_entry_id": null,
+                "related_reference_ids": []
+              },
+              "incident_revision": 3
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "validation_error",
+                "message": "happened_at cannot be before detected_at or after current_time",
+                "field": "happened_at"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "list_timeline_entries",
+        "goal": "Read the incident's append-only timeline in occurrence order.",
+        "behavior": "Returns entries ordered by happened_at then sequence, ascending by default or descending when order is desc. since_sequence includes only entries with sequence greater than the supplied value. entry_type filters exactly. limit defaults to 50 and must be 1 to 200; offset defaults to 0. total is the matching count before pagination. Each entry includes correction links and related_reference_ids. Reads never mutate.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "incident_key",
+            "type": "string",
+            "description": "Business key of the incident.",
+            "required": true
+          },
+          {
+            "name": "since_sequence",
+            "type": "integer",
+            "description": "Optional exclusive lower sequence bound.",
+            "required": false
+          },
+          {
+            "name": "entry_type",
+            "type": "string",
+            "description": "Optional exact entry type filter.",
+            "required": false
+          },
+          {
+            "name": "order",
+            "type": "string",
+            "description": "Optional asc or desc; default asc.",
+            "required": false,
+            "default": "asc"
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Page size, 1 to 200; default 50.",
+            "required": false,
+            "default": 50
+          },
+          {
+            "name": "offset",
+            "type": "integer",
+            "description": "Number of matching entries to skip; default 0.",
+            "required": false,
+            "default": 0
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "entries": [
+                {
+                  "entry_id": "tle_01",
+                  "incident_key": "INC-2026-0720-01",
+                  "sequence": 1,
+                  "entry_type": "opened",
+                  "source_member": "IncidentHub",
+                  "body": "Incident opened for checkout-edge on usw2-prod-01",
+                  "happened_at": "2026-07-20T16:00:00Z",
+                  "recorded_at": "2026-07-20T16:00:00Z",
+                  "corrects_entry_id": null,
+                  "superseded_by_entry_id": null,
+                  "related_reference_ids": []
+                }
+              ],
+              "total": 1,
+              "limit": 50,
+              "offset": 0
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "not_found",
+                "message": "Unknown incident_key",
+                "field": "incident_key"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "record_mitigation_reference",
+        "goal": "Link a peer-owned containment, grant, diagnostic run, patch, calculation, merchant notice or advisory to the incident.",
+        "behavior": "Requires state open. reference_kind fixes source_member. external_ref must be 1 to 128 characters with no whitespace; duplicate active external_ref for the same incident and kind is refused. summary is optional and at most 500 characters. captured_at defaults to current_time and cannot be future-dated. impact_calculation and status_advisory require both applies_to_window_start and applies_to_window_end with start before end and end not after current_time; other kinds must omit or null both window fields. A new reference is active with recorded_at current_time and revision increments by 1. If supersedes_reference_id is supplied it must be the same incident, same kind, and must not already have a successor; an active or retired-no-successor prior reference becomes superseded and receives this new id as superseded_by_reference_id. An automatic typed timeline entry is appended with source_member equal to the reference source member and related_reference_ids containing the new reference. Kinds map to timeline entry types: access_containment/access_grant to containment, forensic_diagnostic_run to investigating, forensic_patch to remediation, impact_calculation to impact_update, merchant_notice/status_advisory to communication.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "incident_key",
+            "type": "string",
+            "description": "Business key of the open incident.",
+            "required": true
+          },
+          {
+            "name": "reference_kind",
+            "type": "string",
+            "description": "One of access_containment, access_grant, forensic_diagnostic_run, forensic_patch, impact_calculation, merchant_notice, status_advisory.",
+            "required": true
+          },
+          {
+            "name": "external_ref",
+            "type": "string",
+            "description": "Opaque peer-owned business key, 1 to 128 characters, no whitespace.",
+            "required": true
+          },
+          {
+            "name": "summary",
+            "type": "string",
+            "description": "Optional short claim about the peer record, at most 500 characters.",
+            "required": false
+          },
+          {
+            "name": "applies_to_window_start",
+            "type": "string",
+            "description": "Required with applies_to_window_end for impact_calculation and status_advisory; otherwise omit or null.",
+            "required": false,
+            "nullable": true
+          },
+          {
+            "name": "applies_to_window_end",
+            "type": "string",
+            "description": "Required with applies_to_window_start for impact_calculation and status_advisory; otherwise omit or null.",
+            "required": false,
+            "nullable": true
+          },
+          {
+            "name": "captured_at",
+            "type": "string",
+            "description": "Optional UTC capture instant; omitted means current_time and must not be future.",
+            "required": false
+          },
+          {
+            "name": "supersedes_reference_id",
+            "type": "string",
+            "description": "Optional same-incident, same-kind prior reference without an existing successor.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "reference": {
+                "reference_id": "ref_01",
+                "incident_key": "INC-2026-0720-01",
+                "reference_kind": "access_containment",
+                "source_member": "AccessGate",
+                "external_ref": "AG-CONT-2026-0720-01",
+                "summary": "Quarantined principal MRC-API-0419",
+                "applies_to_window_start": null,
+                "applies_to_window_end": null,
+                "standing": "active",
+                "standing_changed_reason": null,
+                "captured_at": "2026-07-20T16:05:00Z",
+                "recorded_at": "2026-07-20T16:06:00Z",
+                "supersedes_reference_id": null,
+                "superseded_by_reference_id": null
+              },
+              "timeline_entry": {
+                "entry_id": "tle_02",
+                "sequence": 2,
+                "entry_type": "containment",
+                "source_member": "AccessGate",
+                "body": "Recorded access_containment reference AG-CONT-2026-0720-01",
+                "related_reference_ids": [
+                  "ref_01"
+                ]
+              },
+              "incident_revision": 2
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "conflict",
+                "message": "supersedes_reference_id must be the same kind and must not already have a successor",
+                "field": "supersedes_reference_id"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "update_reference_standing",
+        "goal": "Retire an active peer evidence reference that no longer stands.",
+        "behavior": "Requires state open. The reference must belong to the incident and currently be active. standing must be superseded, withdrawn, revoked, voided or failed; active is refused. reason is required and becomes standing_changed_reason. The reference remains readable, receives no successor automatically, and revision increments by 1. Retiring a required kind creates a closure gap until a same-kind active successor is recorded. Re-activation is never permitted.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "incident_key",
+            "type": "string",
+            "description": "Business key of the open incident.",
+            "required": true
+          },
+          {
+            "name": "reference_id",
+            "type": "string",
+            "description": "Local evidence reference id returned by record_mitigation_reference.",
+            "required": true
+          },
+          {
+            "name": "standing",
+            "type": "string",
+            "description": "One of superseded, withdrawn, revoked, voided, failed.",
+            "required": true
+          },
+          {
+            "name": "reason",
+            "type": "string",
+            "description": "Why the reference no longer stands.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "reference": {
+                "reference_id": "ref_02",
+                "reference_kind": "status_advisory",
+                "standing": "withdrawn",
+                "standing_changed_reason": "Late telemetry revised the published impact",
+                "superseded_by_reference_id": null
+              },
+              "incident_revision": 4
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "invalid_state",
+                "message": "Only an active reference can be retired",
+                "field": "reference_id"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "compile_incident_digest",
+        "goal": "Create a new immutable context digest for resolution and handoff.",
+        "behavior": "Allowed in either open or resolved state. Creates digest_version equal to latest version plus 1, compiled_at current_time, incident_revision equal to the current incident revision, timeline_through_sequence equal to the latest sequence, and content_hash equal to SHA-256 of canonical serialized content. Content contains header identity and revision, impact_window, hypothesis, chronological timeline, evidence grouped by kind with standing, open_items and blocking_gaps computed at compilation. Compilation does not change Incident.revision and never edits prior digest versions. Returns the new digest with is_stale false.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "incident_key",
+            "type": "string",
+            "description": "Business key of the incident to snapshot.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "incident_key": "INC-2026-0720-01",
+              "digest_version": 1,
+              "compiled_at": "2026-07-20T16:15:00Z",
+              "incident_revision": 6,
+              "timeline_through_sequence": 8,
+              "content_hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "content": {
+                "header": {
+                  "incident_key": "INC-2026-0720-01",
+                  "incident_number": 1,
+                  "title": "checkout-edge elevated 429/503 on usw2-prod-01",
+                  "severity": "SEV-2",
+                  "service": "checkout-edge",
+                  "cluster": "usw2-prod-01",
+                  "state": "open",
+                  "revision": 6
+                },
+                "impact_window": {
+                  "start": "2026-07-20T15:42:00Z",
+                  "end": "2026-07-20T16:00:00Z"
+                },
+                "hypothesis": "CFG-2026-0720A rate-limit policy amplified retries from MRC-API-0419",
+                "timeline": [
+                  {
+                    "sequence": 1,
+                    "entry_type": "opened",
+                    "happened_at": "2026-07-20T16:00:00Z",
+                    "body": "Incident opened for checkout-edge on usw2-prod-01"
+                  }
+                ],
+                "evidence": {
+                  "access_containment": [
+                    {
+                      "reference_id": "ref_01",
+                      "external_ref": "AG-CONT-2026-0720-01",
+                      "standing": "active",
+                      "summary": "Quarantined principal MRC-API-0419"
+                    }
+                  ]
+                },
+                "open_items": [
+                  "Revoke break-glass grant after resolution"
+                ],
+                "blocking_gaps": []
+              },
+              "is_stale": false
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "not_found",
+                "message": "Unknown incident_key",
+                "field": "incident_key"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_incident_digest",
+        "goal": "Read an exact digest version and whether it is still current.",
+        "behavior": "Returns the requested immutable digest version, or the latest when digest_version is omitted. Unknown incident or version is refused. is_stale is computed at read time as true when the digest incident_revision differs from the incident's current revision or timeline_through_sequence differs from the latest sequence. Reading never persists a change.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "incident_key",
+            "type": "string",
+            "description": "Business key of the incident.",
+            "required": true
+          },
+          {
+            "name": "digest_version",
+            "type": "integer",
+            "description": "Optional exact digest version; omitted means latest.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "incident_key": "INC-2026-0720-01",
+              "digest_version": 1,
+              "compiled_at": "2026-07-20T16:15:00Z",
+              "incident_revision": 6,
+              "timeline_through_sequence": 8,
+              "content_hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "content": {
+                "header": {
+                  "incident_key": "INC-2026-0720-01",
+                  "state": "open",
+                  "revision": 6
+                },
+                "impact_window": {
+                  "start": "2026-07-20T15:42:00Z",
+                  "end": "2026-07-20T16:00:00Z"
+                },
+                "hypothesis": "CFG-2026-0720A rate-limit policy amplified retries from MRC-API-0419",
+                "timeline": [],
+                "evidence": {},
+                "open_items": [],
+                "blocking_gaps": []
+              },
+              "is_stale": true
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "not_found",
+                "message": "Unknown digest_version for incident",
+                "field": "digest_version"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "resolve_incident",
+        "goal": "Close the incident only after peer evidence, a fresh digest and a coherent window are in place.",
+        "behavior": "Requires state open, resolution_summary length 20 to 4000, and a latest digest whose incident_revision and timeline_through_sequence match the current incident and timeline. Computes closure gaps: each required kind access_containment, forensic_patch, impact_calculation and status_advisory must have at least one active reference; every retired required-kind reference must name an active same-kind successor; every active impact_calculation or status_advisory must carry the incident's exact current impact window; and a fresh digest must exist. If any gap exists, refuses with code closure_blocked and a message naming every gap. On success sets state resolved, resolved_at current_time, resolved_digest_version to the fresh digest version, resolution_summary, optional root_cause, increments revision, appends a state_change entry and appends a resolution_history object. An affected_merchant with no active merchant_notice returns a warning but does not block closure.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "incident_key",
+            "type": "string",
+            "description": "Business key of the open incident.",
+            "required": true
+          },
+          {
+            "name": "resolution_summary",
+            "type": "string",
+            "description": "Resolution narrative, 20 to 4000 characters.",
+            "required": true
+          },
+          {
+            "name": "root_cause",
+            "type": "string",
+            "description": "Optional root cause narrative stored with this resolution.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "incident": {
+                "incident_key": "INC-2026-0720-01",
+                "state": "resolved",
+                "revision": 8,
+                "resolved_at": "2026-07-20T16:30:00Z",
+                "resolved_digest_version": 2,
+                "resolution_summary": "Contained MRC-API-0419, rolled back CFG-2026-0720A and verified 429/503 recovery.",
+                "root_cause": "Rate-limit policy in CFG-2026-0720A amplified retries from MRC-API-0419.",
+                "reopen_count": 0,
+                "resolution_history": [
+                  {
+                    "resolution_summary": "Contained MRC-API-0419, rolled back CFG-2026-0720A and verified 429/503 recovery.",
+                    "root_cause": "Rate-limit policy in CFG-2026-0720A amplified retries from MRC-API-0419.",
+                    "resolved_at": "2026-07-20T16:30:00Z",
+                    "digest_version": 2
+                  }
+                ]
+              },
+              "warnings": [
+                {
+                  "code": "MISSING_MERCHANT_NOTICE",
+                  "message": "No active merchant_notice reference is recorded for Harborline Wholesale."
+                }
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "closure_blocked",
+                "message": "STALE_DIGEST; MISSING_ACTIVE_REFERENCE: forensic_patch; WINDOW_MISMATCH: ref_04",
+                "field": "incident_key"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "reopen_incident",
+        "goal": "Reopen a resolved case when late telemetry, failed validation or revised evidence changes the basis.",
+        "behavior": "Requires state resolved and a reason of 20 to 4000 characters. Sets state open, resolved_at null, resolved_digest_version null, resolution_summary null and root_cause null, increments reopen_count and revision, preserves all prior resolution_history, timeline entries, references and digest versions, and appends a state_change entry quoting the reason. The prior resolution remains readable in resolution_history. An already-open case is refused.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "incident_key",
+            "type": "string",
+            "description": "Business key of the resolved incident.",
+            "required": true
+          },
+          {
+            "name": "reason",
+            "type": "string",
+            "description": "Reopen reason, 20 to 4000 characters.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "incident": {
+                "incident_key": "INC-2026-0720-01",
+                "state": "open",
+                "revision": 9,
+                "resolved_at": null,
+                "resolved_digest_version": null,
+                "resolution_summary": null,
+                "root_cause": null,
+                "reopen_count": 1,
+                "resolution_history": [
+                  {
+                    "resolution_summary": "Contained MRC-API-0419, rolled back CFG-2026-0720A and verified 429/503 recovery.",
+                    "root_cause": "Rate-limit policy in CFG-2026-0720A amplified retries from MRC-API-0419.",
+                    "resolved_at": "2026-07-20T16:30:00Z",
+                    "digest_version": 2
+                  }
+                ]
+              },
+              "timeline_entry": {
+                "entry_id": "tle_10",
+                "sequence": 10,
+                "entry_type": "state_change",
+                "source_member": "IncidentHub",
+                "body": "Incident reopened: late telemetry batch changed the impact basis",
+                "happened_at": "2026-07-20T16:35:00Z",
+                "recorded_at": "2026-07-20T16:35:00Z"
+              }
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "invalid_state",
+                "message": "Only a resolved incident can be reopened",
+                "field": "incident_key"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "search_runbooks",
+        "goal": "Retrieve seeded runbooks, prior postmortems and reference articles by genuine BM25 relevance.",
+        "behavior": "Tokenizes query and documents by lowercasing, splitting on non-alphanumeric characters while keeping digits, removing a fixed stopword list (a, an, the, of, for, and, or, to, in, on, at, is, are, was, were, with, from, by, as, be, this, that) and applying no stemming. Scores the 14 seeded articles with BM25 k1=1.2, b=0.75, idf=ln(1+(N-df+0.5)/(df+0.5)) with N=14 over the full corpus. Field boosts: derived symptom/error-code tokens 3.0, title 2.0, service_tags and signal_tags 2.0, body 1.0. Applies doc_type, exact service in service_tags and exact tag in signal_tags filters before ranking. Excludes zero-score documents, applies min_score, sorts score descending then slug ascending, returns up to limit but reports total_matches for all qualifying documents. matched_terms are contributing query terms; excerpt is a best-match body snippet of at most 240 characters or null when include_excerpt is false. Empty or stopword-only query is refused.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "query",
+            "type": "string",
+            "description": "Search text; must contain at least one non-stopword token.",
+            "required": true
+          },
+          {
+            "name": "doc_type",
+            "type": "string",
+            "description": "Optional filter: runbook, postmortem or reference.",
+            "required": false
+          },
+          {
+            "name": "service",
+            "type": "string",
+            "description": "Optional exact service_tags filter.",
+            "required": false
+          },
+          {
+            "name": "tag",
+            "type": "string",
+            "description": "Optional exact signal_tags filter.",
+            "required": false
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum results, 1 to 20; default 5.",
+            "required": false,
+            "default": 5
+          },
+          {
+            "name": "min_score",
+            "type": "number",
+            "description": "Minimum BM25 score, default 0.0.",
+            "required": false,
+            "default": 0.0
+          },
+          {
+            "name": "include_excerpt",
+            "type": "boolean",
+            "description": "Whether to include excerpt text; default true.",
+            "required": false,
+            "default": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "results": [
+                {
+                  "slug": "RB-014",
+                  "title": "checkout-edge HTTP 429 Rate-Limit Storm",
+                  "doc_type": "runbook",
+                  "score": 18.42,
+                  "matched_terms": [
+                    "429",
+                    "rate",
+                    "limit"
+                  ],
+                  "excerpt": "Symptoms: elevated HTTP 429 responses at checkout-edge after a routing bundle rollout."
+                }
+              ],
+              "total_matches": 1,
+              "analyzed_terms": [
+                "429",
+                "rate",
+                "limit"
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "validation_error",
+                "message": "query contains no searchable terms after stopword removal",
+                "field": "query"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_runbook",
+        "goal": "Read one seeded runbook, postmortem or reference article in full.",
+        "behavior": "Returns the full RunbookArticle with all fields and structured sections for the requested slug. Unknown slug is refused; the refusal message lists up to three existing slugs within edit distance 2 when any exist.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "slug",
+            "type": "string",
+            "description": "Article slug such as RB-014, PM-2025-0311 or REF-002.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "slug": "RB-014",
+              "doc_type": "runbook",
+              "title": "checkout-edge HTTP 429 Rate-Limit Storm",
+              "service_tags": [
+                "checkout-edge",
+                "edge-rate-limiter"
+              ],
+              "signal_tags": [
+                "HTTP_429_RATE_LIMIT",
+                "RETRY_STORM_AMPLIFICATION"
+              ],
+              "severity_scope": "SEV-2 to SEV-1",
+              "revision": 3,
+              "published_at": "2026-02-11T00:00:00Z",
+              "sections": {
+                "Symptoms": "Elevated 429 responses and retry amplification.",
+                "Preconditions": "AccessGate containment and scoped break-glass grant.",
+                "Immediate Actions": "Inspect rate-limiter policy and isolate the suspect principal.",
+                "Verification": "429 rate falls and p99 latency recovers.",
+                "Rollback": "Roll back the routing bundle if policy change is confirmed.",
+                "Escalation": "Escalate to payments-platform on-call."
+              },
+              "prior_incident_key": null,
+              "related_slugs": [
+                "RB-052",
+                "PM-2025-0311"
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "not_found",
+                "message": "Unknown slug; nearby slugs: RB-041, RB-052",
+                "field": "slug"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "search_graph_nodes",
+        "goal": "Find services, config bundles, signatures, principals and other graph nodes for dependency and failure triage.",
+        "behavior": "Scores seeded nodes deterministically: exact case-insensitive match of query against node_id, name or alias contributes 3.0; prefix match contributes 2.0; each distinct query token found in node_id, name or aliases contributes 0.5 up to 1.5; query substring of length at least 3 contributes 0.25 unless already counted as exact or prefix. Optional node_kind filters exactly. Sorts score descending then node_id ascending, returns up to limit and total_matches. Each result includes node_id, node_kind, name, aliases, attributes, runbook_slug, score and match_reason. Empty query is refused.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "query",
+            "type": "string",
+            "description": "Node search text; non-empty.",
+            "required": true
+          },
+          {
+            "name": "node_kind",
+            "type": "string",
+            "description": "Optional filter: service, cluster, config_bundle, error_signature, integration_principal, merchant, slo, prior_incident or runbook.",
+            "required": false
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum results, 1 to 50; default 10.",
+            "required": false,
+            "default": 10
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "results": [
+                {
+                  "node_id": "signature:HTTP_429_RATE_LIMIT",
+                  "node_kind": "error_signature",
+                  "name": "HTTP 429 Rate Limit",
+                  "aliases": [
+                    "429",
+                    "rate limit"
+                  ],
+                  "attributes": {
+                    "http_status": 429
+                  },
+                  "runbook_slug": null,
+                  "score": 3.5,
+                  "match_reason": "exact alias; token match: 429"
+                }
+              ],
+              "total_matches": 1
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "validation_error",
+                "message": "query must not be empty",
+                "field": "query"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_node_relations",
+        "goal": "Traverse directed service-dependency and failure-signature relations from a graph node.",
+        "behavior": "Refuses an unknown node_id and depth greater than 2. Traverses breadth-first up to depth 1 or 2 in the requested direction: outbound follows from_node_id to to_node_id, inbound follows edges ending at the current node, both collects either. relation_types filters exact relation_type values at every hop. Each edge is returned once at its minimum depth with depth, relation_type, inverse_relation_type, relative direction, endpoint objects containing node_id, node_kind and name, and attributes. Results sort by depth, from_node_id, relation_type, to_node_id.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "node_id",
+            "type": "string",
+            "description": "Graph node id returned by search_graph_nodes.",
+            "required": true
+          },
+          {
+            "name": "direction",
+            "type": "string",
+            "description": "Optional outbound, inbound or both; default outbound.",
+            "required": false,
+            "default": "outbound"
+          },
+          {
+            "name": "relation_types",
+            "type": "array",
+            "description": "Optional exact relation_type filters: depends_on, hosted_on, routes_via, governed_by, exhibits_signature, contained_by, mitigated_by, serves_merchant, authenticated_as, recurred_as.",
+            "required": false,
+            "items": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "depth",
+            "type": "integer",
+            "description": "Traversal depth, 1 or 2; default 1.",
+            "required": false,
+            "default": 1
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "node_id": "service:checkout-edge",
+              "direction": "outbound",
+              "depth": 1,
+              "edges": [
+                {
+                  "depth": 1,
+                  "relation_type": "depends_on",
+                  "inverse_relation_type": "dependency_of",
+                  "direction": "outbound",
+                  "from": {
+                    "node_id": "service:checkout-edge",
+                    "node_kind": "service",
+                    "name": "checkout-edge"
+                  },
+                  "to": {
+                    "node_id": "service:ledger-core",
+                    "node_kind": "service",
+                    "name": "ledger-core"
+                  },
+                  "attributes": {
+                    "criticality": "high"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "validation_error",
+                "message": "depth must be 1 or 2",
+                "field": "depth"
+              }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "draft_revisions": [],
+  "tool_catalog_changes": {
+    "added": [],
+    "removed": []
+  },
+  "scenarios": [
+    {
+      "schema": {
+        "current_time": "2026-07-20T16:00:00+00:00",
+        "timezone": "America/Los_Angeles",
+        "incidents": {},
+        "timeline_entries": {},
+        "evidence_references": {},
+        "incident_digests": {},
+        "runbook_articles": {
+          "RB-014": {
+            "slug": "RB-014",
+            "doc_type": "runbook",
+            "title": "checkout-edge HTTP 429 Rate-Limit Storm",
+            "service_tags": [
+              "checkout-edge",
+              "edge-rate-limiter"
+            ],
+            "signal_tags": [
+              "HTTP_429_RATE_LIMIT",
+              "RETRY_STORM_AMPLIFICATION"
+            ],
+            "severity_scope": "SEV-2 to SEV-1",
+            "revision": 3,
+            "published_at": "2026-02-11T00:00:00Z",
+            "sections": {
+              "symptoms": "Elevated HTTP 429 responses at checkout-edge immediately after a routing bundle rollout, with client retry bursts and climbing p99 latency.",
+              "preconditions": "Confirm AccessGate has contained the suspect integration principal and that a scoped break-glass grant for the checkout-edge config path exists.",
+              "immediate_actions": "Inspect the edge rate-limiter policy for the suspect principal, diff the live routing bundle against the previous bundle, and isolate the principal if retry volume keeps amplifying.",
+              "verification": "429 responses fall below one percent of checkout requests and p99 latency returns to the pre-rollout baseline for two consecutive windows.",
+              "rollback": "Roll back routing bundle CFG-2026-0720A to CFG-2026-0706C once the policy change is confirmed as the trigger.",
+              "escalation": "Escalate to payments-platform on-call and the incident commander if the 429 rate does not fall within 15 minutes.",
+              "impact": null,
+              "trigger": null,
+              "detection": null,
+              "response": null,
+              "root_cause": null,
+              "resolution": null,
+              "action_items": null,
+              "lessons_learned": null,
+              "summary": null,
+              "details": null
+            },
+            "prior_incident_key": null,
+            "related_slugs": [
+              "RB-033",
+              "RB-052",
+              "PM-2025-0311"
+            ]
+          },
+          "RB-021": {
+            "slug": "RB-021",
+            "doc_type": "runbook",
+            "title": "Rolling Back a Routing Bundle on usw2-prod-01",
+            "service_tags": [
+              "checkout-edge",
+              "routing-config-service"
+            ],
+            "signal_tags": [
+              "HTTP_503_UPSTREAM_UNAVAILABLE",
+              "CONFIG_ROLLBACK"
+            ],
+            "severity_scope": "SEV-2 to SEV-1",
+            "revision": 5,
+            "published_at": "2026-01-19T00:00:00Z",
+            "sections": {
+              "symptoms": "Sudden 503 responses and upstream timeouts right after a routing bundle reaches a production cluster.",
+              "preconditions": "An active break-glass grant naming the cluster, the checkout-edge config path and the validity window.",
+              "immediate_actions": "Freeze further bundle promotions, capture the live bundle, and prepare the rollback diff before touching the cluster.",
+              "verification": "503 rate returns to baseline and the edge cache shows a warm hit ratio within ten minutes of the rollback.",
+              "rollback": "Promote the previous known-good bundle and re-run the config diff check against the cluster.",
+              "escalation": "Notify the incident commander and the routing-config-service owner before promoting any rollback.",
+              "impact": null,
+              "trigger": null,
+              "detection": null,
+              "response": null,
+              "root_cause": null,
+              "resolution": null,
+              "action_items": null,
+              "lessons_learned": null,
+              "summary": null,
+              "details": null
+            },
+            "prior_incident_key": null,
+            "related_slugs": [
+              "RB-077",
+              "PM-2024-1120"
+            ]
+          },
+          "RB-033": {
+            "slug": "RB-033",
+            "doc_type": "runbook",
+            "title": "Edge Rate-Limiter Policy Tuning per Integration Principal",
+            "service_tags": [
+              "edge-rate-limiter",
+              "checkout-edge"
+            ],
+            "signal_tags": [
+              "HTTP_429_RATE_LIMIT",
+              "RATE_LIMIT_POLICY"
+            ],
+            "severity_scope": "SEV-3 to SEV-2",
+            "revision": 2,
+            "published_at": "2026-03-04T00:00:00Z",
+            "sections": {
+              "symptoms": "One integration principal collects a disproportionate share of 429 responses while aggregate limits look healthy.",
+              "preconditions": "Per-principal metrics are available and the principal business key is confirmed with the merchant record.",
+              "immediate_actions": "Compare per-principal limit buckets, confirm the burst window, and prefer a targeted limit change over a global limit change.",
+              "verification": "The principal stays under its bucket while aggregate checkout throughput is unchanged.",
+              "rollback": "Restore the previous per-principal limit bucket from the bundle history.",
+              "escalation": "Escalate to the traffic-platform owner when the bucket change would affect multiple enterprise principals.",
+              "impact": null,
+              "trigger": null,
+              "detection": null,
+              "response": null,
+              "root_cause": null,
+              "resolution": null,
+              "action_items": null,
+              "lessons_learned": null,
+              "summary": null,
+              "details": null
+            },
+            "prior_incident_key": null,
+            "related_slugs": [
+              "RB-014",
+              "RB-052"
+            ]
+          },
+          "RB-041": {
+            "slug": "RB-041",
+            "doc_type": "runbook",
+            "title": "Upstream 503 Storm: checkout-edge to ledger-core",
+            "service_tags": [
+              "checkout-edge",
+              "ledger-core"
+            ],
+            "signal_tags": [
+              "HTTP_503_UPSTREAM_UNAVAILABLE",
+              "UPSTREAM_TIMEOUT"
+            ],
+            "severity_scope": "SEV-2 to SEV-1",
+            "revision": 4,
+            "published_at": "2026-04-08T00:00:00Z",
+            "sections": {
+              "symptoms": "checkout-edge returns 503 upstream unavailable responses because ledger-core calls time out or shed load.",
+              "preconditions": "Upstream dashboards for ledger-core are reachable and the edge retry budget is known.",
+              "immediate_actions": "Check ledger-core saturation, confirm whether the edge retry policy multiplies load, and shed retries before adding capacity.",
+              "verification": "Upstream 503 responses fall and the edge error budget stops draining.",
+              "rollback": "Revert the retry policy change on the edge if the upstream pressure started at the same instant.",
+              "escalation": "Escalate to payments-core on-call when ledger-core saturation persists past one SLO window.",
+              "impact": null,
+              "trigger": null,
+              "detection": null,
+              "response": null,
+              "root_cause": null,
+              "resolution": null,
+              "action_items": null,
+              "lessons_learned": null,
+              "summary": null,
+              "details": null
+            },
+            "prior_incident_key": null,
+            "related_slugs": [
+              "REF-005",
+              "PM-2026-0512"
+            ]
+          },
+          "RB-052": {
+            "slug": "RB-052",
+            "doc_type": "runbook",
+            "title": "Quarantine vs. Rate-Cap: Containing a Runaway Merchant Principal",
+            "service_tags": [
+              "edge-rate-limiter",
+              "checkout-edge"
+            ],
+            "signal_tags": [
+              "RETRY_STORM_AMPLIFICATION",
+              "MRC-API-0419"
+            ],
+            "severity_scope": "SEV-2",
+            "revision": 6,
+            "published_at": "2026-05-21T00:00:00Z",
+            "sections": {
+              "symptoms": "A single merchant integration principal produces retry bursts that amplify 429 and 503 responses for other merchants.",
+              "preconditions": "The security duty officer has confirmed the principal standing and the incident commander has named the suspect principal.",
+              "immediate_actions": "Quarantine the principal when it is abusive; apply a rate cap when the traffic is legitimate but unbounded.",
+              "verification": "Aggregate checkout error rates recover while other principals keep their normal throughput.",
+              "rollback": "Reinstate the principal only after the security duty officer confirms the runaway behaviour is contained.",
+              "escalation": "Escalate to the security duty officer when containment would affect an enterprise merchant contractual commitment.",
+              "impact": null,
+              "trigger": null,
+              "detection": null,
+              "response": null,
+              "root_cause": null,
+              "resolution": null,
+              "action_items": null,
+              "lessons_learned": null,
+              "summary": null,
+              "details": null
+            },
+            "prior_incident_key": null,
+            "related_slugs": [
+              "RB-033",
+              "PM-2025-0617"
+            ]
+          },
+          "RB-063": {
+            "slug": "RB-063",
+            "doc_type": "runbook",
+            "title": "Requesting Break-Glass Remediation Access for Production Clusters",
+            "service_tags": [
+              "checkout-edge",
+              "auth-token-service"
+            ],
+            "signal_tags": [
+              "BREAK_GLASS_ACCESS",
+              "ACCESS_GRANT"
+            ],
+            "severity_scope": "SEV-2 to SEV-1",
+            "revision": 3,
+            "published_at": "2026-02-27T00:00:00Z",
+            "sections": {
+              "symptoms": "A production write is required during an incident and standing permissions do not cover the cluster path.",
+              "preconditions": "The security duty officer has verified the responder on-call identity challenge and standing permission.",
+              "immediate_actions": "Request the narrowest grant that names the cluster, the service scope and a short validity window.",
+              "verification": "The grant reference is active and its scope covers exactly the file path that must change.",
+              "rollback": "Revoke the grant as soon as the remediation is verified; resolution of the incident ends the remediation window.",
+              "escalation": "Escalate to the security duty officer if the grant scope must widen beyond one service config path.",
+              "impact": null,
+              "trigger": null,
+              "detection": null,
+              "response": null,
+              "root_cause": null,
+              "resolution": null,
+              "action_items": null,
+              "lessons_learned": null,
+              "summary": null,
+              "details": null
+            },
+            "prior_incident_key": null,
+            "related_slugs": [
+              "RB-077"
+            ]
+          },
+          "RB-077": {
+            "slug": "RB-077",
+            "doc_type": "runbook",
+            "title": "Validating a Config Diff Before Production Patch",
+            "service_tags": [
+              "checkout-edge",
+              "routing-config-service"
+            ],
+            "signal_tags": [
+              "CONFIG_DIFF",
+              "PATCH_VALIDATION"
+            ],
+            "severity_scope": "SEV-3 to SEV-2",
+            "revision": 2,
+            "published_at": "2026-06-02T00:00:00Z",
+            "sections": {
+              "symptoms": "A candidate remediation patch must be proven minimal before it reaches a production cluster.",
+              "preconditions": "The candidate patch exists in the captured diagnostic tree and an active grant cites the target path.",
+              "immediate_actions": "Diff the candidate against the live bundle, confirm every changed key is explained by the hypothesis, and reject unrelated edits.",
+              "verification": "The diff touches only the rate-limit keys named in the hypothesis and the validation run reports exit status zero.",
+              "rollback": "Discard the candidate patch and stage a revised fix when the diff check fails.",
+              "escalation": "Escalate to the diagnostics engineer owner when a failing diff suggests config drift between bundles.",
+              "impact": null,
+              "trigger": null,
+              "detection": null,
+              "response": null,
+              "root_cause": null,
+              "resolution": null,
+              "action_items": null,
+              "lessons_learned": null,
+              "summary": null,
+              "details": null
+            },
+            "prior_incident_key": null,
+            "related_slugs": [
+              "RB-021",
+              "RB-063"
+            ]
+          },
+          "PM-2025-0311": {
+            "slug": "PM-2025-0311",
+            "doc_type": "postmortem",
+            "title": "Retry Storm After Rate-Limit Bundle Rollout (usw2-prod-02)",
+            "service_tags": [
+              "checkout-edge",
+              "edge-rate-limiter"
+            ],
+            "signal_tags": [
+              "HTTP_429_RATE_LIMIT",
+              "RETRY_STORM_AMPLIFICATION"
+            ],
+            "severity_scope": "SEV-2",
+            "revision": 1,
+            "published_at": "2025-03-18T00:00:00Z",
+            "sections": {
+              "symptoms": null,
+              "preconditions": null,
+              "immediate_actions": null,
+              "verification": null,
+              "rollback": null,
+              "escalation": null,
+              "impact": "Eleven minutes of elevated 429 responses on the usw2-prod-02 cluster before the bundle was rolled back.",
+              "trigger": "A rate-limit bundle lowered the per-principal burst bucket for enterprise principals without a staged rollout.",
+              "detection": "Synthetic checkout probes raised the 429 alert two minutes after the first failing probe.",
+              "response": "The on-call engineer rolled the bundle back and the edge rate-limiter recovered within four minutes.",
+              "root_cause": "The bundle change was validated only against aggregate limits, not per-principal buckets.",
+              "resolution": "Rollback of the rate-limit bundle and a follow-up validation gate on per-principal limits.",
+              "action_items": "Add per-principal bucket assertions to the bundle validation pipeline; add a staged rollout for enterprise limits.",
+              "lessons_learned": "Aggregate limit dashboards hide single-principal regressions; always inspect per-principal buckets after a rate-limit change.",
+              "summary": null,
+              "details": null
+            },
+            "prior_incident_key": "INC-2025-0311",
+            "related_slugs": [
+              "RB-014",
+              "RB-021",
+              "PM-2025-0617"
+            ]
+          },
+          "PM-2025-0617": {
+            "slug": "PM-2025-0617",
+            "doc_type": "postmortem",
+            "title": "Single-Principal Retry Amplification at Merchant Webhook Fan-Out",
+            "service_tags": [
+              "merchant-webhook-dispatcher",
+              "edge-rate-limiter"
+            ],
+            "signal_tags": [
+              "RETRY_STORM_AMPLIFICATION",
+              "MRC-API-0419"
+            ],
+            "severity_scope": "SEV-2",
+            "revision": 2,
+            "published_at": "2025-06-24T00:00:00Z",
+            "sections": {
+              "symptoms": null,
+              "preconditions": null,
+              "immediate_actions": null,
+              "verification": null,
+              "rollback": null,
+              "escalation": null,
+              "impact": "One enterprise principal produced a retry burst that consumed most of the edge retry budget for six minutes.",
+              "trigger": "A webhook fan-out change caused the principal client to retry without backoff during a short upstream stall.",
+              "detection": "Per-principal retry counters crossed the anomaly threshold and paged the edge on-call.",
+              "response": "The security duty officer quarantined the principal and the burst stopped within one minute.",
+              "root_cause": "The client retried without honoring Retry-After and the edge had no per-principal retry budget.",
+              "resolution": "Principal quarantine, then reinstatement after the merchant applied backoff.",
+              "action_items": "Enforce a per-principal retry budget at the edge; document quarantine versus rate-cap criteria.",
+              "lessons_learned": "Containment of one principal is faster and safer than a global limit change.",
+              "summary": null,
+              "details": null
+            },
+            "prior_incident_key": "INC-2025-0617",
+            "related_slugs": [
+              "RB-052",
+              "PM-2026-0109"
+            ]
+          },
+          "PM-2026-0109": {
+            "slug": "PM-2026-0109",
+            "doc_type": "postmortem",
+            "title": "Misattributed Principal in Rate-Limit Alert Triage",
+            "service_tags": [
+              "edge-rate-limiter",
+              "checkout-edge"
+            ],
+            "signal_tags": [
+              "HTTP_429_RATE_LIMIT",
+              "ATTRIBUTION_ERROR",
+              "MRC-API-0231"
+            ],
+            "severity_scope": "SEV-3",
+            "revision": 1,
+            "published_at": "2026-01-15T00:00:00Z",
+            "sections": {
+              "symptoms": null,
+              "preconditions": null,
+              "immediate_actions": null,
+              "verification": null,
+              "rollback": null,
+              "escalation": null,
+              "impact": "A standard-tier principal was rate-capped for nine minutes while the real burst came from a different integration.",
+              "trigger": "The alert attribution joined on a shared egress address instead of the integration principal business key.",
+              "detection": "The merchant reported failed checkouts and the support desk escalated to the incident commander.",
+              "response": "Containment was moved to the corrected principal and the rate cap was lifted.",
+              "root_cause": "Alert attribution used a shared network identifier rather than the principal key.",
+              "resolution": "Attribution switched to the principal business key and the cap was reversed.",
+              "action_items": "Join alert attribution on the principal key only; add an attribution sanity check to the triage runbook.",
+              "lessons_learned": "Verify the principal key before any containment action; a wrong containment creates a second incident.",
+              "summary": null,
+              "details": null
+            },
+            "prior_incident_key": "INC-2026-0109",
+            "related_slugs": [
+              "RB-052",
+              "PM-2025-0617"
+            ]
+          },
+          "PM-2024-1120": {
+            "slug": "PM-2024-1120",
+            "doc_type": "postmortem",
+            "title": "Config Drift Between Routing Bundles and Edge Cache",
+            "service_tags": [
+              "routing-config-service",
+              "checkout-edge"
+            ],
+            "signal_tags": [
+              "CONFIG_DRIFT",
+              "HTTP_503_UPSTREAM_UNAVAILABLE"
+            ],
+            "severity_scope": "SEV-2",
+            "revision": 3,
+            "published_at": "2024-11-26T00:00:00Z",
+            "sections": {
+              "symptoms": null,
+              "preconditions": null,
+              "immediate_actions": null,
+              "verification": null,
+              "rollback": null,
+              "escalation": null,
+              "impact": "Twenty-two minutes of intermittent 503 responses for one cluster during a partial bundle promotion.",
+              "trigger": "A routing bundle reached one cluster while the edge cache kept the previous routing table.",
+              "detection": "Error-rate alert on checkout-edge plus a cache hit-ratio collapse.",
+              "response": "Operators completed the bundle promotion and purged the stale cache entries.",
+              "root_cause": "Bundle promotion and cache invalidation were not atomic.",
+              "resolution": "Promotion and invalidation were coupled and a drift check was added.",
+              "action_items": "Add a post-promotion drift check; compare live bundle hashes after every promotion.",
+              "lessons_learned": "Partial promotions look like upstream failures; check bundle hashes before chasing upstream services.",
+              "summary": null,
+              "details": null
+            },
+            "prior_incident_key": "INC-2024-1120",
+            "related_slugs": [
+              "RB-021",
+              "RB-077"
+            ]
+          },
+          "PM-2026-0512": {
+            "slug": "PM-2026-0512",
+            "doc_type": "postmortem",
+            "title": "Cascading 503s from Token-Service Latency",
+            "service_tags": [
+              "auth-token-service",
+              "checkout-edge"
+            ],
+            "signal_tags": [
+              "HTTP_503_UPSTREAM_UNAVAILABLE",
+              "P99_LATENCY_CLIFF"
+            ],
+            "severity_scope": "SEV-2",
+            "revision": 1,
+            "published_at": "2026-05-19T00:00:00Z",
+            "sections": {
+              "symptoms": null,
+              "preconditions": null,
+              "immediate_actions": null,
+              "verification": null,
+              "rollback": null,
+              "escalation": null,
+              "impact": "Seventeen minutes of elevated 503 responses at checkout-edge driven by auth-token-service latency.",
+              "trigger": "A connection pool exhaustion in auth-token-service pushed p99 latency past the edge timeout.",
+              "detection": "p99 latency cliff alert on checkout-edge followed by upstream 503 responses.",
+              "response": "Operators raised the pool size and shed non-critical auth retries.",
+              "root_cause": "Connection pool sizing did not match the new peak fan-out after a bundle change.",
+              "resolution": "Pool sizing corrected and the edge retry policy capped.",
+              "action_items": "Model connection pool needs from the routing bundle fan-out; cap edge retries per dependency.",
+              "lessons_learned": "A latency cliff upstream becomes an unavailability signature at the edge.",
+              "summary": null,
+              "details": null
+            },
+            "prior_incident_key": "INC-2026-0512",
+            "related_slugs": [
+              "RB-041",
+              "RB-063"
+            ]
+          },
+          "REF-002": {
+            "slug": "REF-002",
+            "doc_type": "reference",
+            "title": "Severity Matrix SEV-1..SEV-4 for Payment-API Incidents",
+            "service_tags": [
+              "checkout-edge"
+            ],
+            "signal_tags": [
+              "SEVERITY_MATRIX"
+            ],
+            "severity_scope": "SEV-1 to SEV-4",
+            "revision": 4,
+            "published_at": "2026-01-05T00:00:00Z",
+            "sections": {
+              "symptoms": null,
+              "preconditions": null,
+              "immediate_actions": null,
+              "verification": null,
+              "rollback": null,
+              "escalation": null,
+              "impact": null,
+              "trigger": null,
+              "detection": null,
+              "response": null,
+              "root_cause": null,
+              "resolution": null,
+              "action_items": null,
+              "lessons_learned": null,
+              "summary": "Closed severity vocabulary used by the incident commander for payment-API incidents.",
+              "details": "SEV-1: payment-path outage or data-integrity risk. SEV-2: major degradation with a workaround or containment available. SEV-3: limited or partial degradation. SEV-4: minor or no customer impact. Severity changes are recorded through the incident record, never through the digest."
+            },
+            "prior_incident_key": null,
+            "related_slugs": [
+              "REF-005",
+              "RB-014"
+            ]
+          },
+          "REF-005": {
+            "slug": "REF-005",
+            "doc_type": "reference",
+            "title": "Error-Class Reference: 429 vs. 503 at the Edge",
+            "service_tags": [
+              "checkout-edge",
+              "edge-rate-limiter"
+            ],
+            "signal_tags": [
+              "HTTP_429_RATE_LIMIT",
+              "HTTP_503_UPSTREAM_UNAVAILABLE"
+            ],
+            "severity_scope": "SEV-3 to SEV-1",
+            "revision": 2,
+            "published_at": "2026-02-02T00:00:00Z",
+            "sections": {
+              "symptoms": null,
+              "preconditions": null,
+              "immediate_actions": null,
+              "verification": null,
+              "rollback": null,
+              "escalation": null,
+              "impact": null,
+              "trigger": null,
+              "detection": null,
+              "response": null,
+              "root_cause": null,
+              "resolution": null,
+              "action_items": null,
+              "lessons_learned": null,
+              "summary": "How to read HTTP_429_RATE_LIMIT and HTTP_503_UPSTREAM_UNAVAILABLE at the edge.",
+              "details": "429 means the client exceeded a rate-limiter bucket; clients should honor Retry-After (RFC 6585 section 4). 503 means the edge could not complete the request because an upstream was unavailable (RFC 9110 section 15.6.4). A 429 storm that turns into 503 responses usually means retries are amplifying upstream pressure."
+            },
+            "prior_incident_key": null,
+            "related_slugs": [
+              "REF-002",
+              "RB-041"
+            ]
+          }
+        },
+        "graph_nodes": {
+          "service:checkout-edge": {
+            "node_id": "service:checkout-edge",
+            "node_kind": "service",
+            "name": "checkout-edge",
+            "aliases": [
+              "checkout edge",
+              "checkout-edge api",
+              "payment gateway"
+            ],
+            "attributes": {
+              "owner_team": "payments-platform",
+              "service_tier": "tier-1",
+              "protocol": "https",
+              "http_status": null,
+              "change_class": null,
+              "rolled_out_at": null,
+              "cluster": null,
+              "subscription_tier": null,
+              "merchant_name": null,
+              "objective": null,
+              "error_budget": null,
+              "window": null
+            },
+            "runbook_slug": null
+          },
+          "service:edge-rate-limiter": {
+            "node_id": "service:edge-rate-limiter",
+            "node_kind": "service",
+            "name": "edge-rate-limiter",
+            "aliases": [
+              "rate limiter",
+              "edge rate limiter"
+            ],
+            "attributes": {
+              "owner_team": "traffic-platform",
+              "service_tier": "tier-1",
+              "protocol": "internal-grpc",
+              "http_status": null,
+              "change_class": null,
+              "rolled_out_at": null,
+              "cluster": null,
+              "subscription_tier": null,
+              "merchant_name": null,
+              "objective": null,
+              "error_budget": null,
+              "window": null
+            },
+            "runbook_slug": null
+          },
+          "service:auth-token-service": {
+            "node_id": "service:auth-token-service",
+            "node_kind": "service",
+            "name": "auth-token-service",
+            "aliases": [
+              "token service",
+              "auth service"
+            ],
+            "attributes": {
+              "owner_team": "identity-platform",
+              "service_tier": "tier-1",
+              "protocol": "internal-grpc",
+              "http_status": null,
+              "change_class": null,
+              "rolled_out_at": null,
+              "cluster": null,
+              "subscription_tier": null,
+              "merchant_name": null,
+              "objective": null,
+              "error_budget": null,
+              "window": null
+            },
+            "runbook_slug": null
+          },
+          "service:ledger-core": {
+            "node_id": "service:ledger-core",
+            "node_kind": "service",
+            "name": "ledger-core",
+            "aliases": [
+              "ledger",
+              "ledger core"
+            ],
+            "attributes": {
+              "owner_team": "payments-core",
+              "service_tier": "tier-1",
+              "protocol": "internal-grpc",
+              "http_status": null,
+              "change_class": null,
+              "rolled_out_at": null,
+              "cluster": null,
+              "subscription_tier": null,
+              "merchant_name": null,
+              "objective": null,
+              "error_budget": null,
+              "window": null
+            },
+            "runbook_slug": null
+          },
+          "service:merchant-webhook-dispatcher": {
+            "node_id": "service:merchant-webhook-dispatcher",
+            "node_kind": "service",
+            "name": "merchant-webhook-dispatcher",
+            "aliases": [
+              "webhook dispatcher",
+              "merchant webhooks"
+            ],
+            "attributes": {
+              "owner_team": "merchant-integrations",
+              "service_tier": "tier-2",
+              "protocol": "https",
+              "http_status": null,
+              "change_class": null,
+              "rolled_out_at": null,
+              "cluster": null,
+              "subscription_tier": null,
+              "merchant_name": null,
+              "objective": null,
+              "error_budget": null,
+              "window": null
+            },
+            "runbook_slug": null
+          },
+          "service:routing-config-service": {
+            "node_id": "service:routing-config-service",
+            "node_kind": "service",
+            "name": "routing-config-service",
+            "aliases": [
+              "routing config",
+              "config service"
+            ],
+            "attributes": {
+              "owner_team": "traffic-platform",
+              "service_tier": "tier-1",
+              "protocol": "https",
+              "http_status": null,
+              "change_class": null,
+              "rolled_out_at": null,
+              "cluster": null,
+              "subscription_tier": null,
+              "merchant_name": null,
+              "objective": null,
+              "error_budget": null,
+              "window": null
+            },
+            "runbook_slug": null
+          },
+          "cluster:usw2-prod-01": {
+            "node_id": "cluster:usw2-prod-01",
+            "node_kind": "cluster",
+            "name": "usw2-prod-01",
+            "aliases": [
+              "usw2 prod 01",
+              "seattle production cluster"
+            ],
+            "attributes": {
+              "owner_team": null,
+              "service_tier": null,
+              "protocol": null,
+              "http_status": null,
+              "change_class": null,
+              "rolled_out_at": null,
+              "cluster": "usw2-prod-01",
+              "subscription_tier": null,
+              "merchant_name": null,
+              "objective": null,
+              "error_budget": null,
+              "window": null
+            },
+            "runbook_slug": null
+          },
+          "cluster:usw2-prod-02": {
+            "node_id": "cluster:usw2-prod-02",
+            "node_kind": "cluster",
+            "name": "usw2-prod-02",
+            "aliases": [
+              "usw2 prod 02"
+            ],
+            "attributes": {
+              "owner_team": null,
+              "service_tier": null,
+              "protocol": null,
+              "http_status": null,
+              "change_class": null,
+              "rolled_out_at": null,
+              "cluster": "usw2-prod-02",
+              "subscription_tier": null,
+              "merchant_name": null,
+              "objective": null,
+              "error_budget": null,
+              "window": null
+            },
+            "runbook_slug": null
+          },
+          "config_bundle:CFG-2026-0720A": {
+            "node_id": "config_bundle:CFG-2026-0720A",
+            "node_kind": "config_bundle",
+            "name": "CFG-2026-0720A",
+            "aliases": [
+              "cfg 0720a",
+              "routing bundle 0720a"
+            ],
+            "attributes": {
+              "owner_team": null,
+              "service_tier": null,
+              "protocol": null,
+              "http_status": null,
+              "change_class": "routing/rate-limit",
+              "rolled_out_at": "2026-07-20T15:42:00Z",
+              "cluster": "usw2-prod-01",
+              "subscription_tier": null,
+              "merchant_name": null,
+              "objective": null,
+              "error_budget": null,
+              "window": null
+            },
+            "runbook_slug": null
+          },
+          "config_bundle:CFG-2026-0706C": {
+            "node_id": "config_bundle:CFG-2026-0706C",
+            "node_kind": "config_bundle",
+            "name": "CFG-2026-0706C",
+            "aliases": [
+              "cfg 0706c",
+              "routing bundle 0706c"
+            ],
+            "attributes": {
+              "owner_team": null,
+              "service_tier": null,
+              "protocol": null,
+              "http_status": null,
+              "change_class": "routing/cache",
+              "rolled_out_at": "2026-07-06T17:10:00Z",
+              "cluster": "usw2-prod-01",
+              "subscription_tier": null,
+              "merchant_name": null,
+              "objective": null,
+              "error_budget": null,
+              "window": null
+            },
+            "runbook_slug": null
+          },
+          "signature:HTTP_429_RATE_LIMIT": {
+            "node_id": "signature:HTTP_429_RATE_LIMIT",
+            "node_kind": "error_signature",
+            "name": "HTTP 429 Rate Limit",
+            "aliases": [
+              "429",
+              "rate limit",
+              "too many requests"
+            ],
+            "attributes": {
+              "owner_team": null,
+              "service_tier": null,
+              "protocol": null,
+              "http_status": 429,
+              "change_class": null,
+              "rolled_out_at": null,
+              "cluster": null,
+              "subscription_tier": null,
+              "merchant_name": null,
+              "objective": null,
+              "error_budget": null,
+              "window": null
+            },
+            "runbook_slug": null
+          },
+          "signature:HTTP_503_UPSTREAM_UNAVAILABLE": {
+            "node_id": "signature:HTTP_503_UPSTREAM_UNAVAILABLE",
+            "node_kind": "error_signature",
+            "name": "HTTP 503 Upstream Unavailable",
+            "aliases": [
+              "503",
+              "upstream unavailable",
+              "service unavailable"
+            ],
+            "attributes": {
+              "owner_team": null,
+              "service_tier": null,
+              "protocol": null,
+              "http_status": 503,
+              "change_class": null,
+              "rolled_out_at": null,
+              "cluster": null,
+              "subscription_tier": null,
+              "merchant_name": null,
+              "objective": null,
+              "error_budget": null,
+              "window": null
+            },
+            "runbook_slug": null
+          },
+          "signature:RETRY_STORM_AMPLIFICATION": {
+            "node_id": "signature:RETRY_STORM_AMPLIFICATION",
+            "node_kind": "error_signature",
+            "name": "Retry Storm Amplification",
+            "aliases": [
+              "retry storm",
+              "retry burst"
+            ],
+            "attributes": {
+              "owner_team": null,
+              "service_tier": null,
+              "protocol": null,
+              "http_status": null,
+              "change_class": null,
+              "rolled_out_at": null,
+              "cluster": null,
+              "subscription_tier": null,
+              "merchant_name": null,
+              "objective": null,
+              "error_budget": null,
+              "window": null
+            },
+            "runbook_slug": null
+          },
+          "signature:P99_LATENCY_CLIFF": {
+            "node_id": "signature:P99_LATENCY_CLIFF",
+            "node_kind": "error_signature",
+            "name": "p99 Latency Cliff",
+            "aliases": [
+              "p99",
+              "latency cliff",
+              "latency spike"
+            ],
+            "attributes": {
+              "owner_team": null,
+              "service_tier": null,
+              "protocol": null,
+              "http_status": null,
+              "change_class": null,
+              "rolled_out_at": null,
+              "cluster": null,
+              "subscription_tier": null,
+              "merchant_name": null,
+              "objective": null,
+              "error_budget": null,
+              "window": null
+            },
+            "runbook_slug": null
+          },
+          "principal:MRC-API-0419": {
+            "node_id": "principal:MRC-API-0419",
+            "node_kind": "integration_principal",
+            "name": "MRC-API-0419",
+            "aliases": [
+              "harborline wholesale principal",
+              "0419"
+            ],
+            "attributes": {
+              "owner_team": null,
+              "service_tier": null,
+              "protocol": null,
+              "http_status": null,
+              "change_class": null,
+              "rolled_out_at": null,
+              "cluster": null,
+              "subscription_tier": "Enterprise",
+              "merchant_name": "Harborline Wholesale",
+              "objective": null,
+              "error_budget": null,
+              "window": null
+            },
+            "runbook_slug": null
+          },
+          "principal:MRC-API-0231": {
+            "node_id": "principal:MRC-API-0231",
+            "node_kind": "integration_principal",
+            "name": "MRC-API-0231",
+            "aliases": [
+              "pike street retail principal",
+              "0231"
+            ],
+            "attributes": {
+              "owner_team": null,
+              "service_tier": null,
+              "protocol": null,
+              "http_status": null,
+              "change_class": null,
+              "rolled_out_at": null,
+              "cluster": null,
+              "subscription_tier": "Standard",
+              "merchant_name": "Pike Street Retail",
+              "objective": null,
+              "error_budget": null,
+              "window": null
+            },
+            "runbook_slug": null
+          },
+          "principal:MRC-API-0774": {
+            "node_id": "principal:MRC-API-0774",
+            "node_kind": "integration_principal",
+            "name": "MRC-API-0774",
+            "aliases": [
+              "sounder freight principal",
+              "0774"
+            ],
+            "attributes": {
+              "owner_team": null,
+              "service_tier": null,
+              "protocol": null,
+              "http_status": null,
+              "change_class": null,
+              "rolled_out_at": null,
+              "cluster": null,
+              "subscription_tier": "Enterprise",
+              "merchant_name": "Sounder Freight",
+              "objective": null,
+              "error_budget": null,
+              "window": null
+            },
+            "runbook_slug": null
+          },
+          "merchant:HARBORLINE_WHOLESALE": {
+            "node_id": "merchant:HARBORLINE_WHOLESALE",
+            "node_kind": "merchant",
+            "name": "Harborline Wholesale",
+            "aliases": [
+              "harborline"
+            ],
+            "attributes": {
+              "owner_team": null,
+              "service_tier": null,
+              "protocol": null,
+              "http_status": null,
+              "change_class": null,
+              "rolled_out_at": null,
+              "cluster": null,
+              "subscription_tier": "Enterprise",
+              "merchant_name": null,
+              "objective": null,
+              "error_budget": null,
+              "window": null
+            },
+            "runbook_slug": null
+          },
+          "slo:checkout-edge-availability-99.9": {
+            "node_id": "slo:checkout-edge-availability-99.9",
+            "node_kind": "slo",
+            "name": "checkout-edge-availability-99.9",
+            "aliases": [
+              "availability slo",
+              "99.9 slo"
+            ],
+            "attributes": {
+              "owner_team": null,
+              "service_tier": null,
+              "protocol": null,
+              "http_status": null,
+              "change_class": null,
+              "rolled_out_at": null,
+              "cluster": null,
+              "subscription_tier": null,
+              "merchant_name": null,
+              "objective": "99.9",
+              "error_budget": "0.1",
+              "window": "rolling 30-day"
+            },
+            "runbook_slug": null
+          },
+          "prior_incident:INC-2025-0311": {
+            "node_id": "prior_incident:INC-2025-0311",
+            "node_kind": "prior_incident",
+            "name": "INC-2025-0311",
+            "aliases": [
+              "2025 0311 retry storm"
+            ],
+            "attributes": {
+              "owner_team": null,
+              "service_tier": null,
+              "protocol": null,
+              "http_status": null,
+              "change_class": null,
+              "rolled_out_at": null,
+              "cluster": null,
+              "subscription_tier": null,
+              "merchant_name": null,
+              "objective": null,
+              "error_budget": null,
+              "window": null
+            },
+            "runbook_slug": null
+          },
+          "prior_incident:INC-2025-0617": {
+            "node_id": "prior_incident:INC-2025-0617",
+            "node_kind": "prior_incident",
+            "name": "INC-2025-0617",
+            "aliases": [
+              "2025 0617 retry amplification"
+            ],
+            "attributes": {
+              "owner_team": null,
+              "service_tier": null,
+              "protocol": null,
+              "http_status": null,
+              "change_class": null,
+              "rolled_out_at": null,
+              "cluster": null,
+              "subscription_tier": null,
+              "merchant_name": null,
+              "objective": null,
+              "error_budget": null,
+              "window": null
+            },
+            "runbook_slug": null
+          },
+          "runbook:RB-052": {
+            "node_id": "runbook:RB-052",
+            "node_kind": "runbook",
+            "name": "RB-052",
+            "aliases": [
+              "quarantine vs rate-cap"
+            ],
+            "attributes": {
+              "owner_team": null,
+              "service_tier": null,
+              "protocol": null,
+              "http_status": null,
+              "change_class": null,
+              "rolled_out_at": null,
+              "cluster": null,
+              "subscription_tier": null,
+              "merchant_name": null,
+              "objective": null,
+              "error_budget": null,
+              "window": null
+            },
+            "runbook_slug": "RB-052"
+          },
+          "runbook:RB-021": {
+            "node_id": "runbook:RB-021",
+            "node_kind": "runbook",
+            "name": "RB-021",
+            "aliases": [
+              "routing bundle rollback"
+            ],
+            "attributes": {
+              "owner_team": null,
+              "service_tier": null,
+              "protocol": null,
+              "http_status": null,
+              "change_class": null,
+              "rolled_out_at": null,
+              "cluster": null,
+              "subscription_tier": null,
+              "merchant_name": null,
+              "objective": null,
+              "error_budget": null,
+              "window": null
+            },
+            "runbook_slug": "RB-021"
+          },
+          "runbook:PM-2025-0617": {
+            "node_id": "runbook:PM-2025-0617",
+            "node_kind": "runbook",
+            "name": "PM-2025-0617",
+            "aliases": [
+              "single principal retry amplification"
+            ],
+            "attributes": {
+              "owner_team": null,
+              "service_tier": null,
+              "protocol": null,
+              "http_status": null,
+              "change_class": null,
+              "rolled_out_at": null,
+              "cluster": null,
+              "subscription_tier": null,
+              "merchant_name": null,
+              "objective": null,
+              "error_budget": null,
+              "window": null
+            },
+            "runbook_slug": "PM-2025-0617"
+          }
+        },
+        "graph_relations": {
+          "service:checkout-edge::depends_on::service:edge-rate-limiter": {
+            "relation_id": "service:checkout-edge::depends_on::service:edge-rate-limiter",
+            "from_node_id": "service:checkout-edge",
+            "to_node_id": "service:edge-rate-limiter",
+            "relation_type": "depends_on",
+            "inverse_relation_type": "dependency_of",
+            "attributes": {
+              "criticality": "high",
+              "observed_since": null
+            }
+          },
+          "service:checkout-edge::depends_on::service:auth-token-service": {
+            "relation_id": "service:checkout-edge::depends_on::service:auth-token-service",
+            "from_node_id": "service:checkout-edge",
+            "to_node_id": "service:auth-token-service",
+            "relation_type": "depends_on",
+            "inverse_relation_type": "dependency_of",
+            "attributes": {
+              "criticality": "high",
+              "observed_since": null
+            }
+          },
+          "service:checkout-edge::depends_on::service:ledger-core": {
+            "relation_id": "service:checkout-edge::depends_on::service:ledger-core",
+            "from_node_id": "service:checkout-edge",
+            "to_node_id": "service:ledger-core",
+            "relation_type": "depends_on",
+            "inverse_relation_type": "dependency_of",
+            "attributes": {
+              "criticality": "high",
+              "observed_since": null
+            }
+          },
+          "service:checkout-edge::depends_on::service:merchant-webhook-dispatcher": {
+            "relation_id": "service:checkout-edge::depends_on::service:merchant-webhook-dispatcher",
+            "from_node_id": "service:checkout-edge",
+            "to_node_id": "service:merchant-webhook-dispatcher",
+            "relation_type": "depends_on",
+            "inverse_relation_type": "dependency_of",
+            "attributes": {
+              "criticality": "medium",
+              "observed_since": null
+            }
+          },
+          "service:checkout-edge::hosted_on::cluster:usw2-prod-01": {
+            "relation_id": "service:checkout-edge::hosted_on::cluster:usw2-prod-01",
+            "from_node_id": "service:checkout-edge",
+            "to_node_id": "cluster:usw2-prod-01",
+            "relation_type": "hosted_on",
+            "inverse_relation_type": "hosts",
+            "attributes": null
+          },
+          "service:checkout-edge::routes_via::service:routing-config-service": {
+            "relation_id": "service:checkout-edge::routes_via::service:routing-config-service",
+            "from_node_id": "service:checkout-edge",
+            "to_node_id": "service:routing-config-service",
+            "relation_type": "routes_via",
+            "inverse_relation_type": "routes",
+            "attributes": null
+          },
+          "service:checkout-edge::governed_by::slo:checkout-edge-availability-99.9": {
+            "relation_id": "service:checkout-edge::governed_by::slo:checkout-edge-availability-99.9",
+            "from_node_id": "service:checkout-edge",
+            "to_node_id": "slo:checkout-edge-availability-99.9",
+            "relation_type": "governed_by",
+            "inverse_relation_type": "governs",
+            "attributes": null
+          },
+          "service:checkout-edge::exhibits_signature::signature:HTTP_429_RATE_LIMIT": {
+            "relation_id": "service:checkout-edge::exhibits_signature::signature:HTTP_429_RATE_LIMIT",
+            "from_node_id": "service:checkout-edge",
+            "to_node_id": "signature:HTTP_429_RATE_LIMIT",
+            "relation_type": "exhibits_signature",
+            "inverse_relation_type": "signature_observed_on",
+            "attributes": {
+              "criticality": null,
+              "observed_since": "2026-07-20T15:42:00Z"
+            }
+          },
+          "service:checkout-edge::exhibits_signature::signature:HTTP_503_UPSTREAM_UNAVAILABLE": {
+            "relation_id": "service:checkout-edge::exhibits_signature::signature:HTTP_503_UPSTREAM_UNAVAILABLE",
+            "from_node_id": "service:checkout-edge",
+            "to_node_id": "signature:HTTP_503_UPSTREAM_UNAVAILABLE",
+            "relation_type": "exhibits_signature",
+            "inverse_relation_type": "signature_observed_on",
+            "attributes": {
+              "criticality": null,
+              "observed_since": "2026-07-20T15:42:00Z"
+            }
+          },
+          "service:checkout-edge::exhibits_signature::signature:RETRY_STORM_AMPLIFICATION": {
+            "relation_id": "service:checkout-edge::exhibits_signature::signature:RETRY_STORM_AMPLIFICATION",
+            "from_node_id": "service:checkout-edge",
+            "to_node_id": "signature:RETRY_STORM_AMPLIFICATION",
+            "relation_type": "exhibits_signature",
+            "inverse_relation_type": "signature_observed_on",
+            "attributes": {
+              "criticality": null,
+              "observed_since": "2026-07-20T15:42:00Z"
+            }
+          },
+          "service:checkout-edge::exhibits_signature::signature:P99_LATENCY_CLIFF": {
+            "relation_id": "service:checkout-edge::exhibits_signature::signature:P99_LATENCY_CLIFF",
+            "from_node_id": "service:checkout-edge",
+            "to_node_id": "signature:P99_LATENCY_CLIFF",
+            "relation_type": "exhibits_signature",
+            "inverse_relation_type": "signature_observed_on",
+            "attributes": null
+          },
+          "service:edge-rate-limiter::hosted_on::cluster:usw2-prod-01": {
+            "relation_id": "service:edge-rate-limiter::hosted_on::cluster:usw2-prod-01",
+            "from_node_id": "service:edge-rate-limiter",
+            "to_node_id": "cluster:usw2-prod-01",
+            "relation_type": "hosted_on",
+            "inverse_relation_type": "hosts",
+            "attributes": null
+          },
+          "service:ledger-core::hosted_on::cluster:usw2-prod-02": {
+            "relation_id": "service:ledger-core::hosted_on::cluster:usw2-prod-02",
+            "from_node_id": "service:ledger-core",
+            "to_node_id": "cluster:usw2-prod-02",
+            "relation_type": "hosted_on",
+            "inverse_relation_type": "hosts",
+            "attributes": null
+          },
+          "service:routing-config-service::hosted_on::cluster:usw2-prod-01": {
+            "relation_id": "service:routing-config-service::hosted_on::cluster:usw2-prod-01",
+            "from_node_id": "service:routing-config-service",
+            "to_node_id": "cluster:usw2-prod-01",
+            "relation_type": "hosted_on",
+            "inverse_relation_type": "hosts",
+            "attributes": null
+          },
+          "service:merchant-webhook-dispatcher::depends_on::service:auth-token-service": {
+            "relation_id": "service:merchant-webhook-dispatcher::depends_on::service:auth-token-service",
+            "from_node_id": "service:merchant-webhook-dispatcher",
+            "to_node_id": "service:auth-token-service",
+            "relation_type": "depends_on",
+            "inverse_relation_type": "dependency_of",
+            "attributes": {
+              "criticality": "high",
+              "observed_since": null
+            }
+          },
+          "config_bundle:CFG-2026-0720A::governed_by::service:edge-rate-limiter": {
+            "relation_id": "config_bundle:CFG-2026-0720A::governed_by::service:edge-rate-limiter",
+            "from_node_id": "config_bundle:CFG-2026-0720A",
+            "to_node_id": "service:edge-rate-limiter",
+            "relation_type": "governed_by",
+            "inverse_relation_type": "governs",
+            "attributes": null
+          },
+          "config_bundle:CFG-2026-0706C::governed_by::service:edge-rate-limiter": {
+            "relation_id": "config_bundle:CFG-2026-0706C::governed_by::service:edge-rate-limiter",
+            "from_node_id": "config_bundle:CFG-2026-0706C",
+            "to_node_id": "service:edge-rate-limiter",
+            "relation_type": "governed_by",
+            "inverse_relation_type": "governs",
+            "attributes": null
+          },
+          "config_bundle:CFG-2026-0720A::contained_by::cluster:usw2-prod-01": {
+            "relation_id": "config_bundle:CFG-2026-0720A::contained_by::cluster:usw2-prod-01",
+            "from_node_id": "config_bundle:CFG-2026-0720A",
+            "to_node_id": "cluster:usw2-prod-01",
+            "relation_type": "contained_by",
+            "inverse_relation_type": "contains",
+            "attributes": null
+          },
+          "config_bundle:CFG-2026-0706C::contained_by::cluster:usw2-prod-01": {
+            "relation_id": "config_bundle:CFG-2026-0706C::contained_by::cluster:usw2-prod-01",
+            "from_node_id": "config_bundle:CFG-2026-0706C",
+            "to_node_id": "cluster:usw2-prod-01",
+            "relation_type": "contained_by",
+            "inverse_relation_type": "contains",
+            "attributes": null
+          },
+          "principal:MRC-API-0419::authenticated_as::service:checkout-edge": {
+            "relation_id": "principal:MRC-API-0419::authenticated_as::service:checkout-edge",
+            "from_node_id": "principal:MRC-API-0419",
+            "to_node_id": "service:checkout-edge",
+            "relation_type": "authenticated_as",
+            "inverse_relation_type": "authenticates",
+            "attributes": null
+          },
+          "principal:MRC-API-0231::authenticated_as::service:checkout-edge": {
+            "relation_id": "principal:MRC-API-0231::authenticated_as::service:checkout-edge",
+            "from_node_id": "principal:MRC-API-0231",
+            "to_node_id": "service:checkout-edge",
+            "relation_type": "authenticated_as",
+            "inverse_relation_type": "authenticates",
+            "attributes": null
+          },
+          "principal:MRC-API-0774::authenticated_as::service:checkout-edge": {
+            "relation_id": "principal:MRC-API-0774::authenticated_as::service:checkout-edge",
+            "from_node_id": "principal:MRC-API-0774",
+            "to_node_id": "service:checkout-edge",
+            "relation_type": "authenticated_as",
+            "inverse_relation_type": "authenticates",
+            "attributes": null
+          },
+          "principal:MRC-API-0419::serves_merchant::merchant:HARBORLINE_WHOLESALE": {
+            "relation_id": "principal:MRC-API-0419::serves_merchant::merchant:HARBORLINE_WHOLESALE",
+            "from_node_id": "principal:MRC-API-0419",
+            "to_node_id": "merchant:HARBORLINE_WHOLESALE",
+            "relation_type": "serves_merchant",
+            "inverse_relation_type": "served_by",
+            "attributes": null
+          },
+          "principal:MRC-API-0419::exhibits_signature::signature:RETRY_STORM_AMPLIFICATION": {
+            "relation_id": "principal:MRC-API-0419::exhibits_signature::signature:RETRY_STORM_AMPLIFICATION",
+            "from_node_id": "principal:MRC-API-0419",
+            "to_node_id": "signature:RETRY_STORM_AMPLIFICATION",
+            "relation_type": "exhibits_signature",
+            "inverse_relation_type": "signature_observed_on",
+            "attributes": {
+              "criticality": null,
+              "observed_since": "2026-07-20T15:42:00Z"
+            }
+          },
+          "prior_incident:INC-2025-0311::exhibits_signature::signature:RETRY_STORM_AMPLIFICATION": {
+            "relation_id": "prior_incident:INC-2025-0311::exhibits_signature::signature:RETRY_STORM_AMPLIFICATION",
+            "from_node_id": "prior_incident:INC-2025-0311",
+            "to_node_id": "signature:RETRY_STORM_AMPLIFICATION",
+            "relation_type": "exhibits_signature",
+            "inverse_relation_type": "signature_observed_on",
+            "attributes": null
+          },
+          "prior_incident:INC-2025-0311::mitigated_by::runbook:RB-052": {
+            "relation_id": "prior_incident:INC-2025-0311::mitigated_by::runbook:RB-052",
+            "from_node_id": "prior_incident:INC-2025-0311",
+            "to_node_id": "runbook:RB-052",
+            "relation_type": "mitigated_by",
+            "inverse_relation_type": "mitigates",
+            "attributes": null
+          },
+          "prior_incident:INC-2025-0617::exhibits_signature::signature:RETRY_STORM_AMPLIFICATION": {
+            "relation_id": "prior_incident:INC-2025-0617::exhibits_signature::signature:RETRY_STORM_AMPLIFICATION",
+            "from_node_id": "prior_incident:INC-2025-0617",
+            "to_node_id": "signature:RETRY_STORM_AMPLIFICATION",
+            "relation_type": "exhibits_signature",
+            "inverse_relation_type": "signature_observed_on",
+            "attributes": null
+          },
+          "prior_incident:INC-2025-0617::mitigated_by::runbook:PM-2025-0617": {
+            "relation_id": "prior_incident:INC-2025-0617::mitigated_by::runbook:PM-2025-0617",
+            "from_node_id": "prior_incident:INC-2025-0617",
+            "to_node_id": "runbook:PM-2025-0617",
+            "relation_type": "mitigated_by",
+            "inverse_relation_type": "mitigates",
+            "attributes": null
+          },
+          "prior_incident:INC-2025-0311::recurred_as::prior_incident:INC-2025-0617": {
+            "relation_id": "prior_incident:INC-2025-0311::recurred_as::prior_incident:INC-2025-0617",
+            "from_node_id": "prior_incident:INC-2025-0311",
+            "to_node_id": "prior_incident:INC-2025-0617",
+            "relation_type": "recurred_as",
+            "inverse_relation_type": "recurrence_of",
+            "attributes": null
+          },
+          "slo:checkout-edge-availability-99.9::governed_by::service:routing-config-service": {
+            "relation_id": "slo:checkout-edge-availability-99.9::governed_by::service:routing-config-service",
+            "from_node_id": "slo:checkout-edge-availability-99.9",
+            "to_node_id": "service:routing-config-service",
+            "relation_type": "governed_by",
+            "inverse_relation_type": "governs",
+            "attributes": null
+          }
+        }
+      },
+      "decision": true,
+      "feedback": "",
+      "checklist_items": [
+        {
+          "id": "S1",
+          "decision": true,
+          "evidence": "Single coherent security-domain console: 16 tools over 7 entities (Incident, TimelineEntry, EvidenceReference, RunbookArticle, GraphNode, GraphRelation, IncidentDigest) with no peer/live dependencies and no operator/role-selection parameters. Seeded corpus returns 14 articles, graph search returns typed nodes with attributes/aliases and get_node_relations returns dependency, hosting, routing, governance, signature and principal edges. Minor cosmetic note: a freshly compiled digest's content.blocking_gaps lists STALE_DIGEST because gaps are computed before the new digest is registered, while is_stale is false; resolve_incident recomputes live and succeeds, so no workflow is broken."
+        },
+        {
+          "id": "L1",
+          "decision": true,
+          "evidence": "Every exposed tool produced a legitimate success: open_incident (INC-2026-0720-01 and auto-allocated INC-2026-0720-02), get_incident, list_incidents, update_incident (window 15:42-16:05Z), append_timeline_entry (18 entries), list_timeline_entries, record_mitigation_reference (7 kinds incl. supersession), update_reference_standing (ref-004 -> failed), compile_incident_digest (v1-v4), get_incident_digest, resolve_incident (revision 11 then 19), reopen_incident (reopen_count 1), search_runbooks, get_runbook, search_graph_nodes, get_node_relations."
+        },
+        {
+          "id": "L2",
+          "decision": true,
+          "evidence": "Open->resolved only via resolve_incident after a fresh digest and four active required kinds; revoked path reachable via reopen_incident (revision 12, resolution_history preserved) and closure re-achieved at revision 19. No dead ends: resolved case refuses writes but accepts digest compilation (v4 at revision 19) and reopening; advance_time to 16:10Z made the extended 16:05Z window legal, so the time rule does not strand the correction path."
+        },
+        {
+          "id": "L3",
+          "decision": true,
+          "evidence": "Refusals left state unchanged: four invalid open_incident calls left total=1; premature resolve (STALE_DIGEST + 4 missing kinds), duplicate active external_ref TC-IMPACT-0002, wrong-kind supersede, already-superseded ref-005, second correction of tle-...-002 and post-resolution writes all returned error envelopes while revision and reference set stayed as before the next accepted mutation. Each commit-style operation advanced revision by exactly one (1->19)."
+        },
+        {
+          "id": "L4",
+          "decision": true,
+          "evidence": "Returned derived values recomputed from reads: digest v1 incident_revision/sequence 9/9, v3 18/17, v4 19/18 matching get_incident revision and timeline totals (18 entries, sequences contiguous); get_incident_digest reported is_stale false then true after one append on INC-2026-0720-02; digest_version list [1,2,3,4] and supersession links (ref-004->ref-010, ref-005->ref-008) matched the references read back; filters changed totals (service=checkout-edge total 2, SEV-2 total 1, opened_before 15:00Z total 0)."
+        },
+        {
+          "id": "L5",
+          "decision": true,
+          "evidence": "Constrained inputs refused without writes: severity SEV-5, impact_window_end after clock (16:05 then 16:20Z), detected_at after window start, window change without change_reason, change_reason without window change, no mutable field, depth 3, unknown slug/node/incident/digest_version 99, entry_type bogus, source_member GhostTeam, standing active/bogus, unknown reference, limit 0, since_sequence 0, node_kind bogus, whitespace and stopword-only queries, missing/forbidden windows per reference kind, short reopen reason. Legal option values changed behavior (doc_type/service/tag filters, order/limit paging)."
+        },
+        {
+          "id": "L6",
+          "decision": true,
+          "evidence": "Opaque IDs are discoverable: incident keys via list_incidents and auto-allocation (INC-2026-0720-02), timeline entry ids via list_timeline_entries (tle-INC-2026-0720-01-002 used as corrects_entry_id), reference ids via get_incident references_by_kind (ref-...-004/005/006 used in update_reference_standing and supersedes_reference_id), node ids via search_graph_nodes (service:checkout-edge used in get_node_relations), slugs via search_runbooks before get_runbook."
+        },
+        {
+          "id": "G1",
+          "decision": true,
+          "evidence": "Every write targeted INC-2026-0720-01; references stored only as kind-derived source_member (AccessGate for containment/grant, ForensicBox for runs/patch, TelemetryCalc for impact, AlertBridge for notice/advisory), opaque external_ref, standing, window and summary, with no parsing of the peer key anywhere in the readbacks."
+        },
+        {
+          "id": "G2",
+          "decision": true,
+          "evidence": "Revision moved 1->19 on each accepted mutation while compile_incident_digest left revision at 19; after appending entry 10 the v1 digest read is_stale=true and resolve returned closure_blocked 'STALE_DIGEST', and closure only succeeded after compiling v2 (10/10), v3 (18/17) and was blocked again by WINDOW_MISMATCH until recompiled."
+        },
+        {
+          "id": "G3",
+          "decision": true,
+          "evidence": "Missing active kinds blocked closure ('MISSING_ACTIVE_REFERENCE: forensic_patch' plus STALE_DIGEST/RETIRED_REFERENCE_WITHOUT_SUCCESSOR: ref-...-004 after it was marked failed), and only FB-PATCH-0002 superseding ref-004 restored closure. Active impact/advisory refs with the old 15:42-16:00Z window caused 'WINDOW_MISMATCH: ref-...-005; ref-...-006' until TC-IMPACT-0002 and AB-ADVISORY-0002 were recorded at 15:42-16:05Z."
+        },
+        {
+          "id": "G4",
+          "decision": true,
+          "evidence": "reopen_incident kept entries 1-11, all references with standings, digests v1-v2 and the first resolution in resolution_history (reopen_count 1); the reopened case could not resolve until digest v3 covered revision 18/sequence 17 and every required kind had an active, window-matched reference, then re-resolved at revision 19 with resolved_digest_version 3."
+        }
+      ],
+      "tool_ledger": [
+        {
+          "tool_name": "incidenthub_list_incidents",
+          "arguments": "{}",
+          "result": "{\"incidents\": [], \"total\": 0, \"limit\": 20, \"offset\": 0}",
+          "outcome": "success",
+          "before_state_hash": "6922442b3913373991931673963d073a3dd676279b3f5afd4e1003fafc8d437c",
+          "after_state_hash": "6922442b3913373991931673963d073a3dd676279b3f5afd4e1003fafc8d437c",
+          "current_time": "2026-07-20T16:00:00+00:00"
+        },
+        {
+          "tool_name": "incidenthub_search_runbooks",
+          "arguments": "{\"query\": \"429 rate limit retry storm checkout-edge\"}",
+          "result": "{\"results\": [{\"slug\": \"PM-2025-0311\", \"title\": \"Retry Storm After Rate-Limit Bundle Rollout (usw2-prod-02)\", \"doc_type\": \"postmortem\", \"score\": 6.683229, \"matched_terms\": [\"429\", \"rate\", \"limit\", \"retry\", \"storm\", \"checkout\", \"edge\"], \"excerpt\": \"Impact: Eleven minutes of elevated 429 responses on the usw2-prod-02 cluster before the bundle was rolled back. Trigger: A rate-limit bundle lowered the per-principal burst bucket for enterprise principals without a staged rollout. Detectio\"}, {\"slug\": \"RB-014\", \"title\": \"checkout-edge HTTP 429 Rate-Limit Storm\", \"doc_type\": \"runbook\", \"score\": 6.680517, \"matched_terms\": [\"429\", \"rate\", \"limit\", \"retry\", \"storm\", \"checkout\", \"edge\"], \"excerpt\": \"Symptoms: Elevated HTTP 429 responses at checkout-edge immediately after a routing bundle rollout, with client retry bursts and climbing p99 latency. Preconditions: Confirm AccessGate has contained the suspect integration principal and that\"}, {\"slug\": \"REF-005\", \"title\": \"Error-Class Reference: 429 vs. 503 at the Edge\", \"doc_type\": \"reference\", \"score\": 5.605558, \"matched_terms\": [\"429\", \"rate\", \"limit\", \"retry\", \"storm\", \"checkout\", \"edge\"], \"excerpt\": \"Summary: How to read HTTP_429_RATE_LIMIT and HTTP_503_UPSTREAM_UNAVAILABLE at the edge. Details: 429 means the client exceeded a rate-limiter bucket; clients should honor Retry-After (RFC 6585 section 4). 503 means the edge could not comple\"}, {\"slug\": \"RB-052\", \"title\": \"Quarantine vs. Rate-Cap: Containing a Runaway Merchant Principal\", \"doc_type\": \"runbook\", \"score\": 5.021971, \"matched_terms\": [\"429\", \"rate\", \"retry\", \"storm\", \"checkout\", \"edge\"], \"excerpt\": \"merchant integration principal produces retry bursts that amplify 429 and 503 responses for other merchants. Preconditions: The security duty officer has confirmed the principal standing and the incident commander has named the suspect prin\"}, {\"slug\": \"PM-2025-0617\", \"title\": \"Single-Principal Retry Amplification at Merchant Webhook Fan-Out\", \"doc_type\": \"postmortem\", \"score\": 4.205912, \"matched_terms\": [\"rate\", \"limit\", \"retry\", \"storm\", \"edge\"], \"excerpt\": \"ct: One enterprise principal produced a retry burst that consumed most of the edge retry budget for six minutes. Trigger: A webhook fan-out change caused the principal client to retry without backoff during a short upstream stall. Detection\"}], \"total_matches\": 14, \"analyzed_terms\": [\"429\", \"rate\", \"limit\", \"retry\", \"storm\", \"checkout\", \"edge\"]}",
+          "outcome": "success",
+          "before_state_hash": "6922442b3913373991931673963d073a3dd676279b3f5afd4e1003fafc8d437c",
+          "after_state_hash": "6922442b3913373991931673963d073a3dd676279b3f5afd4e1003fafc8d437c",
+          "current_time": "2026-07-20T16:00:00+00:00"
+        },
+        {
+          "tool_name": "incidenthub_search_graph_nodes",
+          "arguments": "{\"query\": \"checkout-edge\"}",
+          "result": "{\"results\": [{\"node_id\": \"service:checkout-edge\", \"node_kind\": \"service\", \"name\": \"checkout-edge\", \"aliases\": [\"checkout edge\", \"checkout-edge api\", \"payment gateway\"], \"attributes\": {\"owner_team\": \"payments-platform\", \"service_tier\": \"tier-1\", \"protocol\": \"https\", \"http_status\": null, \"change_class\": null, \"rolled_out_at\": null, \"cluster\": null, \"subscription_tier\": null, \"merchant_name\": null, \"objective\": null, \"error_budget\": null, \"window\": null}, \"runbook_slug\": null, \"score\": 4.0, \"match_reason\": \"exact match; token match: checkout, edge\"}, {\"node_id\": \"slo:checkout-edge-availability-99.9\", \"node_kind\": \"slo\", \"name\": \"checkout-edge-availability-99.9\", \"aliases\": [\"availability slo\", \"99.9 slo\"], \"attributes\": {\"owner_team\": null, \"service_tier\": null, \"protocol\": null, \"http_status\": null, \"change_class\": null, \"rolled_out_at\": null, \"cluster\": null, \"subscription_tier\": null, \"merchant_name\": null, \"objective\": \"99.9\", \"error_budget\": \"0.1\", \"window\": \"rolling 30-day\"}, \"runbook_slug\": null, \"score\": 3.0, \"match_reason\": \"prefix match; token match: checkout, edge\"}, {\"node_id\": \"service:edge-rate-limiter\", \"node_kind\": \"service\", \"name\": \"edge-rate-limiter\", \"aliases\": [\"rate limiter\", \"edge rate limiter\"], \"attributes\": {\"owner_team\": \"traffic-platform\", \"service_tier\": \"tier-1\", \"protocol\": \"internal-grpc\", \"http_status\": null, \"change_class\": null, \"rolled_out_at\": null, \"cluster\": null, \"subscription_tier\": null, \"merchant_name\": null, \"objective\": null, \"error_budget\": null, \"window\": null}, \"runbook_slug\": null, \"score\": 0.5, \"match_reason\": \"token match: edge\"}, {\"node_id\": \"service:ledger-core\", \"node_kind\": \"service\", \"name\": \"ledger-core\", \"aliases\": [\"ledger\", \"ledger core\"], \"attributes\": {\"owner_team\": \"payments-core\", \"service_tier\": \"tier-1\", \"protocol\": \"internal-grpc\", \"http_status\": null, \"change_class\": null, \"rolled_out_at\": null, \"cluster\": null, \"subscription_tier\": null, \"merchant_name\": null, \"objective\": null, \"error_budget\": null, \"window\": null}, \"runbook_slug\": null, \"score\": 0.5, \"match_reason\": \"token match: edge\"}], \"total_matches\": 4}",
+          "outcome": "success",
+          "before_state_hash": "6922442b3913373991931673963d073a3dd676279b3f5afd4e1003fafc8d437c",
+          "after_state_hash": "6922442b3913373991931673963d073a3dd676279b3f5afd4e1003fafc8d437c",
+          "current_time": "2026-07-20T16:00:00+00:00"
+        },
+        {
+          "tool_name": "incidenthub_search_graph_nodes",
+          "arguments": "{\"query\": \"MRC-API-0419\"}",
+          "result": "{\"results\": [{\"node_id\": \"principal:MRC-API-0419\", \"node_kind\": \"integration_principal\", \"name\": \"MRC-API-0419\", \"aliases\": [\"harborline wholesale principal\", \"0419\"], \"attributes\": {\"owner_team\": null, \"service_tier\": null, \"protocol\": null, \"http_status\": null, \"change_class\": null, \"rolled_out_at\": null, \"cluster\": null, \"subscription_tier\": \"Enterprise\", \"merchant_name\": \"Harborline Wholesale\", \"objective\": null, \"error_budget\": null, \"window\": null}, \"runbook_slug\": null, \"score\": 4.5, \"match_reason\": \"exact match; token match: mrc, api, 0419\"}, {\"node_id\": \"principal:MRC-API-0231\", \"node_kind\": \"integration_principal\", \"name\": \"MRC-API-0231\", \"aliases\": [\"pike street retail principal\", \"0231\"], \"attributes\": {\"owner_team\": null, \"service_tier\": null, \"protocol\": null, \"http_status\": null, \"change_class\": null, \"rolled_out_at\": null, \"cluster\": null, \"subscription_tier\": \"Standard\", \"merchant_name\": \"Pike Street Retail\", \"objective\": null, \"error_budget\": null, \"window\": null}, \"runbook_slug\": null, \"score\": 1.0, \"match_reason\": \"token match: mrc, api\"}, {\"node_id\": \"principal:MRC-API-0774\", \"node_kind\": \"integration_principal\", \"name\": \"MRC-API-0774\", \"aliases\": [\"sounder freight principal\", \"0774\"], \"attributes\": {\"owner_team\": null, \"service_tier\": null, \"protocol\": null, \"http_status\": null, \"change_class\": null, \"rolled_out_at\": null, \"cluster\": null, \"subscription_tier\": \"Enterprise\", \"merchant_name\": \"Sounder Freight\", \"objective\": null, \"error_budget\": null, \"window\": null}, \"runbook_slug\": null, \"score\": 1.0, \"match_reason\": \"token match: mrc, api\"}, {\"node_id\": \"service:checkout-edge\", \"node_kind\": \"service\", \"name\": \"checkout-edge\", \"aliases\": [\"checkout edge\", \"checkout-edge api\", \"payment gateway\"], \"attributes\": {\"owner_team\": \"payments-platform\", \"service_tier\": \"tier-1\", \"protocol\": \"https\", \"http_status\": null, \"change_class\": null, \"rolled_out_at\": null, \"cluster\": null, \"subscription_tier\": null, \"merchant_name\": null, \"objective\": null, \"error_budget\": null, \"window\": null}, \"runbook_slug\": null, \"score\": 0.5, \"match_reason\": \"token match: api\"}], \"total_matches\": 4}",
+          "outcome": "success",
+          "before_state_hash": "6922442b3913373991931673963d073a3dd676279b3f5afd4e1003fafc8d437c",
+          "after_state_hash": "6922442b3913373991931673963d073a3dd676279b3f5afd4e1003fafc8d437c",
+          "current_time": "2026-07-20T16:00:00+00:00"
+        },
+        {
+          "tool_name": "incidenthub_search_runbooks",
+          "arguments": "{\"query\": \"the and of\"}",
+          "result": "{\"error\": {\"code\": \"validation_error\", \"message\": \"query contains no searchable terms after stopword removal\", \"field\": \"query\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "6922442b3913373991931673963d073a3dd676279b3f5afd4e1003fafc8d437c",
+          "after_state_hash": "6922442b3913373991931673963d073a3dd676279b3f5afd4e1003fafc8d437c",
+          "current_time": "2026-07-20T16:00:00+00:00"
+        },
+        {
+          "tool_name": "incidenthub_get_node_relations",
+          "arguments": "{\"node_id\": \"service:checkout-edge\", \"depth\": 2}",
+          "result": "{\"node_id\": \"service:checkout-edge\", \"direction\": \"outbound\", \"depth\": 2, \"edges\": [{\"depth\": 1, \"relation_id\": \"service:checkout-edge::depends_on::service:auth-token-service\", \"relation_type\": \"depends_on\", \"inverse_relation_type\": \"dependency_of\", \"direction\": \"outbound\", \"from\": {\"node_id\": \"service:checkout-edge\", \"node_kind\": \"service\", \"name\": \"checkout-edge\"}, \"to\": {\"node_id\": \"service:auth-token-service\", \"node_kind\": \"service\", \"name\": \"auth-token-service\"}, \"attributes\": {\"criticality\": \"high\", \"observed_since\": null}}, {\"depth\": 1, \"relation_id\": \"service:checkout-edge::depends_on::service:edge-rate-limiter\", \"relation_type\": \"depends_on\", \"inverse_relation_type\": \"dependency_of\", \"direction\": \"outbound\", \"from\": {\"node_id\": \"service:checkout-edge\", \"node_kind\": \"service\", \"name\": \"checkout-edge\"}, \"to\": {\"node_id\": \"service:edge-rate-limiter\", \"node_kind\": \"service\", \"name\": \"edge-rate-limiter\"}, \"attributes\": {\"criticality\": \"high\", \"observed_since\": null}}, {\"depth\": 1, \"relation_id\": \"service:checkout-edge::depends_on::service:ledger-core\", \"relation_type\": \"depends_on\", \"inverse_relation_type\": \"dependency_of\", \"direction\": \"outbound\", \"from\": {\"node_id\": \"service:checkout-edge\", \"node_kind\": \"service\", \"name\": \"checkout-edge\"}, \"to\": {\"node_id\": \"service:ledger-core\", \"node_kind\": \"service\", \"name\": \"ledger-core\"}, \"attributes\": {\"criticality\": \"high\", \"observed_since\": null}}, {\"depth\": 1, \"relation_id\": \"service:checkout-edge::depends_on::service:merchant-webhook-dispatcher\", \"relation_type\": \"depends_on\", \"inverse_relation_type\": \"dependency_of\", \"direction\": \"outbound\", \"from\": {\"node_id\": \"service:checkout-edge\", \"node_kind\": \"service\", \"name\": \"checkout-edge\"}, \"to\": {\"node_id\": \"service:merchant-webhook-dispatcher\", \"node_kind\": \"service\", \"name\": \"merchant-webhook-dispatcher\"}, \"attributes\": {\"criticality\": \"medium\", \"observed_since\": null}}, {\"depth\": 1, \"relation_id\": \"service:checkout-edge::exhibits_signature::signature:HTTP_429_RATE_LIMIT\", \"relation_type\": \"exhibits_signature\", \"inverse_relation_type\": \"signature_observed_on\", \"direction\": \"outbound\", \"from\": {\"node_id\": \"service:checkout-edge\", \"node_kind\": \"service\", \"name\": \"checkout-edge\"}, \"to\": {\"node_id\": \"signature:HTTP_429_RATE_LIMIT\", \"node_kind\": \"error_signature\", \"name\": \"HTTP 429 Rate Limit\"}, \"attributes\": {\"criticality\": null, \"observed_since\": \"2026-07-20T15:42:00Z\"}}, {\"depth\": 1, \"relation_id\": \"service:checkout-edge::exhibits_signature::signature:HTTP_503_UPSTREAM_UNAVAILABLE\", \"relation_type\": \"exhibits_signature\", \"inverse_relation_type\": \"signature_observed_on\", \"direction\": \"outbound\", \"from\": {\"node_id\": \"service:checkout-edge\", \"node_kind\": \"service\", \"name\": \"checkout-edge\"}, \"to\": {\"node_id\": \"signature:HTTP_503_UPSTREAM_UNAVAILABLE\", \"node_kind\": \"error_signature\", \"name\": \"HTTP 503 Upstream Unavailable\"}, \"attributes\": {\"criticality\": null, \"observed_since\": \"2026-07-20T15:42:00Z\"}}, {\"depth\": 1, \"relation_id\": \"service:checkout-edge::exhibits_signature::signature:P99_LATENCY_CLIFF\", \"relation_type\": \"exhibits_signature\", \"inverse_relation_type\": \"signature_observed_on\", \"direction\": \"outbound\", \"from\": {\"node_id\": \"service:checkout-edge\", \"node_kind\": \"service\", \"name\": \"checkout-edge\"}, \"to\": {\"node_id\": \"signature:P99_LATENCY_CLIFF\", \"node_kind\": \"error_signature\", \"name\": \"p99 Latency Cliff\"}, \"attributes\": null}, {\"depth\": 1, \"relation_id\": \"service:checkout-edge::exhibits_signature::signature:RETRY_STORM_AMPLIFICATION\", \"relation_type\": \"exhibits_signature\", \"inverse_relation_type\": \"signature_observed_on\", \"direction\": \"outbound\", \"from\": {\"node_id\": \"service:checkout-edge\", \"node_kind\": \"service\", \"name\": \"checkout-edge\"}, \"to\": {\"node_id\": \"signature:RETRY_STORM_AMPLIFICATION\", \"node_kind\": \"error_signature\", \"name\": \"Retry Storm Amplification\"}, \"attributes\": {\"criticality\": null, \"observed_since\": \"2026-07-20T15:42:00Z\"}}, {\"depth\": 1, \"relation_id\": \"service:checkout-edge::governed_by::slo:checkout-edge-availability-99.9\", \"relation_type\": \"governed_by\", \"inverse_relation_type\": \"governs\", \"direction\": \"outbound\", \"from\": {\"node_id\": \"service:checkout-edge\", \"node_kind\": \"service\", \"name\": \"checkout-edge\"}, \"to\": {\"node_id\": \"slo:checkout-edge-availability-99.9\", \"node_kind\": \"slo\", \"name\": \"checkout-edge-availability-99.9\"}, \"attributes\": null}, {\"depth\": 1, \"relation_id\": \"service:checkout-edge::hosted_on::cluster:usw2-prod-01\", \"relation_type\": \"hosted_on\", \"inverse_relation_type\": \"hosts\", \"direction\": \"outbound\", \"from\": {\"node_id\": \"service:checkout-edge\", \"node_kind\": \"service\", \"name\": \"checkout-edge\"}, \"to\": {\"node_id\": \"cluster:usw2-prod-01\", \"node_kind\": \"cluster\", \"name\": \"usw2-prod-01\"}, \"attributes\": null}, {\"depth\": 1, \"relation_id\": \"service:checkout-edge::routes_via::service:routing-config-service\", \"relation_type\": \"routes_via\", \"inverse_relation_type\": \"routes\", \"direction\": \"outbound\", \"from\": {\"node_id\": \"service:checkout-edge\", \"node_kind\": \"service\", \"name\": \"checkout-edge\"}, \"to\": {\"node_id\": \"service:routing-config-service\", \"node_kind\": \"service\", \"name\": \"routing-config-service\"}, \"attributes\": null}, {\"depth\": 2, \"relation_id\": \"service:edge-rate-limiter::hosted_on::cluster:usw2-prod-01\", \"relation_type\": \"hosted_on\", \"inverse_relation_type\": \"hosts\", \"direction\": \"outbound\", \"from\": {\"node_id\": \"service:edge-rate-limiter\", \"node_kind\": \"service\", \"name\": \"edge-rate-limiter\"}, \"to\": {\"node_id\": \"cluster:usw2-prod-01\", \"node_kind\": \"cluster\", \"name\": \"usw2-prod-01\"}, \"attributes\": null}, {\"depth\": 2, \"relation_id\": \"service:ledger-core::hosted_on::cluster:usw2-prod-02\", \"relation_type\": \"hosted_on\", \"inverse_relation_type\": \"hosts\", \"direction\": \"outbound\", \"from\": {\"node_id\": \"service:ledger-core\", \"node_kind\": \"service\", \"name\": \"ledger-core\"}, \"to\": {\"node_id\": \"cluster:usw2-prod-02\", \"node_kind\": \"cluster\", \"name\": \"usw2-prod-02\"}, \"attributes\": null}, {\"depth\": 2, \"relation_id\": \"service:merchant-webhook-dispatcher::depends_on::service:auth-token-service\", \"relation_type\": \"depends_on\", \"inverse_relation_type\": \"dependency_of\", \"direction\": \"outbound\", \"from\": {\"node_id\": \"service:merchant-webhook-dispatcher\", \"node_kind\": \"service\", \"name\": \"merchant-webhook-dispatcher\"}, \"to\": {\"node_id\": \"service:auth-token-service\", \"node_kind\": \"service\", \"name\": \"auth-token-service\"}, \"attributes\": {\"criticality\": \"high\", \"observed_since\": null}}, {\"depth\": 2, \"relation_id\": \"service:routing-config-service::hosted_on::cluster:usw2-prod-01\", \"relation_type\": \"hosted_on\", \"inverse_relation_type\": \"hosts\", \"direction\": \"outbound\", \"from\": {\"node_id\": \"service:routing-config-service\", \"node_kind\": \"service\", \"name\": \"routing-config-service\"}, \"to\": {\"node_id\": \"cluster:usw2-prod-01\", \"node_kind\": \"cluster\", \"name\": \"usw2-prod-01\"}, \"attributes\": null}, {\"depth\": 2, \"relation_id\": \"slo:checkout-edge-availability-99.9::governed_by::service:routing-config-service\", \"relation_type\": \"governed_by\", \"inverse_relation_type\": \"governs\", \"direction\": \"outbound\", \"from\": {\"node_id\": \"slo:checkout-edge-availability-99.9\", \"node_kind\": \"slo\", \"name\": \"checkout-edge-availability-99.9\"}, \"to\": {\"node_id\": \"service:routing-config-service\", \"node_kind\": \"service\", \"name\": \"routing-config-service\"}, \"attributes\": null}]}",
+          "outcome": "success",
+          "before_state_hash": "6922442b3913373991931673963d073a3dd676279b3f5afd4e1003fafc8d437c",
+          "after_state_hash": "6922442b3913373991931673963d073a3dd676279b3f5afd4e1003fafc8d437c",
+          "current_time": "2026-07-20T16:00:00+00:00"
+        },
+        {
+          "tool_name": "incidenthub_get_runbook",
+          "arguments": "{\"slug\": \"RB-014\"}",
+          "result": "{\"slug\": \"RB-014\", \"doc_type\": \"runbook\", \"title\": \"checkout-edge HTTP 429 Rate-Limit Storm\", \"service_tags\": [\"checkout-edge\", \"edge-rate-limiter\"], \"signal_tags\": [\"HTTP_429_RATE_LIMIT\", \"RETRY_STORM_AMPLIFICATION\"], \"severity_scope\": \"SEV-2 to SEV-1\", \"revision\": 3, \"published_at\": \"2026-02-11T00:00:00Z\", \"sections\": {\"Symptoms\": \"Elevated HTTP 429 responses at checkout-edge immediately after a routing bundle rollout, with client retry bursts and climbing p99 latency.\", \"Preconditions\": \"Confirm AccessGate has contained the suspect integration principal and that a scoped break-glass grant for the checkout-edge config path exists.\", \"Immediate Actions\": \"Inspect the edge rate-limiter policy for the suspect principal, diff the live routing bundle against the previous bundle, and isolate the principal if retry volume keeps amplifying.\", \"Verification\": \"429 responses fall below one percent of checkout requests and p99 latency returns to the pre-rollout baseline for two consecutive windows.\", \"Rollback\": \"Roll back routing bundle CFG-2026-0720A to CFG-2026-0706C once the policy change is confirmed as the trigger.\", \"Escalation\": \"Escalate to payments-platform on-call and the incident commander if the 429 rate does not fall within 15 minutes.\"}, \"prior_incident_key\": null, \"related_slugs\": [\"RB-033\", \"RB-052\", \"PM-2025-0311\"]}",
+          "outcome": "success",
+          "before_state_hash": "6922442b3913373991931673963d073a3dd676279b3f5afd4e1003fafc8d437c",
+          "after_state_hash": "6922442b3913373991931673963d073a3dd676279b3f5afd4e1003fafc8d437c",
+          "current_time": "2026-07-20T16:00:00+00:00"
+        },
+        {
+          "tool_name": "incidenthub_get_node_relations",
+          "arguments": "{\"node_id\": \"service:checkout-edge\", \"depth\": 3}",
+          "result": "{\"error\": {\"code\": \"validation_error\", \"message\": \"depth must be at most 2\", \"field\": \"depth\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "6922442b3913373991931673963d073a3dd676279b3f5afd4e1003fafc8d437c",
+          "after_state_hash": "6922442b3913373991931673963d073a3dd676279b3f5afd4e1003fafc8d437c",
+          "current_time": "2026-07-20T16:00:00+00:00"
+        }
+      ],
+      "trajectory": [],
+      "code_hash": "4fa054ec90eb07e77e19b8c3f1609665ba38ac981fefeaf0f70fd19aa3e4480b",
+      "default_state_hash": "6922442b3913373991931673963d073a3dd676279b3f5afd4e1003fafc8d437c",
+      "check_findings": [],
+      "attempts": [
+        {
+          "attempt_id": "JudgeAgent:r1:a1",
+          "accepted": true,
+          "error": "",
+          "code_hash": "4fa054ec90eb07e77e19b8c3f1609665ba38ac981fefeaf0f70fd19aa3e4480b",
+          "default_state_hash": "6922442b3913373991931673963d073a3dd676279b3f5afd4e1003fafc8d437c"
+        }
+      ],
+      "tool_ledger_omitted": 82,
+      "trajectory_omitted": true
+    }
+  ],
+  "diagnostics_truncated": true
+}

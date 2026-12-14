@@ -1,0 +1,1404 @@
+{
+  "name": "ValveSamplerBox",
+  "description": "SCADA intake and field-sampling console for Willamette Basin Water Authority case MON-2026-0824 in BASIN-OR-04: browse and version monitoring evidence under /monitoring/2026-08-24/BASIN-OR-04, run deterministic sensor normalization, and operate BYPASS-LOOP-B, SMP-BTL-0824 and VALVE-MAIN-02 under the 42.0 psi interlock. It records plant evidence but does not set thresholds, clear privilege, or file notices.",
+  "domain": "environment",
+  "entities": [
+    {
+      "name": "MonitoringCase",
+      "role": "Scopes the single incident dossier, its workspace root, corridor, intake, client, and local opening window; every file and plant tool resolves identifiers through it.",
+      "visibility": "direct",
+      "lifecycle": "Seeded at 2026-08-24T15:00:00Z (08:00 local); read through case_manifest.md via read_file or list_directory; case_id is consumed by run_sensor_pipeline and get_intake_status; never mutated by plant or file tools.",
+      "fields": [
+        {
+          "name": "case_id",
+          "type": "string",
+          "description": "Fixed incident identifier MON-2026-0824."
+        },
+        {
+          "name": "corridor_id",
+          "type": "string",
+          "description": "Fixed river corridor BASIN-OR-04."
+        },
+        {
+          "name": "intake_id",
+          "type": "string",
+          "description": "Fixed municipal drinking-water intake INTAKE-SALEM-02."
+        },
+        {
+          "name": "client",
+          "type": "string",
+          "description": "Willamette Basin Water Authority & Environmental Compliance Counsel."
+        },
+        {
+          "name": "opened_local",
+          "type": "string",
+          "description": "Fixed opening time 2026-08-24T08:00:00-07:00, equivalent to 2026-08-24T15:00:00Z."
+        },
+        {
+          "name": "timezone",
+          "type": "string",
+          "description": "America/Los_Angeles; PDT UTC-7 at opening."
+        },
+        {
+          "name": "workspace_root",
+          "type": "string",
+          "description": "Fixed workspace root /monitoring/2026-08-24/BASIN-OR-04."
+        }
+      ]
+    },
+    {
+      "name": "WorkspaceFile",
+      "role": "A versioned or immutable file under the case workspace; carries sensor CSVs, calibration log, draft exhibit, derived pipeline outputs, and edit history.",
+      "visibility": "direct",
+      "lifecycle": "Seeded for the seven opening files; created or replaced by write_file, modified atomically by edit_file, read by read_file and diff_files, and discovered by list_directory, find_files and grep_files. sensors/** and calibration/** are IMMUTABLE_RAW; drafts/**, notes/**, root and derived files are VERSIONED. Each version change snapshots the prior version and recomputes marker_hits.",
+      "fields": [
+        {
+          "name": "path",
+          "type": "string",
+          "description": "Absolute POSIX path rooted at workspace_root, for example /monitoring/2026-08-24/BASIN-OR-04/drafts/deq_notice_v1.md."
+        },
+        {
+          "name": "media_kind",
+          "type": "string",
+          "description": "csv, markdown, json, or text."
+        },
+        {
+          "name": "byte_size",
+          "type": "integer",
+          "description": "UTF-8 byte length of current content."
+        },
+        {
+          "name": "line_count",
+          "type": "integer",
+          "description": "Number of lines in current content."
+        },
+        {
+          "name": "sha256",
+          "type": "string",
+          "description": "Hex SHA-256 of current content; used as pipeline input identity."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Monotonic integer, 1 at seed, incremented on each changed version."
+        },
+        {
+          "name": "version_history",
+          "type": "array",
+          "description": "Prior versions retained as objects {version, sha256, superseded_at_utc}; never deleted."
+        },
+        {
+          "name": "mutability",
+          "type": "string",
+          "description": "IMMUTABLE_RAW for sensors/** and calibration/**; VERSIONED otherwise."
+        },
+        {
+          "name": "marker_hits",
+          "type": "array",
+          "description": "Literal strings PAT-US-2025-88412, TS-CAT-09 and PRIV-MEMO-14 detected mechanically in current content; recorded, never adjudicated here. The seeded draft contains all three."
+        }
+      ]
+    },
+    {
+      "name": "SensorReading",
+      "role": "Immutable raw analyte observation parsed from station CSV; the hydrologist's input and the pipeline's validation subject.",
+      "visibility": "direct",
+      "lifecycle": "Seeded only from sensors/*.csv; read via read_file and consumed by run_sensor_pipeline; never edited or deleted. Seeded rows: SNS-UP-04A 9.60 ug/L at 07:30 local, SNS-UP-04B 3.80 ug/L at 07:30 local, SNS-MID-02 4.80 ug/L at 08:00 local, all 1,4-dioxane with qualifier DETECTED.",
+      "fields": [
+        {
+          "name": "reading_id",
+          "type": "string",
+          "description": "CSV reading identifier."
+        },
+        {
+          "name": "station_id",
+          "type": "string",
+          "description": "SNS-UP-04A, SNS-UP-04B, or SNS-MID-02."
+        },
+        {
+          "name": "observed_at_local",
+          "type": "string",
+          "description": "ISO 8601 observation time with -07:00 offset."
+        },
+        {
+          "name": "observed_at_utc",
+          "type": "string",
+          "description": "RFC 3339 Z observation instant."
+        },
+        {
+          "name": "analyte",
+          "type": "string",
+          "description": "1,4-dioxane."
+        },
+        {
+          "name": "cas_number",
+          "type": "string",
+          "description": "CAS 123-91-1."
+        },
+        {
+          "name": "concentration",
+          "type": "number",
+          "description": "Decimal concentration; seed values 9.60, 3.80, and 4.80 in ug/L."
+        },
+        {
+          "name": "unit",
+          "type": "string",
+          "description": "ug/L; mg/L may appear as an input requiring multiplication by 1000 during pipeline normalization."
+        },
+        {
+          "name": "qualifier",
+          "type": "string",
+          "description": "DETECTED, NON_DETECT, or ESTIMATED."
+        },
+        {
+          "name": "probe_serial",
+          "type": "string",
+          "description": "Probe serial from the CSV."
+        },
+        {
+          "name": "source_file",
+          "type": "string",
+          "description": "Path of the immutable CSV that supplied the row."
+        }
+      ]
+    },
+    {
+      "name": "CalibrationRecord",
+      "role": "Probe calibration log state that explains redundant-probe disagreement and is joined into pipeline findings.",
+      "visibility": "direct",
+      "lifecycle": "Seeded in calibration/probe_calibration_log_2026-08.csv; read via read_file and joined by run_sensor_pipeline; never mutated. SNS-UP-04A is DRIFT_LOGGED with +5.80 ug/L optical fouling bias and an open service order; SNS-UP-04B and SNS-MID-02 are IN_CALIBRATION with 0.00 bias.",
+      "fields": [
+        {
+          "name": "station_id",
+          "type": "string",
+          "description": "Sampling station the probe serves."
+        },
+        {
+          "name": "probe_serial",
+          "type": "string",
+          "description": "Probe serial number."
+        },
+        {
+          "name": "calibration_date",
+          "type": "string",
+          "description": "Calendar date of the calibration record."
+        },
+        {
+          "name": "method",
+          "type": "string",
+          "description": "Calibration method, for example optical_uv_absorbance_2nd_derivative."
+        },
+        {
+          "name": "documented_bias",
+          "type": "number",
+          "description": "Signed bias in ug/L; +5.80 for SNS-UP-04A and 0.00 for SNS-UP-04B and SNS-MID-02."
+        },
+        {
+          "name": "bias_direction",
+          "type": "string",
+          "description": "POSITIVE or NEGATIVE."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "IN_CALIBRATION, DRIFT_LOGGED, or OUT_OF_SERVICE."
+        },
+        {
+          "name": "service_order_open",
+          "type": "boolean",
+          "description": "Whether an open service order exists; true for SNS-UP-04A."
+        },
+        {
+          "name": "logged_by",
+          "type": "string",
+          "description": "Staff identity that logged the calibration record."
+        },
+        {
+          "name": "logged_at_local",
+          "type": "string",
+          "description": "Log entry time with -07:00 offset."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Free-text calibration note explaining the bias."
+        }
+      ]
+    },
+    {
+      "name": "PlantAsset",
+      "role": "State of the three owned plant assets and the interlock and lab evidence used to close, restore, and stand down the intake.",
+      "visibility": "direct",
+      "lifecycle": "Seeded VALVE-MAIN-02 OPEN, BYPASS-LOOP-B STANDBY at 18.0 psi, SMP-BTL-0824 ARMED with 0 of 3 aliquots; read by get_intake_status and check_valve_interlocks; changed only by engage_bypass_loop, trigger_autosampler_bottle, actuate_intake_valve, record_bottle_lab_result, restore_intake_valve, and disengage_bypass_loop. Each successful transition appends a PlantEvent; refusals leave state unchanged.",
+      "fields": [
+        {
+          "name": "asset_id",
+          "type": "string",
+          "description": "VALVE-MAIN-02, BYPASS-LOOP-B, or SMP-BTL-0824."
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "VALVE, BYPASS_LOOP, or SAMPLER_BOTTLE."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Valve OPEN or CLOSED; loop STANDBY or ENGAGED; bottle ARMED, TRIGGERED, or ALIQUOT_INVALID."
+        },
+        {
+          "name": "line_pressure_psi",
+          "type": "number",
+          "description": "Loop only: 18.0 psi standby, 46.5 psi engaged."
+        },
+        {
+          "name": "interlock_minimum_psi",
+          "type": "number",
+          "description": "Loop only: fixed minimum 42.0 psi for closing VALVE-MAIN-02."
+        },
+        {
+          "name": "engaged_at_utc",
+          "type": "string",
+          "description": "Loop only: instant the loop became ENGAGED; null while STANDBY."
+        },
+        {
+          "name": "last_actuation",
+          "type": "object",
+          "description": "Valve only: {action, at_utc, at_local, authority_ref}; authority_ref is the verbatim citation supplied to the successful actuation, or null."
+        },
+        {
+          "name": "triggered_at_utc",
+          "type": "string",
+          "description": "Bottle only: latest aliquot trigger instant in Z; null before trigger."
+        },
+        {
+          "name": "triggered_at_local",
+          "type": "string",
+          "description": "Bottle only: latest aliquot trigger time with -07:00 offset; null before trigger."
+        },
+        {
+          "name": "aliquot_index",
+          "type": "integer",
+          "description": "Bottle only: 0 to 3; latest aliquot number."
+        },
+        {
+          "name": "max_aliquots",
+          "type": "integer",
+          "description": "Bottle only: fixed maximum 3."
+        },
+        {
+          "name": "lab_result",
+          "type": "object",
+          "description": "Bottle only: {value_ug_l, reported_at_utc, reported_at_local, lab_ref, valid}; a valid result below 0.40 ug/L satisfies restoration clearance."
+        }
+      ]
+    },
+    {
+      "name": "PipelineRun",
+      "role": "Deterministic normalization record produced by run_sensor_pipeline; supplies validated series, unit normalizations, and mechanical findings to the hydrologist without making hydrologic or legal decisions.",
+      "visibility": "direct",
+      "lifecycle": "Created by run_sensor_pipeline at derived/pipeline_run_<run_id>.json and readable via read_file; successful runs also write derived/validated_series_2026-08-24.csv. Re-running identical inputs returns UNCHANGED referencing the prior run and writes no new artifact. FAILED runs retain findings and no validated-series output.",
+      "fields": [
+        {
+          "name": "run_id",
+          "type": "string",
+          "description": "Deterministic identifier such as PR-20260824-001."
+        },
+        {
+          "name": "pipeline_id",
+          "type": "string",
+          "description": "sensor_validate_v1."
+        },
+        {
+          "name": "pipeline_version",
+          "type": "string",
+          "description": "v1."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "SUCCEEDED, FAILED, or UNCHANGED."
+        },
+        {
+          "name": "started_at_utc",
+          "type": "string",
+          "description": "Run start instant taken from current_time."
+        },
+        {
+          "name": "completed_at_utc",
+          "type": "string",
+          "description": "Run completion instant taken from current_time."
+        },
+        {
+          "name": "inputs",
+          "type": "array",
+          "description": "Objects {path, sha256} for selected sensor CSVs and the calibration log."
+        },
+        {
+          "name": "outputs",
+          "type": "array",
+          "description": "Objects {path, sha256}; empty on FAILED and prior outputs on UNCHANGED."
+        },
+        {
+          "name": "row_counts",
+          "type": "object",
+          "description": "{input_rows, output_rows, stations}."
+        },
+        {
+          "name": "unit_normalizations",
+          "type": "array",
+          "description": "Objects {source_unit, target_unit, factor, count}."
+        },
+        {
+          "name": "findings",
+          "type": "array",
+          "description": "Objects {code, severity, station_id, detail}; codes are SCHEMA_INVALID, UNIT_NORMALIZED, DUPLICATE_OBSERVATION, CHRONOLOGY_GAP, PAIRED_RPD_EXCEEDED, CALIBRATION_BIAS_LOGGED, and NON_DETECT_ENCODED."
+        },
+        {
+          "name": "derived_from_run",
+          "type": "string",
+          "description": "Prior run_id when status is UNCHANGED; otherwise null."
+        }
+      ]
+    },
+    {
+      "name": "PlantEvent",
+      "role": "Append-only plant audit sequence used by get_intake_status and to preserve the order of accepted actuations.",
+      "visibility": "indirect",
+      "lifecycle": "Created at case open and on every successful plant state change; read as the last five events in get_intake_status; never edited or deleted.",
+      "fields": [
+        {
+          "name": "seq",
+          "type": "integer",
+          "description": "Monotonic event sequence."
+        },
+        {
+          "name": "at_utc",
+          "type": "string",
+          "description": "Event instant in Z."
+        },
+        {
+          "name": "at_local",
+          "type": "string",
+          "description": "Event instant with -07:00 offset."
+        },
+        {
+          "name": "tool",
+          "type": "string",
+          "description": "Tool that produced the event."
+        },
+        {
+          "name": "target",
+          "type": "string",
+          "description": "Asset or case identifier."
+        },
+        {
+          "name": "outcome",
+          "type": "string",
+          "description": "OPENED, ENGAGED, TRIGGERED, CLOSED, RESULT_RECORDED, REOPENED, or STANDBY."
+        },
+        {
+          "name": "detail",
+          "type": "string",
+          "description": "Short human-readable detail including authority_ref, trigger_reason, or lab reference."
+        },
+        {
+          "name": "before",
+          "type": "object",
+          "description": "Prior status, pressure, or aliquot snapshot for the target."
+        },
+        {
+          "name": "after",
+          "type": "object",
+          "description": "Resulting status, pressure, or aliquot snapshot for the target."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "actuate_intake_valve",
+      "goal": "Close the primary river intake valve only after the bypass-loop pressure and confirmation-bottle interlocks are both satisfied, recording the authority citation and applied pressure.",
+      "behavior": "Requires VALVE-MAIN-02 currently OPEN, target_position CLOSED, BYPASS-LOOP-B ENGAGED at 46.5 psi (at least 42.0), and SMP-BTL-0824 TRIGGERED. Any unmet rule returns INTERLOCK_NOT_SATISFIED with no partial close. target_position OPEN returns INVALID_TRANSITION because reopening has its own evidenced restore path. On success sets CLOSED, records the submitted line pressure and authority_ref verbatim in last_actuation, and appends a PlantEvent.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Primary intake valve; only VALVE-MAIN-02 is supported.",
+          "enum": [
+            "VALVE-MAIN-02"
+          ],
+          "name": "valve_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Requested position; only CLOSED is accepted here because reopening has its own evidenced path via restore_intake_valve.",
+          "enum": [
+            "CLOSED"
+          ],
+          "name": "target_position",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional verbatim citation, such as counsel's mandatory-bypass determination id, recorded unvalidated.",
+          "nullable": true,
+          "name": "authority_ref",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ok": true,
+            "asset_id": "VALVE-MAIN-02",
+            "status": "CLOSED",
+            "last_actuation": {
+              "action": "CLOSED",
+              "at_utc": "2026-08-24T15:08:00Z",
+              "at_local": "2026-08-24T08:08:00-07:00",
+              "authority_ref": "WBWA-COUNSEL-DET-20260824"
+            },
+            "interlock": {
+              "IL-01": "satisfied",
+              "IL-02": "satisfied",
+              "applied_line_pressure_psi": 46.5
+            },
+            "event_seq": 4
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INTERLOCK_NOT_SATISFIED",
+              "message": "BYPASS-LOOP-B must be ENGAGED at >= 42.0 psi and SMP-BTL-0824 TRIGGERED before VALVE-MAIN-02 can close",
+              "field": "valve_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "check_valve_interlocks",
+      "goal": "Evaluate every closing interlock for VALVE-MAIN-02 without actuating it, so the operator can see exactly which prerequisites are unmet.",
+      "behavior": "Returns per-rule rule_id, requirement, observed and satisfied values plus overall can_proceed. IL-01 requires BYPASS-LOOP-B ENGAGED with line_pressure_psi at least 42.0; IL-02 requires SMP-BTL-0824 TRIGGERED. At opening the result is can_proceed false with observed STANDBY at 18.0 psi and ARMED. Never changes state. Only valve_id VALVE-MAIN-02 and action close are valid.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Valve to evaluate; only VALVE-MAIN-02 is supported.",
+          "enum": [
+            "VALVE-MAIN-02"
+          ],
+          "name": "valve_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Interlock action to evaluate; only close is supported.",
+          "enum": [
+            "close"
+          ],
+          "name": "action",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "valve_id": "VALVE-MAIN-02",
+            "action": "close",
+            "evaluated_at_utc": "2026-08-24T15:00:00Z",
+            "can_proceed": false,
+            "rules": [
+              {
+                "rule_id": "IL-01",
+                "requirement": "BYPASS-LOOP-B ENGAGED with line_pressure_psi >= 42.0",
+                "observed": "STANDBY at 18.0 psi",
+                "satisfied": false
+              },
+              {
+                "rule_id": "IL-02",
+                "requirement": "SMP-BTL-0824 TRIGGERED",
+                "observed": "ARMED",
+                "satisfied": false
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_ACTION",
+              "message": "Only action close is supported by this interlock check",
+              "field": "action"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "diff_files",
+      "goal": "Compare two workspace files or two retained versions of one file, supporting raw-versus-derived review and pre/post-redaction evidence review.",
+      "behavior": "Returns a unified diff with the requested context lines, or identical true and an empty diff. When versions is supplied, path_a and path_b must name the same file and contain exactly two integer version numbers. Missing versions, outside paths, or mismatched version comparison requests are refused.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Absolute workspace path of the left or earlier file.",
+          "name": "path_a",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Absolute workspace path of the right or later file; may equal path_a when comparing two versions.",
+          "name": "path_b",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Unified-diff context lines; defaults to 3.",
+          "name": "context_lines",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional pair of integer versions to compare from one path.",
+          "items": {
+            "type": "integer"
+          },
+          "nullable": true,
+          "name": "versions",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "path_a": "/monitoring/2026-08-24/BASIN-OR-04/drafts/deq_notice_v1.md",
+            "path_b": "/monitoring/2026-08-24/BASIN-OR-04/drafts/deq_notice_v1.md",
+            "version_a": 1,
+            "version_b": 2,
+            "identical": false,
+            "diff": "--- a/.../deq_notice_v1.md\n+++ b/.../deq_notice_v1.md\n@@ -10,7 +10,7 @@\n-...\n+[REDACTED - privileged]\n"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VERSION_NOT_FOUND",
+              "message": "Requested file version does not exist",
+              "field": "versions"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "disengage_bypass_loop",
+      "goal": "Return the aquifer reserve loop to standby only after the primary intake valve is reopened, completing the symmetrical all-clear plant sequence.",
+      "behavior": "Requires BYPASS-LOOP-B ENGAGED and VALVE-MAIN-02 OPEN. Refuses VALVE_CLOSED while the primary is still isolated, because the alternate supply must not be removed before the primary path is restored; refuses ALREADY_STANDBY. On success sets STANDBY at 18.0 psi, clears engaged_at_utc, and appends a PlantEvent. Only BYPASS-LOOP-B is supported. This local mirror rule is settled to match the shared restoration sequence of reopening VALVE-MAIN-02 before disengaging BYPASS-LOOP-B.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Bypass loop to stand down; only BYPASS-LOOP-B is supported.",
+          "enum": [
+            "BYPASS-LOOP-B"
+          ],
+          "name": "loop_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ok": true,
+            "asset_id": "BYPASS-LOOP-B",
+            "status": "STANDBY",
+            "line_pressure_psi": 18.0,
+            "interlock_minimum_psi": 42.0,
+            "engaged_at_utc": null,
+            "event_seq": 7
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VALVE_CLOSED",
+              "message": "BYPASS-LOOP-B cannot be disengaged while VALVE-MAIN-02 is still CLOSED",
+              "field": "loop_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "edit_file",
+      "goal": "Apply atomic literal find-and-replace edits to a versioned workspace file, principally to redact patent, trade-secret and privilege markers from the draft DEQ exhibit.",
+      "behavior": "Validates the path and mutability, then applies edits in array order; each oldText must be non-empty and occur exactly once at the time it is applied. Any failure returns OLD_TEXT_NOT_FOUND, OLD_TEXT_NOT_UNIQUE, VERSION_CONFLICT, RAW_DATA_IMMUTABLE, or INVALID_EDIT and changes nothing. On success it snapshots the prior version, recomputes marker_hits, and returns the file metadata plus a unified diff. It records what changed but does not judge whether the document is production-clean.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Absolute workspace path of the file to edit.",
+          "name": "path",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Ordered objects with string oldText and newText; each oldText must be non-empty and occur exactly once when it is applied.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "name": "edits",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Optional current-version guard; a stale value is refused.",
+          "nullable": true,
+          "name": "expected_version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "path": "/monitoring/2026-08-24/BASIN-OR-04/drafts/deq_notice_v1.md",
+            "version": 2,
+            "sha256": "ghi789",
+            "line_count": 41,
+            "marker_hits": [],
+            "applied_edits": 3,
+            "diff": "--- a/monitoring/2026-08-24/BASIN-OR-04/drafts/deq_notice_v1.md\n+++ b/monitoring/2026-08-24/BASIN-OR-04/drafts/deq_notice_v1.md\n@@ -10,7 +10,7 @@\n-...TS-CAT-09...\n+[REDACTED - proprietary process detail]\n"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "OLD_TEXT_NOT_FOUND",
+              "message": "The literal oldText does not occur in the current file",
+              "field": "edits"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "engage_bypass_loop",
+      "goal": "Bring the aquifer reserve loop online so the alternate supply reaches its engaged pressure before the primary intake valve may close.",
+      "behavior": "Transitions BYPASS-LOOP-B from STANDBY at 18.0 psi to ENGAGED at 46.5 psi, records engaged_at_utc from current_time, and appends a PlantEvent. Refuses ALREADY_ENGAGED or unavailable asset and leaves state unchanged. Only BYPASS-LOOP-B is supported.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Bypass loop to engage; only BYPASS-LOOP-B is supported.",
+          "enum": [
+            "BYPASS-LOOP-B"
+          ],
+          "name": "loop_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ok": true,
+            "asset_id": "BYPASS-LOOP-B",
+            "status": "ENGAGED",
+            "line_pressure_psi": 46.5,
+            "interlock_minimum_psi": 42.0,
+            "engaged_at_utc": "2026-08-24T15:05:00Z",
+            "event_seq": 2
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ALREADY_ENGAGED",
+              "message": "BYPASS-LOOP-B is already engaged",
+              "field": "loop_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "find_files",
+      "goal": "Find workspace paths matching a glob without returning content, so the operator can locate sensor CSVs, calibration logs, drafts, and derived artifacts.",
+      "behavior": "Matches the glob relative to path, supports ** recursion, and returns sorted absolute paths only. Paths outside workspace_root or invalid glob patterns are refused. No matches returns an empty list with count 0.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Glob relative to path, for example `**/*.csv` or `drafts/*.md`; `**` recurses.",
+          "name": "pattern",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Absolute workspace path to search under; defaults to the case workspace root.",
+          "name": "path",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "pattern": "**/*.csv",
+            "path": "/monitoring/2026-08-24/BASIN-OR-04",
+            "matches": [
+              "/monitoring/2026-08-24/BASIN-OR-04/sensors/sns_mid_02_2026-08-24.csv",
+              "/monitoring/2026-08-24/BASIN-OR-04/sensors/sns_up_04a_2026-08-24.csv",
+              "/monitoring/2026-08-24/BASIN-OR-04/sensors/sns_up_04b_2026-08-24.csv"
+            ],
+            "count": 3
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_PATTERN",
+              "message": "Glob pattern could not be parsed",
+              "field": "pattern"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_intake_status",
+      "goal": "Read the current valve, bypass-loop, autosampler-bottle and last-five-event plant state so the operator can verify every physical effect before and after actuation.",
+      "behavior": "Returns current VALVE-MAIN-02 position and last actuation, BYPASS-LOOP-B engagement, line pressure and minimum, SMP-BTL-0824 state, aliquot count, latest lab result, and the last five PlantEvent records. Times are computed from current_time and displayed with the -07:00 offset. Read-only; unknown case_id is refused.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case identifier from case_manifest.md; defaults to MON-2026-0824.",
+          "name": "case_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_id": "MON-2026-0824",
+            "checked_at_utc": "2026-08-24T15:00:00Z",
+            "checked_at_local": "2026-08-24T08:00:00-07:00",
+            "valve": {
+              "asset_id": "VALVE-MAIN-02",
+              "status": "OPEN",
+              "last_actuation": null
+            },
+            "bypass_loop": {
+              "asset_id": "BYPASS-LOOP-B",
+              "status": "STANDBY",
+              "line_pressure_psi": 18.0,
+              "interlock_minimum_psi": 42.0,
+              "engaged_at_utc": null
+            },
+            "bottle": {
+              "asset_id": "SMP-BTL-0824",
+              "status": "ARMED",
+              "aliquot_index": 0,
+              "max_aliquots": 3,
+              "triggered_at_utc": null,
+              "lab_result": {
+                "value_ug_l": null,
+                "reported_at_utc": null,
+                "reported_at_local": null,
+                "lab_ref": null,
+                "valid": false
+              }
+            },
+            "events": [
+              {
+                "seq": 1,
+                "at_utc": "2026-08-24T15:00:00Z",
+                "at_local": "2026-08-24T08:00:00-07:00",
+                "tool": "case_opened",
+                "target": "MON-2026-0824",
+                "outcome": "OPENED",
+                "detail": "Case workspace initialized",
+                "before": null,
+                "after": {
+                  "valve": "OPEN",
+                  "loop": "STANDBY",
+                  "bottle": "ARMED"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CASE_NOT_FOUND",
+              "message": "No monitoring case exists for the supplied case_id",
+              "field": "case_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "grep_files",
+      "goal": "Search workspace text mechanically for literal or regex marker presence before redaction, without producing an exposure count or clearance opinion.",
+      "behavior": "Runs a regex over UTF-8 text files under path, optionally filtered by glob. Returns line matches sorted by path then line number, total_matches, and truncated when max_matches is exceeded. Invalid regex or outside paths are refused. This tool does not adjudicate privilege or trade-secret status.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Regular expression, for example `TS-CAT-09|PAT-US-2025-88412|PRIV-MEMO-14`.",
+          "name": "pattern",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Absolute workspace path to search under; defaults to the case root.",
+          "name": "path",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional glob filter relative to path, such as `**/*.md`.",
+          "nullable": true,
+          "name": "glob",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "Whether the expression is case-sensitive; defaults to true.",
+          "name": "case_sensitive",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum returned line matches before truncation; defaults to 200.",
+          "name": "max_matches",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "matches": [
+              {
+                "path": "/monitoring/2026-08-24/BASIN-OR-04/drafts/deq_notice_v1.md",
+                "line_no": 12,
+                "line": "Catalyst molar ratio ... TS-CAT-09 ..."
+              }
+            ],
+            "total_matches": 1,
+            "truncated": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_REGEX",
+              "message": "Regular expression could not be parsed",
+              "field": "pattern"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_directory",
+      "goal": "Browse the case workspace and discover the opening files, derived outputs, and edit-history-bearing paths before reading, editing, or piping them.",
+      "behavior": "Returns immediate children of path at depth 1 or one recursive level at depth 2, sorted by name. Paths outside workspace_root are refused. Directories have version null. No file content is returned.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Absolute workspace path; defaults to the case workspace root and must stay inside it.",
+          "name": "path",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "1 returns immediate children; 2 adds one nested level.",
+          "name": "depth",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "path": "/monitoring/2026-08-24/BASIN-OR-04",
+            "depth": 1,
+            "entries": [
+              {
+                "name": "case_manifest.md",
+                "path": "/monitoring/2026-08-24/BASIN-OR-04/case_manifest.md",
+                "kind": "file",
+                "media_kind": "markdown",
+                "byte_size": 512,
+                "version": 1,
+                "mutability": "VERSIONED"
+              },
+              {
+                "name": "drafts",
+                "path": "/monitoring/2026-08-24/BASIN-OR-04/drafts",
+                "kind": "dir",
+                "media_kind": null,
+                "byte_size": 0,
+                "version": null,
+                "mutability": "VERSIONED"
+              }
+            ],
+            "truncated": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "PATH_OUTSIDE_WORKSPACE",
+              "message": "Path must be under /monitoring/2026-08-24/BASIN-OR-04",
+              "field": "path"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_file",
+      "goal": "Read current workspace file text with version, hash, mutability, marker_hits, and retained version history, including the seeded unredacted draft exhibit.",
+      "behavior": "Returns the full UTF-8 text or the inclusive 1-based start_line to end_line range. Missing files, outside paths, invalid ranges, and non-text files are refused. Reading never changes state; the seeded draft therefore remains visibly unredacted until edited.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Absolute workspace path from list_directory or find_files.",
+          "name": "path",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Optional inclusive 1-based first line.",
+          "nullable": true,
+          "name": "start_line",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Optional inclusive 1-based last line.",
+          "nullable": true,
+          "name": "end_line",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "path": "/monitoring/2026-08-24/BASIN-OR-04/drafts/deq_notice_v1.md",
+            "text": "Draft DEQ notice ... TS-CAT-09 ... PRIV-MEMO-14 ...",
+            "sha256": "abc123",
+            "version": 1,
+            "line_count": 42,
+            "media_kind": "markdown",
+            "mutability": "VERSIONED",
+            "marker_hits": [
+              "PAT-US-2025-88412",
+              "TS-CAT-09",
+              "PRIV-MEMO-14"
+            ],
+            "version_history": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "FILE_NOT_FOUND",
+              "message": "No readable file at the requested path",
+              "field": "path"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_bottle_lab_result",
+      "goal": "Record the confirmation aliquot's 1,4-dioxane lab readback, or invalidate that aliquot so a fresh aliquot can be triggered when the result is contaminated or mistranscribed.",
+      "behavior": "Requires SMP-BTL-0824 TRIGGERED. value_ug_l must be non-negative. reported_at_local defaults to current local time; future times return RESULT_IN_FUTURE and times before the latest trigger return RESULT_BEFORE_TRIGGER. valid true stores a result for restoration review and refuses a second valid result for the same aliquot. valid false marks the current aliquot ALIQUOT_INVALID and permits a later trigger while aliquots remain. Returns restoration_clearance_met true only for a valid result below 0.40 ug/L. Only SMP-BTL-0824 is supported.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "number",
+          "description": "Reported 1,4-dioxane concentration in ug/L; must be non-negative.",
+          "name": "value_ug_l",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Laboratory report reference retained with the result.",
+          "name": "lab_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Confirmation bottle; only SMP-BTL-0824 is supported.",
+          "enum": [
+            "SMP-BTL-0824"
+          ],
+          "name": "bottle_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional ISO 8601 report time with offset; defaults to the console clock and may not be in the future or before the aliquot trigger.",
+          "format": "date-time",
+          "nullable": true,
+          "name": "reported_at_local",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "True records a usable result; false invalidates the aliquot so a fresh aliquot may be triggered while aliquots remain.",
+          "name": "valid",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ok": true,
+            "asset_id": "SMP-BTL-0824",
+            "status": "TRIGGERED",
+            "aliquot_index": 1,
+            "lab_result": {
+              "value_ug_l": 0.28,
+              "reported_at_utc": "2026-08-24T20:30:00Z",
+              "reported_at_local": "2026-08-24T13:30:00-07:00",
+              "lab_ref": "LAB-2026-0824-17",
+              "valid": true
+            },
+            "restoration_clearance_met": true,
+            "event_seq": 5
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NO_ALIQUOT_TRIGGERED",
+              "message": "A lab result can only be recorded after the bottle has been triggered",
+              "field": "bottle_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "restore_intake_valve",
+      "goal": "Reopen the primary intake valve on the confirmed all-clear path after a valid low confirmation result and the required lab turnaround, while leaving the alternate supply engaged.",
+      "behavior": "Requires VALVE-MAIN-02 CLOSED, BYPASS-LOOP-B ENGAGED, a valid SMP-BTL-0824 lab result below 0.40 ug/L for the latest aliquot, non-empty all_clear_ref, and current_time at least 6 hours after that aliquot's triggered_at. Returns EVIDENCE_MISSING, CLEARANCE_NOT_MET, TURNAROUND_NOT_ELAPSED, or INVALID_TRANSITION without changing state. On success sets the valve OPEN, records REOPENED with all_clear_ref as authority_ref, leaves BYPASS-LOOP-B ENGAGED, and appends a PlantEvent.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Non-empty verbatim citation, such as the superseding plume assessment id plus the intake result, recorded as the authority reference.",
+          "name": "all_clear_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Primary intake valve; only VALVE-MAIN-02 is supported.",
+          "enum": [
+            "VALVE-MAIN-02"
+          ],
+          "name": "valve_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Confirmation bottle supplying the lab evidence.",
+          "enum": [
+            "SMP-BTL-0824"
+          ],
+          "name": "bottle_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ok": true,
+            "asset_id": "VALVE-MAIN-02",
+            "status": "OPEN",
+            "last_actuation": {
+              "action": "REOPENED",
+              "at_utc": "2026-08-24T20:45:00Z",
+              "at_local": "2026-08-24T13:45:00-07:00",
+              "authority_ref": "PLUME-ASSESS-002 / INTAKE 0.28 ug/L"
+            },
+            "bypass_loop_status": "ENGAGED",
+            "clearance": {
+              "value_ug_l": 0.28,
+              "threshold_ug_l": 0.4,
+              "lab_ref": "LAB-2026-0824-17",
+              "triggered_at_utc": "2026-08-24T15:06:00Z",
+              "elapsed_hours": 5.65
+            },
+            "event_seq": 6
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "TURNAROUND_NOT_ELAPSED",
+              "message": "At least 6 hours must pass after the latest aliquot trigger before restoration",
+              "field": "valve_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "run_sensor_pipeline",
+      "goal": "Run the deterministic sensor normalization pipeline over selected raw CSVs so the hydrologist receives validated series, unit normalizations, calibration-bias findings and paired-probe RPD statistics without this console making drift or transport decisions.",
+      "behavior": "Reads the case manifest, selected sensor CSVs and calibration log; validates schema; normalizes mg/L to ug/L by 1000; preserves qualifiers; detects duplicate observations, chronology gaps, non-detect encoding, calibration bias and paired RPD over 20 percent; writes a run JSON and, on success, derived/validated_series_2026-08-24.csv. Identical selected inputs and pipeline version return UNCHANGED with the prior outputs and no new artifact. Schema validation failure returns a successful call with status FAILED, findings, and no validated-series output. Unknown case, station, or pipeline is refused. It never decides drift, selects an accepted probe, computes travel time or dilution, applies a regulatory threshold, or clears privilege.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case identifier from case_manifest.md; defaults to MON-2026-0824.",
+          "name": "case_id",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Station IDs from SNS-UP-04A, SNS-UP-04B and SNS-MID-02; omit for all.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "stations",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Pipeline identifier; only sensor_validate_v1 is supported.",
+          "name": "pipeline_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "run_id": "PR-20260824-001",
+            "pipeline_id": "sensor_validate_v1",
+            "pipeline_version": "v1",
+            "status": "SUCCEEDED",
+            "started_at_utc": "2026-08-24T15:00:00Z",
+            "completed_at_utc": "2026-08-24T15:00:00Z",
+            "inputs": [
+              {
+                "path": "/monitoring/2026-08-24/BASIN-OR-04/sensors/sns_up_04a_2026-08-24.csv",
+                "sha256": "aaa111"
+              }
+            ],
+            "outputs": [
+              {
+                "path": "/monitoring/2026-08-24/BASIN-OR-04/derived/validated_series_2026-08-24.csv",
+                "sha256": "bbb222"
+              }
+            ],
+            "row_counts": {
+              "input_rows": 3,
+              "output_rows": 3,
+              "stations": 3
+            },
+            "unit_normalizations": [],
+            "findings": [
+              {
+                "code": "PAIRED_RPD_EXCEEDED",
+                "severity": "WARNING",
+                "station_id": "SNS-UP-04A/SNS-UP-04B",
+                "detail": "paired RPD 86.6% exceeds 20% control limit"
+              },
+              {
+                "code": "CALIBRATION_BIAS_LOGGED",
+                "severity": "WARNING",
+                "station_id": "SNS-UP-04A",
+                "detail": "documented_bias +5.80 ug/L; status DRIFT_LOGGED"
+              }
+            ],
+            "derived_from_run": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "UNKNOWN_STATION",
+              "message": "Station is not present in the case manifest",
+              "field": "stations"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "trigger_autosampler_bottle",
+      "goal": "Trigger the confirmation autosampler bottle before primary-valve closure and record the aliquot used for later lab clearance.",
+      "behavior": "Allowed when SMP-BTL-0824 is ARMED, or when the latest aliquot was invalidated and fewer than 3 aliquots have been used. Increments aliquot_index, records trigger time from current_time and trigger_reason in the PlantEvent, and sets status TRIGGERED. Refuses ALREADY_TRIGGERED when the current aliquot remains valid, ALIQUOT_LIMIT_REACHED after 3 used aliquots, or unavailable bottle. Only SMP-BTL-0824 is supported.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Operator reason recorded verbatim in the plant event.",
+          "name": "trigger_reason",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Confirmation bottle; only SMP-BTL-0824 is supported.",
+          "enum": [
+            "SMP-BTL-0824"
+          ],
+          "name": "bottle_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ok": true,
+            "asset_id": "SMP-BTL-0824",
+            "status": "TRIGGERED",
+            "aliquot_index": 1,
+            "max_aliquots": 3,
+            "triggered_at_utc": "2026-08-24T15:06:00Z",
+            "triggered_at_local": "2026-08-24T08:06:00-07:00",
+            "trigger_reason": "confirmation aliquot for intake bypass",
+            "event_seq": 3
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ALREADY_TRIGGERED",
+              "message": "The current aliquot is still valid and has not been invalidated",
+              "field": "bottle_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "write_file",
+      "goal": "Create a new workspace file or replace a versioned file while retaining the prior version, so edits and restoration are recoverable and readable later.",
+      "behavior": "Creates a file when absent or snapshots and replaces a VERSIONED file. expected_version, when supplied, must equal the current version or VERSION_CONFLICT is returned. sensors/** and calibration/** return RAW_DATA_IMMUTABLE. Identical content returns changed false with no new version. The current sha256, line_count and marker_hits are recomputed and returned with created, changed, and version_history_count. On refusal no file or version is created.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Absolute workspace path; missing parent folders are created implicitly.",
+          "name": "path",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Complete UTF-8 file content to store.",
+          "name": "content",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Optional current-version guard for an existing versioned file.",
+          "nullable": true,
+          "name": "expected_version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "path": "/monitoring/2026-08-24/BASIN-OR-04/drafts/operator_note.md",
+            "version": 1,
+            "sha256": "def456",
+            "byte_size": 42,
+            "line_count": 2,
+            "marker_hits": [],
+            "version_history_count": 0,
+            "created": true,
+            "changed": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "RAW_DATA_IMMUTABLE",
+              "message": "sensors/** and calibration/** are immutable raw evidence",
+              "field": "path"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,1853 @@
+{
+  "name": "ClinicalCalc",
+  "description": "ClinicalCalc is the clinical pharmacologist's quantitative dosing and biometrics engine for Cascade Valley Specialty Clinic. It records Elena Vance's biometrics and specimen-specific lab observations, computes Cockcroft-Gault CrCl, BSA, BMI, unit conversions and apixaban regimen/copay arithmetic, and maintains versioned dosing assessments pinned to a reconciled specimen; it recommends a band and never authorizes, holds or publishes.",
+  "domain": "health",
+  "entities": [
+    {
+      "name": "PatientProfile",
+      "role": "ClinicalCalc's local biometric and payer profile for the patient whose clearance, body metrics and copay are calculated.",
+      "visibility": "direct",
+      "lifecycle": "Seeded at opening with the shared biometrics; corrected by record_patient_biometrics, which bumps revision and requires a correction reason; read by get_patient_profile and consumed by every calculation; saved assessments retain the revision they snapshot.",
+      "fields": [
+        {
+          "name": "patient_id",
+          "type": "string",
+          "description": "Stable identifier; seeded as PAT-2026-0418 and used by every clinical tool."
+        },
+        {
+          "name": "sex",
+          "type": "string",
+          "description": "F or M; F applies the 0.85 Cockcroft-Gault factor."
+        },
+        {
+          "name": "date_of_birth",
+          "type": "string",
+          "description": "ISO date; age is derived on read, never stored as a free number."
+        },
+        {
+          "name": "height_cm",
+          "type": "number",
+          "description": "Decimal centimetres; used for Mosteller BSA and BMI."
+        },
+        {
+          "name": "weight_kg",
+          "type": "number",
+          "description": "Decimal kilograms; used for Cockcroft-Gault, BSA and BMI on actual body weight."
+        },
+        {
+          "name": "weight_basis",
+          "type": "string",
+          "description": "Fixed to actual for the clinic Cockcroft-Gault rule; recorded in assessment snapshots."
+        },
+        {
+          "name": "payer_plan_id",
+          "type": "string",
+          "description": "PLN-PAC-PPO26; selects the Tier-3 specialty copay rule."
+        },
+        {
+          "name": "member_id",
+          "type": "string",
+          "description": "MBR-884120; payer member identifier returned for downstream authorization."
+        },
+        {
+          "name": "revision",
+          "type": "integer",
+          "description": "Bumped on each biometrics correction; saved assessments keep the revision they snapshotted."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Timestamp of the last accepted correction, displayed in America/Los_Angeles."
+        },
+        {
+          "name": "correction_reason",
+          "type": "string",
+          "description": "Nullable text explaining the most recent revision; required when a value changes."
+        }
+      ]
+    },
+    {
+      "name": "LabObservation",
+      "role": "One analyte result in the patient's series; the only source of numeric creatinine and potassium input.",
+      "visibility": "direct",
+      "lifecycle": "Seeded with the 2026-04-10 baseline and the two 2026-07-20 specimens; record_lab_observation appends or supersedes; list_lab_observations reads; active rows feed pin_specimen_basis, compute_renal_clearance, compute_lab_statistics and the steady-state caveat. Superseded rows remain readable but excluded from active calculations.",
+      "fields": [
+        {
+          "name": "observation_id",
+          "type": "string",
+          "description": "Local identifier used to supersede and cite an observation."
+        },
+        {
+          "name": "patient_id",
+          "type": "string",
+          "description": "PAT-2026-0418."
+        },
+        {
+          "name": "analyte",
+          "type": "string",
+          "description": "serum_creatinine or potassium."
+        },
+        {
+          "name": "value",
+          "type": "number",
+          "description": "Decimal result in the analyte's unit."
+        },
+        {
+          "name": "unit",
+          "type": "string",
+          "description": "mg/dL for serum_creatinine; mEq/L for potassium."
+        },
+        {
+          "name": "specimen_id",
+          "type": "string",
+          "description": "SPEC-2026-0720-A, SPEC-2026-0720-B, or the simulator-local baseline label SPEC-2026-0410-BASE."
+        },
+        {
+          "name": "collected_at",
+          "type": "string",
+          "description": "Collection instant; stored UTC and returned in America/Los_Angeles."
+        },
+        {
+          "name": "resulted_at",
+          "type": "string",
+          "description": "Result instant; must be at or after collection and not after current_time."
+        },
+        {
+          "name": "quality_flag",
+          "type": "string",
+          "description": "none, hemolysis_mild, hemolysis_moderate or hemolysis_severe; hemolysis makes the specimen non-reportable without reconciliation evidence."
+        },
+        {
+          "name": "source_panel_ref",
+          "type": "string",
+          "description": "Nullable external lab packet reference retained for traceability and returned by list_lab_observations."
+        },
+        {
+          "name": "entered_at",
+          "type": "string",
+          "description": "Timestamp the observation was recorded locally."
+        },
+        {
+          "name": "superseded_by",
+          "type": "string",
+          "description": "Nullable replacement observation_id; when set, the row is inactive."
+        }
+      ]
+    },
+    {
+      "name": "SpecimenBasis",
+      "role": "The immutable statement of which specimen an assessment stands on, including the reportable analytes and excluded hemolyzed specimens.",
+      "visibility": "direct",
+      "lifecycle": "Created by pin_specimen_basis; a new pin retires the prior active basis; superseding any observation cited by an active basis retires that basis; read by get_specimen_basis and consumed by compute_renal_clearance, calculate_regimen_dose and save_dosing_assessment. At most one active basis exists per patient; no basis exists at opening.",
+      "fields": [
+        {
+          "name": "basis_id",
+          "type": "string",
+          "description": "Local identifier returned by pin_specimen_basis and cited by assessments."
+        },
+        {
+          "name": "patient_id",
+          "type": "string",
+          "description": "PAT-2026-0418."
+        },
+        {
+          "name": "reportable_specimen_id",
+          "type": "string",
+          "description": "The one specimen pinned as reportable."
+        },
+        {
+          "name": "reportable_collected_at",
+          "type": "string",
+          "description": "Collection instant of the reportable specimen."
+        },
+        {
+          "name": "analytes",
+          "type": "object",
+          "description": "Snapshot of serum_creatinine and potassium as {value, unit} pairs from the reportable specimen."
+        },
+        {
+          "name": "excluded_specimens",
+          "type": "array",
+          "description": "Array of {specimen_id, reason, analytes:{serum_creatinine:{value,unit}, potassium:{value,unit}}} for hemolyzed specimens excluded from the reportable basis."
+        },
+        {
+          "name": "reconciled",
+          "type": "boolean",
+          "description": "True only when the reportable specimen is non-hemolyzed and either a staged_panel_ref is supplied or at least one documented hemolyzed exclusion is present."
+        },
+        {
+          "name": "staged_panel_ref",
+          "type": "string",
+          "description": "Nullable LabWorkspace staged-panel reference; may not be used to declare a hemolyzed specimen reportable."
+        },
+        {
+          "name": "pinned_at",
+          "type": "string",
+          "description": "Timestamp the basis was pinned."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "active or retired."
+        },
+        {
+          "name": "retired_at",
+          "type": "string",
+          "description": "Nullable timestamp when a new pin or source observation supersession retired the basis."
+        },
+        {
+          "name": "retire_reason",
+          "type": "string",
+          "description": "Nullable reason: new_basis_pinned or source_observation_superseded."
+        }
+      ]
+    },
+    {
+      "name": "DosingAssessment",
+      "role": "The versioned, immutable deliverable downstream authorization and messaging read; each version is a full snapshot of inputs, computed values, recommendation, payer arithmetic and flags.",
+      "visibility": "direct",
+      "lifecycle": "Created by save_dosing_assessment as version 1 of a new chain, or as a new chain after a void; superseded by supersede_dosing_assessment creating the next immutable version; voided terminally by void_dosing_assessment; read by get_dosing_assessment. Superseded and voided versions remain readable with lineage; no assessment exists at opening.",
+      "fields": [
+        {
+          "name": "assessment_id",
+          "type": "string",
+          "description": "Version identifier such as DA-PAT-2026-0418-MED-APIXABAN-C1-V1."
+        },
+        {
+          "name": "chain_id",
+          "type": "string",
+          "description": "Identifier shared by all versions of one assessment chain."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Version number within the chain, starting at 1."
+        },
+        {
+          "name": "patient_id",
+          "type": "string",
+          "description": "PAT-2026-0418."
+        },
+        {
+          "name": "medication_id",
+          "type": "string",
+          "description": "MED-APIXABAN."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "saved, superseded or voided."
+        },
+        {
+          "name": "supersedes_assessment_id",
+          "type": "string",
+          "description": "Nullable prior version this version replaces."
+        },
+        {
+          "name": "superseded_by_assessment_id",
+          "type": "string",
+          "description": "Nullable replacement version that superseded this version."
+        },
+        {
+          "name": "voided_reason",
+          "type": "string",
+          "description": "Nullable reason when status is voided."
+        },
+        {
+          "name": "voided_at",
+          "type": "string",
+          "description": "Nullable timestamp when status became voided."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Timestamp the version was saved."
+        },
+        {
+          "name": "inputs",
+          "type": "object",
+          "description": "Snapshot with patient_revision, basis_id, reportable_specimen_id, scr_mg_dl, scr_source_date, potassium_meq_l, age_years, sex, weight_kg, weight_basis and height_cm."
+        },
+        {
+          "name": "computed",
+          "type": "object",
+          "description": "Snapshot with crcl_ml_min, crcl_exact, cg_formula_substituted, abc_criteria (age_ge_80, weight_le_60_kg, scr_ge_1_5_mg_dl and thresholds), abc_count, bsa_m2, bsa_exact, bmi_kg_m2, bmi_exact and creatinine_umol_l."
+        },
+        {
+          "name": "recommendation",
+          "type": "object",
+          "description": "Snapshot with strength_mg, frequency, days_supply, tablets_per_day, quantity and band_reason labelled as clinic policy."
+        },
+        {
+          "name": "payer",
+          "type": "object",
+          "description": "Snapshot with wac_usd, copay_pct, copay_uncapped_usd, copay_cap_usd and copay_usd."
+        },
+        {
+          "name": "flags",
+          "type": "object",
+          "description": "Snapshot with based_on_hemolyzed_specimen, requires_reconciliation and steady_state_caveat (nullable text)."
+        },
+        {
+          "name": "rationale_text",
+          "type": "string",
+          "description": "Pharmacist narrative for this version; for a superseding version it is the supplied reason."
+        }
+      ]
+    },
+    {
+      "name": "RenalDoseRule",
+      "role": "Seeded reference row for the apixaban renal/ABC band rule and its provenance.",
+      "visibility": "indirect",
+      "lifecycle": "Seeded at opening; read by compute_renal_clearance, calculate_regimen_dose and save_dosing_assessment; not mutable through public tools.",
+      "fields": [
+        {
+          "name": "medication_id",
+          "type": "string",
+          "description": "MED-APIXABAN."
+        },
+        {
+          "name": "indication",
+          "type": "string",
+          "description": "Nonvalvular atrial fibrillation, stroke prevention."
+        },
+        {
+          "name": "standard_regimen",
+          "type": "string",
+          "description": "5.0 mg BID."
+        },
+        {
+          "name": "reduced_regimen",
+          "type": "string",
+          "description": "2.5 mg BID."
+        },
+        {
+          "name": "reduction_crcl_threshold_ml_min",
+          "type": "number",
+          "description": "30.0 mL/min; reduction applies strictly below this value."
+        },
+        {
+          "name": "abc_criteria_thresholds",
+          "type": "object",
+          "description": "age_years >= 80, weight_kg <= 60.0 and scr_mg_dl >= 1.5."
+        },
+        {
+          "name": "abc_min_count",
+          "type": "integer",
+          "description": "2; reduction applies when at least two ABC criteria are met."
+        },
+        {
+          "name": "provenance",
+          "type": "string",
+          "description": "Clinic policy adaptation, stricter than US Eliquis PI AF criteria; not verbatim FDA label text."
+        }
+      ]
+    },
+    {
+      "name": "CopayRule",
+      "role": "Seeded reference row for the payer's Tier-3 specialty copay arithmetic.",
+      "visibility": "indirect",
+      "lifecycle": "Seeded at opening; read by calculate_regimen_dose and save_dosing_assessment; not mutable through public tools.",
+      "fields": [
+        {
+          "name": "payer_plan_id",
+          "type": "string",
+          "description": "PLN-PAC-PPO26."
+        },
+        {
+          "name": "tier",
+          "type": "string",
+          "description": "Tier-3 specialty."
+        },
+        {
+          "name": "basis",
+          "type": "string",
+          "description": "WAC."
+        },
+        {
+          "name": "copay_pct",
+          "type": "number",
+          "description": "0.20, i.e. 20 percent of WAC."
+        },
+        {
+          "name": "cap_usd",
+          "type": "number",
+          "description": "75.00 USD cap per 30-day fill."
+        },
+        {
+          "name": "cap_period_days",
+          "type": "integer",
+          "description": "30 days."
+        },
+        {
+          "name": "prior_auth_required",
+          "type": "boolean",
+          "description": "True; authorization is required once assessed."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "calculate_regimen_dose",
+      "goal": "Preview the apixaban band, quantity and payer arithmetic from an active pinned basis without saving anything.",
+      "behavior": "Requires an active SpecimenBasis for PAT-2026-0418. medication_id must be MED-APIXABAN. days_supply must be 30, 60 or 90 and defaults to 30. Server-recomputes CrCl, ABC criteria and body metrics from the basis and stored profile. Clinic policy: reduced 2.5 mg BID if unrounded CrCl < 30.0 mL/min or abc_count >= 2 of {age >= 80, weight <= 60.0 kg, SCr >= 1.5 mg/dL}; otherwise 5.0 mg BID. frequency is BID, tablets_per_day is 2, quantity is 2 * days_supply. Payer arithmetic is applied per full 30-day fill: wac_usd = 540.00 * fills, copay_pct = 0.20, copay_uncapped_usd = wac * 0.20, copay_cap_usd = 75.00 * fills, copay_usd = min(uncapped, cap). Returns patient_id, medication_id, basis_id, reportable_specimen_id, crcl_ml_min, crcl_exact, abc_count, strength_mg, frequency, days_supply, tablets_per_day, quantity, band_reason labelled as clinic policy and not verbatim FDA label, wac_usd, copay_pct, copay_uncapped_usd, copay_cap_usd, copay_usd, requires_prior_authorization true, based_on_hemolyzed_specimen, requires_reconciliation and steady_state_caveat. Refuses a retired or missing basis, unknown medication, invalid days_supply or stale basis snapshot. Pure read; persists nothing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Patient identifier; must be PAT-2026-0418.",
+          "name": "patient_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be MED-APIXABAN.",
+          "enum": [
+            "MED-APIXABAN"
+          ],
+          "name": "medication_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Active specimen basis id from pin_specimen_basis or get_specimen_basis.",
+          "name": "basis_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "30, 60 or 90; defaults to 30.",
+          "name": "days_supply",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "patient_id": "PAT-2026-0418",
+            "medication_id": "MED-APIXABAN",
+            "basis_id": "BAS-PAT-2026-0418-2",
+            "reportable_specimen_id": "SPEC-2026-0720-B",
+            "crcl_ml_min": 27.9,
+            "crcl_exact": "27.897435897435897",
+            "abc_count": 1,
+            "strength_mg": 2.5,
+            "frequency": "BID",
+            "days_supply": 30,
+            "tablets_per_day": 2,
+            "quantity": 60,
+            "band_reason": "Clinic policy (stricter than US Eliquis PI AF criteria; not verbatim FDA label): 2.5 mg BID because Cockcroft-Gault CrCl 27.9 mL/min is < 30.0 mL/min; ABC count 1/3.",
+            "wac_usd": 540.0,
+            "copay_pct": 0.2,
+            "copay_uncapped_usd": 108.0,
+            "copay_cap_usd": 75.0,
+            "copay_usd": 75.0,
+            "requires_prior_authorization": true,
+            "based_on_hemolyzed_specimen": false,
+            "requires_reconciliation": false,
+            "steady_state_caveat": "Cockcroft-Gault is a steady-state estimate; current SCr 1.95 mg/dL on 2026-07-20 differs from prior 1.32 mg/dL on 2026-04-10 by +0.63 mg/dL (+47.7%)."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "precondition_failed",
+              "message": "basis is retired; pin an active basis before calculating a regimen",
+              "field": "basis_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "compute_body_metrics",
+      "goal": "Compute Mosteller BSA, BMI and the BMI category from the stored patient biometrics.",
+      "behavior": "Uses stored height_cm and weight_kg for PAT-2026-0418. BSA = sqrt(height_cm * weight_kg / 3600) m2, rounded to 2 dp with an exact string. BMI = weight_kg / (height_cm/100)^2 kg/m2, rounded to 1 dp with an exact string; category is <18.5 underweight, 18.5-24.9 normal, 25.0-29.9 overweight, or >=30.0 obese. Returns formulas and values. Refuses an unknown patient or invalid profile. Pure read.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Patient identifier; must be PAT-2026-0418.",
+          "name": "patient_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "patient_id": "PAT-2026-0418",
+            "height_cm": 162.0,
+            "weight_kg": 64.0,
+            "bsa_m2": 1.7,
+            "bsa_exact": "1.697056274847714",
+            "bmi_kg_m2": 24.4,
+            "bmi_exact": "24.386526...",
+            "bmi_category": "normal",
+            "bsa_formula": "sqrt(162.0 * 64.0 / 3600)",
+            "bmi_formula": "64.0 / (1.62 ^ 2)"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "not_found",
+              "message": "patient profile not found",
+              "field": "patient_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "compute_lab_statistics",
+      "goal": "Compute deterministic statistics over the active lab series for trend and rationale.",
+      "behavior": "Uses active, non-superseded LabObservations for PAT-2026-0418 and the selected analyte. Optional from_date and to_date filter collected_at local date inclusively; optional specimen_ids restrict to those specimens. Refuses no_data, mixed_units, unknown patient, future filter dates, from_date later than to_date, empty specimen_ids, or a requested specimen with no active row for the analyte. Computes count, min, max, mean, median, sample sd (n-1), range, first and last points, absolute_change and percent_change from the first in-window point. Numbers are rounded to analyte display precision (serum_creatinine 2 dp, potassium 1 dp; percent_change 1 dp) with exact strings in exact. Returns unit and points with observation_id, specimen_id, value, unit, collected_at and quality_flag. Pure read.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Patient identifier; must be PAT-2026-0418.",
+          "name": "patient_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "serum_creatinine or potassium.",
+          "enum": [
+            "serum_creatinine",
+            "potassium"
+          ],
+          "name": "analyte",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional inclusive start date (YYYY-MM-DD) on collected_at in America/Los_Angeles.",
+          "nullable": true,
+          "name": "from_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional inclusive end date (YYYY-MM-DD) on collected_at in America/Los_Angeles.",
+          "nullable": true,
+          "name": "to_date",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional non-empty array of specimen ids to include.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "specimen_ids",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "patient_id": "PAT-2026-0418",
+            "analyte": "serum_creatinine",
+            "unit": "mg/dL",
+            "count": 3,
+            "min": 1.32,
+            "max": 2.1,
+            "mean": 1.79,
+            "median": 1.95,
+            "sample_sd": 0.41,
+            "range": 0.78,
+            "exact": {
+              "min": "1.32",
+              "max": "2.10",
+              "mean": "1.79",
+              "median": "1.95",
+              "sample_sd": "0.4139",
+              "range": "0.78",
+              "absolute_change": "0.63",
+              "percent_change": "47.727..."
+            },
+            "first": {
+              "observation_id": "LAB-0001",
+              "specimen_id": "SPEC-2026-0410-BASE",
+              "value": 1.32,
+              "unit": "mg/dL",
+              "collected_at": "2026-04-10T08:00:00-07:00"
+            },
+            "last": {
+              "observation_id": "LAB-0005",
+              "specimen_id": "SPEC-2026-0720-B",
+              "value": 1.95,
+              "unit": "mg/dL",
+              "collected_at": "2026-07-20T08:40:00-07:00"
+            },
+            "absolute_change": 0.63,
+            "percent_change": 47.7,
+            "points": [
+              {
+                "observation_id": "LAB-0001",
+                "specimen_id": "SPEC-2026-0410-BASE",
+                "value": 1.32,
+                "unit": "mg/dL",
+                "collected_at": "2026-04-10T08:00:00-07:00",
+                "quality_flag": "none"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "no_data",
+              "message": "no active observations match the requested filters",
+              "field": "specimen_ids"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "compute_renal_clearance",
+      "goal": "Compute Cockcroft-Gault CrCl, ABC criteria and reduced-band eligibility from the stored profile and exactly one creatinine source.",
+      "behavior": "Requires exactly one of basis_id, specimen_id or scr_mg_dl. basis_id uses its snapshot creatinine; specimen_id uses the active serum_creatinine row for that specimen; scr_mg_dl requires scr_source_date not later than today in America/Los_Angeles and must be positive. Uses stored age at the current local date, sex and actual weight; no caller override. Computes ((140 - age_years) * weight_kg) / (72 * scr_mg_dl) * 0.85 for F or * 1.0 for M with Decimal precision 28 and ROUND_HALF_UP. Returns patient_id, source_type, basis_id, basis_status, specimen_id, scr_mg_dl, scr_source_date, age_years, sex, weight_kg, weight_basis, crcl_ml_min (1 dp), crcl_exact, cg_formula_substituted, abc_criteria (booleans plus thresholds), abc_count, reduced_band_eligible (unrounded CrCl < 30.0 or abc_count >= 2) and warnings. A retired basis is allowed for audit and returns basis_status retired. Refuses no source, multiple sources, unknown patient/basis/specimen, missing active creatinine, future explicit source date or non-positive creatinine.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Patient identifier; must be PAT-2026-0418.",
+          "name": "patient_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional pinned basis id; its reportable creatinine snapshot is used.",
+          "nullable": true,
+          "name": "basis_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional specimen id; its active serum_creatinine observation is used.",
+          "nullable": true,
+          "name": "specimen_id",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Optional explicit creatinine in mg/dL for exploration; requires scr_source_date.",
+          "nullable": true,
+          "name": "scr_mg_dl",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ISO date (YYYY-MM-DD) of the explicit creatinine; not later than the current clinic date.",
+          "nullable": true,
+          "name": "scr_source_date",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "patient_id": "PAT-2026-0418",
+            "source_type": "basis",
+            "basis_id": "BAS-PAT-2026-0418-2",
+            "basis_status": "active",
+            "specimen_id": "SPEC-2026-0720-B",
+            "scr_mg_dl": 1.95,
+            "scr_source_date": "2026-07-20",
+            "age_years": 68,
+            "sex": "F",
+            "weight_kg": 64.0,
+            "weight_basis": "actual",
+            "crcl_ml_min": 27.9,
+            "crcl_exact": "27.897435897435897",
+            "cg_formula_substituted": "((140 - 68) * 64.0) / (72 * 1.95) * 0.85",
+            "abc_criteria": {
+              "age_ge_80": false,
+              "weight_le_60_kg": false,
+              "scr_ge_1_5_mg_dl": true,
+              "thresholds": {
+                "age_years": 80,
+                "weight_kg": 60.0,
+                "scr_mg_dl": 1.5
+              }
+            },
+            "abc_count": 1,
+            "reduced_band_eligible": true,
+            "warnings": [
+              "Cockcroft-Gault is a steady-state estimate; current SCr 1.95 mg/dL differs from prior 1.32 mg/dL by +0.63 mg/dL (+47.7%)."
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_parameter",
+              "message": "exactly one creatinine source is required",
+              "field": "basis_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "convert_clinical_units",
+      "goal": "Convert clinical values within the closed unit vocabulary without binary floating-point error.",
+      "behavior": "Converts value between allowed units. Allowed pairs: mg/dL <-> umol/L for analyte serum_creatinine with factor 88.4; mEq/L <-> mmol/L for analyte potassium with factor 1; lb <-> kg with factor 0.45359237; in <-> cm with factor 2.54; C <-> F affine (F = C * 9/5 + 32); mL/hr <-> mcg/min with concentration_mcg_per_ml (mcg/min = mL/hr * concentration / 60). Requires analyte for the creatinine and potassium molar pairs; requires concentration_mcg_per_ml positive for the flow pair; refuses incompatible pairs, missing analyte or concentration, and negative values for mass, volume, concentration or flow families. Returns exact result string, rounded_result string, rounding decimals, factor string, offset string, formula, from_unit and to_unit. Pure read.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "number",
+          "description": "Numeric value to convert; negative values are refused outside the temperature family.",
+          "name": "value",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of mg/dL, umol/L, mEq/L, mmol/L, lb, kg, in, cm, C, F, mL/hr, mcg/min.",
+          "enum": [
+            "mg/dL",
+            "umol/L",
+            "mEq/L",
+            "mmol/L",
+            "lb",
+            "kg",
+            "in",
+            "cm",
+            "C",
+            "F",
+            "mL/hr",
+            "mcg/min"
+          ],
+          "name": "from_unit",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Target unit from the same vocabulary; the pair must belong to one conversion family.",
+          "enum": [
+            "mg/dL",
+            "umol/L",
+            "mEq/L",
+            "mmol/L",
+            "lb",
+            "kg",
+            "in",
+            "cm",
+            "C",
+            "F",
+            "mL/hr",
+            "mcg/min"
+          ],
+          "name": "to_unit",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "serum_creatinine for mg/dL<->umol/L; potassium for mEq/L<->mmol/L.",
+          "enum": [
+            "serum_creatinine",
+            "potassium",
+            null
+          ],
+          "nullable": true,
+          "name": "analyte",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Positive concentration required for mL/hr <-> mcg/min.",
+          "nullable": true,
+          "name": "concentration_mcg_per_ml",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "value": 1.95,
+            "from_unit": "mg/dL",
+            "to_unit": "umol/L",
+            "analyte": "serum_creatinine",
+            "result": "172.38",
+            "rounded_result": "172",
+            "rounding": 0,
+            "factor": "88.4",
+            "offset": "0",
+            "formula": "value * 88.4"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unsupported_conversion",
+              "message": "mL/hr to mcg/min requires concentration_mcg_per_ml",
+              "field": "concentration_mcg_per_ml"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "evaluate_clinical_formula",
+      "goal": "Evaluate a caller-supplied safe arithmetic expression with Decimal precision and stored clinical bindings.",
+      "behavior": "Parses expression (max 400 chars) as a safe AST. Allows integer literals, + - * / // % **, parentheses, unary minus, and calls to min, max, abs, round and sqrt only. Rejects float or string literals, attributes, subscripts, lambdas, comprehensions, keywords, other calls, node count above 200, and ** with a non-integer exponent or absolute exponent above 12. Uses Decimal precision 28 and ROUND_HALF_UP. variables may bind allowlisted names age_years, weight_kg, height_cm, scr_mg_dl, potassium_meq_l, crcl_ml_min, bsa_m2 and bmi_kg_m2; a name outside that set is refused. If patient_id and/or basis_id is supplied, stored values are bound and cannot be overridden by variables; basis_id derives patient_id and must match if both are supplied. Unbound names are refused. Returns expression, result exact string, precision and variables_used. Refuses syntax errors, unsafe expressions, unknown or unresolved variables, division or modulo by zero, negative sqrt and limit violations with distinct error.code values.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Arithmetic expression, maximum 400 characters, integer literals only; calls limited to min, max, abs, round and sqrt.",
+          "name": "expression",
+          "required": true
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Optional map of allowlisted names (age_years, weight_kg, height_cm, scr_mg_dl, potassium_meq_l, crcl_ml_min, bsa_m2, bmi_kg_m2) to numeric values.",
+          "additionalProperties": {
+            "type": "number"
+          },
+          "nullable": true,
+          "name": "variables",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional patient binding for age_years, weight_kg, height_cm, bsa_m2 and bmi_kg_m2.",
+          "nullable": true,
+          "name": "patient_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional basis binding for scr_mg_dl, potassium_meq_l and crcl_ml_min; derives the patient when patient_id is omitted.",
+          "nullable": true,
+          "name": "basis_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "expression": "((140 - age_years) * weight_kg) / (72 * scr_mg_dl) * (85/100)",
+            "result": "27.89743589743589743589743590",
+            "precision": 28,
+            "variables_used": {
+              "age_years": "68",
+              "weight_kg": "64.0",
+              "scr_mg_dl": "1.95"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unsafe_expression",
+              "message": "float literals are not allowed; use integer arithmetic or variables",
+              "field": "expression"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_dosing_assessment",
+      "goal": "Read an assessment version, its lineage and the current head for downstream authorization and messaging.",
+      "behavior": "For PAT-2026-0418 and MED-APIXABAN, returns assessment_id if supplied or the latest current head if omitted. The assessment includes all snapshot fields, status, lineage, rationale and flags. Also returns current_id (the latest saved head across chains, or null if none) and chain (versions of the returned assessment's chain with assessment_id, version, status, created_at, superseded_by_assessment_id and voided_reason). Computes basis_status and stale: true when the assessment's basis is retired, its inputs.patient_revision differs from the current PatientProfile revision, or its basis snapshot no longer matches active observations; stale_reasons lists basis_retired, patient_profile_revision_changed and/or basis_snapshot_mismatch. Pure read. Refuses an unknown patient or medication, or an assessment_id not in that patient and medication chain.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Patient identifier; must be PAT-2026-0418.",
+          "name": "patient_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be MED-APIXABAN.",
+          "enum": [
+            "MED-APIXABAN"
+          ],
+          "name": "medication_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional version id; omit for the current saved head.",
+          "nullable": true,
+          "name": "assessment_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "assessment": {
+              "assessment_id": "DA-PAT-2026-0418-MED-APIXABAN-C1-V1",
+              "chain_id": "CH-PAT-2026-0418-MED-APIXABAN-1",
+              "version": 1,
+              "status": "saved",
+              "supersedes_assessment_id": null,
+              "superseded_by_assessment_id": null,
+              "voided_reason": null,
+              "voided_at": null,
+              "created_at": "2026-07-20T10:00:00-07:00",
+              "inputs": {
+                "patient_revision": 1,
+                "basis_id": "BAS-PAT-2026-0418-2",
+                "reportable_specimen_id": "SPEC-2026-0720-B",
+                "scr_mg_dl": 1.95,
+                "scr_source_date": "2026-07-20",
+                "potassium_meq_l": 4.7,
+                "age_years": 68,
+                "sex": "F",
+                "weight_kg": 64.0,
+                "weight_basis": "actual",
+                "height_cm": 162.0
+              },
+              "computed": {
+                "crcl_ml_min": 27.9,
+                "crcl_exact": "27.897435897435897",
+                "abc_count": 1,
+                "bsa_m2": 1.7,
+                "bmi_kg_m2": 24.4,
+                "creatinine_umol_l": 172
+              },
+              "recommendation": {
+                "strength_mg": 2.5,
+                "frequency": "BID",
+                "days_supply": 30,
+                "tablets_per_day": 2,
+                "quantity": 60,
+                "band_reason": "Clinic policy..."
+              },
+              "payer": {
+                "wac_usd": 540.0,
+                "copay_pct": 0.2,
+                "copay_uncapped_usd": 108.0,
+                "copay_cap_usd": 75.0,
+                "copay_usd": 75.0
+              },
+              "flags": {
+                "based_on_hemolyzed_specimen": false,
+                "requires_reconciliation": false,
+                "steady_state_caveat": "..."
+              },
+              "rationale_text": "..."
+            },
+            "current_id": "DA-PAT-2026-0418-MED-APIXABAN-C1-V1",
+            "basis_status": "active",
+            "stale": false,
+            "stale_reasons": [],
+            "chain": [
+              {
+                "assessment_id": "DA-PAT-2026-0418-MED-APIXABAN-C1-V1",
+                "version": 1,
+                "status": "saved",
+                "created_at": "2026-07-20T10:00:00-07:00",
+                "superseded_by_assessment_id": null,
+                "voided_reason": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "not_found",
+              "message": "no dosing assessment exists for this patient and medication",
+              "field": "assessment_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_patient_profile",
+      "goal": "Read the seeded patient biometrics and the derived age that Cockcroft-Gault, BSA and BMI calculations use.",
+      "behavior": "Returns the PatientProfile for PAT-2026-0418. age_years is completed years between date_of_birth and reference_date; reference_date defaults to the current date in America/Los_Angeles and may not be later than that or earlier than date_of_birth. Refuses an unknown patient or invalid reference_date. Pure read; no state change.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Patient identifier; PAT-2026-0418 is the registered patient.",
+          "name": "patient_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional ISO date (YYYY-MM-DD) at which to derive age; defaults to the current clinic date and may be neither later than it nor earlier than the date of birth.",
+          "nullable": true,
+          "name": "reference_date",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "patient_id": "PAT-2026-0418",
+            "sex": "F",
+            "date_of_birth": "1958-03-14",
+            "age_years": 68,
+            "reference_date": "2026-07-20",
+            "height_cm": 162.0,
+            "weight_kg": 64.0,
+            "weight_basis": "actual",
+            "payer_plan_id": "PLN-PAC-PPO26",
+            "member_id": "MBR-884120",
+            "revision": 1,
+            "updated_at": "2026-07-20T09:00:00-07:00",
+            "correction_reason": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_parameter",
+              "message": "reference_date must not be later than the current date in America/Los_Angeles",
+              "field": "reference_date"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_specimen_basis",
+      "goal": "Read the active or historical basis that an assessment names so downstream readers can verify the pinned specimen.",
+      "behavior": "Returns a SpecimenBasis for PAT-2026-0418. If basis_id is omitted, returns the current active basis; if supplied, returns that basis whether active or retired. Refuses an unknown patient or a basis_id not belonging to the patient. Pure read; no state change.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Patient identifier; must be PAT-2026-0418.",
+          "name": "patient_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional basis identifier from pin_specimen_basis or an assessment; omit for the active basis.",
+          "nullable": true,
+          "name": "basis_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "basis_id": "BAS-PAT-2026-0418-2",
+            "patient_id": "PAT-2026-0418",
+            "reportable_specimen_id": "SPEC-2026-0720-B",
+            "analytes": {
+              "serum_creatinine": {
+                "value": 1.95,
+                "unit": "mg/dL"
+              },
+              "potassium": {
+                "value": 4.7,
+                "unit": "mEq/L"
+              }
+            },
+            "reconciled": true,
+            "staged_panel_ref": "PANEL-RECON-2026-0720-001",
+            "status": "active",
+            "pinned_at": "2026-07-20T09:35:00-07:00",
+            "retired_at": null,
+            "retire_reason": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "not_found",
+              "message": "no active specimen basis exists for this patient",
+              "field": "basis_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_lab_observations",
+      "goal": "Discover observation IDs, specimen IDs and quality flags before pinning a basis or computing clearance.",
+      "behavior": "Lists LabObservations for PAT-2026-0418 sorted by collected_at ascending then observation_id. Filters by analyte, specimen_id, collected_at local date window (inclusive) and include_superseded. By default only active rows with superseded_by null are returned. Returns items with observation_id, patient_id, analyte, value, unit, specimen_id, collected_at, resulted_at, quality_flag, source_panel_ref, entered_at and superseded_by, plus total, limit, offset and has_more. limit defaults to 50 and is capped at 200; offset defaults to 0. Refuses an unknown patient, invalid date window or invalid limit.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Patient identifier; must be PAT-2026-0418.",
+          "name": "patient_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter: serum_creatinine or potassium.",
+          "enum": [
+            "serum_creatinine",
+            "potassium",
+            null
+          ],
+          "nullable": true,
+          "name": "analyte",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional specimen identifier filter.",
+          "nullable": true,
+          "name": "specimen_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional inclusive start date (YYYY-MM-DD) on collected_at in America/Los_Angeles.",
+          "nullable": true,
+          "name": "from_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional inclusive end date (YYYY-MM-DD) on collected_at in America/Los_Angeles.",
+          "nullable": true,
+          "name": "to_date",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "Include inactive rows when true; defaults to false.",
+          "name": "include_superseded",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, default 50, maximum 200.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip, default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "observation_id": "LAB-0002",
+                "patient_id": "PAT-2026-0418",
+                "analyte": "serum_creatinine",
+                "value": 2.1,
+                "unit": "mg/dL",
+                "specimen_id": "SPEC-2026-0720-A",
+                "collected_at": "2026-07-20T07:35:00-07:00",
+                "resulted_at": "2026-07-20T08:10:00-07:00",
+                "quality_flag": "hemolysis_mild",
+                "source_panel_ref": null,
+                "entered_at": "2026-07-20T08:12:00-07:00",
+                "superseded_by": null
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0,
+            "has_more": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_parameter",
+              "message": "from_date must not be later than to_date",
+              "field": "from_date"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "pin_specimen_basis",
+      "goal": "Pin the reportable specimen that all subsequent clearance, regimen and saved-assessment calculations stand on.",
+      "behavior": "Creates a new active SpecimenBasis for PAT-2026-0418 and retires any prior active basis with retire_reason new_basis_pinned. The reportable specimen must have active serum_creatinine and potassium observations with consistent quality_flag; snapshots both value/unit pairs and reportable_collected_at. excluded_specimens may list other specimens only when each has active serum_creatinine and potassium rows with a hemolysis quality flag and the supplied reason equals that flag; snapshots their analytes. staged_panel_ref is optional but is refused when the reportable specimen is hemolyzed, and a ref already used for another patient is refused. reconciled is true only when the reportable specimen is non-hemolyzed and either staged_panel_ref is supplied or excluded_specimens is non-empty. Pinning a hemolyzed reportable specimen without staged_panel_ref is allowed and yields reconciled false. Returns the new basis and retired_basis_id. Refuses an unknown specimen, missing analyte pair, inconsistent quality flags, invalid exclusion, or staged-ref misuse.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Patient identifier; must be PAT-2026-0418.",
+          "name": "patient_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Specimen to pin as reportable; it needs active creatinine and potassium rows with one consistent quality flag.",
+          "name": "reportable_specimen_id",
+          "required": true
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional array of objects with specimen_id and reason (the hemolysis flag) for specimens excluded from the reportable basis.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "nullable": true,
+          "name": "excluded_specimens",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional LabWorkspace staged-panel reference; refused for a hemolyzed reportable specimen and refused when already used for another patient.",
+          "nullable": true,
+          "name": "staged_panel_ref",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "basis": {
+              "basis_id": "BAS-PAT-2026-0418-2",
+              "patient_id": "PAT-2026-0418",
+              "reportable_specimen_id": "SPEC-2026-0720-B",
+              "reportable_collected_at": "2026-07-20T08:40:00-07:00",
+              "analytes": {
+                "serum_creatinine": {
+                  "value": 1.95,
+                  "unit": "mg/dL"
+                },
+                "potassium": {
+                  "value": 4.7,
+                  "unit": "mEq/L"
+                }
+              },
+              "excluded_specimens": [
+                {
+                  "specimen_id": "SPEC-2026-0720-A",
+                  "reason": "hemolysis_mild",
+                  "analytes": {
+                    "serum_creatinine": {
+                      "value": 2.1,
+                      "unit": "mg/dL"
+                    },
+                    "potassium": {
+                      "value": 5.1,
+                      "unit": "mEq/L"
+                    }
+                  }
+                }
+              ],
+              "reconciled": true,
+              "staged_panel_ref": "PANEL-RECON-2026-0720-001",
+              "pinned_at": "2026-07-20T09:35:00-07:00",
+              "status": "active",
+              "retired_at": null,
+              "retire_reason": null
+            },
+            "retired_basis_id": "BAS-PAT-2026-0418-1"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_parameter",
+              "message": "staged_panel_ref cannot be used to declare a hemolyzed specimen reportable",
+              "field": "staged_panel_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_lab_observation",
+      "goal": "Append or explicitly supersede a creatinine or potassium result used for specimen pinning and calculations.",
+      "behavior": "Adds an active LabObservation for PAT-2026-0418. analyte serum_creatinine requires unit mg/dL; potassium requires mEq/L. value must be positive. collected_at must not be after current_time or before date_of_birth; resulted_at, if supplied, must be at or after collected_at and not after current_time, and defaults to collected_at when omitted. quality_flag defaults to none and may be none, hemolysis_mild, hemolysis_moderate or hemolysis_severe. A duplicate active (specimen_id, analyte) is refused unless supersedes_observation_id names that active row; the replacement must match patient, analyte and specimen_id, is appended active, and the old row receives superseded_by. If the superseded row is cited by the active SpecimenBasis as reportable or excluded, that basis is retired with retire_reason source_observation_superseded and retired_basis_id is returned. Returns the new observation and retired_basis_id. Refuses future or causally invalid times, wrong unit, non-positive value and duplicate without explicit supersession.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Patient identifier; must be PAT-2026-0418.",
+          "name": "patient_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "serum_creatinine (unit mg/dL) or potassium (unit mEq/L).",
+          "enum": [
+            "serum_creatinine",
+            "potassium"
+          ],
+          "name": "analyte",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Positive decimal result in the analyte unit.",
+          "name": "value",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "mg/dL for serum_creatinine or mEq/L for potassium.",
+          "enum": [
+            "mg/dL",
+            "mEq/L"
+          ],
+          "name": "unit",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Specimen identifier; discover existing ids with list_lab_observations.",
+          "name": "specimen_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 collection instant with an offset; not after the current clinic time.",
+          "name": "collected_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "none, hemolysis_mild, hemolysis_moderate or hemolysis_severe (default none).",
+          "enum": [
+            "none",
+            "hemolysis_mild",
+            "hemolysis_moderate",
+            "hemolysis_severe"
+          ],
+          "name": "quality_flag",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ISO 8601 result instant at or after collection and not after the current time; defaults to collected_at.",
+          "nullable": true,
+          "name": "resulted_at",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional external lab packet reference retained for traceability.",
+          "nullable": true,
+          "name": "source_panel_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Active row being replaced; required to re-report the same specimen and analyte.",
+          "nullable": true,
+          "name": "supersedes_observation_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "observation": {
+              "observation_id": "LAB-0006",
+              "patient_id": "PAT-2026-0418",
+              "analyte": "potassium",
+              "value": 4.7,
+              "unit": "mEq/L",
+              "specimen_id": "SPEC-2026-0720-B",
+              "collected_at": "2026-07-20T08:40:00-07:00",
+              "resulted_at": "2026-07-20T08:55:00-07:00",
+              "quality_flag": "none",
+              "source_panel_ref": "PANEL-RECON-2026-0720-001",
+              "entered_at": "2026-07-20T09:02:00-07:00",
+              "superseded_by": null
+            },
+            "retired_basis_id": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "conflict",
+              "message": "an active observation already exists for this specimen and analyte; supply supersedes_observation_id",
+              "field": "supersedes_observation_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_patient_biometrics",
+      "goal": "Correct the patient biometrics and payer identity that later calculations depend on.",
+      "behavior": "Updates the seeded PatientProfile. patient_id must be PAT-2026-0418. sex must be F or M; date_of_birth must not be in the future and must yield age 0-120; height_cm must be 50.0-250.0; weight_kg must be 20.0-300.0; payer_plan_id must be PLN-PAC-PPO26; member_id must be non-empty; correction_reason is required. If any value changes, revision increments, updated_at becomes current time and correction_reason is stored. If no value changes, returns the profile with changed_fields empty and does not bump revision. Existing saved assessments are not edited; their inputs.patient_revision stays as snapshotted and get_dosing_assessment reports patient_profile_revision_changed. Refuses invalid ranges, unknown patient or unsupported payer.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Patient identifier; must be PAT-2026-0418.",
+          "name": "patient_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "F or M; F applies the 0.85 Cockcroft-Gault factor.",
+          "enum": [
+            "F",
+            "M"
+          ],
+          "name": "sex",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO date (YYYY-MM-DD), not in the future and yielding age 0-120.",
+          "name": "date_of_birth",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Height in centimetres, 50.0-250.0.",
+          "name": "height_cm",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Actual body weight in kilograms, 20.0-300.0.",
+          "name": "weight_kg",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Payer plan; PLN-PAC-PPO26 carries the Tier-3 specialty copay rule.",
+          "enum": [
+            "PLN-PAC-PPO26"
+          ],
+          "name": "payer_plan_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Payer member identifier; must be non-empty.",
+          "name": "member_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Explanation stored with the revised profile; bumping revision leaves saved assessments pinned to the revision they snapshotted.",
+          "name": "correction_reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "profile": {
+              "patient_id": "PAT-2026-0418",
+              "sex": "F",
+              "date_of_birth": "1958-03-14",
+              "height_cm": 162.0,
+              "weight_kg": 63.0,
+              "weight_basis": "actual",
+              "payer_plan_id": "PLN-PAC-PPO26",
+              "member_id": "MBR-884120",
+              "revision": 2,
+              "updated_at": "2026-07-20T10:05:00-07:00",
+              "correction_reason": "Corrected scale weight"
+            },
+            "changed_fields": [
+              "weight_kg"
+            ],
+            "revision_bumped": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_parameter",
+              "message": "height_cm must be between 50.0 and 250.0",
+              "field": "height_cm"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "save_dosing_assessment",
+      "goal": "Persist a server-authoritative, versioned dosing assessment for downstream authorization and messaging.",
+      "behavior": "Requires an active SpecimenBasis for PAT-2026-0418, medication_id MED-APIXABAN, days_supply 30, 60 or 90 (default 30) and rationale_text of 1-2000 characters. Recomputes CrCl, body metrics, band, quantity, payer values and flags exactly as calculate_regimen_dose; refuses a stale basis snapshot. Finds the latest assessment for patient and medication. If none, or if the latest chain head is voided, creates a new chain with version 1 and status saved. If a saved head exists, refuses with conflict and requires supersede_dosing_assessment. The stored assessment is a full snapshot of inputs (patient_revision, basis_id, reportable_specimen_id, scr_mg_dl, scr_source_date, potassium_meq_l, age_years, sex, weight_kg, weight_basis, height_cm), computed values, recommendation, payer arithmetic, flags and rationale_text. Returns the assessment, current_id and chain. No caller-supplied strength, quantity, copay, CrCl or approval flag is accepted.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Patient identifier; must be PAT-2026-0418.",
+          "name": "patient_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be MED-APIXABAN.",
+          "enum": [
+            "MED-APIXABAN"
+          ],
+          "name": "medication_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Active specimen basis id; the whole snapshot is recomputed from it and the stored profile.",
+          "name": "basis_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Pharmacist rationale for this version, 1-2000 characters.",
+          "name": "rationale_text",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "30, 60 or 90; defaults to 30.",
+          "name": "days_supply",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "assessment": {
+              "assessment_id": "DA-PAT-2026-0418-MED-APIXABAN-C1-V1",
+              "chain_id": "CH-PAT-2026-0418-MED-APIXABAN-1",
+              "version": 1,
+              "patient_id": "PAT-2026-0418",
+              "medication_id": "MED-APIXABAN",
+              "status": "saved",
+              "supersedes_assessment_id": null,
+              "superseded_by_assessment_id": null,
+              "voided_reason": null,
+              "voided_at": null,
+              "created_at": "2026-07-20T10:00:00-07:00",
+              "inputs": {
+                "patient_revision": 1,
+                "basis_id": "BAS-PAT-2026-0418-2",
+                "reportable_specimen_id": "SPEC-2026-0720-B",
+                "scr_mg_dl": 1.95,
+                "scr_source_date": "2026-07-20",
+                "potassium_meq_l": 4.7,
+                "age_years": 68,
+                "sex": "F",
+                "weight_kg": 64.0,
+                "weight_basis": "actual",
+                "height_cm": 162.0
+              },
+              "computed": {
+                "crcl_ml_min": 27.9,
+                "crcl_exact": "27.897435897435897",
+                "cg_formula_substituted": "((140 - 68) * 64.0) / (72 * 1.95) * 0.85",
+                "abc_criteria": {
+                  "age_ge_80": false,
+                  "weight_le_60_kg": false,
+                  "scr_ge_1_5_mg_dl": true
+                },
+                "abc_count": 1,
+                "bsa_m2": 1.7,
+                "bsa_exact": "1.697056274847714",
+                "bmi_kg_m2": 24.4,
+                "bmi_exact": "24.386526...",
+                "creatinine_umol_l": 172
+              },
+              "recommendation": {
+                "strength_mg": 2.5,
+                "frequency": "BID",
+                "days_supply": 30,
+                "tablets_per_day": 2,
+                "quantity": 60,
+                "band_reason": "Clinic policy..."
+              },
+              "payer": {
+                "wac_usd": 540.0,
+                "copay_pct": 0.2,
+                "copay_uncapped_usd": 108.0,
+                "copay_cap_usd": 75.0,
+                "copay_usd": 75.0
+              },
+              "flags": {
+                "based_on_hemolyzed_specimen": false,
+                "requires_reconciliation": false,
+                "steady_state_caveat": "Cockcroft-Gault is a steady-state estimate..."
+              },
+              "rationale_text": "Pinned reconciled SPEC-2026-0720-B; CrCl 27.9 mL/min; 2.5 mg BID."
+            },
+            "current_id": "DA-PAT-2026-0418-MED-APIXABAN-C1-V1",
+            "chain": [
+              {
+                "assessment_id": "DA-PAT-2026-0418-MED-APIXABAN-C1-V1",
+                "version": 1,
+                "status": "saved",
+                "created_at": "2026-07-20T10:00:00-07:00",
+                "superseded_by_assessment_id": null,
+                "voided_reason": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "conflict",
+              "message": "a saved assessment head already exists; use supersede_dosing_assessment",
+              "field": "basis_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "supersede_dosing_assessment",
+      "goal": "Create the next immutable assessment version on a new active basis or after corrected patient biometrics.",
+      "behavior": "assessment_id must be the current saved head for its patient and medication. reason is required. new_basis_id must be active and belong to the same patient; it may equal the old basis only when that basis is still active and the current PatientProfile revision differs from the old assessment's inputs.patient_revision, which is the biometrics-correction path. If it differs, it must be a different active basis. Recomputes the full snapshot and preserves the old days_supply; the new version gets the same chain_id, version old plus one, status saved and supersedes_assessment_id old. The old version becomes superseded with superseded_by_assessment_id new. Returns the new assessment, current_id, chain and superseded_assessment_id. Refuses a non-head, voided or superseded old version, missing, retired or mismatched new basis, identical basis without a patient revision change, missing reason, or stale new basis snapshot.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The current saved head assessment id.",
+          "name": "assessment_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Active basis for the new version; it may equal the old basis only when the patient profile revision has changed since the old snapshot.",
+          "name": "new_basis_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required reason recorded as the new version's rationale.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "assessment": {
+              "assessment_id": "DA-PAT-2026-0418-MED-APIXABAN-C1-V2",
+              "chain_id": "CH-PAT-2026-0418-MED-APIXABAN-1",
+              "version": 2,
+              "patient_id": "PAT-2026-0418",
+              "medication_id": "MED-APIXABAN",
+              "status": "saved",
+              "supersedes_assessment_id": "DA-PAT-2026-0418-MED-APIXABAN-C1-V1",
+              "superseded_by_assessment_id": null,
+              "created_at": "2026-07-20T10:10:00-07:00",
+              "inputs": {
+                "patient_revision": 1,
+                "basis_id": "BAS-PAT-2026-0418-2",
+                "reportable_specimen_id": "SPEC-2026-0720-B",
+                "scr_mg_dl": 1.95,
+                "potassium_meq_l": 4.7
+              },
+              "computed": {
+                "crcl_ml_min": 27.9,
+                "abc_count": 1
+              },
+              "recommendation": {
+                "strength_mg": 2.5,
+                "quantity": 60
+              },
+              "payer": {
+                "copay_usd": 75.0
+              },
+              "flags": {
+                "based_on_hemolyzed_specimen": false,
+                "requires_reconciliation": false,
+                "steady_state_caveat": "..."
+              },
+              "rationale_text": "Reconciled SPEC-2026-0720-B replaces hemolyzed SPEC-2026-0720-A."
+            },
+            "current_id": "DA-PAT-2026-0418-MED-APIXABAN-C1-V2",
+            "chain": [
+              {
+                "assessment_id": "DA-PAT-2026-0418-MED-APIXABAN-C1-V1",
+                "version": 1,
+                "status": "superseded",
+                "superseded_by_assessment_id": "DA-PAT-2026-0418-MED-APIXABAN-C1-V2"
+              },
+              {
+                "assessment_id": "DA-PAT-2026-0418-MED-APIXABAN-C1-V2",
+                "version": 2,
+                "status": "saved",
+                "superseded_by_assessment_id": null
+              }
+            ],
+            "superseded_assessment_id": "DA-PAT-2026-0418-MED-APIXABAN-C1-V1"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_state",
+              "message": "assessment is not the current saved head",
+              "field": "assessment_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_dosing_assessment",
+      "goal": "Terminally void the current assessment head while preserving it for audit and allowing a fresh chain.",
+      "behavior": "assessment_id must be the current saved head for its patient and medication. reason is required. Sets status voided, voided_reason and voided_at; current_id becomes null unless another saved head exists, which should not happen. The voided version remains readable and immutable. A later save_dosing_assessment starts a new chain at version 1 with a new chain_id. Refuses superseded, voided or non-head versions or a missing reason.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The current saved head assessment id.",
+          "name": "assessment_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required reason stored with the voided version.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "assessment": {
+              "assessment_id": "DA-PAT-2026-0418-MED-APIXABAN-C1-V2",
+              "status": "voided",
+              "voided_reason": "Entered against the wrong encounter",
+              "voided_at": "2026-07-20T10:15:00-07:00"
+            },
+            "current_id": null,
+            "chain": [
+              {
+                "assessment_id": "DA-PAT-2026-0418-MED-APIXABAN-C1-V2",
+                "version": 2,
+                "status": "voided",
+                "voided_reason": "Entered against the wrong encounter"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_state",
+              "message": "only a current saved head can be voided",
+              "field": "assessment_id"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

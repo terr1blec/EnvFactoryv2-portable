@@ -1,0 +1,2327 @@
+{
+  "env_name": "CallSheetOpt",
+  "registered": true,
+  "run_id": "20261213_211704_8fa26a06",
+  "outcome": "admitted",
+  "reason": "",
+  "iterations": 2,
+  "judge_rounds": 1,
+  "member_cases_used": 2,
+  "incomplete": false,
+  "code_sha256": "9dda5fab4f1ef38d81b14f00ae4628a1512d1009630fd47c361a6a932bbdcb85",
+  "finished_at": "2026-12-13T13:34:48Z",
+  "operation_id": "7edb4604e0ee44e2b4b33fa4c130b4f2",
+  "artifact": "ecosystem_pilot/envs/judges/CallSheetOpt.json",
+  "static_grade": {
+    "status": "unassessed",
+    "reason": "not_run"
+  },
+  "history": {
+    "version": 1,
+    "events": [
+      {
+        "sequence": 1,
+        "kind": "judge",
+        "judge_round": 1,
+        "iteration": 1,
+        "code_sha256": "9dda5fab4f1ef38d81b14f00ae4628a1512d1009630fd47c361a6a932bbdcb85",
+        "sketch_sha256": "41110a9cf1fb2db7b5e2ad6943b687b784f962a5340d77897204e4c9d74e58e7",
+        "default_state_sha256": "384ad740625ff24ad9eaaa6c7615a12c5be5f31c3ccaf6bc155541cdfe4795fd",
+        "status": "complete",
+        "incomplete": false,
+        "reason": "",
+        "decision": true,
+        "checklist": [
+          {
+            "id": "S1",
+            "decision": true
+          },
+          {
+            "id": "L1",
+            "decision": true
+          },
+          {
+            "id": "L2",
+            "decision": true
+          },
+          {
+            "id": "L3",
+            "decision": true
+          },
+          {
+            "id": "L4",
+            "decision": true
+          },
+          {
+            "id": "L5",
+            "decision": true
+          },
+          {
+            "id": "L6",
+            "decision": true
+          },
+          {
+            "id": "G1",
+            "decision": true
+          },
+          {
+            "id": "G2",
+            "decision": true
+          },
+          {
+            "id": "G3",
+            "decision": true
+          },
+          {
+            "id": "G4",
+            "decision": true
+          }
+        ],
+        "resolutions": [],
+        "detail": {
+          "decision": true,
+          "feedback": "",
+          "checklist_items": [
+            {
+              "id": "S1",
+              "decision": true,
+              "evidence": "Coherent single-operator console: seeded roster/policies/wraps/stripboard/Pier 9 window/budgets/plan v1 are all readable and [TRUNCATED]"
+            },
+            {
+              "id": "L1",
+              "decision": true,
+              "evidence": "All 17 tools produced legitimate successes from reachable state: reads (subjects, stripboard, plan v1, wraps, plans list, pol[TRUNCATED]"
+            },
+            {
+              "id": "L2",
+              "decision": true,
+              "evidence": "Lifecycle DRAFT→ISSUED→SUPERSEDED is fully escapable: v1 issued to v2, v2 stale after scene edit was refreshed by supersede t[TRUNCATED]"
+            },
+            {
+              "truncated_items": 8
+            }
+          ],
+          "truncated_fields": 8,
+          "truncated": true
+        },
+        "truncated": true
+      }
+    ]
+  },
+  "guidelines": [
+    "Rest is computed on absolute instants between the active WrapEvent.wrap_at and the plan call instant; superseding a wrap event marks every plan version citing the retired event in validation_snapshot.wrap_event_ids as evidence_stale, and only supersede_call_sheet_plan can issue a fresh citable version after revalidation.",
+    "CallSheetPlan history is append-only: save_call_sheet_plan creates DRAFT only, supersede_call_sheet_plan retires the target version to SUPERSEDED and issues the next version, and get/list/diff keep every prior version readable; a version already SUPERSEDED cannot be superseded again.",
+    "solve_shoot_schedule and validate_call_sheet_plan share the same hard constraints: each day scene exactly once, exterior GOLDEN_HOUR scenes wholly inside their LocationWindow with accepted sky and wind at or below wind_limit_kt, and each cast call at least the union minimum after its governing active wrap; the solver returns a proposal without writing.",
+    "compute_daily_budget_burn derives cast overtime from call-to-wrap spans and adds forced-call penalties as a separate line; changing a StripboardScene used by an ISSUED plan or correcting its wrap marks that plan evidence_stale without altering its stored snapshot, so the plan must be superseded before downstream citation."
+  ],
+  "draft_sketch": {
+    "name": "CallSheetOpt",
+    "description": "Unit production manager console for PROD-2026-NOCTURNE at Pacific Frame Studios. Records cast and crew wraps, checks SAG-AFTRA turnaround, evaluates Pier 9 daylight and weather windows, solves and versions Day 19 call-sheet plans, and computes daily budget burn and overtime.",
+    "domain": "film",
+    "entities": [
+      {
+        "name": "ScheduleSubject",
+        "role": "The fixed cast and crew roster whose rest is measured and whose day and overtime rates are budgeted.",
+        "visibility": "direct",
+        "lifecycle": "Seeded for PROD-2026-NOCTURNE and read by list_schedule_subjects; referenced by WrapEvent, StripboardScene.cast_required, CallSheetPlan.calls and budget calculations. No tool creates or edits subjects. Opening roster includes CAST-101 Julian Mercer, CAST, SAG-AFTRA, day rate 8400.00 USD, OT 1050.00 USD/hr; CREW-CAM-01, CREW-SND-01 and CREW-GAF-01 are IATSE crew leads.",
+        "fields": [
+          {
+            "name": "subject_id",
+            "type": "string",
+            "description": "Stable identifier such as CAST-101 or CREW-CAM-01."
+          },
+          {
+            "name": "display_name",
+            "type": "string",
+            "description": "Human-readable name used in notices and plan readbacks."
+          },
+          {
+            "name": "kind",
+            "type": "string",
+            "description": "CAST or CREW; only CAST may appear in StripboardScene.cast_required, while CREW day rates establish the crew baseline."
+          },
+          {
+            "name": "union_code",
+            "type": "string",
+            "description": "SAG-AFTRA, IATSE or NON_UNION; selects the governing TurnaroundPolicy."
+          },
+          {
+            "name": "day_rate_amount",
+            "type": "string",
+            "description": "Contractual day rate in USD with 2 decimal places; used in cast and crew cost."
+          },
+          {
+            "name": "ot_hourly_rate_amount",
+            "type": "string",
+            "description": "Contractual overtime hourly rate in USD with 2 decimal places; used directly, never multiplied by 1.5."
+          },
+          {
+            "name": "production_id",
+            "type": "string",
+            "description": "Production identifier, PROD-2026-NOCTURNE for the opening roster."
+          }
+        ]
+      },
+      {
+        "name": "WrapEvent",
+        "role": "The authoritative record of when a subject stopped working, used to measure rest before the next call.",
+        "visibility": "direct",
+        "lifecycle": "record_wrap_event creates an ACTIVE event or supersedes an active event with a correction; list_wrap_events reads active and superseded events. Opening WRAP-0001 is ACTIVE for CAST-101, DAY-18, wrap_at 2026-08-10T02:30:00-07:00, location LOC-PIER9, source FIRST_AD_REPORT. Crew lead wraps are also seeded. A correction retires the cited event and marks every plan version whose validation_snapshot cites it evidence_stale.",
+        "fields": [
+          {
+            "name": "wrap_event_id",
+            "type": "string",
+            "description": "Deterministic identifier assigned in sequence, e.g. WRAP-0001."
+          },
+          {
+            "name": "subject_id",
+            "type": "string",
+            "description": "The cast or crew subject who wrapped."
+          },
+          {
+            "name": "production_id",
+            "type": "string",
+            "description": "Production identifier."
+          },
+          {
+            "name": "work_day_code",
+            "type": "string",
+            "description": "Production work day, e.g. DAY-18."
+          },
+          {
+            "name": "wrap_at",
+            "type": "string",
+            "description": "Timezone-aware ISO 8601 instant of wrap, e.g. 2026-08-10T02:30:00-07:00."
+          },
+          {
+            "name": "location_id",
+            "type": "string",
+            "description": "Location where the wrap was recorded, e.g. LOC-PIER9 or LOC-STAGE-B."
+          },
+          {
+            "name": "source",
+            "type": "string",
+            "description": "FIRST_AD_REPORT, DAILY_PRODUCTION_REPORT or CORRECTION."
+          },
+          {
+            "name": "recorded_at",
+            "type": "string",
+            "description": "Timezone-aware instant the event entered this console."
+          },
+          {
+            "name": "status",
+            "type": "string",
+            "description": "ACTIVE or SUPERSEDED; only one ACTIVE event per subject and work day."
+          },
+          {
+            "name": "supersedes_wrap_event_id",
+            "type": "string",
+            "description": "The retired event this correction replaces, or null for an original event; may correct a mistaken subject as well as a time."
+          },
+          {
+            "name": "superseded_by_wrap_event_id",
+            "type": "string",
+            "description": "The correction that retired this event, or null while ACTIVE."
+          }
+        ]
+      },
+      {
+        "name": "StripboardScene",
+        "role": "The schedulable scene unit carrying location, day/night/golden-hour requirement, duration and cast requirements.",
+        "visibility": "direct",
+        "lifecycle": "Seeded for DAY-19 and readable with get_stripboard; upsert_stripboard_scene creates or updates scenes. Opening SCN-42 is INT at LOC-STAGE-B, ANY time of day, setup 30 minutes, shoot 90 minutes, no cast required and not weather dependent. Opening SCN-45 is EXT at LOC-PIER9, GOLDEN_HOUR, setup 45 minutes, shoot 60 minutes, requires CAST-101 and is weather dependent. Changing a scene used by an ISSUED plan marks that plan evidence_stale.",
+        "fields": [
+          {
+            "name": "scene_id",
+            "type": "string",
+            "description": "Scene identifier such as SCN-42 or SCN-45."
+          },
+          {
+            "name": "production_id",
+            "type": "string",
+            "description": "Production identifier."
+          },
+          {
+            "name": "work_day_code",
+            "type": "string",
+            "description": "Work day the scene belongs to, e.g. DAY-19."
+          },
+          {
+            "name": "location_id",
+            "type": "string",
+            "description": "Location or stage identifier."
+          },
+          {
+            "name": "int_ext",
+            "type": "string",
+            "description": "INT or EXT."
+          },
+          {
+            "name": "tod_requirement",
+            "type": "string",
+            "description": "GOLDEN_HOUR, DAY, NIGHT or ANY."
+          },
+          {
+            "name": "setup_minutes",
+            "type": "integer",
+            "description": "Setup time in whole minutes."
+          },
+          {
+            "name": "shoot_minutes",
+            "type": "integer",
+            "description": "Shoot time in whole minutes."
+          },
+          {
+            "name": "cast_required",
+            "type": "array",
+            "description": "Array of ScheduleSubject ids required on set; SCN-42 intentionally excludes CAST-101."
+          },
+          {
+            "name": "weather_dependent",
+            "type": "boolean",
+            "description": "Whether exterior weather and daylight window feasibility must be checked."
+          },
+          {
+            "name": "updated_at",
+            "type": "string",
+            "description": "Timezone-aware instant of the latest upsert."
+          }
+        ]
+      },
+      {
+        "name": "LocationWindow",
+        "role": "The scouted daylight, sky and wind window that an exterior golden-hour scene must fit.",
+        "visibility": "direct",
+        "lifecycle": "Seeded scout record read by get_stripboard and evaluate_shoot_weather_window. Opening LOC-PIER9 is Pier 9 — San Pedro for 2026-08-10, window 17:30 to 19:45 local, CLEAR sky, 9.0 kt wind, 15.0 kt operating limit, daylight dependent. No tool creates or edits windows.",
+        "fields": [
+          {
+            "name": "location_id",
+            "type": "string",
+            "description": "Location identifier, e.g. LOC-PIER9."
+          },
+          {
+            "name": "name",
+            "type": "string",
+            "description": "Human-readable location name."
+          },
+          {
+            "name": "production_id",
+            "type": "string",
+            "description": "Production identifier."
+          },
+          {
+            "name": "date_local",
+            "type": "string",
+            "description": "Local calendar date in YYYY-MM-DD form."
+          },
+          {
+            "name": "window_start_local",
+            "type": "string",
+            "description": "Local window start in HH:MM, e.g. 17:30."
+          },
+          {
+            "name": "window_end_local",
+            "type": "string",
+            "description": "Local window end in HH:MM, e.g. 19:45."
+          },
+          {
+            "name": "sky",
+            "type": "string",
+            "description": "CLEAR, PARTLY_CLOUDY, OVERCAST, RAIN or WIND."
+          },
+          {
+            "name": "wind_kt",
+            "type": "string",
+            "description": "Stored wind speed in knots with 1 decimal place, e.g. 9.0; any mph source is converted once at capture."
+          },
+          {
+            "name": "wind_limit_kt",
+            "type": "string",
+            "description": "Local rigging operating limit in knots, e.g. 15.0."
+          },
+          {
+            "name": "temp_f",
+            "type": "string",
+            "description": "Optional forecast temperature in Fahrenheit."
+          },
+          {
+            "name": "is_daylight_dependent",
+            "type": "boolean",
+            "description": "Whether the scene must fit the daylight/golden-hour window."
+          },
+          {
+            "name": "source_note",
+            "type": "string",
+            "description": "Scout provenance note; field lineage is NWS forecast fields and NOAA golden-hour convention, but no live service is called."
+          },
+          {
+            "name": "recorded_at",
+            "type": "string",
+            "description": "Timezone-aware instant the scout window was recorded."
+          }
+        ]
+      },
+      {
+        "name": "CallSheetPlan",
+        "role": "The versioned Day 19 call-sheet artifact that downstream consoles cite by plan id and version.",
+        "visibility": "direct",
+        "lifecycle": "Opening CS-2026-0810-A version 1 is DRAFT with CAST-101 called at 13:00 and scene order SCN-45 then SCN-42. save_call_sheet_plan creates DRAFT versions only; supersede_call_sheet_plan retires the target version to SUPERSEDED and creates the next ISSUED version with a validation snapshot. get_call_sheet_plan, list_call_sheet_plans and diff_call_sheet_plans read all versions; prior versions remain readable.",
+        "fields": [
+          {
+            "name": "plan_id",
+            "type": "string",
+            "description": "Plan family identifier, e.g. CS-2026-0810-A."
+          },
+          {
+            "name": "version",
+            "type": "integer",
+            "description": "Monotonic version within the plan family, starting at 1."
+          },
+          {
+            "name": "production_id",
+            "type": "string",
+            "description": "Production identifier."
+          },
+          {
+            "name": "work_day_code",
+            "type": "string",
+            "description": "Work day, DAY-19 for the opening plan."
+          },
+          {
+            "name": "date_local",
+            "type": "string",
+            "description": "Local calendar date of the work day, 2026-08-10."
+          },
+          {
+            "name": "status",
+            "type": "string",
+            "description": "DRAFT, ISSUED or SUPERSEDED."
+          },
+          {
+            "name": "scene_order",
+            "type": "array",
+            "description": "Ordered array of scene ids; every day scene appears exactly once in a valid plan."
+          },
+          {
+            "name": "calls",
+            "type": "array",
+            "description": "Array of objects with subject_id, call_local HH:MM, derived estimated_wrap_local HH:MM, location_id and scene_ids; call_local is the subject report time including makeup and wardrobe."
+          },
+          {
+            "name": "forced_call_penalties",
+            "type": "array",
+            "description": "Array of acknowledged forced-call objects with subject_id, shortfall_hours, penalty_amount and basis; empty for compliant versions."
+          },
+          {
+            "name": "supersedes_version",
+            "type": "integer",
+            "description": "The version this one replaced, or null for an original draft."
+          },
+          {
+            "name": "reason",
+            "type": "string",
+            "description": "Business justification retained for the version."
+          },
+          {
+            "name": "issued_at",
+            "type": "string",
+            "description": "Timezone-aware instant the version became ISSUED, or null for DRAFT."
+          },
+          {
+            "name": "evidence_stale",
+            "type": "boolean",
+            "description": "True when a cited wrap event or scene master changed after this version was snapshotted; stale versions remain readable but are not citable."
+          },
+          {
+            "name": "validation_snapshot",
+            "type": "object",
+            "description": "Stored validation evidence including rest_hours_by_subject, wrap_event_ids, window_fits and total_amount."
+          },
+          {
+            "name": "created_at",
+            "type": "string",
+            "description": "Timezone-aware instant the version was created."
+          }
+        ]
+      },
+      {
+        "name": "ProductionBudgetDay",
+        "role": "The committed day-level budget envelope against which a plan's cast, crew, location, other, overtime and forced-call costs are burned.",
+        "visibility": "direct",
+        "lifecycle": "Seeded for DAY-18 and DAY-19 and read by compute_daily_budget_burn. Opening DAY-18 budget 30000.00 USD with cast 13125.00, crew 2700.00, location 6000.00 and other 9000.00; DAY-19 budget 32000.00 USD with cast 8400.00, crew 2700.00, location 6500.00 and other 9800.00. No write tool changes budgets.",
+        "fields": [
+          {
+            "name": "production_id",
+            "type": "string",
+            "description": "Production identifier."
+          },
+          {
+            "name": "work_day_code",
+            "type": "string",
+            "description": "Work day, DAY-18 or DAY-19."
+          },
+          {
+            "name": "date_local",
+            "type": "string",
+            "description": "Local calendar date."
+          },
+          {
+            "name": "budget_amount",
+            "type": "string",
+            "description": "Committed day budget in USD with 2 decimal places."
+          },
+          {
+            "name": "cast_cost_amount",
+            "type": "string",
+            "description": "Baseline cast cost in USD; with a plan, compute_daily_budget_burn derives cast cost from called subjects and overtime instead."
+          },
+          {
+            "name": "crew_cost_amount",
+            "type": "string",
+            "description": "Crew baseline in USD, established from the crew-lead day rates."
+          },
+          {
+            "name": "location_cost_amount",
+            "type": "string",
+            "description": "Location and stage cost in USD."
+          },
+          {
+            "name": "other_cost_amount",
+            "type": "string",
+            "description": "Other committed day costs in USD."
+          },
+          {
+            "name": "rate_notes",
+            "type": "string",
+            "description": "Rate provenance note; fringes are not defaulted and enter only when explicitly stated."
+          }
+        ]
+      },
+      {
+        "name": "TurnaroundPolicy",
+        "role": "The read-only union rest obligation and penalty basis used by turnaround checks and the solver.",
+        "visibility": "direct",
+        "lifecycle": "Seeded reference record read by get_turnaround_policy and consumed by check_turnaround_violations, solve_shoot_schedule and validate_call_sheet_plan. SAG-AFTRA has min_rest_hours 12.00 and verified true for the rest rule; IATSE has 10.00 and verified false; NON_UNION has 0.00. No tool edits policy.",
+        "fields": [
+          {
+            "name": "union_code",
+            "type": "string",
+            "description": "SAG-AFTRA, IATSE or NON_UNION."
+          },
+          {
+            "name": "min_rest_hours",
+            "type": "string",
+            "description": "Minimum rest in decimal hours to 2 decimal places; 12.00 for SAG-AFTRA."
+          },
+          {
+            "name": "penalty_basis",
+            "type": "string",
+            "description": "Simulator policy for a forced call: one day rate plus shortfall hours at the OT hourly rate."
+          },
+          {
+            "name": "applies_to",
+            "type": "string",
+            "description": "Subjects to which the policy applies, e.g. CAST."
+          },
+          {
+            "name": "source_citation",
+            "type": "string",
+            "description": "SAG-AFTRA TV/Theatrical Agreement turnaround citation; forced-call formula is labelled simulator policy."
+          },
+          {
+            "name": "verified",
+            "type": "boolean",
+            "description": "Whether the rest obligation is verified; the forced-call penalty formula remains a simulator approximation."
+          }
+        ]
+      }
+    ],
+    "tools": [
+      {
+        "name": "list_schedule_subjects",
+        "goal": "Discover the fixed cast and crew roster and rates used by turnaround and budget calculations.",
+        "behavior": "Read-only. Validates the production exists and returns every ScheduleSubject for it ordered by subject_id, including id, display name, kind, union code and USD rate strings. Unknown production returns a refusal and changes nothing.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "production_id",
+            "type": "string",
+            "description": "Production identifier, PROD-2026-NOCTURNE.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "production_id": "PROD-2026-NOCTURNE",
+              "subjects": [
+                {
+                  "subject_id": "CAST-101",
+                  "display_name": "Julian Mercer",
+                  "kind": "CAST",
+                  "union_code": "SAG-AFTRA",
+                  "day_rate_amount": "8400.00",
+                  "ot_hourly_rate_amount": "1050.00"
+                }
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "NOT_FOUND",
+                "message": "Production not found",
+                "field": "production_id"
+              },
+              "success": false
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_call_sheet_plan",
+        "goal": "Read a specific call-sheet plan version, or the latest version, to obtain the draft 13:00 call and later prove the issued 14:30 version.",
+        "behavior": "Read-only. Returns the plan version requested by plan_id and version; when version is omitted, returns the latest version. The response includes status, scene_order, calls with derived estimated_wrap_local, forced_call_penalties, supersedes_version, reason, issued_at, evidence_stale, validation_snapshot and created_at. Unknown plan or version returns a NOT_FOUND refusal.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "plan_id",
+            "type": "string",
+            "description": "Plan family identifier, e.g. CS-2026-0810-A.",
+            "required": true
+          },
+          {
+            "name": "version",
+            "type": "integer",
+            "description": "Plan version; omitted means the latest version.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "plan_id": "CS-2026-0810-A",
+              "version": 1,
+              "production_id": "PROD-2026-NOCTURNE",
+              "work_day_code": "DAY-19",
+              "date_local": "2026-08-10",
+              "status": "DRAFT",
+              "scene_order": [
+                "SCN-45",
+                "SCN-42"
+              ],
+              "calls": [
+                {
+                  "subject_id": "CAST-101",
+                  "call_local": "13:00",
+                  "estimated_wrap_local": "19:15",
+                  "location_id": "LOC-PIER9",
+                  "scene_ids": [
+                    "SCN-45"
+                  ]
+                }
+              ],
+              "forced_call_penalties": [],
+              "supersedes_version": null,
+              "reason": "Original draft Day 19 call sheet",
+              "issued_at": null,
+              "evidence_stale": false,
+              "validation_snapshot": {
+                "rest_hours_by_subject": {
+                  "CAST-101": "10.50"
+                },
+                "wrap_event_ids": {
+                  "CAST-101": "WRAP-0001"
+                },
+                "window_fits": [
+                  {
+                    "location_id": "LOC-PIER9",
+                    "fits": true,
+                    "slot_start_local": "17:30",
+                    "slot_end_local": "19:15"
+                  }
+                ],
+                "total_amount": "27400.00"
+              },
+              "created_at": "2026-08-09T18:00:00-07:00"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "NOT_FOUND",
+                "message": "Plan version not found",
+                "field": "version"
+              },
+              "success": false
+            }
+          }
+        ]
+      },
+      {
+        "name": "list_call_sheet_plans",
+        "goal": "Discover plan families and versions created or issued for a production and work day.",
+        "behavior": "Read-only. Returns summary rows for the production ordered by plan_id ascending and version descending, optionally filtered by work_day_code and status. Invalid status or unknown production returns a refusal. Rows expose plan_id, version, status, work_day_code, date_local, evidence_stale and issued_at.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "production_id",
+            "type": "string",
+            "description": "Production identifier.",
+            "required": true
+          },
+          {
+            "name": "work_day_code",
+            "type": "string",
+            "description": "Optional work-day filter, e.g. DAY-19.",
+            "required": false
+          },
+          {
+            "name": "status",
+            "type": "string",
+            "description": "Optional status filter: DRAFT, ISSUED or SUPERSEDED.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "plans": [
+                {
+                  "plan_id": "CS-2026-0810-A",
+                  "version": 1,
+                  "status": "DRAFT",
+                  "work_day_code": "DAY-19",
+                  "date_local": "2026-08-10",
+                  "evidence_stale": false,
+                  "issued_at": null
+                }
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "VALIDATION_ERROR",
+                "message": "Unknown status filter",
+                "field": "status"
+              },
+              "success": false
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_stripboard",
+        "goal": "Read the day's schedulable scenes and the location windows needed to judge exterior golden-hour feasibility.",
+        "behavior": "Read-only. Returns scenes for the production and work day ordered by scene_id, plus all LocationWindow records for locations referenced by those scenes. Scene rows include setup and shoot minutes, cast_required, tod_requirement and weather_dependent; window rows include start/end local times, sky, wind_kt and wind_limit_kt. A missing day returns a NOT_FOUND refusal.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "production_id",
+            "type": "string",
+            "description": "Production identifier.",
+            "required": true
+          },
+          {
+            "name": "work_day_code",
+            "type": "string",
+            "description": "Work day, e.g. DAY-19.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "production_id": "PROD-2026-NOCTURNE",
+              "work_day_code": "DAY-19",
+              "scenes": [
+                {
+                  "scene_id": "SCN-42",
+                  "location_id": "LOC-STAGE-B",
+                  "int_ext": "INT",
+                  "tod_requirement": "ANY",
+                  "setup_minutes": 30,
+                  "shoot_minutes": 90,
+                  "cast_required": [],
+                  "weather_dependent": false
+                },
+                {
+                  "scene_id": "SCN-45",
+                  "location_id": "LOC-PIER9",
+                  "int_ext": "EXT",
+                  "tod_requirement": "GOLDEN_HOUR",
+                  "setup_minutes": 45,
+                  "shoot_minutes": 60,
+                  "cast_required": [
+                    "CAST-101"
+                  ],
+                  "weather_dependent": true
+                }
+              ],
+              "location_windows": [
+                {
+                  "location_id": "LOC-PIER9",
+                  "name": "Pier 9 — San Pedro",
+                  "date_local": "2026-08-10",
+                  "window_start_local": "17:30",
+                  "window_end_local": "19:45",
+                  "sky": "CLEAR",
+                  "wind_kt": "9.0",
+                  "wind_limit_kt": "15.0",
+                  "temp_f": "68",
+                  "is_daylight_dependent": true
+                }
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "NOT_FOUND",
+                "message": "No stripboard for this work day",
+                "field": "work_day_code"
+              },
+              "success": false
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_turnaround_policy",
+        "goal": "Read the rest obligation and penalty basis for a union before checking a plan or solving a schedule.",
+        "behavior": "Read-only. Returns union_code, min_rest_hours, penalty_basis, applies_to, source_citation and verified. SAG-AFTRA returns 12.00 hours with the rest rule verified; IATSE returns 10.00 with verified false; NON_UNION returns 0.00. Unknown union_code returns a refusal.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "union_code",
+            "type": "string",
+            "description": "SAG-AFTRA, IATSE or NON_UNION.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "union_code": "SAG-AFTRA",
+              "min_rest_hours": "12.00",
+              "penalty_basis": "simulator_policy: one day rate plus shortfall hours at the OT hourly rate",
+              "applies_to": "CAST",
+              "source_citation": "SAG-AFTRA TV/Theatrical Agreement turnaround; forced-call formula is a simulator approximation",
+              "verified": true
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "NOT_FOUND",
+                "message": "Unknown union policy",
+                "field": "union_code"
+              },
+              "success": false
+            }
+          }
+        ]
+      },
+      {
+        "name": "record_wrap_event",
+        "goal": "Capture or correct a subject's wrap time so rest is measured from authoritative recorded instants rather than wall-clock strings.",
+        "behavior": "Writes a new WrapEvent with the next deterministic WRAP-nnnn id. The subject, production and work day must exist; wrap_at must be timezone-aware and not later than current_time. If an ACTIVE event already exists for the new event's subject and work day without supersedes_wrap_event_id, the call is refused. A superseding event may cite an ACTIVE event for the same or a different subject to correct a wrong subject; the cited event becomes SUPERSEDED and its superseded_by_wrap_event_id is set. Every plan version whose validation_snapshot.wrap_event_ids cites the retired event is marked evidence_stale. The call is atomic on refusal and returns the new event plus stale_plan_versions.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "subject_id",
+            "type": "string",
+            "description": "ScheduleSubject id, e.g. CAST-101.",
+            "required": true
+          },
+          {
+            "name": "work_day_code",
+            "type": "string",
+            "description": "Work day being wrapped, e.g. DAY-18.",
+            "required": true
+          },
+          {
+            "name": "wrap_at",
+            "type": "string",
+            "description": "Timezone-aware ISO 8601 wrap instant, e.g. 2026-08-10T02:30:00-07:00.",
+            "required": true,
+            "format": "date-time"
+          },
+          {
+            "name": "location_id",
+            "type": "string",
+            "description": "Location where the wrap occurred, e.g. LOC-PIER9.",
+            "required": true
+          },
+          {
+            "name": "source",
+            "type": "string",
+            "description": "FIRST_AD_REPORT, DAILY_PRODUCTION_REPORT or CORRECTION.",
+            "required": true
+          },
+          {
+            "name": "supersedes_wrap_event_id",
+            "type": "string",
+            "description": "Optional ACTIVE event being corrected; omitted for an original wrap.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "wrap_event_id": "WRAP-0005",
+              "subject_id": "CAST-101",
+              "production_id": "PROD-2026-NOCTURNE",
+              "work_day_code": "DAY-18",
+              "wrap_at": "2026-08-10T02:45:00-07:00",
+              "location_id": "LOC-PIER9",
+              "source": "CORRECTION",
+              "recorded_at": "2026-08-10T09:00:00-07:00",
+              "status": "ACTIVE",
+              "supersedes_wrap_event_id": "WRAP-0001",
+              "superseded_by_wrap_event_id": null,
+              "stale_plan_versions": [
+                {
+                  "plan_id": "CS-2026-0810-A",
+                  "version": 1
+                },
+                {
+                  "plan_id": "CS-2026-0810-A",
+                  "version": 2
+                }
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "CONFLICT",
+                "message": "Active wrap already exists for this subject and work day",
+                "field": "subject_id"
+              },
+              "success": false
+            }
+          }
+        ]
+      },
+      {
+        "name": "list_wrap_events",
+        "goal": "Discover recorded wraps, their active or superseded status, and correction lineage.",
+        "behavior": "Read-only. Returns wrap events for the production ordered by wrap_event_id ascending, optionally filtered by subject_id and work_day_code. Both ACTIVE and SUPERSEDED events are returned with supersedes/superseded_by links so corrections remain readable. Unknown production or subject returns a refusal.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "production_id",
+            "type": "string",
+            "description": "Production identifier.",
+            "required": true
+          },
+          {
+            "name": "subject_id",
+            "type": "string",
+            "description": "Optional subject filter.",
+            "required": false
+          },
+          {
+            "name": "work_day_code",
+            "type": "string",
+            "description": "Optional work-day filter.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "wrap_events": [
+                {
+                  "wrap_event_id": "WRAP-0001",
+                  "subject_id": "CAST-101",
+                  "work_day_code": "DAY-18",
+                  "wrap_at": "2026-08-10T02:30:00-07:00",
+                  "location_id": "LOC-PIER9",
+                  "source": "FIRST_AD_REPORT",
+                  "recorded_at": "2026-08-10T03:10:00-07:00",
+                  "status": "ACTIVE",
+                  "supersedes_wrap_event_id": null,
+                  "superseded_by_wrap_event_id": null
+                }
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "NOT_FOUND",
+                "message": "Unknown production or subject",
+                "field": "subject_id"
+              },
+              "success": false
+            }
+          }
+        ]
+      },
+      {
+        "name": "check_turnaround_violations",
+        "goal": "Report whether each called subject has the union minimum rest between the governing active wrap and the plan's call instant.",
+        "behavior": "Read-only. Loads the requested plan version, or latest if omitted. For each called subject with an ACTIVE governing wrap at or before the call instant and a different work_day_code, computes rest_hours to 2 decimal places on absolute instants, compares against the union min_rest_hours, and reports shortfall and simulator-policy penalty exposure: one day rate plus shortfall hours at the OT hourly rate. A call with exactly 12.00 hours is compliant. Returns compliant, citable, evidence_stale, checked calls, violations and unverified_subjects. Unknown plan version returns a refusal. The opening v1 reports CAST-101 at 10.50 hours, shortfall 1.50 and penalty exposure 9975.00.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "plan_id",
+            "type": "string",
+            "description": "Plan family identifier.",
+            "required": true
+          },
+          {
+            "name": "version",
+            "type": "integer",
+            "description": "Plan version; omitted means latest.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "plan_id": "CS-2026-0810-A",
+              "version": 1,
+              "compliant": false,
+              "citable": false,
+              "evidence_stale": false,
+              "violations": [
+                {
+                  "subject_id": "CAST-101",
+                  "display_name": "Julian Mercer",
+                  "union_code": "SAG-AFTRA",
+                  "governing_wrap_event_id": "WRAP-0001",
+                  "work_day_code": "DAY-18",
+                  "wrap_at": "2026-08-10T02:30:00-07:00",
+                  "call_local": "13:00",
+                  "call_at": "2026-08-10T13:00:00-07:00",
+                  "rest_hours": "10.50",
+                  "required_hours": "12.00",
+                  "shortfall_hours": "1.50",
+                  "compliant": false,
+                  "penalty_exposure_amount": "9975.00",
+                  "penalty_basis": "simulator_policy"
+                }
+              ],
+              "calls": [
+                {
+                  "subject_id": "CAST-101",
+                  "rest_hours": "10.50",
+                  "compliant": false
+                }
+              ],
+              "unverified_subjects": []
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "NOT_FOUND",
+                "message": "Plan version not found",
+                "field": "version"
+              },
+              "success": false
+            }
+          }
+        ]
+      },
+      {
+        "name": "evaluate_shoot_weather_window",
+        "goal": "Test whether a proposed exterior slot fits the scouted Pier 9 daylight, sky and wind window.",
+        "behavior": "Read-only. Looks up the LocationWindow for location_id and date_local; a missing window is refused. Converts proposed_start_local HH:MM and duration_minutes to a local slot and returns fits, minutes_inside_window, minutes_outside_window, sky_status, wind_status, window times, wind_kt, wind_limit_kt and blockers. CLEAR and PARTLY_CLOUDY are accepted sky states; OVERCAST, RAIN and WIND block. Wind is accepted when wind_kt is at or below wind_limit_kt. A slot must end on or before window_end_local. tod_requirement is GOLDEN_HOUR, DAY, NIGHT or ANY; NIGHT returns a NO_NIGHT_WINDOW blocker.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "location_id",
+            "type": "string",
+            "description": "LocationWindow id, e.g. LOC-PIER9.",
+            "required": true
+          },
+          {
+            "name": "date_local",
+            "type": "string",
+            "description": "Local calendar date, e.g. 2026-08-10.",
+            "required": true,
+            "format": "date"
+          },
+          {
+            "name": "proposed_start_local",
+            "type": "string",
+            "description": "Proposed local start time in HH:MM.",
+            "required": true
+          },
+          {
+            "name": "duration_minutes",
+            "type": "integer",
+            "description": "Whole minutes of setup plus shoot for the exterior scene.",
+            "required": true
+          },
+          {
+            "name": "tod_requirement",
+            "type": "string",
+            "description": "Optional GOLDEN_HOUR, DAY, NIGHT or ANY; omitted means ANY.",
+            "required": false,
+            "default": "ANY"
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "location_id": "LOC-PIER9",
+              "date_local": "2026-08-10",
+              "window_start_local": "17:30",
+              "window_end_local": "19:45",
+              "window_minutes": 135,
+              "slot_start_local": "17:30",
+              "slot_end_local": "19:15",
+              "minutes_inside_window": 105,
+              "minutes_outside_window": 0,
+              "sky": "CLEAR",
+              "sky_status": "ACCEPTED",
+              "wind_kt": "9.0",
+              "wind_limit_kt": "15.0",
+              "wind_status": "ACCEPTED",
+              "fits": true,
+              "blockers": []
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "NOT_FOUND",
+                "message": "No location window for this date",
+                "field": "location_id"
+              },
+              "success": false
+            }
+          }
+        ]
+      },
+      {
+        "name": "solve_shoot_schedule",
+        "goal": "Propose a deterministic Day 19 scene order and cast call that satisfies turnaround and the Pier 9 golden-hour window while minimizing cast call time and idle.",
+        "behavior": "Read-only proposal; never edits a plan. Loads the base plan version and its production/work day, then the full StripboardScene set. If more than 8 scenes are present, refuses with SCENE_LIMIT. Enumerates scene permutations in ascending scene_id lexicographic order and schedules each sequentially from crew_call_local. GOLDEN_HOUR exterior scenes start at the later of the prior scene end and window_start and must end by window_end with accepted sky and wind; cast-required scenes imply a cast call 180 minutes before the first such scene for that subject, a simulator constant for makeup/wardrobe. Hard constraints require every scene exactly once, all window fits, and each cast call at or after active wrap plus union min_rest_hours. The selected tuple is earliest compliant cast call, then minimum total cast idle minutes, then ascending scene order. Returns feasible with scene_order, calls, rest_hours_by_subject, window_fits, cast_idle_minutes, overtime_hours_by_subject and blockers; infeasible is a successful response with feasible false, empty scene_order and calls, and per-constraint blockers.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "plan_id",
+            "type": "string",
+            "description": "Base plan family, e.g. CS-2026-0810-A.",
+            "required": true
+          },
+          {
+            "name": "base_version",
+            "type": "integer",
+            "description": "Base version; omitted means latest.",
+            "required": false
+          },
+          {
+            "name": "crew_call_local",
+            "type": "string",
+            "description": "Crew day start in local HH:MM; default 07:00.",
+            "required": false,
+            "default": "07:00"
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "feasible": true,
+              "base_plan_id": "CS-2026-0810-A",
+              "base_version": 1,
+              "work_day_code": "DAY-19",
+              "scene_order": [
+                "SCN-42",
+                "SCN-45"
+              ],
+              "calls": [
+                {
+                  "subject_id": "CAST-101",
+                  "call_local": "14:30",
+                  "call_at": "2026-08-10T14:30:00-07:00",
+                  "estimated_wrap_local": "19:15",
+                  "location_id": "LOC-PIER9",
+                  "scene_ids": [
+                    "SCN-45"
+                  ]
+                }
+              ],
+              "rest_hours_by_subject": {
+                "CAST-101": "12.00"
+              },
+              "window_fits": [
+                {
+                  "scene_id": "SCN-45",
+                  "location_id": "LOC-PIER9",
+                  "slot_start_local": "17:30",
+                  "slot_end_local": "19:15",
+                  "window_start_local": "17:30",
+                  "window_end_local": "19:45",
+                  "minutes_inside_window": 105,
+                  "fits": true
+                }
+              ],
+              "cast_idle_minutes": {
+                "CAST-101": 0
+              },
+              "overtime_hours_by_subject": {
+                "CAST-101": "0.00"
+              },
+              "blockers": []
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "SCENE_LIMIT",
+                "message": "Solver supports at most 8 scenes",
+                "field": "plan_id"
+              },
+              "success": false
+            }
+          }
+        ]
+      },
+      {
+        "name": "validate_call_sheet_plan",
+        "goal": "Dry-run the same turnaround, window, coverage, ordering and cost gate used before a draft is saved or an issued plan is superseded.",
+        "behavior": "Read-only. In stored mode, plan_id is supplied and the stored version is validated; draft fields must be omitted. In draft mode, plan_id is omitted and production_id, work_day_code, date_local, scene_order and calls are required. Checks every day scene exactly once, known subjects, each call's scenes belonging to the subject's cast_required, derived call-to-wrap ordering, exterior golden-hour fit against LocationWindow with accepted sky and wind, and turnaround against active wraps. Returns valid, checks, violations, window_fits, coverage and cost_preview. Business-invalid content is a successful valid false response; malformed mode, unknown plan or unknown scene is a refusal.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "plan_id",
+            "type": "string",
+            "description": "Stored plan family to validate; omit for draft mode.",
+            "required": false
+          },
+          {
+            "name": "version",
+            "type": "integer",
+            "description": "Stored version; omitted means latest.",
+            "required": false
+          },
+          {
+            "name": "production_id",
+            "type": "string",
+            "description": "Draft-mode production id.",
+            "required": false
+          },
+          {
+            "name": "work_day_code",
+            "type": "string",
+            "description": "Draft-mode work day.",
+            "required": false
+          },
+          {
+            "name": "date_local",
+            "type": "string",
+            "description": "Draft-mode local date.",
+            "required": false,
+            "format": "date"
+          },
+          {
+            "name": "scene_order",
+            "type": "array",
+            "description": "Draft-mode ordered scene ids; every day scene exactly once.",
+            "required": false
+          },
+          {
+            "name": "calls",
+            "type": "array",
+            "description": "Draft-mode array of call objects with subject_id, call_local, location_id and scene_ids.",
+            "required": false
+          },
+          {
+            "name": "crew_call_local",
+            "type": "string",
+            "description": "Crew day start used to derive exterior slots; default 07:00.",
+            "required": false,
+            "default": "07:00"
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "valid": false,
+              "mode": "stored",
+              "plan_id": "CS-2026-0810-A",
+              "version": 1,
+              "checks": {
+                "scene_coverage": true,
+                "call_ordering": true,
+                "turnaround": false,
+                "weather_windows": true,
+                "cost": true
+              },
+              "violations": [
+                {
+                  "subject_id": "CAST-101",
+                  "type": "TURNAROUND",
+                  "message": "rest 10.50h is below required 12.00h",
+                  "shortfall_hours": "1.50"
+                }
+              ],
+              "window_fits": [
+                {
+                  "scene_id": "SCN-45",
+                  "location_id": "LOC-PIER9",
+                  "fits": true,
+                  "slot_start_local": "17:30",
+                  "slot_end_local": "19:15"
+                }
+              ],
+              "coverage": {
+                "missing": [],
+                "duplicate": [],
+                "unknown": []
+              },
+              "cost_preview": {
+                "total_amount": "27400.00",
+                "ot_hours_by_subject": {
+                  "CAST-101": "0.00"
+                }
+              }
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "VALIDATION_ERROR",
+                "message": "Draft mode requires scene_order and calls",
+                "field": "scene_order"
+              },
+              "success": false
+            }
+          }
+        ]
+      },
+      {
+        "name": "evaluate_production_formula",
+        "goal": "Evaluate caller-supplied budget or hours arithmetic deterministically with Decimal, without identifiers, calls or implicit fringes.",
+        "behavior": "Parses a safe arithmetic expression containing numeric literals, parentheses, unary plus/minus, binary + - * / % **, comparisons and the ternary form a if condition else b. Names, attributes, calls, imports, lambdas and subscripts are refused. Division by zero, non-finite results, absolute exponents over 20 and results above 1e18 are refused. Evaluation uses Decimal precision 28 with no binary floating point. Returns value as a plain decimal string, result_type, unit, operands and normalized_expression. USD, hours and minutes units format to 2 decimal places with ROUND_HALF_UP after unrounded evaluation; dimensionless does not force a scale.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "expression",
+            "type": "string",
+            "description": "Expression such as 8400.00 + 1050.00 * 2 + 0.20 * 8400.00; maximum 500 characters.",
+            "required": true
+          },
+          {
+            "name": "unit",
+            "type": "string",
+            "description": "USD, hours, minutes or dimensionless; default dimensionless.",
+            "required": false,
+            "default": "dimensionless"
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "expression": "8400.00 + 1050.00 * 2 + 0.20 * 8400.00",
+              "value": "12180.00",
+              "result_type": "number",
+              "unit": "USD",
+              "operands": [
+                "8400.00",
+                "1050.00",
+                "2",
+                "0.20",
+                "8400.00"
+              ],
+              "normalized_expression": "8400.00 + (1050.00 * 2) + (0.20 * 8400.00)"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "VALIDATION_ERROR",
+                "message": "Division by zero",
+                "field": "expression"
+              },
+              "success": false
+            }
+          }
+        ]
+      },
+      {
+        "name": "compute_daily_budget_burn",
+        "goal": "Compute the day's cast, crew, location, other, overtime and forced-call cost, variance against budget, and burn per hour for a plan version.",
+        "behavior": "Read-only. With a plan supplied, derives cast_cost_amount from unique called CAST subjects' day rates plus overtime, where overtime is max(0, call-to-derived-wrap hours minus 8.00) multiplied by each subject's OT hourly rate. Crew cost is the sum of CREW day rates on the roster; location and other come from ProductionBudgetDay. Forced-call penalties appear as a separate line and are never netted into cast cost. Without a plan, uses the budget day baseline. Returns all cost components, ot_hours_by_subject, forced_call_penalties, total_amount, budget_amount, variance_amount, planned_hours, burn_per_hour, prior_version_delta_amount and rate_notes. Unknown budget day or plan version returns a refusal.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "production_id",
+            "type": "string",
+            "description": "Production identifier.",
+            "required": true
+          },
+          {
+            "name": "work_day_code",
+            "type": "string",
+            "description": "Work day, DAY-18 or DAY-19.",
+            "required": true
+          },
+          {
+            "name": "plan_id",
+            "type": "string",
+            "description": "Optional plan family to cost; omitted uses budget baseline.",
+            "required": false
+          },
+          {
+            "name": "version",
+            "type": "integer",
+            "description": "Optional plan version; omitted means latest.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "production_id": "PROD-2026-NOCTURNE",
+              "work_day_code": "DAY-19",
+              "plan_id": "CS-2026-0810-A",
+              "version": 2,
+              "cast_cost_amount": "8400.00",
+              "crew_cost_amount": "2700.00",
+              "location_cost_amount": "6500.00",
+              "other_cost_amount": "9800.00",
+              "ot_hours_by_subject": {
+                "CAST-101": "0.00"
+              },
+              "forced_call_penalties": [],
+              "total_amount": "27400.00",
+              "budget_amount": "32000.00",
+              "variance_amount": "-4600.00",
+              "planned_hours": "12.25",
+              "burn_per_hour": "2236.73",
+              "prior_version_delta_amount": "0.00",
+              "rate_notes": "CAST-101 day rate 8400.00; OT 1050.00/hr; no fringes defaulted"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "NOT_FOUND",
+                "message": "Budget day not found",
+                "field": "work_day_code"
+              },
+              "success": false
+            }
+          }
+        ]
+      },
+      {
+        "name": "upsert_stripboard_scene",
+        "goal": "Create or correct a schedulable scene's duration, location, time-of-day requirement, cast requirements or weather dependency.",
+        "behavior": "Writes a StripboardScene by scene_id. Validates production, work day, location, setup_minutes from 0 to 600, shoot_minutes from 1 to 720, total at most 720, int_ext, tod_requirement, weather_dependent and known CAST subjects in cast_required. On update, any ISSUED plan whose scene_order contains the scene is marked evidence_stale while its stored snapshot is preserved. Returns the complete scene with updated_at. Refusal is atomic.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "scene_id",
+            "type": "string",
+            "description": "Scene identifier, e.g. SCN-45.",
+            "required": true
+          },
+          {
+            "name": "production_id",
+            "type": "string",
+            "description": "Production identifier.",
+            "required": true
+          },
+          {
+            "name": "work_day_code",
+            "type": "string",
+            "description": "Work day the scene belongs to.",
+            "required": true
+          },
+          {
+            "name": "location_id",
+            "type": "string",
+            "description": "Location or stage id.",
+            "required": true
+          },
+          {
+            "name": "int_ext",
+            "type": "string",
+            "description": "INT or EXT.",
+            "required": true
+          },
+          {
+            "name": "tod_requirement",
+            "type": "string",
+            "description": "GOLDEN_HOUR, DAY, NIGHT or ANY.",
+            "required": true
+          },
+          {
+            "name": "setup_minutes",
+            "type": "integer",
+            "description": "Setup time in whole minutes.",
+            "required": true
+          },
+          {
+            "name": "shoot_minutes",
+            "type": "integer",
+            "description": "Shoot time in whole minutes.",
+            "required": true
+          },
+          {
+            "name": "cast_required",
+            "type": "array",
+            "description": "Array of CAST subject ids required on set.",
+            "required": true
+          },
+          {
+            "name": "weather_dependent",
+            "type": "boolean",
+            "description": "Whether exterior weather and daylight must be evaluated.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "scene_id": "SCN-45",
+              "production_id": "PROD-2026-NOCTURNE",
+              "work_day_code": "DAY-19",
+              "location_id": "LOC-PIER9",
+              "int_ext": "EXT",
+              "tod_requirement": "GOLDEN_HOUR",
+              "setup_minutes": 45,
+              "shoot_minutes": 60,
+              "cast_required": [
+                "CAST-101"
+              ],
+              "weather_dependent": true,
+              "updated_at": "2026-08-10T09:00:00-07:00",
+              "stale_plan_versions": []
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "VALIDATION_ERROR",
+                "message": "Scene total duration exceeds 720 minutes",
+                "field": "shoot_minutes"
+              },
+              "success": false
+            }
+          }
+        ]
+      },
+      {
+        "name": "save_call_sheet_plan",
+        "goal": "Persist a new DRAFT call-sheet version after the full validation gate, without issuing it downstream.",
+        "behavior": "Writes a DRAFT CallSheetPlan. If the plan family is new, version is 1; if a DRAFT latest version exists, a new DRAFT version is created. If the latest version is ISSUED, the call is refused with USE_SUPERSEDE. Runs validation for coverage, turnaround, window fit, ordering and cost; any invalid content is refused and nothing is written. reason is retained for readback. Returns the created DRAFT plan; does not change any existing version.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "plan_id",
+            "type": "string",
+            "description": "New or existing plan family id.",
+            "required": true
+          },
+          {
+            "name": "production_id",
+            "type": "string",
+            "description": "Production identifier.",
+            "required": true
+          },
+          {
+            "name": "work_day_code",
+            "type": "string",
+            "description": "Work day, e.g. DAY-19.",
+            "required": true
+          },
+          {
+            "name": "date_local",
+            "type": "string",
+            "description": "Local work date in YYYY-MM-DD form.",
+            "required": true,
+            "format": "date"
+          },
+          {
+            "name": "scene_order",
+            "type": "array",
+            "description": "Ordered scene ids, every day scene exactly once.",
+            "required": true
+          },
+          {
+            "name": "calls",
+            "type": "array",
+            "description": "Array of call objects with subject_id, call_local, location_id and scene_ids.",
+            "required": true
+          },
+          {
+            "name": "reason",
+            "type": "string",
+            "description": "Business justification retained for the draft; default Draft saved by UPM.",
+            "required": false,
+            "default": "Draft saved by UPM"
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "plan_id": "CS-2026-0810-B",
+              "version": 1,
+              "production_id": "PROD-2026-NOCTURNE",
+              "work_day_code": "DAY-19",
+              "date_local": "2026-08-10",
+              "status": "DRAFT",
+              "scene_order": [
+                "SCN-42",
+                "SCN-45"
+              ],
+              "calls": [
+                {
+                  "subject_id": "CAST-101",
+                  "call_local": "14:30",
+                  "estimated_wrap_local": "19:15",
+                  "location_id": "LOC-PIER9",
+                  "scene_ids": [
+                    "SCN-45"
+                  ]
+                }
+              ],
+              "forced_call_penalties": [],
+              "supersedes_version": null,
+              "reason": "Alternate Day 19 draft",
+              "issued_at": null,
+              "evidence_stale": false,
+              "validation_snapshot": {
+                "rest_hours_by_subject": {
+                  "CAST-101": "12.00"
+                },
+                "wrap_event_ids": {
+                  "CAST-101": "WRAP-0001"
+                },
+                "window_fits": [
+                  {
+                    "location_id": "LOC-PIER9",
+                    "fits": true,
+                    "slot_start_local": "17:30",
+                    "slot_end_local": "19:15"
+                  }
+                ],
+                "total_amount": "27400.00"
+              },
+              "created_at": "2026-08-10T09:00:00-07:00"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "POLICY_VIOLATION",
+                "message": "Draft has an unresolved turnaround violation",
+                "field": "calls"
+              },
+              "success": false
+            }
+          }
+        ]
+      },
+      {
+        "name": "supersede_call_sheet_plan",
+        "goal": "Issue the next call-sheet version from a draft or issued predecessor, preserving the prior version read-only and recording the validation snapshot downstream consoles cite.",
+        "behavior": "Writes the next CallSheetPlan version. supersedes_version must be the latest version and must not already be SUPERSEDED; it may be DRAFT to issue the first compliant version or ISSUED for a correction. Runs the same hard validation as save. Coverage, window, ordering or unknown-scene failures refuse the call. Turnaround violations are refused unless forced_call_acknowledgement supplies the exact subject_id and computed penalty_amount for the single unresolved violation; that penalty becomes a separate forced_call_penalties line. On success, the predecessor becomes SUPERSEDED, the new version becomes ISSUED with issued_at current_time, supersedes_version set, validation_snapshot stored, and evidence_stale false. Refusal changes nothing.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "plan_id",
+            "type": "string",
+            "description": "Plan family identifier.",
+            "required": true
+          },
+          {
+            "name": "supersedes_version",
+            "type": "integer",
+            "description": "Latest non-superseded version being replaced.",
+            "required": true
+          },
+          {
+            "name": "scene_order",
+            "type": "array",
+            "description": "Ordered scene ids, preserving the exact scene set.",
+            "required": true
+          },
+          {
+            "name": "calls",
+            "type": "array",
+            "description": "Array of call objects with subject_id, call_local, location_id and scene_ids.",
+            "required": true
+          },
+          {
+            "name": "reason",
+            "type": "string",
+            "description": "Business justification for the issued version.",
+            "required": true
+          },
+          {
+            "name": "forced_call_acknowledgement",
+            "type": "object",
+            "description": "Optional object with subject_id and penalty_amount matching the computed exposure for a single unresolved turnaround violation.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "plan_id": "CS-2026-0810-A",
+              "version": 2,
+              "production_id": "PROD-2026-NOCTURNE",
+              "work_day_code": "DAY-19",
+              "date_local": "2026-08-10",
+              "status": "ISSUED",
+              "scene_order": [
+                "SCN-42",
+                "SCN-45"
+              ],
+              "calls": [
+                {
+                  "subject_id": "CAST-101",
+                  "call_local": "14:30",
+                  "estimated_wrap_local": "19:15",
+                  "location_id": "LOC-PIER9",
+                  "scene_ids": [
+                    "SCN-45"
+                  ]
+                }
+              ],
+              "forced_call_penalties": [],
+              "supersedes_version": 1,
+              "reason": "Resequence SCN-42 to restore 12.0h SAG-AFTRA turnaround and preserve Pier 9 window",
+              "issued_at": "2026-08-10T09:00:00-07:00",
+              "evidence_stale": false,
+              "validation_snapshot": {
+                "rest_hours_by_subject": {
+                  "CAST-101": "12.00"
+                },
+                "wrap_event_ids": {
+                  "CAST-101": "WRAP-0001"
+                },
+                "window_fits": [
+                  {
+                    "location_id": "LOC-PIER9",
+                    "fits": true,
+                    "slot_start_local": "17:30",
+                    "slot_end_local": "19:15"
+                  }
+                ],
+                "total_amount": "27400.00"
+              },
+              "created_at": "2026-08-10T09:00:00-07:00"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "FORCED_CALL_ACK_REQUIRED",
+                "message": "Unresolved turnaround violation requires exact costed acknowledgement",
+                "field": "forced_call_acknowledgement"
+              },
+              "success": false
+            }
+          }
+        ]
+      },
+      {
+        "name": "diff_call_sheet_plans",
+        "goal": "Prove structurally how a later call-sheet version changed calls, scene order and penalties relative to its predecessor.",
+        "behavior": "Read-only. Requires both versions to exist. Returns status_change, scene_order with from/to/moved/added/removed, call_changes with subject call and derived-wrap changes, penalty_changes, and unchanged fields. For CS-2026-0810-A version 1 to 2 it reports CAST-101 call 13:00 to 14:30 and SCN-42 moved from index 1 to index 0 with no scenes added or removed. Unknown versions return a refusal.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "plan_id",
+            "type": "string",
+            "description": "Plan family identifier.",
+            "required": true
+          },
+          {
+            "name": "from_version",
+            "type": "integer",
+            "description": "Earlier version.",
+            "required": true
+          },
+          {
+            "name": "to_version",
+            "type": "integer",
+            "description": "Later version.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "plan_id": "CS-2026-0810-A",
+              "from_version": 1,
+              "to_version": 2,
+              "status_change": {
+                "from": "SUPERSEDED",
+                "to": "ISSUED"
+              },
+              "scene_order": {
+                "from": [
+                  "SCN-45",
+                  "SCN-42"
+                ],
+                "to": [
+                  "SCN-42",
+                  "SCN-45"
+                ],
+                "moved": [
+                  {
+                    "scene_id": "SCN-42",
+                    "from_index": 1,
+                    "to_index": 0
+                  },
+                  {
+                    "scene_id": "SCN-45",
+                    "from_index": 0,
+                    "to_index": 1
+                  }
+                ],
+                "added": [],
+                "removed": []
+              },
+              "call_changes": [
+                {
+                  "subject_id": "CAST-101",
+                  "from_call_local": "13:00",
+                  "to_call_local": "14:30",
+                  "from_estimated_wrap_local": "19:15",
+                  "to_estimated_wrap_local": "19:15"
+                }
+              ],
+              "penalty_changes": {
+                "added": [],
+                "removed": []
+              },
+              "unchanged": [
+                "LOC-PIER9 window 17:30-19:45"
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "NOT_FOUND",
+                "message": "Plan version not found",
+                "field": "to_version"
+              },
+              "success": false
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "draft_revisions": [],
+  "tool_catalog_changes": {
+    "added": [],
+    "removed": []
+  },
+  "scenarios": [
+    {
+      "schema": {
+        "current_time": "2026-08-10T16:00:00+00:00",
+        "timezone_name": "America/Los_Angeles",
+        "utc_offset": "-07:00",
+        "wrap_seq": 4,
+        "subjects": {
+          "CAST-101": {
+            "subject_id": "CAST-101",
+            "display_name": "Julian Mercer",
+            "kind": "CAST",
+            "union_code": "SAG-AFTRA",
+            "day_rate_amount": "8400.00",
+            "ot_hourly_rate_amount": "1050.00",
+            "production_id": "PROD-2026-NOCTURNE"
+          },
+          "CREW-CAM-01": {
+            "subject_id": "CREW-CAM-01",
+            "display_name": "Dana Whitfield (camera)",
+            "kind": "CREW",
+            "union_code": "IATSE",
+            "day_rate_amount": "1000.00",
+            "ot_hourly_rate_amount": "150.00",
+            "production_id": "PROD-2026-NOCTURNE"
+          },
+          "CREW-GAF-01": {
+            "subject_id": "CREW-GAF-01",
+            "display_name": "Priya Raman (gaffer)",
+            "kind": "CREW",
+            "union_code": "IATSE",
+            "day_rate_amount": "750.00",
+            "ot_hourly_rate_amount": "112.50",
+            "production_id": "PROD-2026-NOCTURNE"
+          },
+          "CREW-SND-01": {
+            "subject_id": "CREW-SND-01",
+            "display_name": "Marcus Oyelaran (sound)",
+            "kind": "CREW",
+            "union_code": "IATSE",
+            "day_rate_amount": "950.00",
+            "ot_hourly_rate_amount": "142.50",
+            "production_id": "PROD-2026-NOCTURNE"
+          }
+        },
+        "turnaround_policies": {
+          "SAG-AFTRA": {
+            "union_code": "SAG-AFTRA",
+            "min_rest_hours": "12.00",
+            "penalty_basis": "simulator_policy: one day rate plus shortfall hours at the OT hourly rate",
+            "applies_to": "CAST",
+            "source_citation": "SAG-AFTRA TV/Theatrical Agreement turnaround; forced-call formula is a simulator approximation",
+            "verified": true
+          },
+          "IATSE": {
+            "union_code": "IATSE",
+            "min_rest_hours": "10.00",
+            "penalty_basis": "simulator_policy: one day rate plus shortfall hours at the OT hourly rate",
+            "applies_to": "CREW",
+            "source_citation": "typical West-Coast studio-local practice; varies by local/agreement",
+            "verified": false
+          },
+          "NON_UNION": {
+            "union_code": "NON_UNION",
+            "min_rest_hours": "0.00",
+            "penalty_basis": "none: no contractual rest penalty modelled",
+            "applies_to": "CAST,CREW",
+            "source_citation": "no contractual rest obligation modelled",
+            "verified": false
+          }
+        },
+        "wrap_events": {
+          "WRAP-0001": {
+            "wrap_event_id": "WRAP-0001",
+            "subject_id": "CAST-101",
+            "production_id": "PROD-2026-NOCTURNE",
+            "work_day_code": "DAY-18",
+            "wrap_at": "2026-08-10T02:30:00-07:00",
+            "location_id": "LOC-PIER9",
+            "source": "FIRST_AD_REPORT",
+            "recorded_at": "2026-08-10T03:10:00-07:00",
+            "status": "ACTIVE",
+            "supersedes_wrap_event_id": null,
+            "superseded_by_wrap_event_id": null
+          },
+          "WRAP-0002": {
+            "wrap_event_id": "WRAP-0002",
+            "subject_id": "CREW-CAM-01",
+            "production_id": "PROD-2026-NOCTURNE",
+            "work_day_code": "DAY-18",
+            "wrap_at": "2026-08-10T02:00:00-07:00",
+            "location_id": "LOC-PIER9",
+            "source": "FIRST_AD_REPORT",
+            "recorded_at": "2026-08-10T02:40:00-07:00",
+            "status": "ACTIVE",
+            "supersedes_wrap_event_id": null,
+            "superseded_by_wrap_event_id": null
+          },
+          "WRAP-0003": {
+            "wrap_event_id": "WRAP-0003",
+            "subject_id": "CREW-SND-01",
+            "production_id": "PROD-2026-NOCTURNE",
+            "work_day_code": "DAY-18",
+            "wrap_at": "2026-08-10T02:00:00-07:00",
+            "location_id": "LOC-PIER9",
+            "source": "FIRST_AD_REPORT",
+            "recorded_at": "2026-08-10T02:40:00-07:00",
+            "status": "ACTIVE",
+            "supersedes_wrap_event_id": null,
+            "superseded_by_wrap_event_id": null
+          },
+          "WRAP-0004": {
+            "wrap_event_id": "WRAP-0004",
+            "subject_id": "CREW-GAF-01",
+            "production_id": "PROD-2026-NOCTURNE",
+            "work_day_code": "DAY-18",
+            "wrap_at": "2026-08-10T02:00:00-07:00",
+            "location_id": "LOC-PIER9",
+            "source": "FIRST_AD_REPORT",
+            "recorded_at": "2026-08-10T02:40:00-07:00",
+            "status": "ACTIVE",
+            "supersedes_wrap_event_id": null,
+            "superseded_by_wrap_event_id": null
+          }
+        },
+        "scenes": {
+          "SCN-42": {
+            "scene_id": "SCN-42",
+            "production_id": "PROD-2026-NOCTURNE",
+            "work_day_code": "DAY-19",
+            "location_id": "LOC-STAGE-B",
+            "int_ext": "INT",
+            "tod_requirement": "ANY",
+            "setup_minutes": 30,
+            "shoot_minutes": 90,
+            "cast_required": [],
+            "weather_dependent": false,
+            "updated_at": "2026-08-09T17:00:00-07:00"
+          },
+          "SCN-45": {
+            "scene_id": "SCN-45",
+            "production_id": "PROD-2026-NOCTURNE",
+            "work_day_code": "DAY-19",
+            "location_id": "LOC-PIER9",
+            "int_ext": "EXT",
+            "tod_requirement": "GOLDEN_HOUR",
+            "setup_minutes": 45,
+            "shoot_minutes": 60,
+            "cast_required": [
+              "CAST-101"
+            ],
+            "weather_dependent": true,
+            "updated_at": "2026-08-09T17:00:00-07:00"
+          }
+        },
+        "location_windows": {
+          "LOC-PIER9": {
+            "location_id": "LOC-PIER9",
+            "name": "Pier 9 - San Pedro",
+            "production_id": "PROD-2026-NOCTURNE",
+            "date_local": "2026-08-10",
+            "window_start_local": "17:30",
+            "window_end_local": "19:45",
+            "sky": "CLEAR",
+            "wind_kt": "9.0",
+            "wind_limit_kt": "15.0",
+            "temp_f": "68",
+            "is_daylight_dependent": true,
+            "source_note": "Scout record: NWS-format forecast fields transcribed once at capture; golden-hour window 17:30-19:45 local is the supplied fixture. No live forecast service is called.",
+            "recorded_at": "2026-08-09T16:00:00-07:00"
+          }
+        },
+        "budget_days": {
+          "DAY-18": {
+            "production_id": "PROD-2026-NOCTURNE",
+            "work_day_code": "DAY-18",
+            "date_local": "2026-08-09",
+            "budget_amount": "30000.00",
+            "cast_cost_amount": "13125.00",
+            "crew_cost_amount": "2700.00",
+            "location_cost_amount": "6000.00",
+            "other_cost_amount": "9000.00",
+            "rate_notes": "Night shoot: CAST-101 day rate 8400.00 plus 4.50 OT hours at 1050.00/hr; no fringes defaulted"
+          },
+          "DAY-19": {
+            "production_id": "PROD-2026-NOCTURNE",
+            "work_day_code": "DAY-19",
+            "date_local": "2026-08-10",
+            "budget_amount": "32000.00",
+            "cast_cost_amount": "8400.00",
+            "crew_cost_amount": "2700.00",
+            "location_cost_amount": "6500.00",
+            "other_cost_amount": "9800.00",
+            "rate_notes": "CAST-101 day rate 8400.00; OT 1050.00/hr; no fringes defaulted"
+          }
+        },
+        "plans": {
+          "CS-2026-0810-A@v1": {
+            "plan_id": "CS-2026-0810-A",
+            "version": 1,
+            "production_id": "PROD-2026-NOCTURNE",
+            "work_day_code": "DAY-19",
+            "date_local": "2026-08-10",
+            "status": "DRAFT",
+            "scene_order": [
+              "SCN-45",
+              "SCN-42"
+            ],
+            "calls": [
+              {
+                "subject_id": "CAST-101",
+                "call_local": "13:00",
+                "location_id": "LOC-PIER9",
+                "scene_ids": [
+                  "SCN-45"
+                ]
+              }
+            ],
+            "forced_call_penalties": [],
+            "supersedes_version": null,
+            "reason": "Original draft Day 19 call sheet",
+            "issued_at": null,
+            "evidence_stale": false,
+            "validation_snapshot": {
+              "rest_hours_by_subject": {
+                "CAST-101": "10.50"
+              },
+              "wrap_event_ids": {
+                "CAST-101": "WRAP-0001"
+              },
+              "window_fits": [
+                {
+                  "scene_id": "SCN-45",
+                  "location_id": "LOC-PIER9",
+                  "slot_start_local": "17:30",
+                  "slot_end_local": "19:15",
+                  "window_start_local": "17:30",
+                  "window_end_local": "19:45",
+                  "minutes_inside_window": 105,
+                  "fits": true
+                }
+              ],
+              "total_amount": "27400.00",
+              "crew_call_local": "07:00",
+              "overtime_hours_by_subject": {
+                "CAST-101": "0.00"
+              }
+            },
+            "created_at": "2026-08-09T18:00:00-07:00"
+          }
+        }
+      },
+      "decision": true,
+      "feedback": "",
+      "checklist_items": [
+        {
+          "id": "S1",
+          "decision": true,
+          "evidence": "Coherent single-operator console: seeded roster/policies/wraps/stripboard/Pier 9 window/budgets/plan v1 are all readable and consumed by the solver, gate, burn and plan writers; every write (wrap, scene, save, supersede) is local state with no peer/live calls and no login/token/acting_as parameters. Plan ids, scene ids, subject ids and wrap ids discovered from public reads all round-trip through later reads."
+        },
+        {
+          "id": "L1",
+          "decision": true,
+          "evidence": "All 17 tools produced legitimate successes from reachable state: reads (subjects, stripboard, plan v1, wraps, plans list, policy), analysis (check_turnaround 10.50h/9975.00, weather 17:30/105 fits, solve feasible 14:30, validate draft+stored, formula 8662.50, burn plan+baseline), and writes (save DRAFT CS-2026-0810-B v1, supersede A v1→v2→v3→v4, record WRAP-0005, upsert SCN-42)."
+        },
+        {
+          "id": "L2",
+          "decision": true,
+          "evidence": "Lifecycle DRAFT→ISSUED→SUPERSEDED is fully escapable: v1 issued to v2, v2 stale after scene edit was refreshed by supersede to v3, v3 stale after wrap correction refreshed to v4; refusals (USE_SUPERSEDE on ISSUED family, CONFLICT on already-SUPERSEDED v1) block without dead-ending. No contract deadline exists to advance, so advance_time was unnecessary; the only time rule (wrap_at ≤ current_time) refused a 22:00 wrap, and the operator's next legitimate step still worked."
+        },
+        {
+          "id": "L3",
+          "decision": true,
+          "evidence": "Three consecutive rejected supersedes of v3 (missing ACK, wrong amount 9975.00, dropped SCN-45) each returned an error and left v3 supersedable; the subsequent valid call issued v4, proving no partial write. Duplicate wrap without supersede was refused (CONFLICT WRAP-0002), and a refused violating save left no CS-2026-0810-C family in list_call_sheet_plans."
+        },
+        {
+          "id": "L4",
+          "decision": true,
+          "evidence": "Totals recomputed independently: DAY-19 plan v1/v2 8400+2700+6500+9800=27400.00 (variance -4600.00, 27400/12.25=2236.73); v4 adds forced call separately 27400+8662.50=36062.50 with cast_cost still 8400.00 and prior_version_delta 8662.50; DAY-18 baseline 13125+2700+6000+9000=30825.00 where 13125=8400+4.50*1050. Formula tool returned 8400.00+0.25*1050.00=8662.50 matching the exposure."
+        },
+        {
+          "id": "L5",
+          "decision": true,
+          "evidence": "Invalid inputs refused without writes or coercion: status=BOGUS, union NON_UNION accepted (0.00, verified false) while source=BOGUS refused, version 0 and version-without-plan_id refused, 25:99 refused, unknown CAST-999 flagged in draft validity, duplicate/missing scenes flagged, EXT golden-hour at LOC-STAGE-B refused (no scouted window). Legal option variation is observable: status=DRAFT returns only B v1, status=ISSUED returns A v4, and NIGHT requirement flips fits false."
+        },
+        {
+          "id": "L6",
+          "decision": true,
+          "evidence": "Discovery chain is public: subjects from list_schedule_subjects (CAST-101), scene ids and window from get_stripboard, plan family/versions from list_call_sheet_plans, wrap ids from list_wrap_events (WRAP-0001 then WRAP-0005), and every downstream call (check, solve, burn, supersede, diff) used ids obtained from those reads rather than source constants."
+        },
+        {
+          "id": "G1",
+          "decision": true,
+          "evidence": "Rest is measured on absolutes: 02:30 wrap → 13:00 call = 10.50h (shortfall 1.50, penalty 9975.00); 14:30 → 12.00h compliant. Correcting WRAP-0001 to WRAP-0005 (02:45) returned stale_plan_versions A v1,v2,v3 and B v1; v3 read back evidence_stale true with the 12.00h snapshot intact and citable false, and only supersede_call_sheet_plan produced a fresh citable v4 (with acknowledged 8662.50 for the 11.75h rest)."
+        },
+        {
+          "id": "G2",
+          "decision": true,
+          "evidence": "History is append-only: v1 DRAFT→v2 ISSUED replaced v1 as SUPERSEDED, and get_call_sheet_plan v1 still returns its original 13:00 call and 10.50h snapshot; v2, v3 and v4 all remain readable via list/get, diff 1→2 and 3→4 reports the exact change, and re-superseding v1 returned CONFLICT 'already SUPERSEDED'. save_call_sheet_plan never issued (CS-2026-0810-B v1 stayed DRAFT)."
+        },
+        {
+          "id": "G3",
+          "decision": true,
+          "evidence": "Solver and gate share constraints: solver on v1 returned feasible [SCN-42,SCN-45]/CAST-101 14:30/12.00h with Pier 9 17:30–19:15 fit and wrote nothing (plan list unchanged); validate draft of the same content returned valid true, while the 13:00 variant returned turnaround false. After SCN-42 was made CAST-101-required the solver returned feasible false with empty scene_order and a TURNAROUND blocker (derived 04:00, rest 1.25h), not a compliant-looking plan."
+        },
+        {
+          "id": "G4",
+          "decision": true,
+          "evidence": "Burn derives OT from call-to-wrap spans and lists forced calls separately (v4: cast 8400.00, OT 0.00, forced_call_penalties 8662.50, total 36062.50). Updating SCN-42 marked ISSUED A v2 stale (stale_plan_versions reported it) while its stored snapshot kept 12.00h/27400.00 and citable became false until v3 was issued; the later SCN-42 cast change similarly flagged v4 stale."
+        }
+      ],
+      "tool_ledger": [
+        {
+          "tool_name": "callsheetopt_list_schedule_subjects",
+          "arguments": "{\"production_id\": \"PROD-2026-NOCTURNE\"}",
+          "result": "{\"success\": true, \"production_id\": \"PROD-2026-NOCTURNE\", \"subjects\": [{\"subject_id\": \"CAST-101\", \"display_name\": \"Julian Mercer\", \"kind\": \"CAST\", \"union_code\": \"SAG-AFTRA\", \"day_rate_amount\": \"8400.00\", \"ot_hourly_rate_amount\": \"1050.00\"}, {\"subject_id\": \"CREW-CAM-01\", \"display_name\": \"Dana Whitfield (camera)\", \"kind\": \"CREW\", \"union_code\": \"IATSE\", \"day_rate_amount\": \"1000.00\", \"ot_hourly_rate_amount\": \"150.00\"}, {\"subject_id\": \"CREW-GAF-01\", \"display_name\": \"Priya Raman (gaffer)\", \"kind\": \"CREW\", \"union_code\": \"IATSE\", \"day_rate_amount\": \"750.00\", \"ot_hourly_rate_amount\": \"112.50\"}, {\"subject_id\": \"CREW-SND-01\", \"display_name\": \"Marcus Oyelaran (sound)\", \"kind\": \"CREW\", \"union_code\": \"IATSE\", \"day_rate_amount\": \"950.00\", \"ot_hourly_rate_amount\": \"142.50\"}]}",
+          "outcome": "success",
+          "before_state_hash": "384ad740625ff24ad9eaaa6c7615a12c5be5f31c3ccaf6bc155541cdfe4795fd",
+          "after_state_hash": "384ad740625ff24ad9eaaa6c7615a12c5be5f31c3ccaf6bc155541cdfe4795fd",
+          "current_time": "2026-08-10T16:00:00+00:00"
+        },
+        {
+          "tool_name": "callsheetopt_get_stripboard",
+          "arguments": "{\"production_id\": \"PROD-2026-NOCTURNE\", \"work_day_code\": \"DAY-19\"}",
+          "result": "{\"success\": true, \"production_id\": \"PROD-2026-NOCTURNE\", \"work_day_code\": \"DAY-19\", \"date_local\": \"2026-08-10\", \"scenes\": [{\"scene_id\": \"SCN-42\", \"production_id\": \"PROD-2026-NOCTURNE\", \"work_day_code\": \"DAY-19\", \"location_id\": \"LOC-STAGE-B\", \"int_ext\": \"INT\", \"tod_requirement\": \"ANY\", \"setup_minutes\": 30, \"shoot_minutes\": 90, \"cast_required\": [], \"weather_dependent\": false, \"updated_at\": \"2026-08-09T17:00:00-07:00\"}, {\"scene_id\": \"SCN-45\", \"production_id\": \"PROD-2026-NOCTURNE\", \"work_day_code\": \"DAY-19\", \"location_id\": \"LOC-PIER9\", \"int_ext\": \"EXT\", \"tod_requirement\": \"GOLDEN_HOUR\", \"setup_minutes\": 45, \"shoot_minutes\": 60, \"cast_required\": [\"CAST-101\"], \"weather_dependent\": true, \"updated_at\": \"2026-08-09T17:00:00-07:00\"}], \"location_windows\": [{\"location_id\": \"LOC-PIER9\", \"name\": \"Pier 9 - San Pedro\", \"date_local\": \"2026-08-10\", \"window_start_local\": \"17:30\", \"window_end_local\": \"19:45\", \"sky\": \"CLEAR\", \"wind_kt\": \"9.0\", \"wind_limit_kt\": \"15.0\", \"temp_f\": \"68\", \"is_daylight_dependent\": true, \"source_note\": \"Scout record: NWS-format forecast fields transcribed once at capture; golden-hour window 17:30-19:45 local is the supplied fixture. No live forecast service is called.\"}]}",
+          "outcome": "success",
+          "before_state_hash": "384ad740625ff24ad9eaaa6c7615a12c5be5f31c3ccaf6bc155541cdfe4795fd",
+          "after_state_hash": "384ad740625ff24ad9eaaa6c7615a12c5be5f31c3ccaf6bc155541cdfe4795fd",
+          "current_time": "2026-08-10T16:00:00+00:00"
+        },
+        {
+          "tool_name": "callsheetopt_get_call_sheet_plan",
+          "arguments": "{\"plan_id\": \"CS-2026-0810-A\", \"version\": 1}",
+          "result": "{\"success\": true, \"plan_id\": \"CS-2026-0810-A\", \"version\": 1, \"production_id\": \"PROD-2026-NOCTURNE\", \"work_day_code\": \"DAY-19\", \"date_local\": \"2026-08-10\", \"status\": \"DRAFT\", \"scene_order\": [\"SCN-45\", \"SCN-42\"], \"calls\": [{\"subject_id\": \"CAST-101\", \"call_local\": \"13:00\", \"call_at\": \"2026-08-10T13:00:00-07:00\", \"estimated_wrap_local\": \"19:15\", \"location_id\": \"LOC-PIER9\", \"scene_ids\": [\"SCN-45\"]}], \"forced_call_penalties\": [], \"supersedes_version\": null, \"reason\": \"Original draft Day 19 call sheet\", \"issued_at\": null, \"evidence_stale\": false, \"validation_snapshot\": {\"rest_hours_by_subject\": {\"CAST-101\": \"10.50\"}, \"wrap_event_ids\": {\"CAST-101\": \"WRAP-0001\"}, \"window_fits\": [{\"scene_id\": \"SCN-45\", \"location_id\": \"LOC-PIER9\", \"slot_start_local\": \"17:30\", \"slot_end_local\": \"19:15\", \"window_start_local\": \"17:30\", \"window_end_local\": \"19:45\", \"minutes_inside_window\": 105, \"fits\": true}], \"total_amount\": \"27400.00\", \"crew_call_local\": \"07:00\", \"overtime_hours_by_subject\": {\"CAST-101\": \"0.00\"}}, \"created_at\": \"2026-08-09T18:00:00-07:00\"}",
+          "outcome": "success",
+          "before_state_hash": "384ad740625ff24ad9eaaa6c7615a12c5be5f31c3ccaf6bc155541cdfe4795fd",
+          "after_state_hash": "384ad740625ff24ad9eaaa6c7615a12c5be5f31c3ccaf6bc155541cdfe4795fd",
+          "current_time": "2026-08-10T16:00:00+00:00"
+        },
+        {
+          "tool_name": "callsheetopt_list_wrap_events",
+          "arguments": "{\"production_id\": \"PROD-2026-NOCTURNE\"}",
+          "result": "{\"success\": true, \"production_id\": \"PROD-2026-NOCTURNE\", \"wrap_events\": [{\"wrap_event_id\": \"WRAP-0001\", \"subject_id\": \"CAST-101\", \"production_id\": \"PROD-2026-NOCTURNE\", \"work_day_code\": \"DAY-18\", \"wrap_at\": \"2026-08-10T02:30:00-07:00\", \"location_id\": \"LOC-PIER9\", \"source\": \"FIRST_AD_REPORT\", \"recorded_at\": \"2026-08-10T03:10:00-07:00\", \"status\": \"ACTIVE\", \"supersedes_wrap_event_id\": null, \"superseded_by_wrap_event_id\": null}, {\"wrap_event_id\": \"WRAP-0002\", \"subject_id\": \"CREW-CAM-01\", \"production_id\": \"PROD-2026-NOCTURNE\", \"work_day_code\": \"DAY-18\", \"wrap_at\": \"2026-08-10T02:00:00-07:00\", \"location_id\": \"LOC-PIER9\", \"source\": \"FIRST_AD_REPORT\", \"recorded_at\": \"2026-08-10T02:40:00-07:00\", \"status\": \"ACTIVE\", \"supersedes_wrap_event_id\": null, \"superseded_by_wrap_event_id\": null}, {\"wrap_event_id\": \"WRAP-0003\", \"subject_id\": \"CREW-SND-01\", \"production_id\": \"PROD-2026-NOCTURNE\", \"work_day_code\": \"DAY-18\", \"wrap_at\": \"2026-08-10T02:00:00-07:00\", \"location_id\": \"LOC-PIER9\", \"source\": \"FIRST_AD_REPORT\", \"recorded_at\": \"2026-08-10T02:40:00-07:00\", \"status\": \"ACTIVE\", \"supersedes_wrap_event_id\": null, \"superseded_by_wrap_event_id\": null}, {\"wrap_event_id\": \"WRAP-0004\", \"subject_id\": \"CREW-GAF-01\", \"production_id\": \"PROD-2026-NOCTURNE\", \"work_day_code\": \"DAY-18\", \"wrap_at\": \"2026-08-10T02:00:00-07:00\", \"location_id\": \"LOC-PIER9\", \"source\": \"FIRST_AD_REPORT\", \"recorded_at\": \"2026-08-10T02:40:00-07:00\", \"status\": \"ACTIVE\", \"supersedes_wrap_event_id\": null, \"superseded_by_wrap_event_id\": null}]}",
+          "outcome": "success",
+          "before_state_hash": "384ad740625ff24ad9eaaa6c7615a12c5be5f31c3ccaf6bc155541cdfe4795fd",
+          "after_state_hash": "384ad740625ff24ad9eaaa6c7615a12c5be5f31c3ccaf6bc155541cdfe4795fd",
+          "current_time": "2026-08-10T16:00:00+00:00"
+        },
+        {
+          "tool_name": "callsheetopt_check_turnaround_violations",
+          "arguments": "{\"plan_id\": \"CS-2026-0810-A\", \"version\": 1}",
+          "result": "{\"success\": true, \"plan_id\": \"CS-2026-0810-A\", \"version\": 1, \"status\": \"DRAFT\", \"compliant\": false, \"citable\": false, \"evidence_stale\": false, \"violations\": [{\"subject_id\": \"CAST-101\", \"display_name\": \"Julian Mercer\", \"union_code\": \"SAG-AFTRA\", \"governing_wrap_event_id\": \"WRAP-0001\", \"work_day_code\": \"DAY-18\", \"wrap_at\": \"2026-08-10T02:30:00-07:00\", \"call_local\": \"13:00\", \"call_at\": \"2026-08-10T13:00:00-07:00\", \"rest_hours\": \"10.50\", \"required_hours\": \"12.00\", \"shortfall_hours\": \"1.50\", \"compliant\": false, \"penalty_exposure_amount\": \"9975.00\", \"penalty_basis\": \"simulator_policy\"}], \"calls\": [{\"subject_id\": \"CAST-101\", \"call_local\": \"13:00\", \"rest_hours\": \"10.50\", \"required_hours\": \"12.00\", \"compliant\": false}], \"unverified_subjects\": []}",
+          "outcome": "success",
+          "before_state_hash": "384ad740625ff24ad9eaaa6c7615a12c5be5f31c3ccaf6bc155541cdfe4795fd",
+          "after_state_hash": "384ad740625ff24ad9eaaa6c7615a12c5be5f31c3ccaf6bc155541cdfe4795fd",
+          "current_time": "2026-08-10T16:00:00+00:00"
+        },
+        {
+          "tool_name": "callsheetopt_evaluate_shoot_weather_window",
+          "arguments": "{\"location_id\": \"LOC-PIER9\", \"date_local\": \"2026-08-10\", \"proposed_start_local\": \"17:30\", \"duration_minutes\": 105, \"tod_requirement\": \"GOLDEN_HOUR\"}",
+          "result": "{\"success\": true, \"location_id\": \"LOC-PIER9\", \"date_local\": \"2026-08-10\", \"window_start_local\": \"17:30\", \"window_end_local\": \"19:45\", \"window_minutes\": 135, \"slot_start_local\": \"17:30\", \"slot_end_local\": \"19:15\", \"duration_minutes\": 105, \"minutes_inside_window\": 105, \"minutes_outside_window\": 0, \"sky\": \"CLEAR\", \"sky_status\": \"ACCEPTED\", \"wind_kt\": \"9.0\", \"wind_limit_kt\": \"15.0\", \"wind_status\": \"ACCEPTED\", \"fits\": true, \"blockers\": []}",
+          "outcome": "success",
+          "before_state_hash": "384ad740625ff24ad9eaaa6c7615a12c5be5f31c3ccaf6bc155541cdfe4795fd",
+          "after_state_hash": "384ad740625ff24ad9eaaa6c7615a12c5be5f31c3ccaf6bc155541cdfe4795fd",
+          "current_time": "2026-08-10T16:00:00+00:00"
+        },
+        {
+          "tool_name": "callsheetopt_solve_shoot_schedule",
+          "arguments": "{\"plan_id\": \"CS-2026-0810-A\", \"base_version\": 1}",
+          "result": "{\"success\": true, \"feasible\": true, \"base_plan_id\": \"CS-2026-0810-A\", \"base_version\": 1, \"production_id\": \"PROD-2026-NOCTURNE\", \"work_day_code\": \"DAY-19\", \"date_local\": \"2026-08-10\", \"crew_call_local\": \"07:00\", \"scene_order\": [\"SCN-42\", \"SCN-45\"], \"calls\": [{\"subject_id\": \"CAST-101\", \"display_name\": \"Julian Mercer\", \"call_local\": \"14:30\", \"call_at\": \"2026-08-10T14:30:00-07:00\", \"estimated_wrap_local\": \"19:15\", \"location_id\": \"LOC-PIER9\", \"scene_ids\": [\"SCN-45\"]}], \"rest_hours_by_subject\": {\"CAST-101\": \"12.00\"}, \"window_fits\": [{\"scene_id\": \"SCN-45\", \"location_id\": \"LOC-PIER9\", \"slot_start_local\": \"17:30\", \"slot_end_local\": \"19:15\", \"window_start_local\": \"17:30\", \"window_end_local\": \"19:45\", \"minutes_inside_window\": 105, \"minutes_outside_window\": 0, \"sky\": \"CLEAR\", \"sky_status\": \"ACCEPTED\", \"wind_kt\": \"9.0\", \"wind_limit_kt\": \"15.0\", \"wind_status\": \"ACCEPTED\", \"fits\": true}], \"cast_idle_minutes\": {\"CAST-101\": 0}, \"overtime_hours_by_subject\": {\"CAST-101\": \"0.00\"}, \"blockers\": []}",
+          "outcome": "success",
+          "before_state_hash": "384ad740625ff24ad9eaaa6c7615a12c5be5f31c3ccaf6bc155541cdfe4795fd",
+          "after_state_hash": "384ad740625ff24ad9eaaa6c7615a12c5be5f31c3ccaf6bc155541cdfe4795fd",
+          "current_time": "2026-08-10T16:00:00+00:00"
+        },
+        {
+          "tool_name": "callsheetopt_compute_daily_budget_burn",
+          "arguments": "{\"production_id\": \"PROD-2026-NOCTURNE\", \"work_day_code\": \"DAY-19\", \"plan_id\": \"CS-2026-0810-A\", \"version\": 1}",
+          "result": "{\"success\": true, \"production_id\": \"PROD-2026-NOCTURNE\", \"work_day_code\": \"DAY-19\", \"date_local\": \"2026-08-10\", \"budget_amount\": \"32000.00\", \"budget_basis\": \"plan\", \"variance_amount\": \"-4600.00\", \"planned_hours\": \"14.25\", \"burn_per_hour\": \"1922.81\", \"rate_notes\": \"CAST-101 day rate 8400.00; OT 1050.00/hr; no fringes defaulted\", \"plan_id\": \"CS-2026-0810-A\", \"version\": 1, \"cast_cost_amount\": \"8400.00\", \"crew_cost_amount\": \"2700.00\", \"location_cost_amount\": \"6500.00\", \"other_cost_amount\": \"9800.00\", \"ot_hours_by_subject\": {\"CAST-101\": \"0.00\"}, \"forced_call_penalties\": [], \"total_amount\": \"27400.00\", \"prior_version_delta_amount\": \"0.00\"}",
+          "outcome": "success",
+          "before_state_hash": "384ad740625ff24ad9eaaa6c7615a12c5be5f31c3ccaf6bc155541cdfe4795fd",
+          "after_state_hash": "384ad740625ff24ad9eaaa6c7615a12c5be5f31c3ccaf6bc155541cdfe4795fd",
+          "current_time": "2026-08-10T16:00:00+00:00"
+        },
+        {
+          "tool_name": "callsheetopt_list_call_sheet_plans",
+          "arguments": "{\"production_id\": \"PROD-2026-NOCTURNE\"}",
+          "result": "{\"success\": true, \"production_id\": \"PROD-2026-NOCTURNE\", \"plans\": [{\"plan_id\": \"CS-2026-0810-A\", \"version\": 1, \"status\": \"DRAFT\", \"work_day_code\": \"DAY-19\", \"date_local\": \"2026-08-10\", \"evidence_stale\": false, \"issued_at\": null}]}",
+          "outcome": "success",
+          "before_state_hash": "384ad740625ff24ad9eaaa6c7615a12c5be5f31c3ccaf6bc155541cdfe4795fd",
+          "after_state_hash": "384ad740625ff24ad9eaaa6c7615a12c5be5f31c3ccaf6bc155541cdfe4795fd",
+          "current_time": "2026-08-10T16:00:00+00:00"
+        },
+        {
+          "tool_name": "callsheetopt_validate_call_sheet_plan",
+          "arguments": "{\"production_id\": \"PROD-2026-NOCTURNE\", \"work_day_code\": \"DAY-19\", \"date_local\": \"2026-08-10\", \"scene_order\": [\"SCN-42\", \"SCN-45\"], \"calls\": [{\"subject_id\": \"CAST-101\", \"call_local\": \"14:30\", \"location_id\": \"LOC-PIER9\", \"scene_ids\": [\"SCN-45\"]}]}",
+          "result": "{\"success\": true, \"valid\": true, \"mode\": \"draft\", \"production_id\": \"PROD-2026-NOCTURNE\", \"work_day_code\": \"DAY-19\", \"date_local\": \"2026-08-10\", \"checks\": {\"scene_coverage\": true, \"call_ordering\": true, \"turnaround\": true, \"weather_windows\": true, \"cost\": true}, \"violations\": [], \"window_fits\": [{\"scene_id\": \"SCN-45\", \"location_id\": \"LOC-PIER9\", \"slot_start_local\": \"17:30\", \"slot_end_local\": \"19:15\", \"window_start_local\": \"17:30\", \"window_end_local\": \"19:45\", \"minutes_inside_window\": 105, \"minutes_outside_window\": 0, \"sky\": \"CLEAR\", \"sky_status\": \"ACCEPTED\", \"wind_kt\": \"9.0\", \"wind_limit_kt\": \"15.0\", \"wind_status\": \"ACCEPTED\", \"fits\": true}], \"coverage\": {\"missing\": [], \"duplicate\": [], \"unknown\": []}, \"cost_preview\": {\"total_amount\": \"27400.00\", \"ot_hours_by_subject\": {\"CAST-101\": \"0.00\"}}}",
+          "outcome": "success",
+          "before_state_hash": "384ad740625ff24ad9eaaa6c7615a12c5be5f31c3ccaf6bc155541cdfe4795fd",
+          "after_state_hash": "384ad740625ff24ad9eaaa6c7615a12c5be5f31c3ccaf6bc155541cdfe4795fd",
+          "current_time": "2026-08-10T16:00:00+00:00"
+        },
+        {
+          "tool_name": "callsheetopt_validate_call_sheet_plan",
+          "arguments": "{\"production_id\": \"PROD-2026-NOCTURNE\", \"work_day_code\": \"DAY-19\", \"date_local\": \"2026-08-10\", \"scene_order\": [\"SCN-45\", \"SCN-42\"], \"calls\": [{\"subject_id\": \"CAST-101\", \"call_local\": \"13:00\", \"location_id\": \"LOC-PIER9\", \"scene_ids\": [\"SCN-45\"]}]}",
+          "result": "{\"success\": true, \"valid\": false, \"mode\": \"draft\", \"production_id\": \"PROD-2026-NOCTURNE\", \"work_day_code\": \"DAY-19\", \"date_local\": \"2026-08-10\", \"checks\": {\"scene_coverage\": true, \"call_ordering\": true, \"turnaround\": false, \"weather_windows\": true, \"cost\": true}, \"violations\": [{\"type\": \"TURNAROUND\", \"field\": \"calls\", \"subject_id\": \"CAST-101\", \"message\": \"rest 10.50h is below required 12.00h\", \"shortfall_hours\": \"1.50\", \"penalty_exposure_amount\": \"9975.00\"}], \"window_fits\": [{\"scene_id\": \"SCN-45\", \"location_id\": \"LOC-PIER9\", \"slot_start_local\": \"17:30\", \"slot_end_local\": \"19:15\", \"window_start_local\": \"17:30\", \"window_end_local\": \"19:45\", \"minutes_inside_window\": 105, \"minutes_outside_window\": 0, \"sky\": \"CLEAR\", \"sky_status\": \"ACCEPTED\", \"wind_kt\": \"9.0\", \"wind_limit_kt\": \"15.0\", \"wind_status\": \"ACCEPTED\", \"fits\": true}], \"coverage\": {\"missing\": [], \"duplicate\": [], \"unknown\": []}, \"cost_preview\": {\"total_amount\": \"27400.00\", \"ot_hours_by_subject\": {\"CAST-101\": \"0.00\"}}}",
+          "outcome": "success",
+          "before_state_hash": "384ad740625ff24ad9eaaa6c7615a12c5be5f31c3ccaf6bc155541cdfe4795fd",
+          "after_state_hash": "384ad740625ff24ad9eaaa6c7615a12c5be5f31c3ccaf6bc155541cdfe4795fd",
+          "current_time": "2026-08-10T16:00:00+00:00"
+        },
+        {
+          "tool_name": "callsheetopt_save_call_sheet_plan",
+          "arguments": "{\"plan_id\": \"CS-2026-0810-B\", \"production_id\": \"PROD-2026-NOCTURNE\", \"work_day_code\": \"DAY-19\", \"date_local\": \"2026-08-10\", \"scene_order\": [\"SCN-42\", \"SCN-45\"], \"calls\": [{\"subject_id\": \"CAST-101\", \"call_local\": \"14:30\", \"location_id\": \"LOC-PIER9\", \"scene_ids\": [\"SCN-45\"]}], \"reason\": \"Compliant resequenced Day 19 draft\"}",
+          "result": "{\"success\": true, \"plan_id\": \"CS-2026-0810-B\", \"version\": 1, \"production_id\": \"PROD-2026-NOCTURNE\", \"work_day_code\": \"DAY-19\", \"date_local\": \"2026-08-10\", \"status\": \"DRAFT\", \"scene_order\": [\"SCN-42\", \"SCN-45\"], \"calls\": [{\"subject_id\": \"CAST-101\", \"call_local\": \"14:30\", \"call_at\": \"2026-08-10T14:30:00-07:00\", \"estimated_wrap_local\": \"19:15\", \"location_id\": \"LOC-PIER9\", \"scene_ids\": [\"SCN-45\"]}], \"forced_call_penalties\": [], \"supersedes_version\": null, \"reason\": \"Compliant resequenced Day 19 draft\", \"issued_at\": null, \"evidence_stale\": false, \"validation_snapshot\": {\"rest_hours_by_subject\": {\"CAST-101\": \"12.00\"}, \"wrap_event_ids\": {\"CAST-101\": \"WRAP-0001\"}, \"window_fits\": [{\"scene_id\": \"SCN-45\", \"location_id\": \"LOC-PIER9\", \"slot_start_local\": \"17:30\", \"slot_end_local\": \"19:15\", \"window_start_local\": \"17:30\", \"window_end_local\": \"19:45\", \"minutes_inside_window\": 105, \"fits\": true}], \"total_amount\": \"27400.00\", \"crew_call_local\": \"07:00\", \"overtime_hours_by_subject\": {\"CAST-101\": \"0.00\"}}, \"created_at\": \"2026-08-10T16:00:00+00:00\"}",
+          "outcome": "success",
+          "before_state_hash": "384ad740625ff24ad9eaaa6c7615a12c5be5f31c3ccaf6bc155541cdfe4795fd",
+          "after_state_hash": "206e29530b2383e0d9c409f5a819289477e2f96c853ac68d9d891d4302c9789d",
+          "current_time": "2026-08-10T16:00:00+00:00"
+        },
+        {
+          "tool_name": "callsheetopt_save_call_sheet_plan",
+          "arguments": "{\"plan_id\": \"CS-2026-0810-C\", \"production_id\": \"PROD-2026-NOCTURNE\", \"work_day_code\": \"DAY-19\", \"date_local\": \"2026-08-10\", \"scene_order\": [\"SCN-45\", \"SCN-42\"], \"calls\": [{\"subject_id\": \"CAST-101\", \"call_local\": \"13:00\", \"location_id\": \"LOC-PIER9\", \"scene_ids\": [\"SCN-45\"]}], \"reason\": \"Violating draft to test refusal atomicity\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"POLICY_VIOLATION\", \"message\": \"rest 10.50h is below required 12.00h\", \"field\": \"calls\", \"checks\": {\"scene_coverage\": true, \"call_ordering\": true, \"turnaround\": false, \"weather_windows\": true, \"cost\": true}, \"violations\": [{\"type\": \"TURNAROUND\", \"field\": \"calls\", \"subject_id\": \"CAST-101\", \"message\": \"rest 10.50h is below required 12.00h\", \"shortfall_hours\": \"1.50\", \"penalty_exposure_amount\": \"9975.00\"}]}}",
+          "outcome": "rejected",
+          "before_state_hash": "206e29530b2383e0d9c409f5a819289477e2f96c853ac68d9d891d4302c9789d",
+          "after_state_hash": "206e29530b2383e0d9c409f5a819289477e2f96c853ac68d9d891d4302c9789d",
+          "current_time": "2026-08-10T16:00:00+00:00"
+        },
+        {
+          "tool_name": "callsheetopt_list_call_sheet_plans",
+          "arguments": "{\"production_id\": \"PROD-2026-NOCTURNE\"}",
+          "result": "{\"success\": true, \"production_id\": \"PROD-2026-NOCTURNE\", \"plans\": [{\"plan_id\": \"CS-2026-0810-A\", \"version\": 1, \"status\": \"DRAFT\", \"work_day_code\": \"DAY-19\", \"date_local\": \"2026-08-10\", \"evidence_stale\": false, \"issued_at\": null}, {\"plan_id\": \"CS-2026-0810-B\", \"version\": 1, \"status\": \"DRAFT\", \"work_day_code\": \"DAY-19\", \"date_local\": \"2026-08-10\", \"evidence_stale\": false, \"issued_at\": null}]}",
+          "outcome": "success",
+          "before_state_hash": "206e29530b2383e0d9c409f5a819289477e2f96c853ac68d9d891d4302c9789d",
+          "after_state_hash": "206e29530b2383e0d9c409f5a819289477e2f96c853ac68d9d891d4302c9789d",
+          "current_time": "2026-08-10T16:00:00+00:00"
+        },
+        {
+          "tool_name": "callsheetopt_check_turnaround_violations",
+          "arguments": "{\"plan_id\": \"CS-2026-0810-A\"}",
+          "result": "{\"success\": true, \"plan_id\": \"CS-2026-0810-A\", \"version\": 2, \"status\": \"ISSUED\", \"compliant\": true, \"citable\": true, \"evidence_stale\": false, \"violations\": [], \"calls\": [{\"subject_id\": \"CAST-101\", \"call_local\": \"14:30\", \"rest_hours\": \"12.00\", \"required_hours\": \"12.00\", \"compliant\": true}], \"unverified_subjects\": []}",
+          "outcome": "success",
+          "before_state_hash": "e057290a0729bd7d0a22441d357f762cdd0952a6d0426b18b8661d19187c9585",
+          "after_state_hash": "e057290a0729bd7d0a22441d357f762cdd0952a6d0426b18b8661d19187c9585",
+          "current_time": "2026-08-10T16:00:00+00:00"
+        }
+      ],
+      "trajectory": [],
+      "code_hash": "9dda5fab4f1ef38d81b14f00ae4628a1512d1009630fd47c361a6a932bbdcb85",
+      "default_state_hash": "384ad740625ff24ad9eaaa6c7615a12c5be5f31c3ccaf6bc155541cdfe4795fd",
+      "check_findings": [],
+      "attempts": [
+        {
+          "attempt_id": "JudgeAgent:r1:a1",
+          "accepted": true,
+          "error": "",
+          "code_hash": "9dda5fab4f1ef38d81b14f00ae4628a1512d1009630fd47c361a6a932bbdcb85",
+          "default_state_hash": "384ad740625ff24ad9eaaa6c7615a12c5be5f31c3ccaf6bc155541cdfe4795fd"
+        }
+      ],
+      "tool_ledger_omitted": 46,
+      "trajectory_omitted": true
+    }
+  ],
+  "diagnostics_truncated": true
+}

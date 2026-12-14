@@ -1,0 +1,1875 @@
+{
+  "name": "TrustGate",
+  "description": "TrustGate is the Harborlight brand-security console for one signed-in security officer. It verifies reviewer and counsel authority, checks verified brand handles, quarantines impersonator accounts, flags phishing domains, and issues time-bounded enforcement clearances that AssetBox and RightsVault cite.",
+  "domain": "security",
+  "entities": [
+    {
+      "name": "ImpersonatorAccount",
+      "role": "A lookalike social account observed against a verified brand identity; the unit of quarantine, reinstatement, and clearance subject scope.",
+      "visibility": "direct",
+      "lifecycle": "Seeded as observed for IMP-ACC-901 (@lumen_audio_drop) and IMP-ACC-902 (@harborlight_giveaway) with first_observed_at 2026-07-20T12:30:00Z. quarantine_impersonator_account moves observed to quarantined (or creates the record quarantined); reinstate_flagged_account moves quarantined to reinstated. get_containment_status and search_security_registry read it; a new EnforcementClearance may name only an account that is quarantined at grant time, but the stored clearance scope is a snapshot, so reinstatement later leaves that clearance record unchanged and surfaces a scope advisory.",
+      "fields": [
+        {
+          "name": "account_ref",
+          "type": "string",
+          "description": "Shared opaque account identifier, e.g. IMP-ACC-901; primary key."
+        },
+        {
+          "name": "handle_display",
+          "type": "string",
+          "description": "Public handle as submitted, including @, e.g. @lumen_audio_drop or @1umen_audio."
+        },
+        {
+          "name": "handle_exact",
+          "type": "string",
+          "description": "Lowercased, @-stripped, trimmed handle with no confusable folding; the exact-identity key compared against BrandPermission.handle_exact."
+        },
+        {
+          "name": "handle_confusable",
+          "type": "string",
+          "description": "Lowercased, @-stripped handle additionally UTS #39-confusable-folded; used only to detect lookalike resemblance, never for authorization."
+        },
+        {
+          "name": "lookalike_of",
+          "type": "string",
+          "description": "Display handle of the BrandPermission whose handle_confusable equals this account's confusable form; null when no confusable resemblance is detected. Informational only."
+        },
+        {
+          "name": "platform",
+          "type": "string",
+          "description": "Local platform label: instagram, tiktok, x, youtube, or facebook."
+        },
+        {
+          "name": "impersonated_handle",
+          "type": "string",
+          "description": "Verified brand handle being mimicked; must exact-match an active BrandPermission."
+        },
+        {
+          "name": "campaign_ref",
+          "type": "string",
+          "description": "Campaign reference, e.g. CMP-2026-Q3-LUMEN."
+        },
+        {
+          "name": "asset_refs",
+          "type": "array",
+          "description": "Objects {asset_id, sha256_prefix} citing copied assets; prefix is 12-64 lowercase hex characters. May be empty."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "observed, quarantined, or reinstated."
+        },
+        {
+          "name": "first_observed_at",
+          "type": "string",
+          "description": "ISO 8601 instant first observed; seeded 2026-07-20T12:30:00Z for the opening accounts, current_time for a newly created account."
+        },
+        {
+          "name": "quarantined_at",
+          "type": "string",
+          "description": "ISO 8601 instant quarantine was accepted; null before quarantine."
+        },
+        {
+          "name": "quarantined_by_authority_ref",
+          "type": "string",
+          "description": "ClearanceVerification verification_ref that authorized quarantine."
+        },
+        {
+          "name": "reinstated_at",
+          "type": "string",
+          "description": "ISO 8601 instant reinstatement was accepted; null otherwise."
+        },
+        {
+          "name": "reinstatement_reason_code",
+          "type": "string",
+          "description": "mistaken_sweep, authorized_partner, insufficient_evidence, incident_closed, or other; null before reinstatement."
+        },
+        {
+          "name": "reinstate_rationale",
+          "type": "string",
+          "description": "Required operator rationale preserved on reinstatement."
+        },
+        {
+          "name": "reinstate_authority_ref",
+          "type": "string",
+          "description": "ClearanceVerification verification_ref that authorized reinstatement; null before reinstatement."
+        },
+        {
+          "name": "evidence_refs",
+          "type": "array",
+          "description": "EvidenceCitation citation_id values; at least one is required to quarantine."
+        },
+        {
+          "name": "platform_report_reference",
+          "type": "string",
+          "description": "Optional opaque platform referral reference; records a referral, not a platform removal."
+        }
+      ]
+    },
+    {
+      "name": "MaliciousDomain",
+      "role": "A domain flagged for routing campaign traffic to a counterfeit or phishing destination; the unit of domain flag, release, and clearance subject scope.",
+      "visibility": "direct",
+      "lifecycle": "Seeded as observed for lumen-claim-drop.example with first_seen_at 2026-07-20T12:30:00Z. flag_malicious_domain moves observed to flagged (or creates it flagged); release_domain_flag moves flagged to released. get_containment_status and search_security_registry read it; a new EnforcementClearance may name only a domain flagged at grant time, but the stored scope is a snapshot, so release later leaves that clearance record unchanged and surfaces a scope advisory.",
+      "fields": [
+        {
+          "name": "domain_canonical",
+          "type": "string",
+          "description": "Lowercased IDNA A-label host with scheme, path, query, userinfo, port, and trailing dot removed; primary key."
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "phishing, malware, unwanted_software, or counterfeit_store."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "observed, flagged, or released."
+        },
+        {
+          "name": "campaign_ref",
+          "type": "string",
+          "description": "Campaign reference."
+        },
+        {
+          "name": "associated_account_refs",
+          "type": "array",
+          "description": "ImpersonatorAccount account_ref values associated with the domain."
+        },
+        {
+          "name": "first_seen_at",
+          "type": "string",
+          "description": "ISO 8601 instant first seen; seeded 2026-07-20T12:30:00Z for the opening domain, current_time for a newly created domain."
+        },
+        {
+          "name": "flagged_at",
+          "type": "string",
+          "description": "ISO 8601 instant flag was accepted; null before flag."
+        },
+        {
+          "name": "flagged_by_authority_ref",
+          "type": "string",
+          "description": "ClearanceVerification verification_ref that authorized the flag."
+        },
+        {
+          "name": "released_at",
+          "type": "string",
+          "description": "ISO 8601 instant release was accepted; null otherwise."
+        },
+        {
+          "name": "release_reason_code",
+          "type": "string",
+          "description": "mistaken_sweep, authorized_partner, insufficient_evidence, incident_closed, or other; null before release."
+        },
+        {
+          "name": "release_rationale",
+          "type": "string",
+          "description": "Required operator rationale preserved on release."
+        },
+        {
+          "name": "release_authority_ref",
+          "type": "string",
+          "description": "ClearanceVerification verification_ref that authorized release; null before release."
+        },
+        {
+          "name": "evidence_refs",
+          "type": "array",
+          "description": "EvidenceCitation citation_id values; at least one is required to flag."
+        }
+      ]
+    },
+    {
+      "name": "ClearanceVerification",
+      "role": "Immutable authorization-roster check of a named reviewer or counsel for a stated set of actions and campaign; the only record a containment action or clearance purpose may cite as authority.",
+      "visibility": "direct",
+      "lifecycle": "Created only by verify_reviewer_clearance. A verified result with verification_valid_until after current_time can back containment actions or clearance purposes, and only for the campaign_ref recorded on it; failed results are retained and cannot authorize anything. search_security_registry and get_containment_status read it.",
+      "fields": [
+        {
+          "name": "verification_ref",
+          "type": "string",
+          "description": "Local identifier, e.g. CV-2026-0001."
+        },
+        {
+          "name": "subject_ref",
+          "type": "string",
+          "description": "Roster subject, e.g. REV-SEC-112 or CNSL-IP-07."
+        },
+        {
+          "name": "subject_role",
+          "type": "string",
+          "description": "brand_security_reviewer or ip_counsel; null when the subject is not on the roster."
+        },
+        {
+          "name": "requested_actions",
+          "type": "array",
+          "description": "Requested action names: quarantine_account, flag_domain, reinstate_account, release_domain, evidence_bundling, takedown_filing."
+        },
+        {
+          "name": "result",
+          "type": "string",
+          "description": "verified, no_match, expired, or role_mismatch."
+        },
+        {
+          "name": "entitlements",
+          "type": "array",
+          "description": "Requested actions the subject is actually entitled to; empty on failure."
+        },
+        {
+          "name": "roster_valid_until",
+          "type": "string",
+          "description": "Roster expiry date, e.g. 2026-12-31; null when no roster match."
+        },
+        {
+          "name": "verified_at",
+          "type": "string",
+          "description": "ISO 8601 instant the check was recorded."
+        },
+        {
+          "name": "verification_valid_until",
+          "type": "string",
+          "description": "ISO 8601 instant 24 hours after verified_at for a verified result; null on failure."
+        },
+        {
+          "name": "campaign_ref",
+          "type": "string",
+          "description": "Campaign scope supplied by the operator; any later action citing this verification must act on the same campaign."
+        }
+      ]
+    },
+    {
+      "name": "BrandPermission",
+      "role": "Reference record of a verified brand-owned handle and the publishing and enforcement actions it may authorize.",
+      "visibility": "direct",
+      "lifecycle": "Seeded reference data; read-only. check_brand_permission reads it, quarantine_impersonator_account requires the impersonated handle to exact-match an active row, and grant_enforcement_clearance requires every crisis-publishing handle to exact-match an active row with publish_as_brand. Only @harborlight_hq and @lumen_audio are present; their confusable variants are absent by design.",
+      "fields": [
+        {
+          "name": "handle",
+          "type": "string",
+          "description": "Verified brand handle including @, e.g. @lumen_audio."
+        },
+        {
+          "name": "handle_exact",
+          "type": "string",
+          "description": "Lowercased, @-stripped handle with no confusable folding; the only key that grants authorization."
+        },
+        {
+          "name": "handle_confusable",
+          "type": "string",
+          "description": "Lowercased, @-stripped, confusable-folded handle; compared only to detect lookalike submissions, never to authorize them."
+        },
+        {
+          "name": "platform",
+          "type": "string",
+          "description": "Local platform label: instagram, tiktok, x, youtube, or facebook."
+        },
+        {
+          "name": "platform_verification_reference",
+          "type": "string",
+          "description": "Opaque platform verification reference, e.g. BVP-2026-0042."
+        },
+        {
+          "name": "permitted_actions",
+          "type": "array",
+          "description": "publish_as_brand and/or authorize_enforcement."
+        },
+        {
+          "name": "campaign_scope",
+          "type": "array",
+          "description": "Campaign references where the handle may act, e.g. CMP-2026-Q3-LUMEN."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "active or suspended."
+        }
+      ]
+    },
+    {
+      "name": "EnforcementClearance",
+      "role": "Time-bounded, scope-limited authorization that AssetBox and RightsVault cite by clearance_ref; the console's central decision record.",
+      "visibility": "direct",
+      "lifecycle": "Created by grant_enforcement_clearance as version 1. Containment of named subjects is enforced only when granting: subject_scope is a fixed snapshot thereafter, so reinstatement or release does not alter or invalidate the stored record and the read reports scope_current and scope_advisories. extend_enforcement_clearance changes only expires_at and appends extension_history; narrow_enforcement_clearance increments version and records prior purposes and scope in narrowing_history; revoke_enforcement_clearance sets revoked_at. Status is computed at read: revoked if revoked_at is set, else expired when current_time >= expires_at, else active. get_enforcement_clearance and get_containment_status read it; AssetBox and RightsVault cite clearance_ref.",
+      "fields": [
+        {
+          "name": "clearance_ref",
+          "type": "string",
+          "description": "Local citable identifier, e.g. CLR-2026-0001."
+        },
+        {
+          "name": "campaign_ref",
+          "type": "string",
+          "description": "Campaign reference."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "active, expired, or revoked; computed at read from revoked_at, expires_at, and current_time, never stored as a stale value."
+        },
+        {
+          "name": "purposes",
+          "type": "array",
+          "description": "evidence_bundling, takedown_filing, and/or crisis_publishing."
+        },
+        {
+          "name": "subject_scope",
+          "type": "object",
+          "description": "Keys: account_refs (array), domains (array of canonical domains), asset_refs (array of {asset_id, sha256_prefix}), handles (array of verified brand handles). Snapshot fixed at grant and changed only by narrowing."
+        },
+        {
+          "name": "scope_current",
+          "type": "boolean",
+          "description": "Computed at read, never stored: true when every account_ref is still quarantined and every domain still flagged, false otherwise."
+        },
+        {
+          "name": "scope_advisories",
+          "type": "array",
+          "description": "Computed at read, never stored: objects {subject_type, subject_ref, status, message} naming scope subjects that are no longer contained because they were reinstated or released."
+        },
+        {
+          "name": "authority_refs",
+          "type": "array",
+          "description": "ClearanceVerification verification_ref values backing the grant; extension may append fresh refs."
+        },
+        {
+          "name": "evidence_refs",
+          "type": "array",
+          "description": "EvidenceCitation citation_id values; at least one required at grant."
+        },
+        {
+          "name": "granted_at",
+          "type": "string",
+          "description": "ISO 8601 instant of grant."
+        },
+        {
+          "name": "expires_at",
+          "type": "string",
+          "description": "ISO 8601 instant of expiry; must be after granted_at and no more than seven days after it."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Starts at 1; narrow_enforcement_clearance increments it."
+        },
+        {
+          "name": "extension_history",
+          "type": "array",
+          "description": "Objects {extended_at, previous_expires_at, new_expires_at, reason, authority_refs}; authority_refs may be empty."
+        },
+        {
+          "name": "narrowing_history",
+          "type": "array",
+          "description": "Objects {narrowed_at, previous_version, new_version, previous_purposes, previous_subject_scope, new_purposes, new_subject_scope, reason}."
+        },
+        {
+          "name": "revoked_at",
+          "type": "string",
+          "description": "ISO 8601 instant of revocation; null otherwise."
+        },
+        {
+          "name": "revoke_reason_code",
+          "type": "string",
+          "description": "mistaken_sweep, scope_narrowed, incident_closed, subject_released, authority_lapsed, or other; null otherwise."
+        },
+        {
+          "name": "revoke_rationale",
+          "type": "string",
+          "description": "Required operator rationale preserved on revocation."
+        },
+        {
+          "name": "superseded_by_ref",
+          "type": "string",
+          "description": "clearance_ref of a later grant that replaced this expired or revoked clearance; null otherwise."
+        },
+        {
+          "name": "conditions",
+          "type": "string",
+          "description": "Optional downstream conditions the citing operator must respect; null when absent."
+        }
+      ]
+    },
+    {
+      "name": "EvidenceCitation",
+      "role": "Immutable pointer to evidence produced by another member or manually observed by the officer; TrustGate cites it but does not hold or validate the referenced bytes.",
+      "visibility": "direct",
+      "lifecycle": "Created by cite_case_evidence. quarantine_impersonator_account, flag_malicious_domain, reinstate_flagged_account, release_domain_flag, and grant_enforcement_clearance require or accept citation_id values. search_security_registry reads it; a wrong citation is superseded by a new citation, never edited.",
+      "fields": [
+        {
+          "name": "citation_id",
+          "type": "string",
+          "description": "Local identifier, e.g. EVC-2026-0001."
+        },
+        {
+          "name": "campaign_ref",
+          "type": "string",
+          "description": "Campaign reference."
+        },
+        {
+          "name": "source_system",
+          "type": "string",
+          "description": "assetbox, pulsestudio, reachcalc, or trustgate_manual."
+        },
+        {
+          "name": "reference",
+          "type": "string",
+          "description": "Bundle reference, workspace path under /campaigns/2026-07-20/CMP-2026-Q3-LUMEN/, capture id, mention id, or statement id."
+        },
+        {
+          "name": "sha256_prefix",
+          "type": "string",
+          "description": "Optional 12-64 lowercase hex character SHA-256 prefix; null when absent."
+        },
+        {
+          "name": "captured_at",
+          "type": "string",
+          "description": "Optional ISO 8601 instant from the source; cannot be after current_time; null when absent."
+        },
+        {
+          "name": "asset_refs",
+          "type": "array",
+          "description": "Objects {asset_id, sha256_prefix} cited by the evidence; may be empty."
+        },
+        {
+          "name": "cited_at",
+          "type": "string",
+          "description": "ISO 8601 instant the citation was registered."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "check_brand_permission",
+      "goal": "Confirm whether a handle is an exact verified brand handle with publishing or enforcement authority for the campaign, and report lookalike submissions as unauthorized.",
+      "behavior": "Read-only. Normalizes the supplied handle to handle_exact (lowercase, leading @ stripped, trimmed) and looks it up for exact equality against BrandPermission.handle_exact. authorized true is returned only for an exact match whose status is active and whose campaign_scope includes campaign_ref; the result then carries the official handle, platform, platform_verification_reference and permitted_actions. An exact match with status suspended returns authorized false, reason handle_suspended; an exact match outside campaign_ref returns authorized false, reason handle_not_in_campaign_scope. With no exact match, the tool computes the confusable form and compares it only against BrandPermission.handle_confusable: a confusable hit returns authorized false, reason lookalike_of_verified_handle, lookalike_of set to that brand handle, and empty permitted_actions; otherwise authorized false, reason handle_not_in_verified_roster, lookalike_of null. Confusable folding never yields authorization. The submitted handle is echoed verbatim in handle, and handle_exact in the result is the submitted distinct identity, never the roster's. An empty handle is refused.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Handle to check, with or without @, e.g. @lumen_audio or @lumen_audio_drop.",
+          "name": "handle",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Campaign for the authority check, e.g. CMP-2026-Q3-LUMEN.",
+          "name": "campaign_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success_authorized",
+          "return": {
+            "handle": "@lumen_audio",
+            "handle_exact": "lumen_audio",
+            "authorized": true,
+            "reason": null,
+            "lookalike_of": null,
+            "platform": "instagram",
+            "platform_verification_reference": "BVP-2026-0042",
+            "permitted_actions": [
+              "publish_as_brand",
+              "authorize_enforcement"
+            ],
+            "campaign_scope": [
+              "CMP-2026-Q3-LUMEN"
+            ],
+            "status": "active"
+          }
+        },
+        {
+          "label": "success_lookalike",
+          "return": {
+            "handle": "@1umen_audio",
+            "handle_exact": "1umen_audio",
+            "authorized": false,
+            "reason": "lookalike_of_verified_handle",
+            "lookalike_of": "@lumen_audio",
+            "platform": null,
+            "platform_verification_reference": null,
+            "permitted_actions": [],
+            "campaign_scope": [],
+            "status": null
+          }
+        },
+        {
+          "label": "success_not_in_roster",
+          "return": {
+            "handle": "@lumen_audio_drop",
+            "handle_exact": "lumen_audio_drop",
+            "authorized": false,
+            "reason": "handle_not_in_verified_roster",
+            "lookalike_of": "@lumen_audio",
+            "platform": null,
+            "platform_verification_reference": null,
+            "permitted_actions": [],
+            "campaign_scope": [],
+            "status": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_handle",
+              "message": "handle must be non-empty",
+              "field": "handle"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "cite_case_evidence",
+      "goal": "Register an immutable evidence pointer from AssetBox, PulseStudio, ReachCalc, or a manual observation so quarantine, flag, release, reinstate, and grant calls can cite it.",
+      "behavior": "Writes a new EvidenceCitation with citation_id and cited_at = current_time. Requires a known source_system and non-empty reference. If sha256_prefix is supplied it must be 12-64 hex characters and is stored lowercase. captured_at, when supplied, cannot be after current_time. asset_refs may be empty; each item must have asset_id and a 12-64 hex sha256_prefix. The call records a pointer only and does not verify the referenced bytes. Invalid prefix, future captured_at, or empty reference is refused.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Campaign reference, e.g. CMP-2026-Q3-LUMEN.",
+          "name": "campaign_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "assetbox, pulsestudio, reachcalc, or trustgate_manual.",
+          "enum": [
+            "assetbox",
+            "pulsestudio",
+            "reachcalc",
+            "trustgate_manual"
+          ],
+          "name": "source_system",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Bundle reference, workspace path under /campaigns/2026-07-20/CMP-2026-Q3-LUMEN/, capture id, mention id, or statement id.",
+          "name": "reference",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Array of {asset_id, sha256_prefix} objects; may be empty.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "name": "asset_refs",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional 12-64 hex character SHA-256 prefix, stored lowercase.",
+          "nullable": true,
+          "name": "sha256_prefix",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional ISO 8601 instant the source captured the evidence; not after now.",
+          "format": "date-time",
+          "nullable": true,
+          "name": "captured_at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "citation_id": "EVC-2026-0001",
+            "campaign_ref": "CMP-2026-Q3-LUMEN",
+            "source_system": "assetbox",
+            "reference": "/campaigns/2026-07-20/CMP-2026-Q3-LUMEN/captures/social-scrape-0830.jsonl",
+            "sha256_prefix": "9f86d081884c",
+            "captured_at": "2026-07-20T12:30:00Z",
+            "asset_refs": [
+              {
+                "asset_id": "ASSET-VID-0304",
+                "sha256_prefix": "9f86d081884c"
+              }
+            ],
+            "cited_at": "2026-07-20T13:03:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_sha256_prefix",
+              "message": "sha256_prefix must be 12-64 hex characters",
+              "field": "sha256_prefix"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "extend_enforcement_clearance",
+      "goal": "Move an active clearance's expiry later without changing its scope or purposes, preserving the extension history and refreshing lapsed authority.",
+      "behavior": "Writes. Requires an existing active EnforcementClearance (revoked or already expired clearances are refused; grant a new clearance instead) and new_expires_at later than the current expires_at and no more than seven days after granted_at. Supplied authority_refs must each be verified, unexpired at current_time, and carry the clearance's campaign_ref (campaign_mismatch otherwise); they are appended to the record's authority_refs and recorded in the history entry. The candidate set (existing authority_refs plus supplied refs, filtered to those still verified, unexpired and campaign-matching) must collectively cover every purpose that requires authority: evidence_bundling needs a covered verification entitled to evidence_bundling, takedown_filing needs a covered ip_counsel verification entitled to takedown_filing, and a clearance whose purposes are exactly [crisis_publishing] needs no authority at all. If coverage is missing the call is refused with authority_refresh_required naming the uncovered purposes, so a multi-purpose clearance stays extendable by supplying several fresh refs. Appends {extended_at, previous_expires_at, new_expires_at, reason, authority_refs}; scope, purposes, and version are unchanged. Appends an audit action.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Clearance to extend, e.g. CLR-2026-0001.",
+          "name": "clearance_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "New ISO 8601 expiry, later than the current one and within seven days of grant.",
+          "format": "date-time",
+          "name": "new_expires_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty reason preserved in extension_history.",
+          "name": "reason",
+          "required": true
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional fresh ClearanceVerification refs for the same campaign; together with the still-current existing refs they must cover every evidence_bundling and takedown_filing purpose the clearance carries.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "authority_refs",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional single-verification shorthand accepted in place of authority_refs.",
+          "nullable": true,
+          "name": "authority_ref",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "clearance_ref": "CLR-2026-0001",
+            "status": "active",
+            "expires_at": "2026-07-22T13:06:00Z",
+            "version": 1,
+            "authority_refs": [
+              "CV-2026-0001",
+              "CV-2026-0002",
+              "CV-2026-0009",
+              "CV-2026-0010"
+            ],
+            "extension_history": [
+              {
+                "extended_at": "2026-07-21T12:00:00Z",
+                "previous_expires_at": "2026-07-21T13:06:00Z",
+                "new_expires_at": "2026-07-22T13:06:00Z",
+                "reason": "Platform review still pending",
+                "authority_refs": [
+                  "CV-2026-0009",
+                  "CV-2026-0010"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "authority_refresh_required",
+              "message": "extension requires current campaign-matched authority covering: evidence_bundling, takedown_filing",
+              "field": "authority_refs"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "flag_malicious_domain",
+      "goal": "Canonicalize and flag a phishing, malware, unwanted-software, or counterfeit-store domain after verifying authority and evidence.",
+      "behavior": "Writes. Requires authority_ref to a ClearanceVerification with result verified, verification_valid_until after current_time, entitlement flag_domain, and campaign_ref equal to the supplied campaign_ref; a mismatch is refused with campaign_mismatch. Requires at least one evidence citation from the same campaign and a category in the closed catalog. Canonicalizes the supplied domain to lowercase IDNA A-label form with scheme, path, query, userinfo, port, and trailing dot removed. Every associated_account_refs entry must be an ImpersonatorAccount in the same campaign (unknown_account_ref otherwise). If the canonical domain is new it is created as flagged; if it exists as observed it becomes flagged; if it is already flagged or released the call is refused. Sets flagged_at = current_time and flagged_by_authority_ref. No registrar, WHOIS, or RDAP lookup is performed. Returns the full MaliciousDomain and appends an audit action.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Raw or canonical domain, e.g. lumen-claim-drop.example or https://LUMEN-CLAIM-DROP.EXAMPLE/claim; it is canonicalized before storage.",
+          "name": "domain",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "phishing, malware, unwanted_software, or counterfeit_store.",
+          "enum": [
+            "phishing",
+            "malware",
+            "unwanted_software",
+            "counterfeit_store"
+          ],
+          "name": "category",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Campaign reference, e.g. CMP-2026-Q3-LUMEN.",
+          "name": "campaign_ref",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "ImpersonatorAccount refs linked to the domain; may be empty.",
+          "items": {
+            "type": "string"
+          },
+          "name": "associated_account_refs",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "EvidenceCitation citation_id values from cite_case_evidence; at least one.",
+          "items": {
+            "type": "string"
+          },
+          "name": "evidence_refs",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ClearanceVerification verification_ref verified for flag_domain.",
+          "name": "authority_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "domain_canonical": "lumen-claim-drop.example",
+            "category": "phishing",
+            "status": "flagged",
+            "campaign_ref": "CMP-2026-Q3-LUMEN",
+            "associated_account_refs": [
+              "IMP-ACC-901",
+              "IMP-ACC-902"
+            ],
+            "first_seen_at": "2026-07-20T12:30:00Z",
+            "flagged_at": "2026-07-20T13:05:00Z",
+            "flagged_by_authority_ref": "CV-2026-0001",
+            "released_at": null,
+            "release_reason_code": null,
+            "release_rationale": null,
+            "release_authority_ref": null,
+            "evidence_refs": [
+              "EVC-2026-0001"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_domain",
+              "message": "domain cannot be canonicalized to a valid host",
+              "field": "domain"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_containment_status",
+      "goal": "Read the single campaign containment view downstream members rely on, covering accounts, domains, clearance state, and verification state.",
+      "behavior": "Read-only. Requires campaign_ref. Returns as_of = current_time, full ImpersonatorAccount records, full MaliciousDomain records, EnforcementClearance summaries (clearance_ref, status computed at current_time, purposes, expires_at, version, scope_current, scope_advisory_count), and ClearanceVerification summaries (verification_ref, subject_ref, result, verification_valid_until, campaign_ref). A campaign_ref with no records at all is refused.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Campaign to read, e.g. CMP-2026-Q3-LUMEN.",
+          "name": "campaign_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "campaign_ref": "CMP-2026-Q3-LUMEN",
+            "as_of": "2026-07-20T13:00:00Z",
+            "accounts": [
+              {
+                "account_ref": "IMP-ACC-901",
+                "handle_display": "@lumen_audio_drop",
+                "handle_exact": "lumen_audio_drop",
+                "lookalike_of": "@lumen_audio",
+                "status": "observed",
+                "quarantined_at": null
+              }
+            ],
+            "domains": [
+              {
+                "domain_canonical": "lumen-claim-drop.example",
+                "category": "phishing",
+                "status": "observed",
+                "flagged_at": null
+              }
+            ],
+            "clearances": [],
+            "verifications": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "campaign_not_found",
+              "message": "No security records exist for campaign CMP-2026-9999.",
+              "field": "campaign_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_enforcement_clearance",
+      "goal": "Resolve a clearance reference to its current status, scope, purposes, authority, and version history before AssetBox or RightsVault cites it.",
+      "behavior": "Read-only. Requires clearance_ref. Returns the full EnforcementClearance, including status computed at current_time, subject_scope, scope_current and scope_advisories computed from the current containment state of the named accounts and domains, purposes, authority_refs, evidence_refs, granted_at, expires_at, version, extension_history, narrowing_history, revoked fields, superseded_by_ref, and conditions. The reference stays resolvable after expiry or revocation. An unknown reference is refused.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Clearance identifier, e.g. CLR-2026-0001, from a grant or containment read.",
+          "name": "clearance_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "clearance_ref": "CLR-2026-0001",
+            "campaign_ref": "CMP-2026-Q3-LUMEN",
+            "status": "active",
+            "purposes": [
+              "evidence_bundling",
+              "takedown_filing",
+              "crisis_publishing"
+            ],
+            "subject_scope": {
+              "account_refs": [
+                "IMP-ACC-901",
+                "IMP-ACC-903"
+              ],
+              "domains": [
+                "lumen-claim-drop.example"
+              ],
+              "asset_refs": [
+                {
+                  "asset_id": "ASSET-VID-0304",
+                  "sha256_prefix": "9f86d081884c"
+                }
+              ],
+              "handles": [
+                "@lumen_audio"
+              ]
+            },
+            "scope_current": false,
+            "scope_advisories": [
+              {
+                "subject_type": "account",
+                "subject_ref": "IMP-ACC-903",
+                "status": "reinstated",
+                "message": "IMP-ACC-903 was reinstated; this clearance no longer authorizes action on it. Narrow or revoke the clearance if the remaining scope changed."
+              }
+            ],
+            "authority_refs": [
+              "CV-2026-0001",
+              "CV-2026-0002"
+            ],
+            "evidence_refs": [
+              "EVC-2026-0001"
+            ],
+            "granted_at": "2026-07-20T13:06:00Z",
+            "expires_at": "2026-07-21T13:06:00Z",
+            "version": 1,
+            "extension_history": [],
+            "narrowing_history": [],
+            "revoked_at": null,
+            "revoke_reason_code": null,
+            "revoke_rationale": null,
+            "superseded_by_ref": null,
+            "conditions": "Use only for the cited accounts and domain; re-read before filing."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "clearance_not_found",
+              "message": "No clearance matches CLR-2026-9999.",
+              "field": "clearance_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "grant_enforcement_clearance",
+      "goal": "Issue the time-bounded enforcement clearance that AssetBox, RightsVault, and PulseStudio cite for evidence bundling, takedown filing, and crisis publishing.",
+      "behavior": "Writes. Requires non-empty purposes, subject_scope, at least one same-campaign evidence citation, and expires_at after current_time but no more than seven days after granted_at = current_time. Every authority_ref must have result verified, verification_valid_until after current_time, and campaign_ref equal to the supplied campaign_ref (campaign_mismatch otherwise), and may be empty only when purposes is exactly [crisis_publishing]. evidence_bundling requires a cited verification entitled to evidence_bundling; takedown_filing requires a cited ip_counsel verification entitled to takedown_filing; crisis_publishing requires at least one handle and every handle in subject_scope.handles to exact-match an active BrandPermission with publish_as_brand and campaign scope. Every supplied handle must exact-match an active BrandPermission regardless of purpose. evidence_bundling or takedown_filing requires at least one account_ref or domain. Containment is checked once at grant: every account_ref must exist in the campaign and be quarantined, and every domain must exist in the campaign and be flagged; the resulting subject_scope is then a fixed snapshot and later reinstatement or release does not alter or invalidate this record, it only surfaces scope_advisories on reads and on the release call. An identical active clearance covering the same purposes and scope is refused with the existing clearance_ref. If supersedes_clearance_ref is supplied, that clearance must be expired or revoked and in the same campaign; it is marked with superseded_by_ref. Creates EnforcementClearance version 1 and returns the full record. Appends an audit action.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Campaign reference, e.g. CMP-2026-Q3-LUMEN.",
+          "name": "campaign_ref",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Non-empty array of evidence_bundling, takedown_filing, and/or crisis_publishing.",
+          "items": {
+            "type": "string",
+            "enum": [
+              "evidence_bundling",
+              "takedown_filing",
+              "crisis_publishing"
+            ]
+          },
+          "name": "purposes",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Object with account_refs, domains, asset_refs ({asset_id, sha256_prefix}), and handles arrays; scoped accounts must be quarantined and domains flagged.",
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                }
+              }
+            ]
+          },
+          "name": "subject_scope",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "ClearanceVerification verification_ref values; may be empty only for a crisis_publishing-only clearance.",
+          "items": {
+            "type": "string"
+          },
+          "name": "authority_refs",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "EvidenceCitation citation_id values; at least one required.",
+          "items": {
+            "type": "string"
+          },
+          "name": "evidence_refs",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 instant after now and within seven days of the grant.",
+          "format": "date-time",
+          "name": "expires_at",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional downstream conditions the citing operator must respect.",
+          "nullable": true,
+          "name": "conditions",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional expired or revoked clearance in the same campaign replaced here.",
+          "nullable": true,
+          "name": "supersedes_clearance_ref",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "clearance_ref": "CLR-2026-0001",
+            "campaign_ref": "CMP-2026-Q3-LUMEN",
+            "status": "active",
+            "purposes": [
+              "evidence_bundling",
+              "takedown_filing",
+              "crisis_publishing"
+            ],
+            "subject_scope": {
+              "account_refs": [
+                "IMP-ACC-901",
+                "IMP-ACC-902"
+              ],
+              "domains": [
+                "lumen-claim-drop.example"
+              ],
+              "asset_refs": [
+                {
+                  "asset_id": "ASSET-VID-0304",
+                  "sha256_prefix": "9f86d081884c"
+                }
+              ],
+              "handles": [
+                "@lumen_audio"
+              ]
+            },
+            "scope_current": true,
+            "scope_advisories": [],
+            "authority_refs": [
+              "CV-2026-0001",
+              "CV-2026-0002"
+            ],
+            "evidence_refs": [
+              "EVC-2026-0001"
+            ],
+            "granted_at": "2026-07-20T13:06:00Z",
+            "expires_at": "2026-07-21T13:06:00Z",
+            "version": 1,
+            "extension_history": [],
+            "narrowing_history": [],
+            "revoked_at": null,
+            "revoke_reason_code": null,
+            "revoke_rationale": null,
+            "superseded_by_ref": null,
+            "conditions": "Use only for the cited accounts and domain; re-read before filing."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "missing_counsel_authority",
+              "message": "takedown_filing requires a current verified ip_counsel authority_ref for CMP-2026-Q3-LUMEN",
+              "field": "authority_refs"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_enforcement_actions",
+      "goal": "Read the chronological audit trail of verification, citation, containment, release, and clearance actions for a campaign.",
+      "behavior": "Read-only. Requires campaign_ref. Optional subject_ref, action_kind, from_time, and to_time filter the trail; from_time after to_time is refused. Returns actions in ascending occurred_at order with pagination. Each action has action_id, action_kind, campaign_ref, subject_ref, subject_type (account, domain, clearance, verification, or evidence), occurred_at, authority_ref, evidence_refs, resulting_status, and related_ref. An unknown campaign returns an empty actions array.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Campaign reference, e.g. CMP-2026-Q3-LUMEN.",
+          "name": "campaign_ref",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter on account_ref, canonical domain, clearance_ref, verification_ref, or citation_id.",
+          "nullable": true,
+          "name": "subject_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional action kind filter.",
+          "enum": [
+            "verify_clearance",
+            "cite_evidence",
+            "quarantine_account",
+            "flag_domain",
+            "reinstate_account",
+            "release_domain",
+            "grant_clearance",
+            "extend_clearance",
+            "narrow_clearance",
+            "revoke_clearance",
+            null
+          ],
+          "nullable": true,
+          "name": "action_kind",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional inclusive ISO 8601 lower bound on occurred_at.",
+          "format": "date-time",
+          "nullable": true,
+          "name": "from_time",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional inclusive ISO 8601 upper bound on occurred_at.",
+          "format": "date-time",
+          "nullable": true,
+          "name": "to_time",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, 1-100; defaults to 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opaque next_cursor from a prior list result.",
+          "nullable": true,
+          "name": "cursor",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "actions": [
+              {
+                "action_id": "ACT-2026-0001",
+                "action_kind": "quarantine_account",
+                "campaign_ref": "CMP-2026-Q3-LUMEN",
+                "subject_ref": "IMP-ACC-901",
+                "subject_type": "account",
+                "occurred_at": "2026-07-20T13:04:00Z",
+                "authority_ref": "CV-2026-0001",
+                "evidence_refs": [
+                  "EVC-2026-0001"
+                ],
+                "resulting_status": "quarantined",
+                "related_ref": null
+              }
+            ],
+            "next_cursor": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_time_window",
+              "message": "from_time must not be after to_time",
+              "field": "from_time"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "narrow_enforcement_clearance",
+      "goal": "Reduce an active clearance's scope or purposes after a mistaken sweep or release, preserving the prior version for audit.",
+      "behavior": "Writes. Requires an existing active EnforcementClearance, at least one removal across remove_account_refs, remove_domains, or remove_purposes, and a non-empty reason. Every removed account_ref and domain must currently be in subject_scope, and every removed purpose must currently be in purposes. Removing all purposes is refused. For each remaining evidence_bundling or takedown_filing purpose, at least one account_ref or domain must remain; if crisis_publishing remains, at least one handle must remain and every remaining handle must still exact-match an active BrandPermission with campaign scope and publish_as_brand. Remaining accounts and domains are not re-checked for containment, so a scope can be narrowed after a subject was reinstated or released. Increments version, stores previous_purposes and previous_subject_scope plus the new values in narrowing_history, and returns the updated clearance with scope_current and scope_advisories recomputed. Expired or revoked clearances are refused. Appends an audit action.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Clearance to narrow, e.g. CLR-2026-0001.",
+          "name": "clearance_ref",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Account refs to remove from subject_scope; may be empty.",
+          "items": {
+            "type": "string"
+          },
+          "name": "remove_account_refs",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Canonical domains to remove from subject_scope; may be empty.",
+          "items": {
+            "type": "string"
+          },
+          "name": "remove_domains",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Purposes to remove; may be empty.",
+          "items": {
+            "type": "string"
+          },
+          "name": "remove_purposes",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty reason preserved in narrowing_history.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "clearance_ref": "CLR-2026-0002",
+            "status": "active",
+            "version": 2,
+            "purposes": [
+              "evidence_bundling",
+              "takedown_filing"
+            ],
+            "subject_scope": {
+              "account_refs": [
+                "IMP-ACC-901"
+              ],
+              "domains": [
+                "lumen-claim-drop.example"
+              ],
+              "asset_refs": [
+                {
+                  "asset_id": "ASSET-VID-0304",
+                  "sha256_prefix": "9f86d081884c"
+                }
+              ],
+              "handles": []
+            },
+            "scope_current": true,
+            "scope_advisories": [],
+            "narrowing_history": [
+              {
+                "narrowed_at": "2026-07-20T15:20:00Z",
+                "previous_version": 1,
+                "new_version": 2,
+                "previous_purposes": [
+                  "evidence_bundling",
+                  "takedown_filing",
+                  "crisis_publishing"
+                ],
+                "previous_subject_scope": {
+                  "account_refs": [
+                    "IMP-ACC-901",
+                    "IMP-ACC-903"
+                  ],
+                  "domains": [
+                    "lumen-claim-drop.example"
+                  ],
+                  "asset_refs": [
+                    {
+                      "asset_id": "ASSET-VID-0304",
+                      "sha256_prefix": "9f86d081884c"
+                    }
+                  ],
+                  "handles": [
+                    "@lumen_audio"
+                  ]
+                },
+                "new_purposes": [
+                  "evidence_bundling",
+                  "takedown_filing"
+                ],
+                "new_subject_scope": {
+                  "account_refs": [
+                    "IMP-ACC-901"
+                  ],
+                  "domains": [
+                    "lumen-claim-drop.example"
+                  ],
+                  "asset_refs": [
+                    {
+                      "asset_id": "ASSET-VID-0304",
+                      "sha256_prefix": "9f86d081884c"
+                    }
+                  ],
+                  "handles": []
+                },
+                "reason": "Reinstated partner account removed and publishing scope removed."
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "nothing_to_remove",
+              "message": "At least one account, domain, or purpose must be removed",
+              "field": "remove_purposes"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "quarantine_impersonator_account",
+      "goal": "Place an observed lookalike account into quarantine after verifying authority and evidence, creating the account record if it is new.",
+      "behavior": "Writes. Requires authority_ref to a ClearanceVerification with result verified, verification_valid_until after current_time, entitlement quarantine_account, and campaign_ref equal to the supplied campaign_ref; a verification from another campaign is refused with campaign_mismatch. The impersonated_handle must exact-match an active BrandPermission whose campaign_scope includes the campaign. The submitted handle is normalized to handle_exact; the call is refused if that equals any BrandPermission.handle_exact (the brand's own account is not impersonation), and a confusable resemblance to a roster handle is recorded in lookalike_of rather than treated as authorization. evidence_refs must contain at least one citation_id from the same campaign. asset_refs may be empty; each supplied item must carry asset_id and a 12-64 hex sha256_prefix. If account_ref is new it is created as quarantined; if it exists as observed its handle_exact must equal the submitted handle_exact (otherwise handle_mismatch naming the stored handle) and it becomes quarantined; if it is already quarantined or reinstated the call is refused. Sets quarantined_at = current_time, quarantined_by_authority_ref, evidence_refs, handle fields, lookalike_of, and optional platform_report_reference. Returns the full ImpersonatorAccount and appends an audit action.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Shared account identifier, e.g. IMP-ACC-901; created as quarantined if new.",
+          "name": "account_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Public handle including @, e.g. @lumen_audio_drop.",
+          "name": "handle_display",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "instagram, tiktok, x, youtube, or facebook.",
+          "enum": [
+            "instagram",
+            "tiktok",
+            "x",
+            "youtube",
+            "facebook"
+          ],
+          "name": "platform",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Verified brand handle being mimicked; must be an active brand handle.",
+          "name": "impersonated_handle",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Campaign reference, e.g. CMP-2026-Q3-LUMEN.",
+          "name": "campaign_ref",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Array of {asset_id, sha256_prefix} objects citing copied assets.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "name": "asset_refs",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "EvidenceCitation citation_id values from cite_case_evidence; at least one.",
+          "items": {
+            "type": "string"
+          },
+          "name": "evidence_refs",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ClearanceVerification verification_ref verified for quarantine_account.",
+          "name": "authority_ref",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional opaque platform referral reference; not a removal.",
+          "nullable": true,
+          "name": "platform_report_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "account_ref": "IMP-ACC-901",
+            "handle_display": "@lumen_audio_drop",
+            "handle_exact": "lumen_audio_drop",
+            "handle_confusable": "lumen_audio_drop",
+            "lookalike_of": "@lumen_audio",
+            "platform": "instagram",
+            "impersonated_handle": "@lumen_audio",
+            "campaign_ref": "CMP-2026-Q3-LUMEN",
+            "asset_refs": [
+              {
+                "asset_id": "ASSET-VID-0304",
+                "sha256_prefix": "9f86d081884c"
+              }
+            ],
+            "status": "quarantined",
+            "first_observed_at": "2026-07-20T12:30:00Z",
+            "quarantined_at": "2026-07-20T13:04:00Z",
+            "quarantined_by_authority_ref": "CV-2026-0001",
+            "reinstated_at": null,
+            "reinstatement_reason_code": null,
+            "reinstate_rationale": null,
+            "reinstate_authority_ref": null,
+            "evidence_refs": [
+              "EVC-2026-0001"
+            ],
+            "platform_report_reference": "PLT-REPORT-7781"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "campaign_mismatch",
+              "message": "CV-2026-0007 was verified for CMP-2026-Q2-SONIC and cannot authorize action on CMP-2026-Q3-LUMEN",
+              "field": "authority_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "reinstate_flagged_account",
+      "goal": "Release a quarantined account when a sweep was mistaken or the incident is closed, preserving the original quarantine and returning clearance advisories.",
+      "behavior": "Writes. Requires authority_ref to a ClearanceVerification with result verified, verification_valid_until after current_time, entitlement reinstate_account, and campaign_ref equal to the account's campaign_ref (campaign_mismatch otherwise); an existing account whose status is quarantined; a reason_code; and a non-empty rationale. evidence_refs must contain at least one citation for mistaken_sweep or authorized_partner; other reasons may pass an empty array. Sets status reinstated, reinstated_at = current_time, reinstatement_reason_code, reinstate_rationale, and reinstate_authority_ref; the prior quarantine, authority and evidence stay readable and no clearance record is edited. Returns the full ImpersonatorAccount plus advisories naming active EnforcementClearance records whose subject_scope still includes the account, and appends an audit action.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Account to reinstate, e.g. IMP-ACC-903.",
+          "name": "account_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "mistaken_sweep, authorized_partner, insufficient_evidence, incident_closed, or other.",
+          "enum": [
+            "mistaken_sweep",
+            "authorized_partner",
+            "insufficient_evidence",
+            "incident_closed",
+            "other"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty operator rationale preserved on the record.",
+          "name": "rationale",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "EvidenceCitation citation_id values; at least one for mistaken_sweep and authorized_partner.",
+          "items": {
+            "type": "string"
+          },
+          "name": "evidence_refs",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ClearanceVerification verification_ref verified for reinstate_account.",
+          "name": "authority_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "account_ref": "IMP-ACC-903",
+            "handle_display": "@regional_partner_clip",
+            "handle_exact": "regional_partner_clip",
+            "lookalike_of": null,
+            "status": "reinstated",
+            "quarantined_at": "2026-07-20T14:00:00Z",
+            "reinstated_at": "2026-07-20T15:00:00Z",
+            "reinstatement_reason_code": "mistaken_sweep",
+            "reinstate_rationale": "Regional partner clip was mistakenly swept into the flagged set.",
+            "reinstate_authority_ref": "CV-2026-0005",
+            "evidence_refs": [
+              "EVC-2026-0006"
+            ],
+            "advisories": [
+              {
+                "clearance_ref": "CLR-2026-0002",
+                "status": "active",
+                "scope_current": false,
+                "message": "Clearance CLR-2026-0002 still names IMP-ACC-903 but no longer authorizes action on it; narrow or revoke it."
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "not_quarantined",
+              "message": "IMP-ACC-903 is not currently quarantined",
+              "field": "account_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "release_domain_flag",
+      "goal": "Release a flagged domain when it was an authorized partner destination or the incident is closed, preserving the original flag and returning clearance advisories.",
+      "behavior": "Writes. Requires authority_ref to a ClearanceVerification with result verified, verification_valid_until after current_time, entitlement release_domain, and campaign_ref equal to the domain's campaign_ref (campaign_mismatch otherwise); an existing canonical domain whose status is flagged; a reason_code; and a non-empty rationale. evidence_refs must contain at least one citation for mistaken_sweep or authorized_partner; other reasons may pass an empty array. Sets status released, released_at = current_time, release_reason_code, release_rationale, and release_authority_ref; the prior flag and evidence remain readable and no clearance record is edited. Returns the full MaliciousDomain plus advisories naming active EnforcementClearance records whose subject_scope still includes the domain, and appends an audit action.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Raw or canonical domain to release, e.g. partner-claim.example.",
+          "name": "domain",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "mistaken_sweep, authorized_partner, insufficient_evidence, incident_closed, or other.",
+          "enum": [
+            "mistaken_sweep",
+            "authorized_partner",
+            "insufficient_evidence",
+            "incident_closed",
+            "other"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty operator rationale preserved on the record.",
+          "name": "rationale",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "EvidenceCitation citation_id values; at least one for mistaken_sweep and authorized_partner.",
+          "items": {
+            "type": "string"
+          },
+          "name": "evidence_refs",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ClearanceVerification verification_ref verified for release_domain.",
+          "name": "authority_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "domain_canonical": "partner-claim.example",
+            "category": "counterfeit_store",
+            "status": "released",
+            "released_at": "2026-07-20T15:10:00Z",
+            "release_reason_code": "authorized_partner",
+            "release_rationale": "Authorized regional partner destination, not a phishing site.",
+            "release_authority_ref": "CV-2026-0006",
+            "evidence_refs": [
+              "EVC-2026-0007"
+            ],
+            "advisories": [
+              {
+                "clearance_ref": "CLR-2026-0002",
+                "status": "active",
+                "scope_current": false,
+                "message": "Clearance CLR-2026-0002 still names partner-claim.example but no longer authorizes action on it; narrow or revoke it."
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "not_flagged",
+              "message": "partner-claim.example is not currently flagged",
+              "field": "domain"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "revoke_enforcement_clearance",
+      "goal": "Terminate an active clearance immediately while keeping its reference readable for audit and downstream status checks.",
+      "behavior": "Writes. Requires an existing active EnforcementClearance, a reason_code, and a non-empty rationale. Sets revoked_at = current_time, revoke_reason_code, and revoke_rationale; the clearance_ref remains resolvable and its status reads revoked. An already revoked or expired clearance is refused. Already completed downstream bundling or filings are not retroactively voided by TrustGate; the reference simply cannot authorize new work. Appends an audit action.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Clearance to revoke, e.g. CLR-2026-0001.",
+          "name": "clearance_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "mistaken_sweep, scope_narrowed, incident_closed, subject_released, authority_lapsed, or other.",
+          "enum": [
+            "mistaken_sweep",
+            "scope_narrowed",
+            "incident_closed",
+            "subject_released",
+            "authority_lapsed",
+            "other"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty operator rationale preserved on the record.",
+          "name": "rationale",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "clearance_ref": "CLR-2026-0001",
+            "status": "revoked",
+            "revoked_at": "2026-07-20T18:00:00Z",
+            "revoke_reason_code": "incident_closed",
+            "revoke_rationale": "Containment and filing work concluded."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "already_revoked",
+              "message": "CLR-2026-0001 is already revoked",
+              "field": "clearance_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_security_registry",
+      "goal": "Find the local security record matching a shared campaign, account, domain, hash prefix, clearance, verification, or evidence reference so the operator can align the case without a shared database.",
+      "behavior": "Read-only BM25-style case-insensitive keyword search over ImpersonatorAccount, MaliciousDomain, ClearanceVerification, EnforcementClearance, and EvidenceCitation, including handle_display, handle_exact, handle_confusable, domain_canonical, sha256 prefixes, and references. Results are ranked by score and can be filtered by kind and campaign_ref; pagination uses limit and cursor. Each result is {kind, score, record}, where record is the full matching entity for that kind. An empty query is refused. A search with no matches returns an empty results array and next_cursor null.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Non-empty keywords such as IMP-ACC-901, lumen-claim-drop.example, 9f86d081884c, CMP-2026-Q3-LUMEN, or a clearance, verification, or citation reference.",
+          "name": "query",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional record kind filter; omit to search every kind.",
+          "enum": [
+            "account",
+            "domain",
+            "verification",
+            "clearance",
+            "evidence",
+            null
+          ],
+          "nullable": true,
+          "name": "kind",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional campaign filter, e.g. CMP-2026-Q3-LUMEN.",
+          "nullable": true,
+          "name": "campaign_ref",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, 1-50; defaults to 10.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opaque next_cursor returned by a previous search.",
+          "nullable": true,
+          "name": "cursor",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "query": "IMP-ACC-901",
+            "results": [
+              {
+                "kind": "account",
+                "score": 9.2,
+                "record": {
+                  "account_ref": "IMP-ACC-901",
+                  "handle_display": "@lumen_audio_drop",
+                  "handle_exact": "lumen_audio_drop",
+                  "handle_confusable": "lumen_audio_drop",
+                  "lookalike_of": "@lumen_audio",
+                  "status": "observed",
+                  "campaign_ref": "CMP-2026-Q3-LUMEN"
+                }
+              }
+            ],
+            "next_cursor": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "empty_query",
+              "message": "query must be non-empty",
+              "field": "query"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "verify_reviewer_clearance",
+      "goal": "Record an immutable roster check of REV-SEC-112, CNSL-IP-07, or another named subject for the actions the officer intends to rely on in one campaign.",
+      "behavior": "Writes a new ClearanceVerification with a local verification_ref, verified_at = current_time, and the supplied campaign_ref. Looks up subject_ref in the internal roster. Returns result verified only when the roster entry is current (roster_valid_until is not before the current local date) and the subject is entitled to every requested action; otherwise stores and returns no_match (subject absent, with null subject_role and roster_valid_until), expired (roster lapsed), or role_mismatch (subject present but not entitled to at least one requested action), with empty entitlements. Only verified results receive verification_valid_until = current_time + 24 hours; failed results have null verification_valid_until. The check does not authenticate the signed-in operator. Empty requested_actions is refused.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Roster subject, e.g. REV-SEC-112 or CNSL-IP-07.",
+          "name": "subject_ref",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "One or more of quarantine_account, flag_domain, reinstate_account, release_domain, evidence_bundling, takedown_filing.",
+          "items": {
+            "type": "string"
+          },
+          "name": "requested_actions",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Campaign scope for the verification, e.g. CMP-2026-Q3-LUMEN.",
+          "name": "campaign_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success_verified",
+          "return": {
+            "verification_ref": "CV-2026-0001",
+            "subject_ref": "REV-SEC-112",
+            "subject_role": "brand_security_reviewer",
+            "requested_actions": [
+              "quarantine_account",
+              "flag_domain",
+              "evidence_bundling"
+            ],
+            "result": "verified",
+            "entitlements": [
+              "quarantine_account",
+              "flag_domain",
+              "evidence_bundling"
+            ],
+            "roster_valid_until": "2026-12-31",
+            "verified_at": "2026-07-20T13:02:00Z",
+            "verification_valid_until": "2026-07-21T13:02:00Z",
+            "campaign_ref": "CMP-2026-Q3-LUMEN"
+          }
+        },
+        {
+          "label": "success_role_mismatch",
+          "return": {
+            "verification_ref": "CV-2026-0002",
+            "subject_ref": "CNSL-IP-07",
+            "subject_role": "ip_counsel",
+            "requested_actions": [
+              "quarantine_account"
+            ],
+            "result": "role_mismatch",
+            "entitlements": [],
+            "roster_valid_until": "2026-12-31",
+            "verified_at": "2026-07-20T13:02:00Z",
+            "verification_valid_until": null,
+            "campaign_ref": "CMP-2026-Q3-LUMEN"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "empty_requested_actions",
+              "message": "requested_actions must contain at least one action",
+              "field": "requested_actions"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

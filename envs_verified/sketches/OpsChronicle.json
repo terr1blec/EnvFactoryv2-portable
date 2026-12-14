@@ -1,0 +1,1649 @@
+{
+  "name": "OpsChronicle",
+  "description": "OpsChronicle is the Incident Commander's workspace for Northstar Cloud Platform incident INC-K8S-4092. It records a typed causal graph, bounded incident summaries, service-owner pages, war-room threads, and versioned customer status advisories; it cites evidence from other KubeChronicle members but never changes telemetry, code, cluster state, or permissions.",
+  "domain": "code",
+  "entities": [
+    {
+      "name": "Incident",
+      "role": "The prerecorded case that every causal node, edge, summary, page, war-room message, and advisory belongs to.",
+      "visibility": "direct",
+      "lifecycle": "Seeded once at opening; read by get_incident; every other tool requires its incident_id. No incident-update tool exists in this scope.",
+      "fields": [
+        {
+          "name": "incident_id",
+          "type": "string",
+          "description": "Fixed case identifier INC-K8S-4092."
+        },
+        {
+          "name": "service",
+          "type": "string",
+          "description": "Affected service, checkout-gateway."
+        },
+        {
+          "name": "cluster",
+          "type": "string",
+          "description": "Production cluster PROD-US-CENTRAL-K8S."
+        },
+        {
+          "name": "namespace",
+          "type": "string",
+          "description": "Kubernetes namespace checkout-prod."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Short human-readable incident title."
+        },
+        {
+          "name": "detected_at",
+          "type": "string",
+          "description": "Incident detection instant 2026-08-18T14:40:00Z, which is 08:40 America/Denver."
+        },
+        {
+          "name": "opened_at",
+          "type": "string",
+          "description": "Incident record opening instant 2026-08-18T14:40:00Z."
+        },
+        {
+          "name": "canary_version",
+          "type": "string",
+          "description": "Affected canary release v2.14.0."
+        },
+        {
+          "name": "last_known_good_version",
+          "type": "string",
+          "description": "Last-known-good stable release v2.13.4."
+        }
+      ]
+    },
+    {
+      "name": "CausalNode",
+      "role": "One evidence-backed entity or observation in the incident graph, cited to its owning KubeChronicle member.",
+      "visibility": "direct",
+      "lifecycle": "Created or updated by upsert_causal_node; read by query_causal_subgraph; retracted or reactivated by upsert_causal_node. Identity is immutable by (incident_id, node_type, ref).",
+      "fields": [
+        {
+          "name": "node_id",
+          "type": "string",
+          "description": "Local identifier N-0001, N-0002, and so on, unique within the incident."
+        },
+        {
+          "name": "incident_id",
+          "type": "string",
+          "description": "Owning incident, INC-K8S-4092."
+        },
+        {
+          "name": "node_type",
+          "type": "string",
+          "description": "Closed vocabulary: service, deployment, commit, cronjob, pvc, webhook, symptom, remediation."
+        },
+        {
+          "name": "ref",
+          "type": "string",
+          "description": "Natural business key such as c8f41a2, cron/wal-log-compactor, pvc-ledger-wal-01, checkout-gateway, WHK-PARTNER-09, http-5xx-rate, or p99-latency."
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "description": "Human-readable node label, mutable on upsert."
+        },
+        {
+          "name": "evidence_source",
+          "type": "string",
+          "description": "Citing member code: TraceSQLVault, RepoASTBox, ClusterControl, ChangeGate, or OpsChronicle."
+        },
+        {
+          "name": "evidence_ref",
+          "type": "string",
+          "description": "Locator in the source member, such as ERR-STREAM-4092#page-3 or /repos/checkout-gateway/src/storage/wal_writer.py@c8f41a2."
+        },
+        {
+          "name": "attributes",
+          "type": "object",
+          "description": "String-to-string-or-number measurements copied from the cited source, such as quota_gib, used_gib, utilization_pct, or wal_autocheckpoint."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "active or retracted; retracted nodes are hidden from default queries and cannot be endpoints of new edges."
+        },
+        {
+          "name": "retraction_reason",
+          "type": "string",
+          "description": "Required reason when state becomes retracted; cleared when the node is reactivated."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Creation instant from the environment clock."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Last upsert instant from the environment clock."
+        }
+      ]
+    },
+    {
+      "name": "CausalEdge",
+      "role": "A directed cause, contribution, or amplification claim between two active causal nodes in the same incident.",
+      "visibility": "direct",
+      "lifecycle": "Created, updated, retracted, or reactivated by link_causal_edge; read by query_causal_subgraph. Identity is unique by (incident_id, from_node_id, to_node_id, relation).",
+      "fields": [
+        {
+          "name": "edge_id",
+          "type": "string",
+          "description": "Local identifier E-0001, E-0002, and so on, unique within the incident."
+        },
+        {
+          "name": "incident_id",
+          "type": "string",
+          "description": "Owning incident, INC-K8S-4092."
+        },
+        {
+          "name": "from_node_id",
+          "type": "string",
+          "description": "Cause-side CausalNode.node_id."
+        },
+        {
+          "name": "to_node_id",
+          "type": "string",
+          "description": "Effect-side CausalNode.node_id."
+        },
+        {
+          "name": "relation",
+          "type": "string",
+          "description": "Closed vocabulary: caused, contributed_to, amplified."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Short operator note explaining the edge; mutable on repeated link of the same quad."
+        },
+        {
+          "name": "evidence_source",
+          "type": "string",
+          "description": "Citing member code: TraceSQLVault, RepoASTBox, ClusterControl, ChangeGate, or OpsChronicle."
+        },
+        {
+          "name": "evidence_ref",
+          "type": "string",
+          "description": "Locator in the source member supporting the edge."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "active or retracted; retracted edges are hidden from default queries."
+        },
+        {
+          "name": "retraction_reason",
+          "type": "string",
+          "description": "Required reason when state becomes retracted; cleared when the edge is reactivated."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Creation instant from the environment clock."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Last link or state-change instant from the environment clock."
+        }
+      ]
+    },
+    {
+      "name": "IncidentSummary",
+      "role": "The bounded, operator-supplied incident memory that records the commander's consolidated understanding at a point in the graph.",
+      "visibility": "direct",
+      "lifecycle": "Created by consolidate_incident_summary as version 1, then appended as version n+1; read by get_incident_summary; prior versions remain readable and immutable.",
+      "fields": [
+        {
+          "name": "summary_id",
+          "type": "string",
+          "description": "Local identifier SUM-0001, SUM-0002, and so on."
+        },
+        {
+          "name": "incident_id",
+          "type": "string",
+          "description": "Owning incident, INC-K8S-4092."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Strictly increasing summary version starting at 1."
+        },
+        {
+          "name": "content",
+          "type": "string",
+          "description": "Operator-supplied summary text, at most 4096 Unicode code points."
+        },
+        {
+          "name": "char_count",
+          "type": "integer",
+          "description": "Unicode code-point count of content."
+        },
+        {
+          "name": "content_sha256",
+          "type": "string",
+          "description": "SHA-256 digest of content, used for duplicate detection against the current version."
+        },
+        {
+          "name": "consolidated_at",
+          "type": "string",
+          "description": "Consolidation instant from the environment clock."
+        },
+        {
+          "name": "supersedes_summary_id",
+          "type": "string",
+          "description": "Previous summary_id, or null for version 1."
+        },
+        {
+          "name": "graph_snapshot",
+          "type": "object",
+          "description": "Active graph counts at consolidation: node_count and edge_count."
+        }
+      ]
+    },
+    {
+      "name": "Page",
+      "role": "An immutable on-call notification record resolved from the service-owner directory.",
+      "visibility": "direct",
+      "lifecycle": "Created by page_service_owner; read by list_incident_pages. Duplicate business keys return the existing page with created false.",
+      "fields": [
+        {
+          "name": "page_id",
+          "type": "string",
+          "description": "Local identifier P-0001, P-0002, and so on."
+        },
+        {
+          "name": "incident_id",
+          "type": "string",
+          "description": "Owning incident, INC-K8S-4092."
+        },
+        {
+          "name": "service",
+          "type": "string",
+          "description": "Paged service code, such as checkout-gateway."
+        },
+        {
+          "name": "owner_id",
+          "type": "string",
+          "description": "On-call owner identifier resolved from the static directory."
+        },
+        {
+          "name": "owner_name",
+          "type": "string",
+          "description": "Role-style owner name resolved from the directory, such as Payments Platform Primary On-Call."
+        },
+        {
+          "name": "team",
+          "type": "string",
+          "description": "Owning team name resolved from the directory."
+        },
+        {
+          "name": "escalation_policy_code",
+          "type": "string",
+          "description": "Escalation policy code resolved from the directory."
+        },
+        {
+          "name": "escalation_level",
+          "type": "integer",
+          "description": "Escalation level used for this page, starting at 1."
+        },
+        {
+          "name": "on_call_start",
+          "type": "string",
+          "description": "Coverage window start as an offset timestamp in America/Denver."
+        },
+        {
+          "name": "on_call_end",
+          "type": "string",
+          "description": "Coverage window end as an offset timestamp in America/Denver; may legitimately be in the future."
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Operator-supplied paging reason, at most 1000 code points."
+        },
+        {
+          "name": "urgency",
+          "type": "string",
+          "description": "Closed vocabulary: high, low, critical."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Terminal local status paged; no acknowledgement round-trip is simulated."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Page creation instant from the environment clock."
+        }
+      ]
+    },
+    {
+      "name": "WarRoomMessage",
+      "role": "An immutable war-room thread root or reply, used for operator coordination and correction by follow-up message.",
+      "visibility": "direct",
+      "lifecycle": "Thread roots are created by post_war_room_update; replies by reply_war_room_thread; all are read by list_war_room_messages. Messages are never edited.",
+      "fields": [
+        {
+          "name": "message_id",
+          "type": "string",
+          "description": "Slack-style ts string epoch_seconds.six-digit-sequence, unique and lexicographically orderable within the incident."
+        },
+        {
+          "name": "incident_id",
+          "type": "string",
+          "description": "Owning incident, INC-K8S-4092."
+        },
+        {
+          "name": "thread_id",
+          "type": "string",
+          "description": "Root message_id for the thread; a root's thread_id equals its own message_id."
+        },
+        {
+          "name": "is_thread_root",
+          "type": "boolean",
+          "description": "True only for the parent message of a thread."
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "Non-empty message text, at most 4000 code points."
+        },
+        {
+          "name": "author",
+          "type": "string",
+          "description": "Fixed signed-in operator label Incident Commander."
+        },
+        {
+          "name": "posted_at",
+          "type": "string",
+          "description": "Posting instant from the environment clock."
+        }
+      ]
+    },
+    {
+      "name": "StatusAdvisory",
+      "role": "The customer-facing, versioned status-page record for the incident.",
+      "visibility": "direct",
+      "lifecycle": "Version 1 is created by publish_status_advisory only when no current advisory exists; later versions are created by supersede_status_advisory, which marks the prior current advisory superseded and leaves its body immutable. get_status_advisory reads current, selected, and history.",
+      "fields": [
+        {
+          "name": "advisory_id",
+          "type": "string",
+          "description": "Local identifier ADV-0001, ADV-0002, and so on."
+        },
+        {
+          "name": "incident_id",
+          "type": "string",
+          "description": "Owning incident, INC-K8S-4092."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Strictly increasing advisory version starting at 1."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Closed Statuspage-style vocabulary: investigating, identified, monitoring, resolved, postmortem. New versions may not precede the current status in this sequence."
+        },
+        {
+          "name": "impact",
+          "type": "string",
+          "description": "Closed vocabulary: none, minor, major, critical."
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "Customer-safe advisory text, non-empty and at most 4096 code points; immutable once published."
+        },
+        {
+          "name": "affected_component_codes",
+          "type": "array",
+          "description": "Subset of checkout-api, payments-processing, webhook-delivery."
+        },
+        {
+          "name": "published_at",
+          "type": "string",
+          "description": "Publication instant from the environment clock."
+        },
+        {
+          "name": "published_at_local",
+          "type": "string",
+          "description": "published_at rendered in America/Denver as an offset timestamp."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "published or superseded."
+        },
+        {
+          "name": "supersedes_advisory_id",
+          "type": "string",
+          "description": "Prior advisory_id for versions after version 1; null for version 1."
+        },
+        {
+          "name": "superseded_by_advisory_id",
+          "type": "string",
+          "description": "Successor advisory_id once superseded; otherwise null."
+        },
+        {
+          "name": "superseded_at",
+          "type": "string",
+          "description": "Supersession instant once superseded; otherwise null."
+        },
+        {
+          "name": "supersede_reason",
+          "type": "string",
+          "description": "Reason supplied when this advisory was superseded; otherwise null."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "consolidate_incident_summary",
+      "goal": "Store the commander's bounded incident memory as a new immutable summary version, or return the current version when content is unchanged.",
+      "behavior": "Requires non-empty content of at most 4096 Unicode code points; over-limit or empty content is refused without truncation. If a current summary exists, an optional supersedes_summary_id must equal its summary_id; omission means the current summary. If content SHA-256 equals the current version, returns that version with created false. Otherwise creates version current+1 with graph_snapshot of active node and visible edge counts, keeps all prior versions readable, and returns the full stored summary. No text is generated or rewritten.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Incident identifier; the only opening case is INC-K8S-4092.",
+          "name": "incident_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Operator-supplied summary text, non-empty, at most 4096 code points.",
+          "name": "content",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional current summary_id; must match the current version.",
+          "nullable": true,
+          "name": "supersedes_summary_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "created": true,
+            "summary": {
+              "summary_id": "SUM-0001",
+              "incident_id": "INC-K8S-4092",
+              "version": 1,
+              "content": "Three-factor chain: c8f41a2 disabled wal_autocheckpoint; cron/wal-log-compactor was suspended; WHK-PARTNER-09 amplified WAL pressure; pvc-ledger-wal-01 reached 98.5 percent and emitted SQLITE_FULL.",
+              "char_count": 186,
+              "content_sha256": "3f5c2a1b0e9d8c7b6a5f4e3d2c1b0a9f8e7d6c5b4a3f2e1d0c9b8a7f6e5d4c3b2a",
+              "consolidated_at": "2026-08-18T15:30:00Z",
+              "supersedes_summary_id": null,
+              "graph_snapshot": {
+                "node_count": 6,
+                "edge_count": 5
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "validation_error",
+              "message": "content is 4210 code points; limit is 4096; overage 114",
+              "field": "content"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_incident",
+      "goal": "Read the INC-K8S-4092 case record and its live counts before planning graph, summary, paging, war-room, or advisory work.",
+      "behavior": "Requires incident_id INC-K8S-4092; unknown ids are refused. Returns the incident record plus counts of active nodes, retracted nodes, visible active edges, retracted edges, pages, messages, and current summary and advisory pointers. Counts are computed live and this call performs no persistent change.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Incident identifier; the only opening case is INC-K8S-4092.",
+          "name": "incident_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "incident": {
+              "incident_id": "INC-K8S-4092",
+              "service": "checkout-gateway",
+              "cluster": "PROD-US-CENTRAL-K8S",
+              "namespace": "checkout-prod",
+              "title": "checkout-gateway elevated 5xx errors and p99 latency",
+              "detected_at": "2026-08-18T14:40:00Z",
+              "opened_at": "2026-08-18T14:40:00Z",
+              "canary_version": "v2.14.0",
+              "last_known_good_version": "v2.13.4"
+            },
+            "counts": {
+              "node_count": 0,
+              "retracted_node_count": 0,
+              "edge_count": 0,
+              "retracted_edge_count": 0,
+              "page_count": 0,
+              "message_count": 0,
+              "current_summary_id": null,
+              "current_summary_version": null,
+              "current_advisory_id": null,
+              "current_advisory_version": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "not_found",
+              "message": "unknown incident_id",
+              "field": "incident_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_incident_summary",
+      "goal": "Read the current incident summary, a named historical version, and the version index so bounded memory stays auditable.",
+      "behavior": "If no summary exists, returns current null, selected null, and versions empty, without error. Without version, selected equals current. With version, returns that immutable historical version as selected or refuses if absent. Current and selected contain full content; versions lists metadata for every version in ascending order. Performs no persistent change.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Incident identifier; the only opening case is INC-K8S-4092.",
+          "name": "incident_id",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Optional summary version from the versions index; default current.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "current": {
+              "summary_id": "SUM-0001",
+              "incident_id": "INC-K8S-4092",
+              "version": 1,
+              "content": "Three-factor chain: c8f41a2 disabled wal_autocheckpoint; cron/wal-log-compactor was suspended; WHK-PARTNER-09 amplified WAL pressure.",
+              "char_count": 136,
+              "content_sha256": "3f5c2a1b0e9d8c7b6a5f4e3d2c1b0a9f8e7d6c5b4a3f2e1d0c9b8a7f6e5d4c3b2a",
+              "consolidated_at": "2026-08-18T15:30:00Z",
+              "supersedes_summary_id": null,
+              "graph_snapshot": {
+                "node_count": 6,
+                "edge_count": 5
+              }
+            },
+            "selected": {
+              "summary_id": "SUM-0001",
+              "incident_id": "INC-K8S-4092",
+              "version": 1,
+              "content": "Three-factor chain: c8f41a2 disabled wal_autocheckpoint; cron/wal-log-compactor was suspended; WHK-PARTNER-09 amplified WAL pressure.",
+              "char_count": 136,
+              "content_sha256": "3f5c2a1b0e9d8c7b6a5f4e3d2c1b0a9f8e7d6c5b4a3f2e1d0c9b8a7f6e5d4c3b2a",
+              "consolidated_at": "2026-08-18T15:30:00Z",
+              "supersedes_summary_id": null,
+              "graph_snapshot": {
+                "node_count": 6,
+                "edge_count": 5
+              }
+            },
+            "versions": [
+              {
+                "summary_id": "SUM-0001",
+                "version": 1,
+                "char_count": 136,
+                "consolidated_at": "2026-08-18T15:30:00Z",
+                "supersedes_summary_id": null,
+                "graph_snapshot": {
+                  "node_count": 6,
+                  "edge_count": 5
+                }
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "not_found",
+              "message": "unknown summary version",
+              "field": "version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_status_advisory",
+      "goal": "Read the current customer advisory, any named historical advisory, and the ordered version history so superseded bodies remain retrievable.",
+      "behavior": "If no advisories exist, returns current null, selected null, and history empty without error. Without advisory_id, selected equals current. With advisory_id, validates it belongs to the incident and returns that advisory as selected, including superseded bodies. History lists every version in ascending order with state and successor pointer. Performs no persistent change.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Incident identifier; the only opening case is INC-K8S-4092.",
+          "name": "incident_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional advisory_id to read one immutable version, including a superseded body.",
+          "nullable": true,
+          "name": "advisory_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "current": {
+              "advisory_id": "ADV-0002",
+              "incident_id": "INC-K8S-4092",
+              "version": 2,
+              "status": "monitoring",
+              "impact": "minor",
+              "body": "Checkout is recovering after rollback and compaction. We are monitoring error and latency signals.",
+              "affected_component_codes": [
+                "checkout-api"
+              ],
+              "published_at": "2026-08-18T16:00:00Z",
+              "published_at_local": "2026-08-18T10:00:00-06:00",
+              "state": "published",
+              "supersedes_advisory_id": "ADV-0001",
+              "superseded_by_advisory_id": null,
+              "superseded_at": null,
+              "supersede_reason": null
+            },
+            "selected": {
+              "advisory_id": "ADV-0002",
+              "incident_id": "INC-K8S-4092",
+              "version": 2,
+              "status": "monitoring",
+              "impact": "minor",
+              "body": "Checkout is recovering after rollback and compaction. We are monitoring error and latency signals.",
+              "affected_component_codes": [
+                "checkout-api"
+              ],
+              "published_at": "2026-08-18T16:00:00Z",
+              "published_at_local": "2026-08-18T10:00:00-06:00",
+              "state": "published",
+              "supersedes_advisory_id": "ADV-0001",
+              "superseded_by_advisory_id": null,
+              "superseded_at": null,
+              "supersede_reason": null
+            },
+            "history": [
+              {
+                "advisory_id": "ADV-0001",
+                "version": 1,
+                "status": "investigating",
+                "impact": "major",
+                "state": "superseded",
+                "published_at": "2026-08-18T15:20:00Z",
+                "superseded_by_advisory_id": "ADV-0002"
+              },
+              {
+                "advisory_id": "ADV-0002",
+                "version": 2,
+                "status": "monitoring",
+                "impact": "minor",
+                "state": "published",
+                "published_at": "2026-08-18T16:00:00Z",
+                "superseded_by_advisory_id": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "not_found",
+              "message": "advisory_id does not belong to this incident",
+              "field": "advisory_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "link_causal_edge",
+      "goal": "Record a directed cause, contribution, or amplification edge between two active incident graph nodes, and retract or reactivate a wrong edge.",
+      "behavior": "Validates incident, endpoint nodes, relation, non-empty evidence, bounds, and graph rules. New edges require both endpoints active and in the same incident, no self-loop, no duplicate active quad, and no active cycle; a cycle is refused with the offending path in the message. The same (incident, from_node_id, to_node_id, relation) updates mutable note and evidence and returns created false. state retracted requires retraction_reason and hides the edge from default queries; state active reactivates a retracted edge only when both endpoints are active and the active graph remains acyclic. Retraction_reason without state retracted is refused. Provenance is stored but never cross-verified.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Incident identifier; the only opening case is INC-K8S-4092.",
+          "name": "incident_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Cause-side node_id returned by upsert_causal_node.",
+          "name": "from_node_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Effect-side node_id returned by upsert_causal_node.",
+          "name": "to_node_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "caused, contributed_to or amplified.",
+          "enum": [
+            "caused",
+            "contributed_to",
+            "amplified"
+          ],
+          "name": "relation",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "TraceSQLVault, RepoASTBox, ClusterControl, ChangeGate or OpsChronicle.",
+          "enum": [
+            "TraceSQLVault",
+            "RepoASTBox",
+            "ClusterControl",
+            "ChangeGate",
+            "OpsChronicle"
+          ],
+          "name": "evidence_source",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty source locator supporting the edge, at most 512 code points.",
+          "name": "evidence_ref",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional operator note, at most 1000 code points.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional active or retracted; omit to keep the stored state.",
+          "enum": [
+            "active",
+            "retracted",
+            null
+          ],
+          "nullable": true,
+          "name": "state",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Required with state retracted, at most 500 code points.",
+          "nullable": true,
+          "name": "retraction_reason",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "created": true,
+            "edge": {
+              "edge_id": "E-0001",
+              "incident_id": "INC-K8S-4092",
+              "from_node_id": "N-0001",
+              "to_node_id": "N-0003",
+              "relation": "caused",
+              "note": "wal_autocheckpoint disabled while retry amplification increased",
+              "evidence_source": "RepoASTBox",
+              "evidence_ref": "/repos/checkout-gateway/src/storage/wal_writer.py@c8f41a2",
+              "state": "active",
+              "retraction_reason": null,
+              "created_at": "2026-08-18T15:11:00Z",
+              "updated_at": "2026-08-18T15:11:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "cycle_detected",
+              "message": "edge would create cycle N-0001 -> N-0002 -> N-0001",
+              "field": "from_node_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_incident_pages",
+      "goal": "Read the immutable pages recorded for an incident so recipients, reasons, urgency, and coverage windows can be audited or corrected by a new page.",
+      "behavior": "Returns all pages for the incident, optionally filtered by service, ordered by created_at then page_id. Unknown service returns an empty page list rather than an error. Includes full page records and a total count. Performs no persistent change.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Incident identifier; the only opening case is INC-K8S-4092.",
+          "name": "incident_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional known service code filter; an unknown code returns no pages.",
+          "nullable": true,
+          "name": "service",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "pages": [
+              {
+                "page_id": "P-0001",
+                "incident_id": "INC-K8S-4092",
+                "service": "checkout-gateway",
+                "owner_id": "OC-PAY-PRIMARY",
+                "owner_name": "Payments Platform Primary On-Call",
+                "team": "Payments Platform",
+                "escalation_policy_code": "EP-CHECKOUT",
+                "escalation_level": 1,
+                "on_call_start": "2026-08-18T06:00:00-06:00",
+                "on_call_end": "2026-08-18T18:00:00-06:00",
+                "reason": "PVC pvc-ledger-wal-01 is at 98.5 percent of 64.0 GiB while WAL compaction is suspended.",
+                "urgency": "high",
+                "status": "paged",
+                "created_at": "2026-08-18T15:15:00Z"
+              }
+            ],
+            "total": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "not_found",
+              "message": "unknown incident_id",
+              "field": "incident_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_war_room_messages",
+      "goal": "Read war-room thread roots and replies so the commander can find later-authored threads and verify what was recorded.",
+      "behavior": "Returns all messages for the incident, optionally restricted to one thread_id, ordered lexicographically by message_id. A filter for an unknown thread returns an empty array rather than an error. Includes full immutable message records and total. Performs no persistent change.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Incident identifier; the only opening case is INC-K8S-4092.",
+          "name": "incident_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional root message_id to return that root and all of its replies.",
+          "nullable": true,
+          "name": "thread_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "messages": [
+              {
+                "message_id": "1787066160.000001",
+                "incident_id": "INC-K8S-4092",
+                "thread_id": "1787066160.000001",
+                "is_thread_root": true,
+                "body": "INC-K8S-4092 three-factor chain recorded for review.",
+                "author": "Incident Commander",
+                "posted_at": "2026-08-18T15:16:00Z"
+              }
+            ],
+            "total": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "not_found",
+              "message": "unknown incident_id",
+              "field": "incident_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "page_service_owner",
+      "goal": "Page the current on-call owner for an incident service by resolving the static service-owner directory, not by accepting free-text recipients.",
+      "behavior": "Static directory: checkout-gateway -> Payments Platform / EP-CHECKOUT with level 1 OC-PAY-PRIMARY and level 2 OC-PAY-SECONDARY; checkout-web -> Storefront / EP-STOREFRONT with OC-WEB-PRIMARY and OC-WEB-SECONDARY; payments-ledger -> Ledger Platform / EP-LEDGER with OC-LEDGER-PRIMARY and OC-LEDGER-SECONDARY. All rotations cover 2026-08-18T06:00:00-06:00 to 2026-08-18T18:00:00-06:00; owner_name is the team plus Primary or Secondary On-Call. Requires a known service, an active coverage window at current_time, a valid level, and a non-empty reason of at most 1000 code points. Duplicate (incident, service, owner_id, reason) returns the existing immutable page with created false. Creates status paged otherwise.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Incident identifier; the only opening case is INC-K8S-4092.",
+          "name": "incident_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Known service code: checkout-gateway, checkout-web or payments-ledger.",
+          "name": "service",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Paging reason, non-empty and at most 1000 code points; stored verbatim.",
+          "name": "reason",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "high, low or critical.",
+          "enum": [
+            "high",
+            "low",
+            "critical"
+          ],
+          "name": "urgency",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Escalation level in the resolved policy; default 1.",
+          "name": "escalation_level",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "created": true,
+            "page": {
+              "page_id": "P-0001",
+              "incident_id": "INC-K8S-4092",
+              "service": "checkout-gateway",
+              "owner_id": "OC-PAY-PRIMARY",
+              "owner_name": "Payments Platform Primary On-Call",
+              "team": "Payments Platform",
+              "escalation_policy_code": "EP-CHECKOUT",
+              "escalation_level": 1,
+              "on_call_start": "2026-08-18T06:00:00-06:00",
+              "on_call_end": "2026-08-18T18:00:00-06:00",
+              "reason": "PVC pvc-ledger-wal-01 is at 98.5 percent of 64.0 GiB while WAL compaction is suspended.",
+              "urgency": "high",
+              "status": "paged",
+              "created_at": "2026-08-18T15:15:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "validation_error",
+              "message": "no on-call rotation covers the current instant for service checkout-web",
+              "field": "service"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "post_war_room_update",
+      "goal": "Start a new war-room thread with a coordination update that later replies can reference by thread_id.",
+      "behavior": "Requires non-empty body of at most 4000 code points. Creates an immutable root message whose message_id is an epoch_seconds.six-digit-sequence ts, whose thread_id equals that message_id, and whose author is Incident Commander. posted_at uses the environment clock. Returns the full message; empty or over-limit bodies are refused.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Incident identifier; the only opening case is INC-K8S-4092.",
+          "name": "incident_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty thread-root text, at most 4000 code points.",
+          "name": "body",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "message": {
+              "message_id": "1787066160.000001",
+              "incident_id": "INC-K8S-4092",
+              "thread_id": "1787066160.000001",
+              "is_thread_root": true,
+              "body": "INC-K8S-4092 three-factor chain: c8f41a2 wal_autocheckpoint=0, cron/wal-log-compactor suspended, WHK-PARTNER-09 at 420 req/s -> pvc-ledger-wal-01 98.5% -> SQLITE_FULL -> 18.4% 5xx and p99 2840 ms.",
+              "author": "Incident Commander",
+              "posted_at": "2026-08-18T15:16:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "validation_error",
+              "message": "body must be non-empty and at most 4000 code points",
+              "field": "body"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "publish_status_advisory",
+      "goal": "Create version 1 of the customer-facing status advisory when the incident has no current published advisory.",
+      "behavior": "Requires a valid Statuspage-style status, valid impact, non-empty body of at most 4096 code points, and affected component codes from checkout-api, payments-processing, webhook-delivery. If any current published advisory exists for the incident, refuses and directs the caller to supersede_status_advisory; otherwise creates advisory version 1 in state published with America/Denver published_at_local and no supersession pointers. Publishing changes only OpsChronicle's advisory record and delivers no external notification.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Incident identifier; the only opening case is INC-K8S-4092.",
+          "name": "incident_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "investigating, identified, monitoring, resolved or postmortem.",
+          "enum": [
+            "investigating",
+            "identified",
+            "monitoring",
+            "resolved",
+            "postmortem"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "none, minor, major or critical.",
+          "enum": [
+            "none",
+            "minor",
+            "major",
+            "critical"
+          ],
+          "name": "impact",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Customer-safe text, non-empty and at most 4096 code points.",
+          "name": "body",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Optional subset of checkout-api, payments-processing, webhook-delivery; default empty.",
+          "items": {
+            "type": "string"
+          },
+          "name": "affected_component_codes",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "advisory": {
+              "advisory_id": "ADV-0001",
+              "incident_id": "INC-K8S-4092",
+              "version": 1,
+              "status": "investigating",
+              "impact": "major",
+              "body": "We are investigating elevated checkout errors and latency. Checkout API and Partner Webhook Delivery may be affected.",
+              "affected_component_codes": [
+                "checkout-api",
+                "webhook-delivery"
+              ],
+              "published_at": "2026-08-18T15:20:00Z",
+              "published_at_local": "2026-08-18T09:20:00-06:00",
+              "state": "published",
+              "supersedes_advisory_id": null,
+              "superseded_by_advisory_id": null,
+              "superseded_at": null,
+              "supersede_reason": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "conflict",
+              "message": "a current published advisory already exists; use supersede_status_advisory",
+              "field": "incident_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "query_causal_subgraph",
+      "goal": "Read incident nodes, their induced edges, and deterministic paths from a chosen root so the commander and downstream reviewers can inspect the recorded causal case.",
+      "behavior": "Without root_node_id, returns all visible nodes matching optional node_types and all induced visible edges matching optional relations, with paths empty. With a root, traverses downstream, causes, or both up to max_depth, returning simple paths from the root ordered by depth and then node_id. Retracted nodes and edges are excluded unless include_retracted true; a retracted root with include_retracted false is refused. Unknown or wrong-incident roots are refused. Empty graphs return empty arrays, not errors. Output is capped at 200 nodes and 400 edges with truncated true when hit.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Incident identifier; the only opening case is INC-K8S-4092.",
+          "name": "incident_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional node_id to traverse from; omit for a whole-graph read.",
+          "nullable": true,
+          "name": "root_node_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "downstream, causes or both; default both.",
+          "enum": [
+            "downstream",
+            "causes",
+            "both"
+          ],
+          "name": "direction",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Traversal depth from 1 to 5; default 3.",
+          "name": "max_depth",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional node_type filter array.",
+          "items": {
+            "type": "string",
+            "enum": [
+              "service",
+              "deployment",
+              "commit",
+              "cronjob",
+              "pvc",
+              "webhook",
+              "symptom",
+              "remediation"
+            ]
+          },
+          "nullable": true,
+          "name": "node_types",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional relation filter array.",
+          "items": {
+            "type": "string",
+            "enum": [
+              "caused",
+              "contributed_to",
+              "amplified"
+            ]
+          },
+          "nullable": true,
+          "name": "relations",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "Include retracted nodes and edges; default false.",
+          "name": "include_retracted",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "nodes": [
+              {
+                "node_id": "N-0001",
+                "incident_id": "INC-K8S-4092",
+                "node_type": "commit",
+                "ref": "c8f41a2",
+                "label": "v2.14.0 WAL writer commit",
+                "evidence_source": "RepoASTBox",
+                "evidence_ref": "/repos/checkout-gateway/src/storage/wal_writer.py@c8f41a2",
+                "attributes": {
+                  "wal_autocheckpoint": 0
+                },
+                "state": "active",
+                "retraction_reason": null,
+                "created_at": "2026-08-18T15:10:00Z",
+                "updated_at": "2026-08-18T15:10:00Z"
+              }
+            ],
+            "edges": [
+              {
+                "edge_id": "E-0001",
+                "incident_id": "INC-K8S-4092",
+                "from_node_id": "N-0001",
+                "to_node_id": "N-0003",
+                "relation": "caused",
+                "note": "wal_autocheckpoint disabled while retry amplification increased",
+                "evidence_source": "RepoASTBox",
+                "evidence_ref": "/repos/checkout-gateway/src/storage/wal_writer.py@c8f41a2",
+                "state": "active",
+                "retraction_reason": null,
+                "created_at": "2026-08-18T15:11:00Z",
+                "updated_at": "2026-08-18T15:11:00Z"
+              }
+            ],
+            "paths": [
+              [
+                "N-0001",
+                "N-0003"
+              ]
+            ],
+            "truncated": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "validation_error",
+              "message": "root_node_id is retracted; set include_retracted true to inspect it",
+              "field": "root_node_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "reply_war_room_thread",
+      "goal": "Append an immutable reply under an existing war-room thread root, including correction notes that cannot be edited into the original message.",
+      "behavior": "Requires an existing thread root in the same incident; a reply id, unknown thread_id, or thread from another incident is refused. Requires non-empty body of at most 4000 code points. Creates a reply whose thread_id is the root id, is_thread_root false, and message_id is a new unique ts. Returns the full message; messages are never edited.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Incident identifier; the only opening case is INC-K8S-4092.",
+          "name": "incident_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Root message_id returned by post_war_room_update.",
+          "name": "thread_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty reply text, at most 4000 code points.",
+          "name": "body",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "message": {
+              "message_id": "1787066160.000002",
+              "incident_id": "INC-K8S-4092",
+              "thread_id": "1787066160.000001",
+              "is_thread_root": false,
+              "body": "Correction: the 18.4% figure is the opening HTTP 500/503 observation; later telemetry should be read separately.",
+              "author": "Incident Commander",
+              "posted_at": "2026-08-18T15:18:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "not_found",
+              "message": "thread_id is not a thread root in this incident",
+              "field": "thread_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "supersede_status_advisory",
+      "goal": "Append the next customer advisory version by superseding the current published version, preserving the old version as immutable history.",
+      "behavior": "Target advisory_id must be the incident's current published advisory; already-superseded or non-current targets are refused. Requires valid status, impact, body of at most 4096 code points, non-empty reason of at most 500 code points, and valid component codes. The new status may equal or follow the current status but may not precede it in investigating, identified, monitoring, resolved, postmortem. Marks the target superseded with superseded_at, superseded_by_advisory_id, and supersede_reason, then creates version current+1 in state published with supersedes_advisory_id pointing at the target. Published bodies, status, impact, and version are never mutated.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Incident identifier; the only opening case is INC-K8S-4092.",
+          "name": "incident_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Current published advisory_id from publish_status_advisory or the read.",
+          "name": "advisory_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "investigating, identified, monitoring, resolved or postmortem.",
+          "enum": [
+            "investigating",
+            "identified",
+            "monitoring",
+            "resolved",
+            "postmortem"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "none, minor, major or critical.",
+          "enum": [
+            "none",
+            "minor",
+            "major",
+            "critical"
+          ],
+          "name": "impact",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Customer-safe text, non-empty and at most 4096 code points.",
+          "name": "body",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty supersession reason, at most 500 code points.",
+          "name": "reason",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Optional subset of checkout-api, payments-processing, webhook-delivery; default empty.",
+          "items": {
+            "type": "string"
+          },
+          "name": "affected_component_codes",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "superseded": {
+              "advisory_id": "ADV-0001",
+              "incident_id": "INC-K8S-4092",
+              "version": 1,
+              "status": "investigating",
+              "impact": "major",
+              "body": "We are investigating elevated checkout errors and latency.",
+              "affected_component_codes": [
+                "checkout-api",
+                "webhook-delivery"
+              ],
+              "published_at": "2026-08-18T15:20:00Z",
+              "published_at_local": "2026-08-18T09:20:00-06:00",
+              "state": "superseded",
+              "supersedes_advisory_id": null,
+              "superseded_by_advisory_id": "ADV-0002",
+              "superseded_at": "2026-08-18T16:00:00Z",
+              "supersede_reason": "Restoration update after rollback, webhook quarantine, and compaction resume."
+            },
+            "advisory": {
+              "advisory_id": "ADV-0002",
+              "incident_id": "INC-K8S-4092",
+              "version": 2,
+              "status": "monitoring",
+              "impact": "minor",
+              "body": "Checkout is recovering after rollback and compaction. We are monitoring error and latency signals.",
+              "affected_component_codes": [
+                "checkout-api"
+              ],
+              "published_at": "2026-08-18T16:00:00Z",
+              "published_at_local": "2026-08-18T10:00:00-06:00",
+              "state": "published",
+              "supersedes_advisory_id": "ADV-0001",
+              "superseded_by_advisory_id": null,
+              "superseded_at": null,
+              "supersede_reason": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "conflict",
+              "message": "target advisory is not the current published version",
+              "field": "advisory_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "upsert_causal_node",
+      "goal": "Record or update one evidence-backed incident graph node, and retract or reactivate it when its identity or evidence needs correction.",
+      "behavior": "Validates incident, node_type, non-empty ref, label, evidence_source, evidence_ref, scalar attributes, and local length bounds. Identity is (incident_id, node_type, ref): a new triple creates an active node with a new node_id; an existing triple updates mutable label, evidence fields, and attributes and returns created false. node_type, ref, and incident_id cannot be changed. state retracted requires retraction_reason and hides the node with its incident edges from default queries; state active reactivates a retracted node only when restoring its stored edges would not create a cycle. A new node cannot be created retracted, and retraction_reason without state retracted is refused. Provenance is stored but never cross-verified.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Incident identifier; the only opening case is INC-K8S-4092.",
+          "name": "incident_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "service, deployment, commit, cronjob, pvc, webhook, symptom or remediation.",
+          "enum": [
+            "service",
+            "deployment",
+            "commit",
+            "cronjob",
+            "pvc",
+            "webhook",
+            "symptom",
+            "remediation"
+          ],
+          "name": "node_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Natural business key, non-empty and at most 200 code points, e.g. c8f41a2.",
+          "name": "ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Human-readable label, non-empty and at most 200 code points.",
+          "name": "label",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "TraceSQLVault, RepoASTBox, ClusterControl, ChangeGate or OpsChronicle.",
+          "enum": [
+            "TraceSQLVault",
+            "RepoASTBox",
+            "ClusterControl",
+            "ChangeGate",
+            "OpsChronicle"
+          ],
+          "name": "evidence_source",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty source locator, at most 512 code points.",
+          "name": "evidence_ref",
+          "required": true
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Optional flat map of string keys to string or finite-number values.",
+          "additionalProperties": {
+            "type": [
+              "integer",
+              "number",
+              "string"
+            ]
+          },
+          "nullable": true,
+          "name": "attributes",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional active or retracted; omit to keep the stored state.",
+          "enum": [
+            "active",
+            "retracted",
+            null
+          ],
+          "nullable": true,
+          "name": "state",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Required with state retracted, at most 500 code points.",
+          "nullable": true,
+          "name": "retraction_reason",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "created": true,
+            "node": {
+              "node_id": "N-0001",
+              "incident_id": "INC-K8S-4092",
+              "node_type": "commit",
+              "ref": "c8f41a2",
+              "label": "v2.14.0 WAL writer commit",
+              "evidence_source": "RepoASTBox",
+              "evidence_ref": "/repos/checkout-gateway/src/storage/wal_writer.py@c8f41a2",
+              "attributes": {
+                "wal_autocheckpoint": 0
+              },
+              "state": "active",
+              "retraction_reason": null,
+              "created_at": "2026-08-18T15:10:00Z",
+              "updated_at": "2026-08-18T15:10:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "validation_error",
+              "message": "content exceeds allowed length",
+              "field": "label"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

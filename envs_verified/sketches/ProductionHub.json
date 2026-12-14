@@ -1,0 +1,1986 @@
+{
+  "name": "ProductionHub",
+  "description": "ProductionHub is Pacific Frame Studios' showrunner/post-producer console for PROD-2026-NOCTURNE (Nocturne Harbor) in Burbank (America/Los_Angeles, PDT UTC-7). One signed-in operator records continuity entities and relations, consolidates a 4,096-code-point production memory, pages department heads, runs dailies threads, and publishes or supersedes versioned Day 19 call-sheet bulletins without erasing prior versions.",
+  "domain": "film",
+  "facts": [
+    "Pacific Frame Studios, Burbank, California, USA; IANA America/Los_Angeles; PDT UTC-7; opening instant 2026-08-10T16:00:00Z (09:00 local); all amounts USD.",
+    "Feature film PROD-2026-NOCTURNE (Nocturne Harbor); Reel 4 REEL-04; candidate cut CUT-R04-V2 versus prior cut CUT-R04-V1.",
+    "Delivery specs: native frame rate 24 fps (24.0); target integrated loudness -24.0 LUFS with tolerance +/- 1.0 LU (-25.0 to -23.0 LUFS); SAG-AFTRA minimum cast turnaround rest 12.0 hours.",
+    "CAST-101 Julian Mercer day rate $8,400.00, overtime $1,050.00/hr; wrapped Night Shoot Day 18 at 2026-08-10T02:30:00-07:00 (09:30Z).",
+    "Draft Day 19 call sheet CS-2026-0810-A schedules CAST-101 at 13:00 local (10.5 hours rest, 1.5 hours short of 12.0h); Pier 9 exterior golden-hour window 17:30-19:45 local, clear sky, wind 9.0 kt; resequencing SCN-42 before CAST-101 arrives shifts call to 14:30 local (12.0 hours rest) and preserves the Pier 9 window.",
+    "Post tree /post/2026-08-10/PROD-2026-NOCTURNE/; CUT-R04-V2 (EDL-R04-V2) inserts CUE-MUS-774 00:04:12:00-00:04:57:00, 45.0 seconds = 1,080 frames at 24 fps.",
+    "SYNC-LIC-2026-091 is $18,500.00 flat fee, NorthAmerica theatrical and streaming; EU theatrical requires rider RDR-EU-19.",
+    "CUT-R04-V2 dialogue stem measures -21.4 LUFS, 2.6 LU hot; render log logs/render_reel04.log records corrupt EXR frames 1042-1049 (8 frames) on node RNODE-07.",
+    "Post supervisor SUP-POST-08; clearance counsel CNSL-CLR-14; nothing resequenced, patched, unlocked for DCP mastering, or published at 09:00 local."
+  ],
+  "entities": [
+    {
+      "name": "ContinuityEntity",
+      "role": "A node in the show's writable continuity graph: the characters, props, scenes, cues and locations the production must keep consistent.",
+      "visibility": "direct",
+      "lifecycle": "Created, updated, revived or retired by upsert_continuity_entity; linked by link_continuity_relation; read by query_continuity_graph. Opening graph holds CAST-101, SCN-42, SCN-45, CUE-MUS-774 and LOC-PIER-9, including CUE-MUS-774's observed 45.0 s = 1,080 frames at 24 fps. Retirement keeps the node readable but excludes it from default queries and new links.",
+      "fields": [
+        {
+          "name": "entity_id",
+          "type": "string",
+          "description": "Hub-minted stable id such as CE-0001; used by link_continuity_relation and query_continuity_graph."
+        },
+        {
+          "name": "show_id",
+          "type": "string",
+          "description": "Always PROD-2026-NOCTURNE; scopes every graph read and write."
+        },
+        {
+          "name": "entity_type",
+          "type": "string",
+          "description": "Closed set: character, prop, scene, cue, location. Part of identity with canonical_key."
+        },
+        {
+          "name": "canonical_key",
+          "type": "string",
+          "description": "Production code such as CAST-101, SCN-42, SCN-45, CUE-MUS-774, LOC-PIER-9. Part of identity with entity_type."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name, e.g. Julian Mercer or Pier 9."
+        },
+        {
+          "name": "observations",
+          "type": "array",
+          "description": "Ordered attribute assertions, e.g. cue duration 45.0 s = 1,080 frames at 24 fps; replaced wholesale when supplied on upsert."
+        },
+        {
+          "name": "source_refs",
+          "type": "array",
+          "description": "Opaque peer refs supporting the observations, echoed verbatim; replaced wholesale when supplied on upsert."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Starts at 1; increments by 1 for a changed accepted upsert and stays unchanged for an identical payload."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "active or retired; retired nodes remain readable but are excluded from default query and cannot receive new relations."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "RFC3339 UTC instant stamped from current_time on creation."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "RFC3339 UTC instant of the last accepted change."
+        }
+      ]
+    },
+    {
+      "name": "ContinuityRelation",
+      "role": "A directed typed edge between two active continuity entities, making scene/cue/cast/location relationships queryable.",
+      "visibility": "direct",
+      "lifecycle": "Created by link_continuity_relation; retired by retire_continuity_relation; read by query_continuity_graph. An active triple (from, to, relation_type) is unique. Retired edges stay readable with include_retired=true and no longer block re-linking the same triple.",
+      "fields": [
+        {
+          "name": "relation_id",
+          "type": "string",
+          "description": "Hub-minted stable id such as CR-0001."
+        },
+        {
+          "name": "show_id",
+          "type": "string",
+          "description": "Always PROD-2026-NOCTURNE."
+        },
+        {
+          "name": "from_entity_id",
+          "type": "string",
+          "description": "Source ContinuityEntity entity_id; must be active when linked."
+        },
+        {
+          "name": "to_entity_id",
+          "type": "string",
+          "description": "Target ContinuityEntity entity_id; must be active when linked and differ from the source."
+        },
+        {
+          "name": "relation_type",
+          "type": "string",
+          "description": "Closed set: APPEARS_IN, REQUIRES_PROP, USES_CUE, SHOT_AT, PART_OF, ALIAS_OF, PRECEDES."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Optional short explanation, e.g. SCN-42 uses archival jazz cue; null when omitted."
+        },
+        {
+          "name": "source_refs",
+          "type": "array",
+          "description": "Opaque peer refs supporting the edge, echoed verbatim."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "active or retired."
+        },
+        {
+          "name": "retirement_reason",
+          "type": "string",
+          "description": "Reason supplied when the edge was retired; null while active."
+        },
+        {
+          "name": "retired_at",
+          "type": "string",
+          "description": "RFC3339 UTC instant when retired; null while active."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "RFC3339 UTC instant stamped from current_time."
+        }
+      ]
+    },
+    {
+      "name": "ProductionMemory",
+      "role": "The show's single bounded consolidated state, holding what the production currently believes in at most 4,096 Unicode code points.",
+      "visibility": "direct",
+      "lifecycle": "Opening version 1 holds the pre-correction consolidated state. consolidate_production_memory applies additions, replacements and evictions only if the result is within 4,096 code points; get_production_memory reads the current or a prior snapshot. Prior versions are retained in history.",
+      "fields": [
+        {
+          "name": "show_id",
+          "type": "string",
+          "description": "Always PROD-2026-NOCTURNE; exactly one current memory per show."
+        },
+        {
+          "name": "consolidated_text",
+          "type": "string",
+          "description": "Current bounded text; length in Unicode code points must be at most 4096."
+        },
+        {
+          "name": "char_count",
+          "type": "integer",
+          "description": "Number of Unicode code points in consolidated_text; equals len(consolidated_text), not UTF-8 bytes."
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Fixed 4096 Unicode code points."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Starts at 1; increments by 1 on each accepted consolidation."
+        },
+        {
+          "name": "source_refs",
+          "type": "array",
+          "description": "Union of opaque source refs cited by facts currently in the text, first occurrence order."
+        },
+        {
+          "name": "last_consolidated_by",
+          "type": "string",
+          "description": "Staff id of the signed-in operator, always SUP-POST-08."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "RFC3339 UTC instant of the last accepted consolidation."
+        },
+        {
+          "name": "history",
+          "type": "array",
+          "description": "Prior snapshots newest first, each {version, consolidated_text, char_count, source_refs, updated_at, last_consolidated_by}; read by get_production_memory with version."
+        }
+      ]
+    },
+    {
+      "name": "DepartmentPage",
+      "role": "An urgent notification to one department head, recording the case it is about and whether it has been acknowledged.",
+      "visibility": "direct",
+      "lifecycle": "Created by page_department_head, which deduplicates against an open page with the same dedup_key; read and filtered by list_department_pages; moved open to acknowledged by acknowledge_department_page. No page exists at opening. A wrong page is not edited; send a new page with a new dedup_key and case_refs naming the correction.",
+      "fields": [
+        {
+          "name": "page_id",
+          "type": "string",
+          "description": "Hub-minted stable id such as PG-0001."
+        },
+        {
+          "name": "show_id",
+          "type": "string",
+          "description": "Always PROD-2026-NOCTURNE."
+        },
+        {
+          "name": "department",
+          "type": "string",
+          "description": "Closed set: camera, sound, grip_electric, art, wardrobe, hair_makeup, locations, vfx_editorial."
+        },
+        {
+          "name": "urgency",
+          "type": "string",
+          "description": "Closed set: critical, high, normal."
+        },
+        {
+          "name": "subject",
+          "type": "string",
+          "description": "Short page subject, e.g. Day 19 resequence."
+        },
+        {
+          "name": "message",
+          "type": "string",
+          "description": "Page body delivered to the department head."
+        },
+        {
+          "name": "dedup_key",
+          "type": "string",
+          "description": "Caller-supplied condition key; an open page with the same key is returned instead of creating a duplicate."
+        },
+        {
+          "name": "case_refs",
+          "type": "array",
+          "description": "Opaque refs naming the case, e.g. CS-2026-0810-A and the CallSheetOpt plan ref; at least one required."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "open or acknowledged."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "RFC3339 UTC instant stamped from current_time."
+        },
+        {
+          "name": "acknowledged_at",
+          "type": "string",
+          "description": "RFC3339 UTC instant when acknowledged; null while open."
+        }
+      ]
+    },
+    {
+      "name": "DailiesThread",
+      "role": "A review conversation anchored to a reel/cut and optionally to a SMPTE timecode, with immutable posts and replies.",
+      "visibility": "direct",
+      "lifecycle": "Created by post_dailies_thread with one root post; appended by reply_dailies_thread; read by list_dailies_threads. No dailies thread exists at opening. Posts are never edited or deleted; correction is a new reply.",
+      "fields": [
+        {
+          "name": "thread_id",
+          "type": "string",
+          "description": "Hub-minted stable id such as DT-0001."
+        },
+        {
+          "name": "show_id",
+          "type": "string",
+          "description": "Always PROD-2026-NOCTURNE."
+        },
+        {
+          "name": "reel_id",
+          "type": "string",
+          "description": "Reel catalogue; currently REEL-04."
+        },
+        {
+          "name": "cut_id",
+          "type": "string",
+          "description": "Cut catalogue: CUT-R04-V1 or CUT-R04-V2."
+        },
+        {
+          "name": "subject",
+          "type": "string",
+          "description": "Thread subject."
+        },
+        {
+          "name": "anchor_timecode",
+          "type": "string",
+          "description": "Optional SMPTE HH:MM:SS:FF non-drop-frame anchor at 24 fps; FF 00-23; null when unanchored."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "RFC3339 UTC instant stamped from current_time."
+        },
+        {
+          "name": "last_post_at",
+          "type": "string",
+          "description": "RFC3339 UTC instant of the most recent post."
+        },
+        {
+          "name": "posts",
+          "type": "array",
+          "description": "Immutable posts, each {post_id, author_staff, body, in_reply_to_post_id, created_at, source_refs}; ordered by created_at then post_id."
+        }
+      ]
+    },
+    {
+      "name": "CallSheetBulletin",
+      "role": "The versioned Day 19 call-sheet bulletin head for one call-sheet reference, preserving every published and superseded version.",
+      "visibility": "direct",
+      "lifecycle": "Opening head BUL-CS-2026-0810-A exists as draft V1 with CAST-101 at 13:00 local and the unresequenced scene order; nothing is published at 09:00. publish_call_sheet_bulletin creates or publishes a head; supersede_call_sheet_bulletin creates the next published version while marking the prior version superseded; get_call_sheet_bulletin reads the head and history. Heads and versions are never deleted.",
+      "fields": [
+        {
+          "name": "bulletin_id",
+          "type": "string",
+          "description": "Stable head id such as BUL-CS-2026-0810-A."
+        },
+        {
+          "name": "show_id",
+          "type": "string",
+          "description": "Always PROD-2026-NOCTURNE."
+        },
+        {
+          "name": "call_sheet_ref",
+          "type": "string",
+          "description": "Call-sheet reference, e.g. CS-2026-0810-A."
+        },
+        {
+          "name": "production_day",
+          "type": "integer",
+          "description": "Production day number; Day 19 is 19."
+        },
+        {
+          "name": "production_date",
+          "type": "string",
+          "description": "Local production date in America/Los_Angeles; Day 19 is 2026-08-10."
+        },
+        {
+          "name": "current_version",
+          "type": "integer",
+          "description": "Version number of the latest BulletinVersion."
+        },
+        {
+          "name": "current_status",
+          "type": "string",
+          "description": "draft or published; the head always points at the latest version."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "RFC3339 UTC instant stamped from current_time."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "RFC3339 UTC instant of the last publish or supersede."
+        }
+      ]
+    },
+    {
+      "name": "BulletinVersion",
+      "role": "One immutable version of a call-sheet bulletin, carrying copied cast calls, scene order, exterior windows, notes and cited peer refs.",
+      "visibility": "direct",
+      "lifecycle": "Created by publish_call_sheet_bulletin or supersede_call_sheet_bulletin. Status draft or published on creation; a prior version becomes superseded when a new version supersedes it, with superseded_by_version_id and supersede_reason recorded. If a draft is superseded before publication, its published_at remains null. Read by get_call_sheet_bulletin, including history.",
+      "fields": [
+        {
+          "name": "version_id",
+          "type": "string",
+          "description": "Stable version id such as BUL-CS-2026-0810-A-V1."
+        },
+        {
+          "name": "bulletin_id",
+          "type": "string",
+          "description": "Parent CallSheetBulletin id."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Monotonic version number starting at 1."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "draft, published or superseded."
+        },
+        {
+          "name": "cast_calls",
+          "type": "array",
+          "description": "Ordered cast calls, each {cast_id, call_local_time HH:MM, utc_offset -07:00, note}; copied from the issued plan, e.g. CAST-101 at 14:30."
+        },
+        {
+          "name": "scene_order",
+          "type": "array",
+          "description": "Ordered scene entries, each {scene_code, note}; e.g. SCN-42 before CAST-101 arrival."
+        },
+        {
+          "name": "exterior_windows",
+          "type": "array",
+          "description": "Exterior windows, each {location_code, start_local HH:MM, end_local HH:MM, conditions {sky, wind_kt}}; e.g. LOC-PIER-9 17:30-19:45, clear, 9.0 kt."
+        },
+        {
+          "name": "bulletin_notes",
+          "type": "string",
+          "description": "Free-text bulletin note copied into the version."
+        },
+        {
+          "name": "cited_refs",
+          "type": "array",
+          "description": "Opaque refs cited by this version, e.g. the CallSheetOpt plan ref, FrameProbe QC report ref, ClearanceGate certificate ref or RenderFarmBox staging ref."
+        },
+        {
+          "name": "supersedes_version_id",
+          "type": "string",
+          "description": "Version id this version replaces; null for version 1."
+        },
+        {
+          "name": "superseded_by_version_id",
+          "type": "string",
+          "description": "Replacement version id when this version is superseded; null otherwise."
+        },
+        {
+          "name": "supersede_reason",
+          "type": "string",
+          "description": "Reason this version was superseded; null otherwise."
+        },
+        {
+          "name": "published_at",
+          "type": "string",
+          "description": "RFC3339 UTC instant when published; null for a draft or a draft that was superseded before publication."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "RFC3339 UTC instant stamped from current_time."
+        },
+        {
+          "name": "author_staff",
+          "type": "string",
+          "description": "Staff id of the signed-in operator, always SUP-POST-08."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "acknowledge_department_page",
+      "goal": "Record that a department head acknowledged an open page.",
+      "behavior": "Finds page_id. If open, sets status=acknowledged and acknowledged_at=current_time. If already acknowledged, returns it unchanged. Refuses unknown page_id. Returns the page.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Hub-minted page id such as PG-0001.",
+          "name": "page_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "page_id": "PG-0001",
+            "show_id": "PROD-2026-NOCTURNE",
+            "department": "camera",
+            "urgency": "high",
+            "subject": "Day 19 resequence",
+            "message": "SCN-42 moves before CAST-101 arrival; CAST-101 call is now 14:30 local.",
+            "dedup_key": "PROD-2026-NOCTURNE/CS-2026-0810-A/day19-resequence/camera",
+            "case_refs": [
+              "CS-2026-0810-A",
+              "CALLSHEETOPT-PLAN-2026-0810-A-V2"
+            ],
+            "status": "acknowledged",
+            "created_at": "2026-08-10T16:40:00Z",
+            "acknowledged_at": "2026-08-10T16:45:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unknown_page",
+              "message": "page_id PG-9999 does not exist.",
+              "errors": [
+                {
+                  "field": "page_id",
+                  "message": "not found"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "consolidate_production_memory",
+      "goal": "Apply sourced additions, replacements or evictions to the show's bounded production memory, refusing any result over 4,096 Unicode code points.",
+      "behavior": "Requires expected_version equal to the current memory version. Applies evictions (remove the first exact occurrence of each supplied string), replacements (replace the first exact occurrence of old_text with new_text), then appends additions as newline-separated facts in order. Every addition and replacement must name a non-blank source_ref. A missing eviction or replacement target is refused. Computes char_count as Unicode code points; if the result exceeds limit 4096, refuses with the exact char_count and overflow and writes nothing. If changed, pushes the current snapshot onto history, writes the new consolidated_text, bumps version by 1, unions source_refs preserving first occurrence, and sets updated_at from current_time and last_consolidated_by=SUP-POST-08. A no-op consolidation is refused. Returns the current memory.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "array",
+          "description": "Array of objects {text, source_ref} appended as newline-separated facts; pass [] when only replacements or evictions are supplied.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "name": "additions",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Required current memory version; omitted returns precondition_required and a mismatch returns precondition_failed.",
+          "nullable": true,
+          "name": "expected_version",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional array of objects {old_text, new_text, source_ref} replacing the first exact old_text occurrence.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "nullable": true,
+          "name": "replacements",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional array of exact text strings removed from the memory, first occurrence each.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "evictions",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "show_id": "PROD-2026-NOCTURNE",
+            "consolidated_text": "Day 19: SCN-42 precedes CAST-101 arrival; CAST-101 calls at 14:30 for 12.0h rest; Pier 9 window 17:30-19:45. Reel 4: CUE-MUS-774 match 1,080 frames/45.0s; loudness corrected; frames 1042-1049 requeued.",
+            "char_count": 214,
+            "limit": 4096,
+            "version": 2,
+            "source_refs": [
+              "CALLSHEETOPT-PLAN-2026-0810-A-V2",
+              "FRAMEPROBE-QC-2026-0810-V2"
+            ],
+            "last_consolidated_by": "SUP-POST-08",
+            "updated_at": "2026-08-10T16:35:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "memory_overflow",
+              "message": "consolidated_text would be 4120 code points, 24 over the 4096 limit; shorten or evict additions.",
+              "errors": [
+                {
+                  "field": "additions",
+                  "message": "exceeds limit by 24 code points"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_call_sheet_bulletin",
+      "goal": "Read a call-sheet bulletin head, a requested version, or the full version history without erasing prior versions.",
+      "behavior": "Finds the bulletin by call_sheet_ref. Returns the requested version (current when version is omitted) plus the head. When include_history=true, also returns all versions in descending version order with their statuses, published_at, superseded_by_version_id, and cited_refs. Prior versions are never rewritten or removed. Refuses unknown call_sheet_ref or version.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Call-sheet reference, e.g. CS-2026-0810-A.",
+          "name": "call_sheet_ref",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Optional version number to read; omitted returns the current version.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, also list all versions newest first; default false.",
+          "name": "include_history",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "bulletin_id": "BUL-CS-2026-0810-A",
+            "show_id": "PROD-2026-NOCTURNE",
+            "call_sheet_ref": "CS-2026-0810-A",
+            "production_day": 19,
+            "production_date": "2026-08-10",
+            "current_version": 2,
+            "current_status": "published",
+            "version": {
+              "version_id": "BUL-CS-2026-0810-A-V2",
+              "version": 2,
+              "status": "published",
+              "cast_calls": [
+                {
+                  "cast_id": "CAST-101",
+                  "call_local_time": "14:30",
+                  "utc_offset": "-07:00",
+                  "note": "12.0h rest after Day 18 wrap"
+                }
+              ],
+              "scene_order": [
+                {
+                  "scene_code": "SCN-42",
+                  "note": "before CAST-101 arrival"
+                }
+              ],
+              "exterior_windows": [
+                {
+                  "location_code": "LOC-PIER-9",
+                  "start_local": "17:30",
+                  "end_local": "19:45",
+                  "conditions": {
+                    "sky": "clear",
+                    "wind_kt": 9.0
+                  }
+                }
+              ],
+              "bulletin_notes": "Revised Day 19 sequence.",
+              "cited_refs": [
+                "CALLSHEETOPT-PLAN-2026-0810-A-V2"
+              ],
+              "supersedes_version_id": "BUL-CS-2026-0810-A-V1",
+              "superseded_by_version_id": null,
+              "supersede_reason": "SCN-42 resequence accepted",
+              "published_at": "2026-08-10T17:05:00Z",
+              "author_staff": "SUP-POST-08"
+            },
+            "versions": [
+              {
+                "version_id": "BUL-CS-2026-0810-A-V2",
+                "version": 2,
+                "status": "published",
+                "published_at": "2026-08-10T17:05:00Z",
+                "superseded_by_version_id": null
+              },
+              {
+                "version_id": "BUL-CS-2026-0810-A-V1",
+                "version": 1,
+                "status": "superseded",
+                "published_at": null,
+                "superseded_by_version_id": "BUL-CS-2026-0810-A-V2"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unknown_bulletin",
+              "message": "call_sheet_ref CS-2026-0810-Z does not exist.",
+              "errors": [
+                {
+                  "field": "call_sheet_ref",
+                  "message": "not found"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_production_memory",
+      "goal": "Read the show's current consolidated production memory or a retained prior snapshot.",
+      "behavior": "Returns the current memory when version is omitted, or the matching historical snapshot when version is supplied. Read-only; does not recompute char_count or mutate history. Refuses unknown version.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Optional memory version to read; omitted returns the current version.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "show_id": "PROD-2026-NOCTURNE",
+            "consolidated_text": "Day 19: SCN-42 precedes CAST-101 arrival; CAST-101 calls at 14:30 for 12.0h rest; Pier 9 window 17:30-19:45.",
+            "char_count": 112,
+            "limit": 4096,
+            "version": 2,
+            "source_refs": [
+              "CALLSHEETOPT-PLAN-2026-0810-A-V2"
+            ],
+            "last_consolidated_by": "SUP-POST-08",
+            "updated_at": "2026-08-10T16:35:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unknown_memory_version",
+              "message": "memory version 9 does not exist; current version is 2.",
+              "errors": [
+                {
+                  "field": "version",
+                  "message": "not found"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "link_continuity_relation",
+      "goal": "Create a directed typed edge between two active continuity entities, e.g. SCN-42 USES_CUE CUE-MUS-774.",
+      "behavior": "Resolves from and to by entity_id, or by canonical_key when exactly one active entity matches. Both endpoints must exist, be active, and differ. relation_type is one of APPEARS_IN, REQUIRES_PROP, USES_CUE, SHOT_AT, PART_OF, ALIAS_OF, PRECEDES. An active duplicate triple (from, to, relation_type) is refused and names the existing relation_id. Creates an active relation with hub-minted relation_id and created_at from current_time. Returns the relation. Refuses unknown or retired endpoints, self-link, invalid relation_type, and duplicate active triple.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Source entity_id or unique canonical_key, e.g. CE-0002 or SCN-42.",
+          "name": "from_entity",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Target entity_id or unique canonical_key, e.g. CE-0004 or CUE-MUS-774.",
+          "name": "to_entity",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of APPEARS_IN, REQUIRES_PROP, USES_CUE, SHOT_AT, PART_OF, ALIAS_OF, PRECEDES.",
+          "enum": [
+            "APPEARS_IN",
+            "REQUIRES_PROP",
+            "USES_CUE",
+            "SHOT_AT",
+            "PART_OF",
+            "ALIAS_OF",
+            "PRECEDES"
+          ],
+          "name": "relation_type",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional short explanation, e.g. \"SCN-42 uses archival jazz cue\"; omitted stores null.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Opaque peer refs supporting the edge; omitted stores an empty list.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "source_refs",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "relation_id": "CR-0001",
+            "show_id": "PROD-2026-NOCTURNE",
+            "from_entity_id": "CE-0001",
+            "to_entity_id": "CE-0004",
+            "relation_type": "USES_CUE",
+            "note": "SCN-42 uses archival jazz cue",
+            "source_refs": [
+              "FRAMEPROBE-QC-2026-0810-V2"
+            ],
+            "status": "active",
+            "retirement_reason": null,
+            "retired_at": null,
+            "created_at": "2026-08-10T16:25:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "duplicate_relation",
+              "message": "active relation CR-0001 already links CE-0001 to CE-0004 with USES_CUE.",
+              "errors": [
+                {
+                  "field": "relation_type",
+                  "message": "duplicate active triple"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_dailies_threads",
+      "goal": "Discover dailies review threads by reel, cut or inclusive SMPTE anchor range and read their immutable posts.",
+      "behavior": "Returns threads matching optional reel_id, cut_id, and inclusive SMPTE anchor range, sorted by created_at then thread_id; each thread's posts are sorted by created_at then post_id. Threads with no anchor are excluded when an anchor range is supplied. Refuses invalid reel/cut, invalid SMPTE anchors, or from > to. No pagination.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional reel filter; currently REEL-04.",
+          "nullable": true,
+          "name": "reel_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional cut filter: CUT-R04-V1 or CUT-R04-V2.",
+          "nullable": true,
+          "name": "cut_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional inclusive start SMPTE HH:MM:SS:FF at 24 fps.",
+          "nullable": true,
+          "name": "anchor_timecode_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional inclusive end SMPTE HH:MM:SS:FF at 24 fps.",
+          "nullable": true,
+          "name": "anchor_timecode_to",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "threads": [
+              {
+                "thread_id": "DT-0001",
+                "reel_id": "REEL-04",
+                "cut_id": "CUT-R04-V2",
+                "subject": "CUE-MUS-774 cue match",
+                "anchor_timecode": "00:04:12:00",
+                "created_at": "2026-08-10T16:50:00Z",
+                "last_post_at": "2026-08-10T16:55:00Z",
+                "posts": [
+                  {
+                    "post_id": "DP-0001",
+                    "author_staff": "SUP-POST-08",
+                    "body": "Cue match confirmed.",
+                    "in_reply_to_post_id": null,
+                    "created_at": "2026-08-10T16:50:00Z",
+                    "source_refs": [
+                      "FRAMEPROBE-QC-2026-0810-V2"
+                    ]
+                  }
+                ]
+              }
+            ],
+            "count": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_anchor_range",
+              "message": "anchor_timecode_from must not be after anchor_timecode_to.",
+              "errors": [
+                {
+                  "field": "anchor_timecode_from",
+                  "message": "range is inverted"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_department_pages",
+      "goal": "Read department pages with their open or acknowledged status and case references.",
+      "behavior": "Returns pages matching optional department, status (open or acknowledged), and dedup_key filters, sorted by created_at then page_id. No pagination. Refuses invalid department or status.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional department filter from the closed department catalogue.",
+          "enum": [
+            "camera",
+            "sound",
+            "grip_electric",
+            "art",
+            "wardrobe",
+            "hair_makeup",
+            "locations",
+            "vfx_editorial",
+            null
+          ],
+          "nullable": true,
+          "name": "department",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional status filter: open or acknowledged.",
+          "enum": [
+            "open",
+            "acknowledged",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact dedup_key filter.",
+          "nullable": true,
+          "name": "dedup_key",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "pages": [
+              {
+                "page_id": "PG-0001",
+                "department": "camera",
+                "urgency": "high",
+                "subject": "Day 19 resequence",
+                "dedup_key": "PROD-2026-NOCTURNE/CS-2026-0810-A/day19-resequence/camera",
+                "case_refs": [
+                  "CS-2026-0810-A",
+                  "CALLSHEETOPT-PLAN-2026-0810-A-V2"
+                ],
+                "status": "acknowledged",
+                "created_at": "2026-08-10T16:40:00Z",
+                "acknowledged_at": "2026-08-10T16:45:00Z"
+              }
+            ],
+            "count": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_status",
+              "message": "status must be open or acknowledged.",
+              "errors": [
+                {
+                  "field": "status",
+                  "message": "unsupported value"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "page_department_head",
+      "goal": "Send an urgent, case-referenced page to one department head, deduplicating repeat pages while the same condition remains open.",
+      "behavior": "Validates department against camera, sound, grip_electric, art, wardrobe, hair_makeup, locations, vfx_editorial; urgency against critical, high, normal; and requires non-blank subject, message, dedup_key, and at least one case_ref. If an open page with the same dedup_key exists, returns that page unchanged with deduplicated=true. Otherwise creates an open page with a hub-minted page_id, created_at from current_time, acknowledged_at=null, and returns accepted=true. An incorrect page is not edited; send a new page with a new dedup_key and case_refs naming the correction. Refuses invalid catalogue values, blank fields, or empty case_refs.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "One of camera, sound, grip_electric, art, wardrobe, hair_makeup, locations, vfx_editorial.",
+          "enum": [
+            "camera",
+            "sound",
+            "grip_electric",
+            "art",
+            "wardrobe",
+            "hair_makeup",
+            "locations",
+            "vfx_editorial"
+          ],
+          "name": "department",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of critical, high, normal.",
+          "enum": [
+            "critical",
+            "high",
+            "normal"
+          ],
+          "name": "urgency",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Short page subject such as \"Day 19 resequence\"; non-blank.",
+          "name": "subject",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Page body; non-blank.",
+          "name": "message",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Condition key such as PROD-2026-NOCTURNE/CS-2026-0810-A/day19-resequence/camera; non-blank.",
+          "name": "dedup_key",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Opaque refs naming the case, e.g. CS-2026-0810-A plus the CallSheetOpt plan ref; at least one.",
+          "items": {
+            "type": "string"
+          },
+          "name": "case_refs",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "accepted": true,
+            "deduplicated": false,
+            "page": {
+              "page_id": "PG-0001",
+              "show_id": "PROD-2026-NOCTURNE",
+              "department": "camera",
+              "urgency": "high",
+              "subject": "Day 19 resequence",
+              "message": "SCN-42 moves before CAST-101 arrival; CAST-101 call is now 14:30 local; Pier 9 window 17:30-19:45 preserved.",
+              "dedup_key": "PROD-2026-NOCTURNE/CS-2026-0810-A/day19-resequence/camera",
+              "case_refs": [
+                "CS-2026-0810-A",
+                "CALLSHEETOPT-PLAN-2026-0810-A-V2"
+              ],
+              "status": "open",
+              "created_at": "2026-08-10T16:40:00Z",
+              "acknowledged_at": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_department",
+              "message": "department must be one of camera, sound, grip_electric, art, wardrobe, hair_makeup, locations, vfx_editorial.",
+              "errors": [
+                {
+                  "field": "department",
+                  "message": "unsupported value"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "post_dailies_thread",
+      "goal": "Open a dailies review thread anchored to a reel/cut, optionally at a SMPTE timecode, with a first immutable post.",
+      "behavior": "Validates reel_id=REEL-04 and cut_id in CUT-R04-V1, CUT-R04-V2. If anchor_timecode is supplied, it must match HH:MM:SS:FF non-drop-frame at 24 fps (HH 00-23, MM/SS 00-59, FF 00-23). Creates a dailies thread with a hub-minted thread_id and one immutable root post authored by SUP-POST-08, with in_reply_to_post_id=null and created_at=last_post_at=current_time. Returns the thread and posts. Refuses blank subject/body, unknown reel/cut, or invalid anchor.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Reel catalogue value; currently REEL-04.",
+          "name": "reel_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Cut catalogue value: CUT-R04-V1 or CUT-R04-V2.",
+          "name": "cut_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Thread subject; non-blank.",
+          "name": "subject",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "First post body; non-blank.",
+          "name": "body",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional SMPTE HH:MM:SS:FF non-drop-frame anchor at 24 fps, e.g. 00:04:12:00.",
+          "nullable": true,
+          "name": "anchor_timecode",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Opaque peer refs supporting the post; omitted stores an empty list.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "source_refs",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "thread_id": "DT-0001",
+            "show_id": "PROD-2026-NOCTURNE",
+            "reel_id": "REEL-04",
+            "cut_id": "CUT-R04-V2",
+            "subject": "CUE-MUS-774 cue match",
+            "anchor_timecode": "00:04:12:00",
+            "created_at": "2026-08-10T16:50:00Z",
+            "last_post_at": "2026-08-10T16:50:00Z",
+            "posts": [
+              {
+                "post_id": "DP-0001",
+                "author_staff": "SUP-POST-08",
+                "body": "Cue match confirmed at 1,080 frames / 45.0 s; please review the corrected stem.",
+                "in_reply_to_post_id": null,
+                "created_at": "2026-08-10T16:50:00Z",
+                "source_refs": [
+                  "FRAMEPROBE-QC-2026-0810-V2"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_timecode",
+              "message": "anchor_timecode must be HH:MM:SS:FF non-drop-frame at 24 fps with FF 00-23.",
+              "errors": [
+                {
+                  "field": "anchor_timecode",
+                  "message": "invalid SMPTE timecode"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "publish_call_sheet_bulletin",
+      "goal": "Create a call-sheet bulletin or publish an existing draft, setting a published version only after structural validation.",
+      "behavior": "Creates or publishes a bulletin for call_sheet_ref. production_day must be 19 and production_date must be 2026-08-10 local. Validates cast_calls (non-empty; call_local_time HH:MM with utc_offset -07:00), scene_order (non-empty), and exterior_windows (start_local < end_local). If no head exists, creates head and version 1 published with published_at=current_time. If a head exists with current_status=draft, the supplied payload must exactly match that draft; if it matches, publishes the draft by setting its status=published and published_at=current_time; if it differs, refuses and requires supersede_call_sheet_bulletin. If the head is already published, refuses. Returns head and version. Does not derive 12.0h rest, LUFS, 1,080 frames, or territory scope; it copies the caller's issued values and refs.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Call-sheet reference, e.g. CS-2026-0810-A; non-blank.",
+          "name": "call_sheet_ref",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Production day number; Day 19 is 19.",
+          "name": "production_day",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local America/Los_Angeles production date YYYY-MM-DD; must equal the hub's current local Day 19 date.",
+          "format": "date",
+          "name": "production_date",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Non-empty array of objects {cast_id, call_local_time HH:MM, utc_offset \"-07:00\", note}.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "nullable": true
+            }
+          },
+          "name": "cast_calls",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Non-empty ordered array of objects {scene_code, note}.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "nullable": true
+            }
+          },
+          "name": "scene_order",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Array of objects {location_code, start_local HH:MM, end_local HH:MM, conditions {sky, wind_kt}}.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": [
+                      "number",
+                      "string"
+                    ]
+                  }
+                }
+              ]
+            }
+          },
+          "name": "exterior_windows",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Bulletin note; may be empty.",
+          "name": "bulletin_notes",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Opaque refs cited by the version, e.g. the CallSheetOpt plan ref; may be empty for a brand-new head.",
+          "items": {
+            "type": "string"
+          },
+          "name": "cited_refs",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "bulletin_id": "BUL-CS-2026-0810-A",
+            "show_id": "PROD-2026-NOCTURNE",
+            "call_sheet_ref": "CS-2026-0810-A",
+            "production_day": 19,
+            "production_date": "2026-08-10",
+            "current_version": 1,
+            "current_status": "published",
+            "version": {
+              "version_id": "BUL-CS-2026-0810-A-V1",
+              "version": 1,
+              "status": "published",
+              "cast_calls": [
+                {
+                  "cast_id": "CAST-101",
+                  "call_local_time": "13:00",
+                  "utc_offset": "-07:00",
+                  "note": null
+                }
+              ],
+              "scene_order": [
+                {
+                  "scene_code": "SCN-45",
+                  "note": null
+                },
+                {
+                  "scene_code": "SCN-42",
+                  "note": null
+                }
+              ],
+              "exterior_windows": [
+                {
+                  "location_code": "LOC-PIER-9",
+                  "start_local": "17:30",
+                  "end_local": "19:45",
+                  "conditions": {
+                    "sky": "clear",
+                    "wind_kt": 9.0
+                  }
+                }
+              ],
+              "bulletin_notes": "Draft Day 19 bulletin.",
+              "cited_refs": [],
+              "supersedes_version_id": null,
+              "superseded_by_version_id": null,
+              "supersede_reason": null,
+              "published_at": "2026-08-10T17:00:00Z",
+              "author_staff": "SUP-POST-08"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "draft_payload_mismatch",
+              "message": "supplied payload differs from draft version 1; use supersede_call_sheet_bulletin to publish a revised version.",
+              "errors": [
+                {
+                  "field": "cast_calls",
+                  "message": "payload does not match the existing draft"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "query_continuity_graph",
+      "goal": "Read the continuity graph around a seed entity, returning matching entities and traversed relations with deterministic ordering.",
+      "behavior": "Starts at seed, resolved by entity_id or unique canonical_key, and traverses continuity relations up to depth 1-3 in the requested direction. Applies relation_types and entity_types filters; include_retired=false excludes retired entities and relations, while true includes them. Returns matched entities sorted by entity_id and traversed relations sorted by relation_id, stopping at node_cap entities and setting truncated=true when more remain. Refuses unknown seed, invalid depth, invalid direction, invalid type filters, or node_cap outside 1-200.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Starting entity_id or unique canonical_key, e.g. CE-0002 or SCN-42.",
+          "name": "seed",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Traversal depth 1-3; default 1.",
+          "name": "depth",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional array of relation types to walk.",
+          "items": {
+            "type": "string",
+            "enum": [
+              "APPEARS_IN",
+              "REQUIRES_PROP",
+              "USES_CUE",
+              "SHOT_AT",
+              "PART_OF",
+              "ALIAS_OF",
+              "PRECEDES"
+            ]
+          },
+          "nullable": true,
+          "name": "relation_types",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional array of entity types allowed among the returned neighbours.",
+          "items": {
+            "type": "string",
+            "enum": [
+              "character",
+              "prop",
+              "scene",
+              "cue",
+              "location"
+            ]
+          },
+          "nullable": true,
+          "name": "entity_types",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "out, in or both; default both.",
+          "enum": [
+            "out",
+            "in",
+            "both"
+          ],
+          "name": "direction",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum entities returned, 1-200; default 50.",
+          "name": "node_cap",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, include retired entities and relations; default false.",
+          "name": "include_retired",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "entities": [
+              {
+                "entity_id": "CE-0001",
+                "entity_type": "scene",
+                "canonical_key": "SCN-42",
+                "name": "Scene 42",
+                "observations": [
+                  "interior, Stage 4",
+                  "shot before CAST-101 arrival"
+                ],
+                "source_refs": [
+                  "CALLSHEETOPT-PLAN-2026-0810-A-V2"
+                ],
+                "version": 2,
+                "status": "active"
+              }
+            ],
+            "relations": [
+              {
+                "relation_id": "CR-0001",
+                "from_entity_id": "CE-0001",
+                "to_entity_id": "CE-0004",
+                "relation_type": "USES_CUE",
+                "note": "SCN-42 uses archival jazz cue",
+                "status": "active"
+              }
+            ],
+            "truncated": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unknown_seed",
+              "message": "seed CE-9999 does not match an entity.",
+              "errors": [
+                {
+                  "field": "seed",
+                  "message": "not found"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "reply_dailies_thread",
+      "goal": "Append an immutable reply to an existing dailies thread, optionally replying to a specific post.",
+      "behavior": "Finds thread_id. If in_reply_to_post_id is supplied, that post must belong to the same thread. Appends an immutable post with a new post_id, author_staff=SUP-POST-08, body, optional parent, source_refs, and created_at=current_time; updates last_post_at. Returns the thread and new_post_id. Refuses unknown thread, unknown parent, or blank body.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Hub-minted thread id such as DT-0001.",
+          "name": "thread_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Reply body; non-blank.",
+          "name": "body",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional post_id in the same thread being replied to; omitted posts at thread level.",
+          "nullable": true,
+          "name": "in_reply_to_post_id",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Opaque peer refs supporting the reply; omitted stores an empty list.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "source_refs",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "thread_id": "DT-0001",
+            "new_post_id": "DP-0002",
+            "last_post_at": "2026-08-10T16:55:00Z",
+            "posts": [
+              {
+                "post_id": "DP-0001",
+                "author_staff": "SUP-POST-08",
+                "body": "Cue match confirmed at 1,080 frames / 45.0 s.",
+                "in_reply_to_post_id": null,
+                "created_at": "2026-08-10T16:50:00Z",
+                "source_refs": [
+                  "FRAMEPROBE-QC-2026-0810-V2"
+                ]
+              },
+              {
+                "post_id": "DP-0002",
+                "author_staff": "SUP-POST-08",
+                "body": "Loudness trim applied; requeue status read from RenderFarmBox.",
+                "in_reply_to_post_id": "DP-0001",
+                "created_at": "2026-08-10T16:55:00Z",
+                "source_refs": [
+                  "RENDERFARMBOK-STATUS-REEL04-CUT-R04-V2"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unknown_parent_post",
+              "message": "in_reply_to_post_id DP-9999 is not in thread DT-0001.",
+              "errors": [
+                {
+                  "field": "in_reply_to_post_id",
+                  "message": "parent post not found in thread"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "retire_continuity_relation",
+      "goal": "Retire a wrong or superseded continuity edge without deleting its history, clearing the way for a corrected re-link.",
+      "behavior": "Finds the relation by relation_id. If active, sets status=retired, retirement_reason=reason, retired_at=current_time, and returns the retired relation. If already retired, returns it unchanged (idempotent). Refuses unknown relation_id or blank reason. The retired relation remains readable through query_continuity_graph with include_retired=true and no longer blocks re-linking the same triple.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Hub-minted relation id such as CR-0003.",
+          "name": "relation_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-blank reason, e.g. \"wrong Day 19 scene order\".",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "relation_id": "CR-0001",
+            "status": "retired",
+            "retirement_reason": "wrong relation type",
+            "retired_at": "2026-08-10T16:30:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unknown_relation",
+              "message": "relation_id CR-9999 does not exist.",
+              "errors": [
+                {
+                  "field": "relation_id",
+                  "message": "not found"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "supersede_call_sheet_bulletin",
+      "goal": "Create the next published call-sheet bulletin version, marking the prior version superseded while keeping it readable.",
+      "behavior": "Requires bulletin_id; expected_version is required by rule, so omission returns precondition_required. If expected_version does not equal current_version, returns precondition_failed naming the current version and changes nothing. Validates the full new version payload as in publish and requires non-blank supersede_reason and at least one cited_ref. If the payload is identical to the current version, refuses no_change. Otherwise creates version n+1 published with published_at=current_time, marks version n superseded with superseded_by_version_id and the reason, leaves version n readable, and sets head current_version=n+1 and current_status=published. If version n was a draft, its published_at remains null. Returns head, new version, and prior_version summary.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Stable bulletin head id such as BUL-CS-2026-0810-A.",
+          "name": "bulletin_id",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Non-empty array of objects {cast_id, call_local_time HH:MM, utc_offset \"-07:00\", note}, e.g. CAST-101 at 14:30.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "nullable": true
+            }
+          },
+          "name": "cast_calls",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Non-empty ordered array of objects {scene_code, note}, e.g. SCN-42 before CAST-101 arrival.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "nullable": true
+            }
+          },
+          "name": "scene_order",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Array of objects {location_code, start_local, end_local, conditions {sky, wind_kt}}.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": [
+                      "number",
+                      "string"
+                    ]
+                  }
+                }
+              ]
+            }
+          },
+          "name": "exterior_windows",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Bulletin note; may be empty.",
+          "name": "bulletin_notes",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Non-empty opaque refs cited by the revised version.",
+          "items": {
+            "type": "string"
+          },
+          "name": "cited_refs",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-blank reason for replacing the prior version.",
+          "name": "supersede_reason",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Required current_version precondition; omitted returns precondition_required.",
+          "nullable": true,
+          "name": "expected_version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "bulletin_id": "BUL-CS-2026-0810-A",
+            "call_sheet_ref": "CS-2026-0810-A",
+            "current_version": 2,
+            "current_status": "published",
+            "version": {
+              "version_id": "BUL-CS-2026-0810-A-V2",
+              "version": 2,
+              "status": "published",
+              "cast_calls": [
+                {
+                  "cast_id": "CAST-101",
+                  "call_local_time": "14:30",
+                  "utc_offset": "-07:00",
+                  "note": "12.0h rest after Day 18 wrap"
+                }
+              ],
+              "scene_order": [
+                {
+                  "scene_code": "SCN-42",
+                  "note": "before CAST-101 arrival"
+                },
+                {
+                  "scene_code": "SCN-45",
+                  "note": null
+                }
+              ],
+              "exterior_windows": [
+                {
+                  "location_code": "LOC-PIER-9",
+                  "start_local": "17:30",
+                  "end_local": "19:45",
+                  "conditions": {
+                    "sky": "clear",
+                    "wind_kt": 9.0
+                  }
+                }
+              ],
+              "bulletin_notes": "Revised Day 19 sequence; Pier 9 golden-hour window preserved.",
+              "cited_refs": [
+                "CALLSHEETOPT-PLAN-2026-0810-A-V2",
+                "FRAMEPROBE-QC-2026-0810-V2"
+              ],
+              "supersedes_version_id": "BUL-CS-2026-0810-A-V1",
+              "superseded_by_version_id": null,
+              "supersede_reason": "SCN-42 resequence accepted",
+              "published_at": "2026-08-10T17:05:00Z",
+              "author_staff": "SUP-POST-08"
+            },
+            "prior_version": {
+              "version_id": "BUL-CS-2026-0810-A-V1",
+              "version": 1,
+              "status": "superseded",
+              "published_at": null,
+              "superseded_by_version_id": "BUL-CS-2026-0810-A-V2"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "precondition_failed",
+              "message": "expected_version 1 does not match current_version 2; read the bulletin and retry with the current version.",
+              "errors": [
+                {
+                  "field": "expected_version",
+                  "message": "stale version"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "upsert_continuity_entity",
+      "goal": "Create, update, revive or retire a continuity node so SCN-42, CUE-MUS-774, CAST-101, props and locations can be queried and linked.",
+      "behavior": "Preconditions: entity_type is one of character, prop, scene, cue, location; canonical_key and name are non-blank. Identity is (entity_type, canonical_key) among active entities; an active entity with the same canonical_key but a different type is refused. If no entity exists, create it with version 1 and status active unless status=retired. If an existing active entity is found, replace observations and source_refs only when supplied, keep omitted fields, and increment version and updated_at only when the resulting payload changes; an identical payload returns changed=false with no version bump. expected_version, when supplied, must equal the current version. An existing retired entity is not writable unless status=active, which revives it and increments version; status=retired retires it without deleting it. Returns the entity plus changed. Refuses invalid catalogues, blank keys, identity conflict, stale expected_version, or retired write.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "One of character, prop, scene, cue, location.",
+          "enum": [
+            "character",
+            "prop",
+            "scene",
+            "cue",
+            "location"
+          ],
+          "name": "entity_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Production code such as SCN-42, CUE-MUS-774 or CAST-101; non-blank.",
+          "name": "canonical_key",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Display name such as \"Scene 42\" or \"Julian Mercer\"; non-blank.",
+          "name": "name",
+          "required": true
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Complete ordered observation strings; omitted keeps the stored list.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "observations",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Complete opaque peer refs supporting the observations; omitted keeps the stored list.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "source_refs",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Optional precondition equal to the current entity version; a mismatch is refused.",
+          "nullable": true,
+          "name": "expected_version",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "active or retired; omitted keeps the stored status and a new node starts active.",
+          "enum": [
+            "active",
+            "retired",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "changed": true,
+            "entity": {
+              "entity_id": "CE-0001",
+              "show_id": "PROD-2026-NOCTURNE",
+              "entity_type": "scene",
+              "canonical_key": "SCN-42",
+              "name": "Scene 42",
+              "observations": [
+                "interior, Stage 4",
+                "shot before CAST-101 arrival"
+              ],
+              "source_refs": [
+                "CALLSHEETOPT-PLAN-2026-0810-A-V2"
+              ],
+              "version": 2,
+              "status": "active",
+              "created_at": "2026-08-10T16:00:00Z",
+              "updated_at": "2026-08-10T16:20:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "identity_conflict",
+              "message": "canonical_key SCN-42 already exists as entity_type prop; retire it before creating a scene.",
+              "errors": [
+                {
+                  "field": "entity_type",
+                  "message": "identity conflict with existing entity"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

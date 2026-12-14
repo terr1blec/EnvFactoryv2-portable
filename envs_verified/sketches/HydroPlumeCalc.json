@@ -1,0 +1,1549 @@
+{
+  "name": "HydroPlumeCalc",
+  "description": "Hydrologic-evidence console for the Willamette Basin Water Authority watershed hydrologist: traces the BASIN-OR-04 station network, diagnoses redundant-probe drift against calibration records, computes 1,4-dioxane travel time and intake concentration, converts environmental units, evaluates Decimal formulas, and saves numbered, supersedable plume assessments. It sets no regulatory threshold, valve, privilege or filing state.",
+  "domain": "environment",
+  "entities": [
+    {
+      "name": "Station",
+      "role": "Authority-authored registry of BASIN-OR-04 monitoring nodes that gives every observation, reach and assessment a stable citable location and distance to INTAKE-SALEM-02.",
+      "visibility": "direct",
+      "lifecycle": "Seeded with exactly four rows and never created, renamed or edited by any tool: SNS-UP-04A (upstream_monitor, 18.0 km to intake), SNS-UP-04B (redundant_probe, 18.0 km, paired_probe_of SNS-UP-04A, 0.05 km lateral offset), SNS-MID-02 (confluence_monitor, 9.0 km), INTAKE-SALEM-02 (intake, 0.0 km). Read by list_stations, trace_watershed_network, diagnose_sensor_drift and compute_plume_arrival; unknown station ids are refused, never created.",
+      "fields": [
+        {
+          "name": "station_id",
+          "type": "string",
+          "description": "Canonical station code, e.g. SNS-UP-04A, SNS-UP-04B, SNS-MID-02, INTAKE-SALEM-02; the identifier cited by observations, reaches and assessments."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Human-readable station name, e.g. 'Upper Willamette Redundant Probe 04B'."
+        },
+        {
+          "name": "role",
+          "type": "string",
+          "description": "One of upstream_monitor, redundant_probe, confluence_monitor, intake; identifies the intake (terminal node) and the paired probe."
+        },
+        {
+          "name": "distance_to_intake_km",
+          "type": "string",
+          "description": "Decimal km along the corridor to INTAKE-SALEM-02: 18.0 for SNS-UP-04A and SNS-UP-04B, 9.0 for SNS-MID-02, 0.0 for the intake."
+        },
+        {
+          "name": "paired_probe_of",
+          "type": "string",
+          "description": "Null except for SNS-UP-04B, which records SNS-UP-04A; identifies the redundant pair used by diagnose_sensor_drift and prevents the probe being counted as an extra network hop."
+        },
+        {
+          "name": "lateral_offset_km",
+          "type": "string",
+          "description": "Decimal km offset from its primary station: 0.05 (50 m) for SNS-UP-04B, 0.00 otherwise; an attribute only, not a separate reach."
+        },
+        {
+          "name": "analytes",
+          "type": "array",
+          "description": "Analyte catalog codes measured or routed at the station; DIOXANE_14 (1,4-dioxane, CAS 123-91-1, canonical unit ug/L) for the three monitoring nodes, empty for the intake."
+        }
+      ]
+    },
+    {
+      "name": "Reach",
+      "role": "Directed downstream segment connecting two stations, supplying the length, velocity, travel time and dilution that turn a source pulse into an intake-arrival projection.",
+      "visibility": "indirect",
+      "lifecycle": "Seeded with exactly two rows and never edited: RCH-UP04-MID02 (SNS-UP-04A to SNS-MID-02, 9.0 km, 1.50 km/hr, 6.0 h, no stored dilution) and RCH-MID02-INTAKE (SNS-MID-02 to INTAKE-SALEM-02, 9.0 km, 1.50 km/hr, 6.0 h, dilution_factor_to_intake 3.0). Observed only as route segments inside trace_watershed_network, compute_plume_arrival and saved PlumeAssessment.reach_path.",
+      "fields": [
+        {
+          "name": "reach_id",
+          "type": "string",
+          "description": "Reach identifier, RCH-UP04-MID02 or RCH-MID02-INTAKE; the value a caller passes in reach_ids."
+        },
+        {
+          "name": "from_station_id",
+          "type": "string",
+          "description": "Upstream station of the segment; determines route contiguity."
+        },
+        {
+          "name": "to_station_id",
+          "type": "string",
+          "description": "Downstream station of the segment; the last reach on a route must end at INTAKE-SALEM-02."
+        },
+        {
+          "name": "length_km",
+          "type": "string",
+          "description": "Decimal segment length in km (9.00 for both seeded reaches)."
+        },
+        {
+          "name": "velocity_kmh",
+          "type": "string",
+          "description": "Decimal plug-flow velocity in km/hr (1.50 seeded, a scenario simplification of channel hydraulics)."
+        },
+        {
+          "name": "travel_hours",
+          "type": "string",
+          "description": "Derived length_km / velocity_kmh, stored for citation (6.00 for both seeded reaches)."
+        },
+        {
+          "name": "dilution_factor_to_intake",
+          "type": "string",
+          "description": "Dimensionless dilution applied to a pulse carried on this reach before it reaches the intake; 3.0 on RCH-MID02-INTAKE, null where no dilution is stored."
+        }
+      ]
+    },
+    {
+      "name": "SensorObservation",
+      "role": "Immutable raw analyte measurement from a station, the only admissible concentration evidence for drift diagnosis and plume transport.",
+      "visibility": "direct",
+      "lifecycle": "Seeded with three rows and never created, edited or deleted: OB-2026-0824-01 (SNS-UP-04A, 9.60 ug/L, 2026-08-24T07:30 local / 14:30Z, qualifier flagged), OB-2026-0824-02 (SNS-UP-04B, 3.80 ug/L, 07:30 local, qualifier valid), OB-2026-0824-03 (SNS-MID-02, 4.80 ug/L calibrated pulse, 08:00 local / 15:00Z — a simulator-local sampling minute, qualifier valid). Read by list_sensor_observations, diagnose_sensor_drift and compute_plume_arrival; the qualifier is never rewritten, so rejection is expressed on the assessment instead.",
+      "fields": [
+        {
+          "name": "observation_id",
+          "type": "string",
+          "description": "Observation identifier (OB-2026-0824-01/02/03) cited by diagnoses, computations, assessments and evidence_refs."
+        },
+        {
+          "name": "case_id",
+          "type": "string",
+          "description": "Incident case the observation belongs to; MON-2026-0824 for all seeded rows, and the value save_plume_assessment must match."
+        },
+        {
+          "name": "station_id",
+          "type": "string",
+          "description": "Station that produced the value; must exist in the Station registry."
+        },
+        {
+          "name": "analyte",
+          "type": "string",
+          "description": "Analyte catalog code, DIOXANE_14 for all seeded rows."
+        },
+        {
+          "name": "value",
+          "type": "string",
+          "description": "Decimal concentration as measured, in the unit field's unit; stored unrounded and never corrected in place."
+        },
+        {
+          "name": "unit",
+          "type": "string",
+          "description": "Canonical concentration unit; ug/L for all seeded rows."
+        },
+        {
+          "name": "observed_at_utc",
+          "type": "string",
+          "description": "Measurement instant in UTC (2026-08-24T14:30:00Z for the 07:30 pair, 2026-08-24T15:00:00Z for SNS-MID-02); the time base every arrival is computed from."
+        },
+        {
+          "name": "observed_at_local",
+          "type": "string",
+          "description": "Same instant in America/Los_Angeles PDT (UTC-7), e.g. 2026-08-24T14:00:00-07:00 style rendering; display only."
+        },
+        {
+          "name": "qualifier",
+          "type": "string",
+          "description": "One of valid, flagged, rejected; flagged or rejected observations are refused as transport sources and as assessment sources."
+        },
+        {
+          "name": "source_system",
+          "type": "string",
+          "description": "Originating system, ValveSamplerBox, recorded so the value can be traced to the SCADA monitoring workspace."
+        },
+        {
+          "name": "source_ref",
+          "type": "string",
+          "description": "Path of the originating file under /monitoring/2026-08-24/BASIN-OR-04/, e.g. sensors/sns_up_04a_2026-08-24.csv; cited, never written here."
+        }
+      ]
+    },
+    {
+      "name": "CalibrationRecord",
+      "role": "Probe calibration and drift evidence that authorizes or blocks a drift correction, separating a fouled analyzer reading from real river concentration.",
+      "visibility": "direct",
+      "lifecycle": "Seeded with CAL-UP04A-2026-08 (station SNS-UP-04A, checked 2026-08-24T14:00:00Z / 07:00 local, reference standard '1,4-dioxane 10.0 ug/L CRM', logged_drift +5.80, mechanism 'optical fouling', valid_until 2026-09-23T14:00:00Z, source_ref calibration/sns_up_04a_calibration_2026-08.csv). Never created or edited; read by list_calibration_records and consumed by diagnose_sensor_drift, which treats a record outside its validity window as stale and will not use it to authorize a correction.",
+      "fields": [
+        {
+          "name": "calibration_id",
+          "type": "string",
+          "description": "Calibration record identifier (CAL-UP04A-2026-08) passed to diagnose_sensor_drift and cited in evidence_refs."
+        },
+        {
+          "name": "station_id",
+          "type": "string",
+          "description": "Probe the record calibrates; must equal the primary observation's station for a drift correction."
+        },
+        {
+          "name": "checked_at_utc",
+          "type": "string",
+          "description": "UTC instant of the calibration check; the record covers observations at or after this instant."
+        },
+        {
+          "name": "valid_until_utc",
+          "type": "string",
+          "description": "UTC instant after which the record is stale and cannot authorize a correction."
+        },
+        {
+          "name": "reference_standard",
+          "type": "string",
+          "description": "Certified reference material the probe was checked against."
+        },
+        {
+          "name": "logged_drift",
+          "type": "string",
+          "description": "Signed Decimal drift in ug/L recorded against the probe (+5.80 for SNS-UP-04A); subtracted from the raw value to obtain the corrected primary."
+        },
+        {
+          "name": "drift_mechanism",
+          "type": "string",
+          "description": "Free-text cause of the drift, e.g. 'optical fouling'; explains why the raw analyzer value is not transport evidence."
+        },
+        {
+          "name": "source_ref",
+          "type": "string",
+          "description": "ValveSamplerBox-owned calibration log path cited as external evidence."
+        }
+      ]
+    },
+    {
+      "name": "PlumeAssessment",
+      "role": "The numbered, immutable hydrologic conclusion other members cite: which observation was accepted, which reaches were traversed, what intake concentration and arrival instant result.",
+      "visibility": "direct",
+      "lifecycle": "Created only by save_plume_assessment, which allocates the next PA-<case year-day>-NN for the case and stamps created_at from the environment clock; the only forward transition is saved to superseded, performed by supersede_plume_assessment, which writes the next numbered saved version linked by supersedes / superseded_by. Nothing is edited in place, deleted, or overwritten, and superseded versions stay readable and citable through list_plume_assessments. The record carries no threshold, compliance, valve, clearance or filing field.",
+      "fields": [
+        {
+          "name": "assessment_id",
+          "type": "string",
+          "description": "Sequential identifier per case, PA-2026-0824-01, PA-2026-0824-02, ...; the citation downstream members use."
+        },
+        {
+          "name": "case_id",
+          "type": "string",
+          "description": "Incident case, MON-2026-0824."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Starts at 1 and increases by one per successor in the supersession chain."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "saved (current, citable) or superseded (retained unchanged for citation)."
+        },
+        {
+          "name": "source_observation_id",
+          "type": "string",
+          "description": "Accepted observation the projection was computed from; never a flagged or rejected observation."
+        },
+        {
+          "name": "source_station_id",
+          "type": "string",
+          "description": "Station of the source observation."
+        },
+        {
+          "name": "source_concentration",
+          "type": "string",
+          "description": "Decimal source concentration in ug/L exactly as stored on the accepted observation."
+        },
+        {
+          "name": "source_observed_at_utc",
+          "type": "string",
+          "description": "Source instant the arrival was computed from; a later time_base_correction changes it only by writing a successor."
+        },
+        {
+          "name": "reach_path",
+          "type": "array",
+          "description": "Ordered route segments, each {reach_id, from_station_id, to_station_id, length_km, velocity_kmh, travel_hours}."
+        },
+        {
+          "name": "distance_km",
+          "type": "string",
+          "description": "Decimal total route distance (9.00 for the SNS-MID-02 route, 18.00 for the full corridor)."
+        },
+        {
+          "name": "travel_hours",
+          "type": "string",
+          "description": "Decimal total travel time (6.00 for the SNS-MID-02 route, 12.00 for the full corridor)."
+        },
+        {
+          "name": "dilution_factor",
+          "type": "string",
+          "description": "Dimensionless dilution product applied over the route (3.0 on the SNS-MID-02 to intake route)."
+        },
+        {
+          "name": "intake_concentration",
+          "type": "string",
+          "description": "Projected concentration at INTAKE-SALEM-02 in ug/L, source_concentration / dilution_factor (1.60); a concentration only, never a verdict."
+        },
+        {
+          "name": "arrival_at_utc",
+          "type": "string",
+          "description": "Projected arrival instant in UTC (2026-08-24T21:00:00Z for the SNS-MID-02 pulse)."
+        },
+        {
+          "name": "arrival_at_local",
+          "type": "string",
+          "description": "Same arrival instant in America/Los_Angeles PDT (2026-08-24T14:00:00-07:00)."
+        },
+        {
+          "name": "drift_diagnosis",
+          "type": "object",
+          "description": "Snapshot of the drift check: {primary_observation_id, redundant_observation_id, calibration_id, residual, rpd_percent, logged_drift, corrected_primary, verdict, accepted_station_id}; it records why the accepted probe was chosen."
+        },
+        {
+          "name": "evidence_refs",
+          "type": "array",
+          "description": "Caller-supplied observation and calibration identifiers retained for citation; must include the source observation and the redundant observation of the drift check."
+        },
+        {
+          "name": "supersedes",
+          "type": "string",
+          "description": "Assessment id this version replaced, or null for a first version."
+        },
+        {
+          "name": "superseded_by",
+          "type": "string",
+          "description": "Assessment id that replaced this one, or null while the version is current."
+        },
+        {
+          "name": "supersede_reason",
+          "type": "string",
+          "description": "Null for a first version; otherwise post_plume_all_clear, input_correction, time_base_correction or station_misidentification."
+        },
+        {
+          "name": "lab_readback_ref",
+          "type": "object",
+          "description": "Null unless the version was created by a post_plume_all_clear supersession; then {readback_id, bottle_id, result, unit, sampled_at_utc}, the below-0.40 ug/L SMP-BTL-0824 confirmation."
+        },
+        {
+          "name": "created_at_utc",
+          "type": "string",
+          "description": "UTC instant the version was written, taken from the environment clock (2026-08-24T15:00:00Z at opening)."
+        },
+        {
+          "name": "created_at_local",
+          "type": "string",
+          "description": "Same creation instant in America/Los_Angeles PDT."
+        }
+      ]
+    },
+    {
+      "name": "LabReadback",
+      "role": "Post-plume laboratory confirmation for autosampler bottle SMP-BTL-0824, received from the field lab via the SCADA workspace and used only as the all-clear evidence for supersession.",
+      "visibility": "direct",
+      "lifecycle": "Created only by record_lab_readback, which validates and normalizes the already obtained producer value to ug/L; never computed here and never edited. Read back through list_lab_readbacks and consumed by supersede_plume_assessment with reason post_plume_all_clear.",
+      "fields": [
+        {
+          "name": "readback_id",
+          "type": "string",
+          "description": "Sequential receipt identifier, LR-2026-0824-01, LR-2026-0824-02, ...; passed to supersede_plume_assessment."
+        },
+        {
+          "name": "case_id",
+          "type": "string",
+          "description": "Case the sample belongs to, MON-2026-0824; must match the assessment being superseded."
+        },
+        {
+          "name": "bottle_id",
+          "type": "string",
+          "description": "Autosampler bottle identifier; SMP-BTL-0824 is the confirmation bottle required by the interlock workflow."
+        },
+        {
+          "name": "result",
+          "type": "string",
+          "description": "Decimal 1,4-dioxane concentration normalized to ug/L; below 0.40 ug/L (simulator-local operational all-clear) is the only value that can retire an assessment."
+        },
+        {
+          "name": "unit",
+          "type": "string",
+          "description": "Canonical unit after normalization, always ug/L."
+        },
+        {
+          "name": "sampled_at_utc",
+          "type": "string",
+          "description": "UTC sampling instant; must be at or after the predecessor assessment's arrival_at_utc."
+        },
+        {
+          "name": "sampled_at_local",
+          "type": "string",
+          "description": "Same sampling instant in America/Los_Angeles PDT."
+        },
+        {
+          "name": "received_at_utc",
+          "type": "string",
+          "description": "UTC instant the lab reported the result; may not be later than the environment clock, so a result can only be booked once the clock has advanced to it."
+        },
+        {
+          "name": "received_at_local",
+          "type": "string",
+          "description": "Same receipt instant in America/Los_Angeles PDT."
+        },
+        {
+          "name": "lab_ref",
+          "type": "string",
+          "description": "Laboratory report reference cited for the result; required for any all-clear supersession."
+        },
+        {
+          "name": "recorded_at_utc",
+          "type": "string",
+          "description": "UTC instant the readback was booked into this environment, from the environment clock."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "compute_plume_arrival",
+      "goal": "Project when a source pulse reaches INTAKE-SALEM-02 and at what concentration, from a stored observation or an explicitly supplied concentration and instant, so the route, travel time and intake value can be saved and cited.",
+      "behavior": "Read-only. Supply either source_observation_id or the triple concentration + unit + observed_at; supplying both is refused with conflicting_inputs. With an observation, the concentration, unit and source instant come from the stored record (default observed_at is that record's observed_at_utc, never the clock); the observation must be qualifier valid, so a flagged or rejected probe is refused as observation_not_transport_evidence. The route is the contiguous downstream path from source_station_id (a redundant probe is routed via its paired primary) to INTAKE-SALEM-02, or the caller's reach_ids, which must be contiguous, start at the source station and end at the intake. travel_hours = Σ(length_km / velocity_kmh) using each stored velocity unless velocity_kmh overrides all edges; dilution_factor defaults to the product of the route's stored dilution_factor_to_intake values (1.0 where none is stored); intake_concentration = concentration / dilution_factor, with a first-order half-life factor only when decay_half_life_hours is supplied. Arrival is the source instant plus travel_hours, rendered in UTC and in America/Los_Angeles, and concentrations, distances and hours are 2 dp ROUND_HALF_UP strings. Pinned: SNS-MID-02 with OB-2026-0824-03 gives 9.00 km, 6.00 h, dilution 3.0, 4.80 / 3.0 = 1.60 ug/L at 2026-08-24T21:00:00Z / 14:00 PDT. The result is a concentration and an instant only; no threshold, comparison or compliance wording is ever returned. Refusals: unknown station; INTAKE-SALEM-02 as source; source instant later than the environment clock; missing UTC offset on observed_at; negative concentration; unit outside ug/L and mg/L (and their aliases, normalized to ug/L); velocity ≤ 0; dilution_factor < 1.0; non-positive distance; non-positive or non-finite decay; an unreachable or non-contiguous route.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Station releasing the pulse from list_stations; never the intake.",
+          "name": "source_station_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Stored valid observation supplying concentration, unit and instant, e.g. OB-2026-0824-03; mutually exclusive with concentration/unit/observed_at.",
+          "nullable": true,
+          "name": "source_observation_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Decimal concentration used instead of an observation; requires unit and observed_at.",
+          "nullable": true,
+          "name": "concentration",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Unit of concentration: ug/L (aliases ug/l, µg/L, mcg/L) or mg/L (normalized to ug/L).",
+          "nullable": true,
+          "name": "unit",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "RFC 3339 source instant with an explicit offset, never defaulted to the clock.",
+          "nullable": true,
+          "name": "observed_at",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional ordered contiguous reach ids from trace_watershed_network ending at the intake.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "reach_ids",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional positive Decimal velocity applied to every edge instead of the stored one.",
+          "nullable": true,
+          "name": "velocity_kmh",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional dimensionless dilution at least 1.0; omit for the stored route product.",
+          "nullable": true,
+          "name": "dilution_factor",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Optional positive half-life in hours enabling first-order attenuation.",
+          "nullable": true,
+          "name": "decay_half_life_hours",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "source_station_id": "SNS-MID-02",
+            "source_observation_id": "OB-2026-0824-03",
+            "source_concentration": "4.80",
+            "unit": "ug/L",
+            "source_observed_at_utc": "2026-08-24T15:00:00Z",
+            "source_observed_at_local": "2026-08-24T08:00:00-07:00",
+            "reach_ids": [
+              "RCH-MID02-INTAKE"
+            ],
+            "reach_path": [
+              {
+                "reach_id": "RCH-MID02-INTAKE",
+                "from_station_id": "SNS-MID-02",
+                "to_station_id": "INTAKE-SALEM-02",
+                "length_km": "9.00",
+                "velocity_kmh": "1.50",
+                "travel_hours": "6.00",
+                "dilution_factor_to_intake": "3.0"
+              }
+            ],
+            "distance_km": "9.00",
+            "travel_hours": "6.00",
+            "dilution_factor": "3.0",
+            "decay_half_life_hours": null,
+            "intake_concentration": "1.60",
+            "arrival_at_utc": "2026-08-24T21:00:00Z",
+            "arrival_at_local": "2026-08-24T14:00:00-07:00",
+            "precision": 2
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "observation_not_transport_evidence",
+              "message": "Observation OB-2026-0824-01 is flagged; use the calibrated paired probe SNS-UP-04B.",
+              "field": "source_observation_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "convert_environmental_units",
+      "goal": "Restate SCADA pressures, flows, velocities and concentrations in another supported unit with an exact factor, so the assessment narrative can cite SI equivalents of the 18.0, 42.0 and 46.5 psi readings.",
+      "behavior": "Read-only. Converts value (decimal string) from from_unit to to_unit within one dimension only, using the exact catalog: ug/L <-> mg/L (0.001 / 1000), km/hr <-> m/s (1/3.6 / 3.6), cfs <-> m3/s (0.028316846592 / 35.3146667), psi <-> kPa (6.894757293168361 / 0.1450377377). Unit strings are matched case-insensitively and aliases normalize to the canonical codes ug/L, mg/L, km/hr, m/s, cfs, m3/s, psi, kPa (ug/l, µg/L, mcg/L -> ug/L; km/h, kph -> km/hr; ft3/s -> cfs; m³/s, cms -> m3/s). Same-unit conversion returns the value with factor 1. precision (0..12, default 6) controls the decimal places of result, applied with ROUND_HALF_UP to the exact product; factor is reported as the exact Decimal string. Pinned: 18.0 psi -> 124.106 kPa and 46.5 psi -> 320.606 kPa at precision 3; 1.50 km/hr -> 0.4167 m/s at precision 4. Refusals: cross-dimension requests such as ug/L to psi (cross_dimension_conversion); unknown or ambiguous unit strings; a negative value where the quantity cannot be negative (concentration, velocity, pressure, distance). The tool never writes a value into another record.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Decimal quantity to convert, e.g. \"46.5\"; parsed as a Decimal, not a float.",
+          "name": "value",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Source unit code or alias, e.g. psi, ug/L, km/hr, cfs.",
+          "name": "from_unit",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Target unit code or alias in the same dimension, e.g. kPa, mg/L, m/s, m3/s.",
+          "name": "to_unit",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Decimal places of the returned result, 0 to 12; default 6.",
+          "name": "precision",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "value": "46.5",
+            "from_unit": "psi",
+            "to_unit": "kPa",
+            "result": "320.606",
+            "factor": "6.894757293168361",
+            "exact": true,
+            "precision": 3
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "cross_dimension_conversion",
+              "message": "ug/L and psi measure different dimensions and cannot be converted.",
+              "field": "to_unit"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "diagnose_sensor_drift",
+      "goal": "Decide which of the concurrent redundant probes is trustworthy by comparing their residual with the logged calibration drift, producing the verdict and accepted value that save_plume_assessment re-verifies.",
+      "behavior": "Read-only; never edits an observation. Both observations must belong to case_id and to different stations. Signed residual = primary value − redundant value and rpd_percent = |a−b| / ((a+b)/2) × 100 at 2 dp ROUND_HALF_UP. Verdicts use a simulator-local absolute drift tolerance of 0.05 ug/L: accept_both when |residual| ≤ 0.05; otherwise, when a calibration_id is supplied that belongs to the primary's station and covers the observation instant, reject_primary with corrected_primary = primary − logged_drift and residual_after_correction = corrected_primary − redundant, and recalibrate_required when |residual − logged_drift| > 0.05. When no calibration is supplied, or the supplied one is stale (observation instant outside checked_at_utc..valid_until_utc), the verdict is recalibrate_required with corrected_primary null. When the two observations are more than 15 minutes apart the pair is not concurrent: verdict insufficient_evidence, corrected_primary null, and evidence_completeness single_point_check. Pinned outcome for OB-2026-0824-01 with OB-2026-0824-02 and CAL-UP04A-2026-08: residual 5.80, rpd_percent 86.57, logged_drift 5.80, corrected_primary 3.80, residual_after_correction 0.00, verdict reject_primary, accepted_station_id SNS-UP-04B, accepted_value 3.80. Refusals: unknown case or observation id; primary and redundant at the same station; redundant value ≤ 0 (RPD undefined); a calibration_id whose station is not the primary's.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case the pair belongs to; must equal both observations' case_id.",
+          "name": "case_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Observation under suspicion, e.g. OB-2026-0824-01 for SNS-UP-04A.",
+          "name": "primary_observation_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Observation from the adjacent paired probe, e.g. OB-2026-0824-02.",
+          "name": "redundant_observation_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional calibration record for the primary probe; without an in-window record the verdict degrades to recalibrate_required.",
+          "nullable": true,
+          "name": "calibration_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_id": "MON-2026-0824",
+            "station_id": "SNS-UP-04A",
+            "primary_observation_id": "OB-2026-0824-01",
+            "redundant_observation_id": "OB-2026-0824-02",
+            "primary_value": "9.60",
+            "redundant_value": "3.80",
+            "unit": "ug/L",
+            "residual": "5.80",
+            "rpd_percent": "86.57",
+            "calibration_id": "CAL-UP04A-2026-08",
+            "logged_drift": "5.80",
+            "corrected_primary": "3.80",
+            "residual_after_correction": "0.00",
+            "drift_tolerance": "0.05",
+            "verdict": "reject_primary",
+            "accepted_station_id": "SNS-UP-04B",
+            "accepted_value": "3.80",
+            "evidence_completeness": "paired_check",
+            "basis": [
+              "OB-2026-0824-01",
+              "OB-2026-0824-02",
+              "CAL-UP04A-2026-08"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "same_station_pair",
+              "message": "Primary and redundant observations must come from different stations.",
+              "field": "redundant_observation_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "evaluate_hydro_formula",
+      "goal": "Evaluate a hydrological arithmetic formula in exact Decimal arithmetic without eval, so the hydrologist can check derived quantities such as 4.80 / 3.0 or 9.60 - 5.80 before saving them.",
+      "behavior": "Read-only. Parses expression (max 512 characters) with a whitelist AST visitor. Allowed nodes: numeric literals converted through their string form, names resolved only from variables, unary + and -, binary + - * / and ** with an integer exponent in -12..12, parentheses, and the functions sqrt, abs, min, max. precision is the number of decimal places (0..12, default 6) applied with ROUND_HALF_UP to the exact Decimal result. Returns the exact result string at that precision, the normalized expression (whitespace removed, operators canonicalized) and the variables actually used. Refusals: empty expression; expression longer than 512 characters; any Call, Attribute, Subscript, comprehension, lambda, f-string, import, boolean or None literal (unsupported_syntax); unknown name (unknown_variable); division by zero; a non-finite result; an exponent or result magnitude outside the resource guard.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Arithmetic expression up to 512 characters, e.g. \"4.80 / 3.0\" or \"sqrt(h * 2)\".",
+          "name": "expression",
+          "required": true
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Optional name-to-decimal-string map; each value is parsed as a Decimal string.",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "variables",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Decimal places of the returned result, 0 to 12; default 6.",
+          "name": "precision",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "expression": "4.80 / 3.0",
+            "normalized_expression": "4.80/3.0",
+            "result": "1.600000",
+            "precision": 6,
+            "variables_used": {}
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unsupported_syntax",
+              "message": "Only numeric literals, supplied variables, + - * / **, parentheses and sqrt/abs/min/max are allowed.",
+              "field": "expression"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_calibration_records",
+      "goal": "Read the probe calibration and drift evidence, including its validity window, so diagnose_sensor_drift and save_plume_assessment can cite a calibration_id that actually authorizes the correction.",
+      "behavior": "Read-only. Returns seeded calibration records, optionally restricted to one station, ordered by checked_at_utc then calibration_id. Each record reports its stored fields plus expired_at_current_time, computed against the environment clock from valid_until_utc and never persisted. An unknown station_id is refused with unknown_station_id.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional station filter; SNS-UP-04A carries the +5.80 ug/L optical-fouling record.",
+          "nullable": true,
+          "name": "station_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "count": 1,
+            "calibrations": [
+              {
+                "calibration_id": "CAL-UP04A-2026-08",
+                "station_id": "SNS-UP-04A",
+                "checked_at_utc": "2026-08-24T14:00:00Z",
+                "valid_until_utc": "2026-09-23T14:00:00Z",
+                "expired_at_current_time": false,
+                "reference_standard": "1,4-dioxane 10.0 ug/L CRM",
+                "logged_drift": "5.80",
+                "drift_mechanism": "optical fouling",
+                "source_ref": "/monitoring/2026-08-24/BASIN-OR-04/calibration/sns_up_04a_calibration_2026-08.csv"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unknown_station_id",
+              "message": "Station 'SNS-XX' is not in the BASIN-OR-04 registry.",
+              "field": "station_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_lab_readbacks",
+      "goal": "Read the stored laboratory results so the hydrologist can confirm which SMP-BTL-0824 confirmation exists and choose its readback_id for the all-clear supersession.",
+      "behavior": "Read-only. Returns stored readbacks matching all supplied filters, ordered by sampled_at_utc then readback_id, each with unit normalized to ug/L and both UTC and local instants. An unmatched filter combination returns an empty array with count 0.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional case filter, MON-2026-0824.",
+          "nullable": true,
+          "name": "case_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional bottle filter, SMP-BTL-0824.",
+          "nullable": true,
+          "name": "bottle_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "count": 1,
+            "readbacks": [
+              {
+                "readback_id": "LR-2026-0824-01",
+                "case_id": "MON-2026-0824",
+                "bottle_id": "SMP-BTL-0824",
+                "result": "0.22",
+                "unit": "ug/L",
+                "sampled_at_utc": "2026-08-24T23:30:00Z",
+                "sampled_at_local": "2026-08-24T16:30:00-07:00",
+                "received_at_utc": "2026-08-25T00:00:00Z",
+                "received_at_local": "2026-08-24T17:00:00-07:00",
+                "lab_ref": "LAB-SALEM-2026-08-24-114",
+                "recorded_at_utc": "2026-08-25T00:10:00Z"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unknown_case_id",
+              "message": "Case 'MON-2026-9999' is not known in HydroPlumeCalc.",
+              "field": "case_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_plume_assessments",
+      "goal": "Read the numbered assessment history so the hydrologist, and any downstream member citing an id, can retrieve the current version and the superseded versions with their full evidence.",
+      "behavior": "Read-only. Returns assessments for case_id ordered by version ascending, including superseded versions by default, each with the full record (reach path, dilution, intake concentration, arrival, drift diagnosis, evidence refs, supersession links, lab readback ref). The optional status filter restricts to saved or superseded, and assessment_id restricts to one record. A case with no assessments returns an empty array with count 0; an unknown status value is refused with invalid_status and an unknown assessment_id with unknown_assessment_id.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Incident case whose assessment chain is returned, MON-2026-0824.",
+          "name": "case_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter: saved (current) or superseded (retained for citation).",
+          "enum": [
+            "saved",
+            "superseded",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional single-record filter, e.g. PA-2026-0824-01.",
+          "nullable": true,
+          "name": "assessment_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "count": 2,
+            "assessments": [
+              {
+                "assessment_id": "PA-2026-0824-01",
+                "case_id": "MON-2026-0824",
+                "version": 1,
+                "status": "superseded",
+                "source_observation_id": "OB-2026-0824-03",
+                "intake_concentration": "1.60",
+                "arrival_at_utc": "2026-08-24T21:00:00Z",
+                "arrival_at_local": "2026-08-24T14:00:00-07:00",
+                "dilution_factor": "3.0",
+                "travel_hours": "6.00",
+                "supersedes": null,
+                "superseded_by": "PA-2026-0824-02",
+                "supersede_reason": null,
+                "lab_readback_ref": null,
+                "created_at_utc": "2026-08-24T15:00:00Z"
+              },
+              {
+                "assessment_id": "PA-2026-0824-02",
+                "case_id": "MON-2026-0824",
+                "version": 2,
+                "status": "saved",
+                "source_observation_id": "OB-2026-0824-03",
+                "intake_concentration": "1.60",
+                "arrival_at_utc": "2026-08-24T21:00:00Z",
+                "arrival_at_local": "2026-08-24T14:00:00-07:00",
+                "dilution_factor": "3.0",
+                "travel_hours": "6.00",
+                "supersedes": "PA-2026-0824-01",
+                "superseded_by": null,
+                "supersede_reason": "post_plume_all_clear",
+                "lab_readback_ref": {
+                  "readback_id": "LR-2026-0824-01",
+                  "bottle_id": "SMP-BTL-0824",
+                  "result": "0.22",
+                  "unit": "ug/L",
+                  "sampled_at_utc": "2026-08-24T23:30:00Z"
+                },
+                "created_at_utc": "2026-08-25T00:10:00Z"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_status",
+              "message": "status must be saved or superseded.",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_sensor_observations",
+      "goal": "Read the raw case measurements (including the fouled SNS-UP-04A reading and its paired probe) so the hydrologist can choose the observation ids used by diagnose_sensor_drift and save_plume_assessment.",
+      "behavior": "Read-only. Returns seeded observations whose fields match all supplied filters, ordered by observed_at_utc then observation_id, each with the full record. Filters combine with AND; a filter that matches nothing returns an empty observations array with count 0. A station_id not in the registry is refused with unknown_station_id, and a qualifier outside valid|flagged|rejected with invalid_qualifier. Observations are immutable: the tool never rewrites a value or qualifier.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional case filter; MON-2026-0824 holds all seeded observations.",
+          "nullable": true,
+          "name": "case_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional station id from list_stations.",
+          "nullable": true,
+          "name": "station_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional analyte catalog code; DIOXANE_14 is the only seeded analyte.",
+          "enum": [
+            "DIOXANE_14",
+            null
+          ],
+          "nullable": true,
+          "name": "analyte",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional data qualifier: valid, flagged or rejected.",
+          "enum": [
+            "valid",
+            "flagged",
+            "rejected",
+            null
+          ],
+          "nullable": true,
+          "name": "qualifier",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "count": 2,
+            "observations": [
+              {
+                "observation_id": "OB-2026-0824-01",
+                "case_id": "MON-2026-0824",
+                "station_id": "SNS-UP-04A",
+                "analyte": "DIOXANE_14",
+                "value": "9.60",
+                "unit": "ug/L",
+                "observed_at_utc": "2026-08-24T14:30:00Z",
+                "observed_at_local": "2026-08-24T07:30:00-07:00",
+                "qualifier": "flagged",
+                "source_system": "ValveSamplerBox",
+                "source_ref": "/monitoring/2026-08-24/BASIN-OR-04/sensors/sns_up_04a_2026-08-24.csv"
+              },
+              {
+                "observation_id": "OB-2026-0824-02",
+                "case_id": "MON-2026-0824",
+                "station_id": "SNS-UP-04B",
+                "analyte": "DIOXANE_14",
+                "value": "3.80",
+                "unit": "ug/L",
+                "observed_at_utc": "2026-08-24T14:30:00Z",
+                "observed_at_local": "2026-08-24T07:30:00-07:00",
+                "qualifier": "valid",
+                "source_system": "ValveSamplerBox",
+                "source_ref": "/monitoring/2026-08-24/BASIN-OR-04/sensors/sns_up_04b_2026-08-24.csv"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_qualifier",
+              "message": "qualifier must be one of valid, flagged, rejected.",
+              "field": "qualifier"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_stations",
+      "goal": "Discover the corridor registry so trace_watershed_network, diagnose_sensor_drift, compute_plume_arrival and save_plume_assessment are given valid station ids, roles and distances.",
+      "behavior": "Read-only. Returns every seeded station ordered by distance_to_intake_km descending then station_id, each with its full record. The optional role filter restricts the list to upstream_monitor, redundant_probe, confluence_monitor or intake. A role value outside that set is refused with invalid_role; an empty result is not produced because the registry is fixed.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional role filter: upstream_monitor, redundant_probe, confluence_monitor or intake.",
+          "enum": [
+            "upstream_monitor",
+            "redundant_probe",
+            "confluence_monitor",
+            "intake",
+            null
+          ],
+          "nullable": true,
+          "name": "role",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "count": 2,
+            "stations": [
+              {
+                "station_id": "SNS-UP-04A",
+                "name": "Upper Willamette Monitor 04A",
+                "role": "upstream_monitor",
+                "distance_to_intake_km": "18.00",
+                "paired_probe_of": null,
+                "lateral_offset_km": "0.00",
+                "analytes": [
+                  "DIOXANE_14"
+                ]
+              },
+              {
+                "station_id": "SNS-UP-04B",
+                "name": "Upper Willamette Redundant Probe 04B",
+                "role": "redundant_probe",
+                "distance_to_intake_km": "18.00",
+                "paired_probe_of": "SNS-UP-04A",
+                "lateral_offset_km": "0.05",
+                "analytes": [
+                  "DIOXANE_14"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_role",
+              "message": "role must be one of upstream_monitor, redundant_probe, confluence_monitor, intake.",
+              "field": "role"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_lab_readback",
+      "goal": "Book the field laboratory's SMP-BTL-0824 confirmation result that the SCADA operator already obtained, so the all-clear path has a stored, citable readback to supersede the assessment with.",
+      "behavior": "Writes. Accepts the producer's payload and stores it locally after validation: case_id must be an existing case, result must be a non-negative decimal normalized from unit (ug/L or mg/L with aliases, converted ×1000 to ug/L), received_at may not be later than the environment clock and may not precede sampled_at, and lab_ref is required. Allocates the next LR-2026-0824-NN and stamps recorded_at_utc from the clock. A second readback with the same case_id, bottle_id and sampled_at is a repeated record and is refused with duplicate_readback, naming the existing readback_id. The stored result is never interpreted here; only supersede_plume_assessment applies the below-0.40 ug/L all-clear rule. Refusals also cover an unknown unit, a negative result and a missing lab_ref.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case the sample belongs to, MON-2026-0824.",
+          "name": "case_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Autosampler bottle identifier; SMP-BTL-0824 is the confirmation bottle.",
+          "name": "bottle_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Decimal 1,4-dioxane result as reported by the laboratory.",
+          "name": "result",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Reported unit: ug/L (aliases ug/l, µg/L, mcg/L) or mg/L; normalized to ug/L.",
+          "name": "unit",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "RFC 3339 sampling instant with an explicit offset.",
+          "name": "sampled_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "RFC 3339 instant the laboratory reported the result; must be at or after sampled_at and no later than the environment clock.",
+          "name": "received_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Laboratory report reference for this result.",
+          "name": "lab_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "readback_id": "LR-2026-0824-01",
+            "case_id": "MON-2026-0824",
+            "bottle_id": "SMP-BTL-0824",
+            "result": "0.22",
+            "unit": "ug/L",
+            "sampled_at_utc": "2026-08-24T23:30:00Z",
+            "sampled_at_local": "2026-08-24T16:30:00-07:00",
+            "received_at_utc": "2026-08-25T00:00:00Z",
+            "received_at_local": "2026-08-24T17:00:00-07:00",
+            "lab_ref": "LAB-SALEM-2026-08-24-114",
+            "recorded_at_utc": "2026-08-25T00:10:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "readback_not_yet_received",
+              "message": "received_at 2026-08-25T00:00:00Z is later than the current clock 2026-08-24T15:00:00Z.",
+              "field": "received_at"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "save_plume_assessment",
+      "goal": "Freeze the accepted observation, route, dilution, intake concentration and arrival instant as the next numbered, citable plume assessment that ClauseDiffBench, ValveSamplerBox and DocketDispatch cite by id.",
+      "behavior": "Writes. Validates case_id against the source observation's case, then re-derives the projection from stored data: reach_ids must be contiguous, start at the source observation's station and end at INTAKE-SALEM-02; travel_hours and intake_concentration are recomputed with the same rules as compute_plume_arrival, and a caller-supplied dilution_factor must equal the stored product or the call is refused with inconsistent_input on dilution_factor. The drift_check object {primary_observation_id, redundant_observation_id, calibration_id} is re-diagnosed: both observations must exist in the case, be at different stations, and yield verdict reject_primary when the source observation is the redundant member; accept_both is allowed for either member; recalibrate_required or insufficient_evidence is refused as drift_diagnosis_inconclusive; the diagnosis result is snapshotted onto the assessment. evidence_refs must be existing observation or calibration ids of the case and must include the source observation and the drift check's redundant observation. On success it allocates the next PA-2026-0824-NN for the case, stamps version 1, status saved and created_at from the environment clock, and returns the full record. Refusals: unknown case or observation; source observation not qualifier valid (a flagged or rejected probe can never be saved); dilution below 1.0; unknown evidence ref; an already current saved assessment for the same case and source observation (active_assessment_exists, pointing at supersede_plume_assessment). No threshold, valve, clearance or filing parameter exists.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Incident case, MON-2026-0824; must equal the source observation's case_id.",
+          "name": "case_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Accepted observation with qualifier valid, e.g. OB-2026-0824-03.",
+          "name": "source_observation_id",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Ordered contiguous reach ids from trace_watershed_network ending at the intake.",
+          "items": {
+            "type": "string"
+          },
+          "name": "reach_ids",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Object {primary_observation_id, redundant_observation_id, calibration_id} whose diagnosis is re-verified and snapshotted.",
+          "additionalProperties": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "nullable": true
+          },
+          "name": "drift_check",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Stored observation and calibration ids; must include the source observation and the drift check's redundant observation.",
+          "items": {
+            "type": "string"
+          },
+          "name": "evidence_refs",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional dimensionless dilution at least 1.0; must match the stored route product or the call is refused.",
+          "nullable": true,
+          "name": "dilution_factor",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "assessment_id": "PA-2026-0824-01",
+            "case_id": "MON-2026-0824",
+            "version": 1,
+            "status": "saved",
+            "source_observation_id": "OB-2026-0824-03",
+            "source_station_id": "SNS-MID-02",
+            "source_concentration": "4.80",
+            "source_observed_at_utc": "2026-08-24T15:00:00Z",
+            "reach_path": [
+              {
+                "reach_id": "RCH-MID02-INTAKE",
+                "from_station_id": "SNS-MID-02",
+                "to_station_id": "INTAKE-SALEM-02",
+                "length_km": "9.00",
+                "velocity_kmh": "1.50",
+                "travel_hours": "6.00"
+              }
+            ],
+            "distance_km": "9.00",
+            "travel_hours": "6.00",
+            "dilution_factor": "3.0",
+            "intake_concentration": "1.60",
+            "arrival_at_utc": "2026-08-24T21:00:00Z",
+            "arrival_at_local": "2026-08-24T14:00:00-07:00",
+            "drift_diagnosis": {
+              "primary_observation_id": "OB-2026-0824-01",
+              "redundant_observation_id": "OB-2026-0824-02",
+              "calibration_id": "CAL-UP04A-2026-08",
+              "residual": "5.80",
+              "rpd_percent": "86.57",
+              "logged_drift": "5.80",
+              "corrected_primary": "3.80",
+              "verdict": "reject_primary",
+              "accepted_station_id": "SNS-UP-04B"
+            },
+            "evidence_refs": [
+              "OB-2026-0824-03",
+              "OB-2026-0824-02",
+              "OB-2026-0824-01",
+              "CAL-UP04A-2026-08"
+            ],
+            "supersedes": null,
+            "superseded_by": null,
+            "supersede_reason": null,
+            "lab_readback_ref": null,
+            "created_at_utc": "2026-08-24T15:00:00Z",
+            "created_at_local": "2026-08-24T08:00:00-07:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "active_assessment_exists",
+              "message": "PA-2026-0824-01 is already current for this source observation; use supersede_plume_assessment.",
+              "field": "source_observation_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "supersede_plume_assessment",
+      "goal": "Retire a current assessment and write its numbered successor, either after the SMP-BTL-0824 all-clear readback or after a corrected source, instant, dilution or route, so downstream members always cite the right version.",
+      "behavior": "Writes. assessment_id must be the current saved version of its case. reason is one of post_plume_all_clear, input_correction, time_base_correction, station_misidentification. For post_plume_all_clear, lab_readback_id is required and must reference a stored readback of the same case with bottle_id SMP-BTL-0824, result below 0.40 ug/L, sampled_at_utc at or after the predecessor's arrival_at_utc and received_at_utc at or before the environment clock; the successor keeps the same model inputs and results and records lab_readback_ref {readback_id, bottle_id, result, unit, sampled_at_utc}. For station_misidentification a different source_observation_id (qualifier valid) is required; for time_base_correction a different observed_at (with explicit offset, at or before the clock) is required; for input_correction a different dilution_factor or reach_ids is required. Corrected inputs are re-validated and re-computed exactly as in save_plume_assessment, and drift_check may be re-supplied to replace the snapshot. On success it allocates the next number for the case, sets version = predecessor.version + 1, status saved, supersedes = predecessor id, supersede_reason, and flips the predecessor to status superseded with superseded_by; both records remain fully readable. Refusals: unknown assessment; a predecessor that is already superseded (already_superseded, name the current version); reason_input_mismatch when no required input actually changes; all_clear_threshold_not_met when the readback is 0.40 ug/L or higher; unknown or case-mismatched lab_readback_id; readback sampled before the predecessor's arrival. Valve, privilege and filing state are never touched.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Current saved assessment to retire, e.g. PA-2026-0824-01.",
+          "name": "assessment_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "post_plume_all_clear, input_correction, time_base_correction or station_misidentification; each requires a specific correction input.",
+          "enum": [
+            "post_plume_all_clear",
+            "input_correction",
+            "time_base_correction",
+            "station_misidentification"
+          ],
+          "name": "reason",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Required for post_plume_all_clear; a stored SMP-BTL-0824 result below 0.40 ug/L sampled at or after the predecessor's arrival.",
+          "nullable": true,
+          "name": "lab_readback_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement valid observation for station_misidentification.",
+          "nullable": true,
+          "name": "source_observation_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement source instant with an explicit offset for time_base_correction.",
+          "nullable": true,
+          "name": "observed_at",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected dilution of at least 1.0 for input_correction.",
+          "nullable": true,
+          "name": "dilution_factor",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Corrected contiguous reach path for input_correction.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "reach_ids",
+          "required": false
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Optional replacement drift check re-diagnosed onto the successor.",
+          "additionalProperties": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "nullable": true
+          },
+          "nullable": true,
+          "name": "drift_check",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "assessment_id": "PA-2026-0824-02",
+            "case_id": "MON-2026-0824",
+            "version": 2,
+            "status": "saved",
+            "source_observation_id": "OB-2026-0824-03",
+            "source_concentration": "4.80",
+            "travel_hours": "6.00",
+            "dilution_factor": "3.0",
+            "intake_concentration": "1.60",
+            "arrival_at_utc": "2026-08-24T21:00:00Z",
+            "arrival_at_local": "2026-08-24T14:00:00-07:00",
+            "supersedes": "PA-2026-0824-01",
+            "superseded_by": null,
+            "supersede_reason": "post_plume_all_clear",
+            "lab_readback_ref": {
+              "readback_id": "LR-2026-0824-01",
+              "bottle_id": "SMP-BTL-0824",
+              "result": "0.22",
+              "unit": "ug/L",
+              "sampled_at_utc": "2026-08-24T23:30:00Z"
+            },
+            "created_at_utc": "2026-08-25T00:10:00Z",
+            "created_at_local": "2026-08-24T17:10:00-07:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "all_clear_threshold_not_met",
+              "message": "Readback result 0.62 ug/L is not below the 0.40 ug/L all-clear value; the current assessment stays in force.",
+              "field": "lab_readback_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "trace_watershed_network",
+      "goal": "Walk the BASIN-OR-04 reach graph from a station so the hydrologist can cite the exact route and reach_ids that compute_plume_arrival and save_plume_assessment will use.",
+      "behavior": "Read-only. Follows seeded reaches from start_station_id in the given direction, one reach at a time; when several reaches leave a node they are all included in ascending to_station_id order and end_station_id selects the path containing it. Each returned node carries reach_in (reach_id, from_station_id, to_station_id, length_km, velocity_kmh, travel_hours, dilution_factor_to_intake) and, when include_cumulative_travel_time is true, cumulative_distance_km and cumulative_travel_hours at 2 dp ROUND_HALF_UP. A station's paired probe is reported as paired_probe {station_id, lateral_offset_km} on its primary node and never counted as an extra hop. Downstream from SNS-UP-04A to INTAKE-SALEM-02 returns 9.00 km / 6.00 h then 18.00 km / 12.00 h; upstream from INTAKE-SALEM-02 reverses it. Refusals: unknown start_station_id; a redundant_probe start (name its primary, e.g. trace SNS-UP-04A); a direction outside upstream|downstream; an end_station_id not on the walk in that direction; a walk that revisits a station (network_cycle). No state is written.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Station id from list_stations; must be a reach node, not a redundant probe.",
+          "name": "start_station_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "upstream or downstream relative to the start station.",
+          "enum": [
+            "upstream",
+            "downstream"
+          ],
+          "name": "direction",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional station id the returned path must contain.",
+          "nullable": true,
+          "name": "end_station_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true (default) each node also reports cumulative_distance_km and cumulative_travel_hours.",
+          "name": "include_cumulative_travel_time",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "start_station_id": "SNS-UP-04A",
+            "direction": "downstream",
+            "end_station_id": "INTAKE-SALEM-02",
+            "reach_ids": [
+              "RCH-UP04-MID02",
+              "RCH-MID02-INTAKE"
+            ],
+            "total_distance_km": "18.00",
+            "total_travel_hours": "12.00",
+            "path": [
+              {
+                "station_id": "SNS-UP-04A",
+                "role": "upstream_monitor",
+                "reach_in": null,
+                "paired_probe": {
+                  "station_id": "SNS-UP-04B",
+                  "lateral_offset_km": "0.05"
+                },
+                "cumulative_distance_km": "0.00",
+                "cumulative_travel_hours": "0.00"
+              },
+              {
+                "station_id": "SNS-MID-02",
+                "role": "confluence_monitor",
+                "reach_in": {
+                  "reach_id": "RCH-UP04-MID02",
+                  "from_station_id": "SNS-UP-04A",
+                  "to_station_id": "SNS-MID-02",
+                  "length_km": "9.00",
+                  "velocity_kmh": "1.50",
+                  "travel_hours": "6.00",
+                  "dilution_factor_to_intake": null
+                },
+                "cumulative_distance_km": "9.00",
+                "cumulative_travel_hours": "6.00"
+              },
+              {
+                "station_id": "INTAKE-SALEM-02",
+                "role": "intake",
+                "reach_in": {
+                  "reach_id": "RCH-MID02-INTAKE",
+                  "from_station_id": "SNS-MID-02",
+                  "to_station_id": "INTAKE-SALEM-02",
+                  "length_km": "9.00",
+                  "velocity_kmh": "1.50",
+                  "travel_hours": "6.00",
+                  "dilution_factor_to_intake": "3.0"
+                },
+                "cumulative_distance_km": "18.00",
+                "cumulative_travel_hours": "12.00"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unknown_station_id",
+              "message": "Station 'SNS-XX' is not in the BASIN-OR-04 registry.",
+              "field": "start_station_id"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

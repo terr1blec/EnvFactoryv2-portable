@@ -1,0 +1,719 @@
+{
+  "name": "TraceSQLVault",
+  "description": "Read-only observability evidence vault for Northstar Cloud Platform's Observability Engineer: SQL over OpenTelemetry spans, HTTP error buckets and PVC storage samples, structural span-graph traversal, cursor-paginated reading of the cached ERR-STREAM-4092 error stream, and two-stage SQLite/Kubernetes/SDK documentation lookup for INC-K8S-4092.",
+  "domain": "code",
+  "entities": [
+    {
+      "name": "TelemetrySpan",
+      "role": "OpenTelemetry-shaped structural trace evidence (table spans) that lets the engineer localize the failing request hop by hop; it is linkage evidence, never a root-cause verdict.",
+      "visibility": "direct",
+      "lifecycle": "Seeded read-only snapshot captured through 2026-08-18T15:00:00Z; discovered and read only through execute_log_sql (identifier discovery), trace_causal_chain and describe_telemetry_schema. No tool creates, updates or deletes a span. Seed: 5 traces / 14 spans — the canonical failing trace 4bf92f3577b34da6a3ce929d0e0e4736 (checkout-gateway v2.14.0, SERVER root at 2026-08-18T14:40:00.000Z ending 02.840 s later, INTERNAL checkout.confirm, then a sqlite wal_write hop with status ERROR and no message), a 3-span 503 trace at 14:52:11Z, a 3-span 500 trace at 14:58:30Z, a 2-span OK-but-slow (1,940 ms) trace at 14:45:22Z, and a 2-span v2.13.4 OK baseline trace at 14:32:00Z. No span exists after 15:00:00Z.",
+      "fields": [
+        {
+          "name": "trace_id",
+          "type": "string",
+          "description": "W3C Trace Context 16-byte trace-id rendered as 32 lowercase hex characters; groups spans of one distributed request."
+        },
+        {
+          "name": "span_id",
+          "type": "string",
+          "description": "16 lowercase hex characters, unique within its trace_id."
+        },
+        {
+          "name": "parent_span_id",
+          "type": "string",
+          "description": "16 lowercase hex characters of the enclosing span inside the same trace_id, or null for the trace root (the OTel all-zero marker is normalized to null)."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Operation name, e.g. 'POST /api/v1/checkout/confirm', 'checkout.confirm', 'wal_write'."
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "OpenTelemetry SpanKind enum: INTERNAL, SERVER, CLIENT, PRODUCER or CONSUMER."
+        },
+        {
+          "name": "service_name",
+          "type": "string",
+          "description": "service.name attribute, e.g. checkout-gateway."
+        },
+        {
+          "name": "service_version",
+          "type": "string",
+          "description": "service.version attribute: v2.14.0 (canary) or v2.13.4 (last-known-good); lets SQL separate incident from baseline spans."
+        },
+        {
+          "name": "start_time",
+          "type": "string",
+          "description": "UTC ISO-8601 timestamp with millisecond precision and trailing Z, e.g. 2026-08-18T14:40:00.000Z; lexicographic order equals chronological order."
+        },
+        {
+          "name": "end_time",
+          "type": "string",
+          "description": "UTC ISO-8601 millisecond timestamp, never earlier than start_time."
+        },
+        {
+          "name": "duration_ms",
+          "type": "number",
+          "description": "Derived non-negative milliseconds between start_time and end_time; the canonical root span is 2840.0 ms, matching the incident p99."
+        },
+        {
+          "name": "status_code",
+          "type": "string",
+          "description": "OpenTelemetry Status.code enum: UNSET, ERROR or OK."
+        },
+        {
+          "name": "status_message",
+          "type": "string",
+          "description": "Status.message, often the empty string; the sqlite wal_write hop deliberately carries no exception message so the SQLITE_FULL literal is only available from the cached stream."
+        },
+        {
+          "name": "attributes",
+          "type": "object",
+          "description": "Flat JSON object of scalar attribute values; keys used in this case: http.request.method, http.response.status_code (integer 500 or 503), url.path, db.system ('sqlite'), db.operation.name ('wal_write'), error.type ('sqlite_error')."
+        }
+      ]
+    },
+    {
+      "name": "HttpErrorBucket",
+      "role": "Per-minute HTTP RED aggregation (table http_errors) per service version, route and status code; the evidence the engineer aggregates to the 18.4% error rate and 2,840 ms p99.",
+      "visibility": "direct",
+      "lifecycle": "Seeded read-only; read only through execute_log_sql and describe_telemetry_schema. Seed: 20 one-minute buckets covering 14:40:00Z–<15:00:00Z for service checkout-gateway / version v2.14.0, route /api/v1/checkout/confirm, method POST; each bucket has exactly two rows (status_code 500 and 503). Every bucket has request_count 2,600 (52,000 total); the 503 row carries error_count 176 in every bucket (3,520 total) and the 500 row carries 303 for the eight buckets starting 14:40:00Z…14:47:00Z and 302 for the remaining twelve (6,048 total). Totals: 9,568 errors / 52,000 requests = 18.4%; every bucket's p99_latency_ms is 2,840.0 against the 400 ms SLO cap. No v2.13.4 row is seeded, so a version-filtered query returns zero rows rather than an error. There is no write path and no post-mitigation row, so a later re-query returns identical values.",
+      "fields": [
+        {
+          "name": "window_start",
+          "type": "string",
+          "description": "Inclusive UTC ISO-8601 millisecond start of the 60-second bucket."
+        },
+        {
+          "name": "window_end",
+          "type": "string",
+          "description": "Exclusive UTC ISO-8601 millisecond end of the bucket, always window_start + 60 s."
+        },
+        {
+          "name": "service_name",
+          "type": "string",
+          "description": "Service the bucket aggregates, e.g. checkout-gateway."
+        },
+        {
+          "name": "service_version",
+          "type": "string",
+          "description": "Deployment version observed in the bucket; only v2.14.0 is seeded."
+        },
+        {
+          "name": "route",
+          "type": "string",
+          "description": "HTTP route template, e.g. /api/v1/checkout/confirm."
+        },
+        {
+          "name": "method",
+          "type": "string",
+          "description": "HTTP method of the route, e.g. POST."
+        },
+        {
+          "name": "status_code",
+          "type": "integer",
+          "description": "HTTP response status class of the row: 500 (Internal Server Error) or 503 (Service Unavailable)."
+        },
+        {
+          "name": "error_count",
+          "type": "integer",
+          "description": "Requests in this bucket that returned this status_code; summing it across the window yields 9,568."
+        },
+        {
+          "name": "request_count",
+          "type": "integer",
+          "description": "Total requests for the route in the bucket; denormalized and identical across the status rows of the same bucket, so it must be de-duplicated per bucket (e.g. MAX or SUM over DISTINCT buckets) and never naively summed across status rows."
+        },
+        {
+          "name": "error_rate_pct",
+          "type": "number",
+          "description": "100 * error_count / request_count rounded to 2 decimals; each status row is about 11.65% (500) and 6.77% (503) of the same 2,600-request bucket."
+        },
+        {
+          "name": "p99_latency_ms",
+          "type": "number",
+          "description": "Bucket p99 latency in milliseconds, 2,840.0 in every bucket during the incident, versus the 400 ms SLO cap; likewise repeated on both status rows."
+        }
+      ]
+    },
+    {
+      "name": "StorageMetricSample",
+      "role": "Periodic PVC capacity/utilization sample (table storage_metrics) proving pvc-ledger-wal-01 is nearly full while compaction is stopped.",
+      "visibility": "direct",
+      "lifecycle": "Seeded read-only; read only through execute_log_sql and describe_telemetry_schema. Seed: 11 samples for pvc-ledger-wal-01 in PROD-US-CENTRAL-K8S / checkout-prod spaced 120 s from 2026-08-18T14:40:00.000Z to 2026-08-18T15:00:00.000Z, used_gib rising linearly from 60.16 GiB to 63.04 GiB and rounded to 2 decimals, capacity_gib fixed at 64.0, utilization_pct = 100 * used_gib / capacity_gib rounded to 1 decimal so the final sample reads 98.5.",
+      "fields": [
+        {
+          "name": "metric_time",
+          "type": "string",
+          "description": "UTC ISO-8601 millisecond timestamp of the sample."
+        },
+        {
+          "name": "cluster",
+          "type": "string",
+          "description": "Cluster identifier, PROD-US-CENTRAL-K8S."
+        },
+        {
+          "name": "namespace",
+          "type": "string",
+          "description": "Kubernetes namespace, checkout-prod."
+        },
+        {
+          "name": "pvc_name",
+          "type": "string",
+          "description": "PersistentVolumeClaim name, pvc-ledger-wal-01."
+        },
+        {
+          "name": "capacity_gib",
+          "type": "number",
+          "description": "Provisioned quota in gibibytes, 64.0."
+        },
+        {
+          "name": "used_gib",
+          "type": "number",
+          "description": "Used storage in gibibytes at metric_time, 60.16 to 63.04 over the seeded window."
+        },
+        {
+          "name": "utilization_pct",
+          "type": "number",
+          "description": "100 * used_gib / capacity_gib rounded to 1 decimal (98.5 at the final pre-09:00 sample)."
+        },
+        {
+          "name": "db_system",
+          "type": "string",
+          "description": "Nullable marker that the volume hosts the ledger SQLite database and its WAL; 'sqlite' for pvc-ledger-wal-01, null otherwise. There is no error-code column here — SQLITE_FULL belongs to the cached stream."
+        }
+      ]
+    },
+    {
+      "name": "CachedStream",
+      "role": "Immutable overlong log capture (table cached_streams) whose third page at the default page size exposes the literal SQLITE_FULL evidence that no other entity carries.",
+      "visibility": "direct",
+      "lifecycle": "Seeded once and never mutated or appended; read only through read_cached_output_page, which pages lines 1-based in contiguous order. The single seeded stream is ERR-STREAM-4092, 120 lines of checkout-gateway v2.14.0 output; the ERROR/CRITICAL 'sqlite3.OperationalError: database or disk is full' / SQLITE_FULL lines fall inside lines 51–75, i.e. page 3 at the default page size of 25. Cursors are minted only by this tool, encode {stream_id, next 1-based line offset}, never expire and are replayable because the content is immutable.",
+      "fields": [
+        {
+          "name": "stream_id",
+          "type": "string",
+          "description": "Primary key of the capture, e.g. ERR-STREAM-4092."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Human-readable capture description, e.g. 'checkout-gateway v2.14.0 error stream (cached)'."
+        },
+        {
+          "name": "service_name",
+          "type": "string",
+          "description": "Service that produced the captured output, checkout-gateway."
+        },
+        {
+          "name": "service_version",
+          "type": "string",
+          "description": "Deployment version that produced the output, v2.14.0."
+        },
+        {
+          "name": "pod_name",
+          "type": "string",
+          "description": "Pod whose output was captured, e.g. checkout-gateway-7d9c4b8f6-x2m4q."
+        },
+        {
+          "name": "window_start",
+          "type": "string",
+          "description": "UTC ISO-8601 millisecond capture start."
+        },
+        {
+          "name": "window_end",
+          "type": "string",
+          "description": "UTC ISO-8601 millisecond capture end, not later than 2026-08-18T15:00:00.000Z."
+        },
+        {
+          "name": "severity_range",
+          "type": "string",
+          "description": "Lowest and highest spanned severity, e.g. 'INFO..CRITICAL'."
+        },
+        {
+          "name": "total_lines",
+          "type": "integer",
+          "description": "Number of captured lines, 120 for ERR-STREAM-4092; drives page numbering (5 pages at 25 per page)."
+        },
+        {
+          "name": "default_page_size",
+          "type": "integer",
+          "description": "Page size assumed when the caller omits page_size, 25."
+        },
+        {
+          "name": "content_sha256",
+          "type": "string",
+          "description": "64-character lowercase hex SHA-256 of the full captured content, returned by every page read as the immutability proof."
+        },
+        {
+          "name": "lines",
+          "type": "array",
+          "description": "Ordered array of {line_no (integer, 1-based, contiguous), ts (UTC ISO-8601 ms), severity (INFO, WARN, ERROR or CRITICAL), message (string)}, returned page by page."
+        }
+      ]
+    },
+    {
+      "name": "SdkDoc",
+      "role": "Seeded documentation record (table sdk_docs) that supplies the index projection for snippet-less stage-1 search and the headed sections returned by stage-2 fetch, including the wal_autocheckpoint mechanism.",
+      "visibility": "direct",
+      "lifecycle": "Static local corpus, never mutated. search_sdk_index projects only doc_id, title and version (never a body); fetch_sdk_doc resolves the same doc_id to product, doc_version and section bodies, optionally narrowed to one section_id. Seeded corpus of 8 docs: sqlite.pragma.wal_autocheckpoint, sqlite.wal.checkpointing, sqlite.rescode.full, sqlite.pragma.page_size (all sqlite 3.45.1); k8s.batch.v1.cronjob and k8s.batch.v1.cronjob.spec.suspend (kubernetes v1.30); otel.semconv.http.spans (opentelemetry 1.26.0) and otel.trace.data-model (opentelemetry 1.3.0). The index 'version' field and the record doc_version are the same value for a given doc_id. sqlite.pragma.wal_autocheckpoint has sections overview, disabling and default_threshold; sqlite.rescode.full has section sqlite_full.",
+      "fields": [
+        {
+          "name": "doc_id",
+          "type": "string",
+          "description": "Stable identifier such as sqlite.pragma.wal_autocheckpoint; the only accepted input to fetch_sdk_doc."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Document title, e.g. 'PRAGMA wal_autocheckpoint'; surfaced in the index projection."
+        },
+        {
+          "name": "product",
+          "type": "string",
+          "description": "Documentation family: sqlite, kubernetes or opentelemetry; the search product filter matches this."
+        },
+        {
+          "name": "doc_version",
+          "type": "string",
+          "description": "Documented product version, e.g. 3.45.1, v1.30, 1.26.0; identical to the index 'version' value for the same doc_id."
+        },
+        {
+          "name": "keywords",
+          "type": "array",
+          "description": "Lowercase search terms used for stage-1 ranking, e.g. ['wal', 'autocheckpoint', 'checkpoint', 'sqlite_full']."
+        },
+        {
+          "name": "sections",
+          "type": "array",
+          "description": "Ordered array of {section_id, heading, body} where body is the full locally authored paraphrase (the wal_autocheckpoint overview body states the default of 1000 pages, that 0 disables automatic checkpointing, and that the WAL then grows until the next write fails with SQLITE_FULL, result code 13)."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "describe_telemetry_schema",
+      "goal": "Expose the allowlisted telemetry tables with their columns, types and semantic notes so the engineer can write correct SQL, including the denormalized request_count/p99 columns and the UTC/MDT time convention.",
+      "behavior": "Pure metadata read over the seeded tables. With no argument it describes spans, http_errors and storage_metrics; with table it describes only that one. For each table it returns the column names, SQLite storage types, nullability, row_count and any semantic note (the shared request_count/p99_latency_ms denormalization in http_errors, the fixed snapshot end, the UTC storage convention with America/Denver = UTC-06:00 during MDT). An unknown table name is refused with TABLE_NOT_FOUND. Nothing is persisted.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional single table to describe: spans, http_errors or storage_metrics; omitted describes all three.",
+          "enum": [
+            "spans",
+            "http_errors",
+            "storage_metrics",
+            null
+          ],
+          "nullable": true,
+          "name": "table",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "tables": [
+              {
+                "name": "http_errors",
+                "row_count": 40,
+                "columns": [
+                  {
+                    "name": "window_start",
+                    "type": "TEXT",
+                    "nullable": false,
+                    "note": "UTC ISO-8601, incident window starts 2026-08-18T14:40:00.000Z"
+                  },
+                  {
+                    "name": "request_count",
+                    "type": "INTEGER",
+                    "nullable": false,
+                    "note": "denormalized; identical across the status rows of one bucket — do not SUM across rows"
+                  }
+                ]
+              }
+            ],
+            "window": {
+              "start": "2026-08-18T14:40:00.000Z",
+              "end": "2026-08-18T15:00:00.000Z",
+              "snapshot_end": "2026-08-18T15:00:00.000Z"
+            },
+            "time_zone": {
+              "name": "America/Denver",
+              "offset": "-06:00",
+              "label": "MDT"
+            },
+            "engine": "sqlite 3.45.1"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "TABLE_NOT_FOUND",
+              "message": "Only spans, http_errors and storage_metrics are describable.",
+              "field": "table"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "execute_log_sql",
+      "goal": "Run one deterministic read-only SQL statement so the engineer can quantify the incident (18.4% errors, 2,840 ms p99), check storage utilization, and discover trace_ids/span_ids that feed trace_causal_chain.",
+      "behavior": "Preconditions: sql is non-empty and at most 4,000 characters, a single statement (at most one trailing semicolon) that begins with SELECT or with WITH ending in SELECT. Any DDL, DML, PRAGMA, ATTACH, DETACH, transaction control, multiple statements, or reference to a relation other than spans, http_errors or storage_metrics is refused and no state changes. random()/randomblob() and datetime('now','localtime') are refused as nondeterministic; datetime('now') and CURRENT_TIMESTAMP return the fixed clock 2026-08-18T15:00:00.000Z. Execution uses SQLite 3.45.1 semantics with read-only enforcement over the three seeded tables. Rows are ordered by the statement's ORDER BY, otherwise by primary key ascending (spans: trace_id, span_id; http_errors: window_start, service_version, route, status_code; storage_metrics: metric_time, pvc_name). At most max_rows rows are returned; when the statement would produce more, exactly max_rows rows come back with truncated true (never an error). A valid statement matching nothing returns row_count 0, rows [] and truncated false. Returns the dialect note, declared column names/types, row objects and row_count.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "One read-only statement. Timestamps are UTC ISO-8601 TEXT with trailing Z, so compare them as strings, e.g. window_start >= '2026-08-18T14:40:00'.",
+          "name": "sql",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows returned, 1-500, default 100; extra rows are dropped and `truncated` is set instead of raising.",
+          "name": "max_rows",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "engine": "sqlite",
+            "dialect": "sqlite 3.45.1 (read-only)",
+            "columns": [
+              {
+                "name": "status_code",
+                "type": "INTEGER"
+              },
+              {
+                "name": "errors",
+                "type": "INTEGER"
+              }
+            ],
+            "rows": [
+              {
+                "status_code": 500,
+                "errors": 6048
+              },
+              {
+                "status_code": 503,
+                "errors": 3520
+              }
+            ],
+            "row_count": 2,
+            "truncated": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SQL_NOT_READ_ONLY",
+              "message": "Only a single read-only SELECT statement over spans, http_errors, storage_metrics is accepted.",
+              "field": "sql"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "fetch_sdk_doc",
+      "goal": "Stage 2 of documentation lookup: resolve a doc_id returned by search_sdk_index into its section bodies so the engineer can state the documented consequence of an autocheckpoint threshold of 0.",
+      "behavior": "Preconditions: doc_id is a seeded identifier; a title can never be substituted, which is what keeps the two-stage contract. Without section_id every section is returned in corpus order; with section_id only that section is returned. max_chars, when supplied, caps each returned section body and sets truncated true if any body was cut; when omitted the full body is returned. The returned doc_version always equals the version the index reported for that doc_id. Unknown doc_id is refused with DOC_NOT_FOUND (never treated as a search); an unknown section_id is refused with DOC_SECTION_NOT_FOUND.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Identifier taken verbatim from search_sdk_index, e.g. sqlite.pragma.wal_autocheckpoint.",
+          "name": "doc_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional section to narrow the fetch, e.g. overview, disabling, default_threshold; omitted returns every section in corpus order.",
+          "nullable": true,
+          "name": "section_id",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Optional per-section character cap on the returned body; omitted returns the full body.",
+          "nullable": true,
+          "name": "max_chars",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "doc_id": "sqlite.pragma.wal_autocheckpoint",
+            "title": "PRAGMA wal_autocheckpoint",
+            "product": "sqlite",
+            "doc_version": "3.45.1",
+            "sections": [
+              {
+                "section_id": "overview",
+                "heading": "PRAGMA wal_autocheckpoint",
+                "body": "Sets the number of WAL pages that trigger an automatic checkpoint on commit; the default is 1000 pages."
+              },
+              {
+                "section_id": "disabling",
+                "heading": "A threshold of 0",
+                "body": "A value of 0 disables automatic checkpointing, so the WAL keeps growing until the volume cannot be extended and the next write fails with SQLITE_FULL (result code 13, database or disk is full)."
+              }
+            ],
+            "truncated": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DOC_NOT_FOUND",
+              "message": "No documentation record has this doc_id; use search_sdk_index to obtain one.",
+              "field": "doc_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_cached_output_page",
+      "goal": "Read one page of an immutable cached log stream so the engineer can reach page 3 of ERR-STREAM-4092, where the SQLITE_FULL lines that no SQL query can return are recorded.",
+      "behavior": "Preconditions: stream_id names a seeded cached stream; cursor either omitted (page 1) or a token previously returned by this tool; page_size within 1–100. Lines are returned in ascending contiguous line_no order with page_number computed from the cursor offset. next_cursor is a new opaque token for the following page and is null on the last page; the request cursor is never echoed back as next_cursor. Cursors encode the stream_id and next 1-based line offset and are refused if malformed or minted for a different stream_id; because streams are immutable they never expire and rereading returns byte-identical lines and content_sha256. A page_size change mid-stream is allowed and simply re-slices from the cursor offset. Returns stream_id, title, page_number, page_size, lines, total_lines, next_cursor and content_sha256.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Cached stream identifier, e.g. ERR-STREAM-4092.",
+          "name": "stream_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "`next_cursor` from the previous page read; omit for page 1.",
+          "nullable": true,
+          "name": "cursor",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Lines per page, 1-100, default 25. Changing it mid-stream simply re-slices from the cursor offset.",
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "stream_id": "ERR-STREAM-4092",
+            "title": "checkout-gateway v2.14.0 error stream (cached)",
+            "page_number": 3,
+            "page_size": 25,
+            "lines": [
+              {
+                "line_no": 51,
+                "ts": "2026-08-18T14:52:07.412Z",
+                "severity": "ERROR",
+                "message": "wal_write failed: sqlite3.OperationalError: database or disk is full (SQLITE_FULL)"
+              }
+            ],
+            "total_lines": 120,
+            "next_cursor": "eyJvZmZzZXQiOjc2LCJzdHJlYW1faWQiOiJFUlItU1RSRUFNLTEwOTIiLCJ2IjoxfQ",
+            "content_sha256": "9f2c4b1e7a6d8f30c5b2e14a7d9f0c3b6e8a1d4f7c0b3e6a9d2f5c8b1e4a7d0f"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CURSOR_STREAM_MISMATCH",
+              "message": "The supplied cursor was issued for a different stream_id.",
+              "field": "cursor"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_sdk_index",
+      "goal": "Stage 1 of documentation lookup: return candidate doc_id, title and version only, so the engineer can pick the wal_autocheckpoint or SQLITE_FULL reference and then fetch its body by doc_id.",
+      "behavior": "Ranks the seeded corpus deterministically: exact doc_id or whole-title token match first, then descending count of query terms found in title plus keywords, then doc_id ascending. The product filter (sqlite, kubernetes, opentelemetry) and version filter (exact doc version such as 3.45.1) are applied before ranking. At most limit entries are returned. Each entry contains exactly doc_id, title and version — no body, snippet, score or other field is ever emitted. No match returns an empty list with match_count 0 rather than an error. Empty query is refused.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Space-separated search terms, e.g. 'wal autocheckpoint' or 'sqlite_full result code'; matched case-insensitively.",
+          "name": "query",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional family filter: sqlite, kubernetes or opentelemetry.",
+          "enum": [
+            "sqlite",
+            "kubernetes",
+            "opentelemetry",
+            null
+          ],
+          "nullable": true,
+          "name": "product",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact document version filter, e.g. 3.45.1, v1.30, 1.26.0.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum entries returned, 1-20, default 5.",
+          "name": "limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "results": [
+              {
+                "doc_id": "sqlite.pragma.wal_autocheckpoint",
+                "title": "PRAGMA wal_autocheckpoint",
+                "version": "3.45.1"
+              }
+            ],
+            "match_count": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_ARGUMENT",
+              "message": "query must contain at least one search term.",
+              "field": "query"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "trace_causal_chain",
+      "goal": "Walk one trace's span tree structurally so the engineer can follow a failing checkout request down to the sqlite wal_write hop; the trace_id comes from execute_log_sql.",
+      "behavior": "Preconditions: trace_id is 32 lowercase hex characters and exists in spans; span_id, when supplied, belongs to that trace. The walk starts at span_id or at the trace root (parent_span_id null), follows parent/child links inside the same trace only (OTel cross-trace links are out of scope), and returns hops ordered root-to-leaf by start_time then span_id ascending with a depth from the focus. direction selects ancestors, descendants or both. When deeper than max_depth the result is cut and truncated is true. The response is structural linkage only and must not label any span a root cause. Unknown trace_id is refused with TRACE_NOT_FOUND (never an empty list); a span_id from another trace is refused.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "32 lowercase hex characters, e.g. 4bf92f3577b34da6a3ce929d0e0e4736.",
+          "name": "trace_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional 16 lowercase hex focus span inside that trace; default the root.",
+          "nullable": true,
+          "name": "span_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "'ancestors', 'descendants' or 'both' (default 'both').",
+          "enum": [
+            "ancestors",
+            "descendants",
+            "both"
+          ],
+          "name": "direction",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum hops from the focus, 1-16, default 8; deeper spans are dropped and `truncated` becomes true.",
+          "name": "max_depth",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+            "root_span_id": "00f067aa0ba902b7",
+            "focus_span_id": "00f067aa0ba902b7",
+            "direction": "both",
+            "hop_count": 4,
+            "truncated": false,
+            "hops": [
+              {
+                "depth": 0,
+                "relation": "self",
+                "span_id": "00f067aa0ba902b7",
+                "parent_span_id": null,
+                "name": "POST /api/v1/checkout/confirm",
+                "kind": "SERVER",
+                "service_name": "checkout-gateway",
+                "service_version": "v2.14.0",
+                "start_time": "2026-08-18T14:40:00.000Z",
+                "end_time": "2026-08-18T14:40:02.840Z",
+                "duration_ms": 2840.0,
+                "status_code": "ERROR",
+                "status_message": "",
+                "attributes": {
+                  "http.request.method": "POST",
+                  "http.response.status_code": 500,
+                  "url.path": "/api/v1/checkout/confirm"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "TRACE_NOT_FOUND",
+              "message": "No spans exist for this trace_id in the captured window.",
+              "field": "trace_id"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

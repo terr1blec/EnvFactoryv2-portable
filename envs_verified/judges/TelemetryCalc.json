@@ -1,0 +1,2299 @@
+{
+  "env_name": "TelemetryCalc",
+  "registered": true,
+  "run_id": "20261213_182753_db20d469",
+  "outcome": "admitted",
+  "reason": "",
+  "iterations": 2,
+  "judge_rounds": 1,
+  "member_cases_used": 2,
+  "incomplete": false,
+  "code_sha256": "dd312d851f4bc25c4b41bd77909b18176c06c8254fa7b4f548234bdbb4fb3961",
+  "finished_at": "2026-12-13T10:31:00Z",
+  "operation_id": "ef37439dfb8949f4a4df981f600cf8b7",
+  "artifact": "ecosystem_pilot/envs/judges/TelemetryCalc.json",
+  "static_grade": {
+    "status": "unassessed",
+    "reason": "not_run"
+  },
+  "history": {
+    "version": 1,
+    "events": [
+      {
+        "sequence": 1,
+        "kind": "judge",
+        "judge_round": 1,
+        "iteration": 1,
+        "code_sha256": "dd312d851f4bc25c4b41bd77909b18176c06c8254fa7b4f548234bdbb4fb3961",
+        "sketch_sha256": "d98d86c1b3b9aec283ca8694bbcc3ceb76856d47fd799eb92a878368ca489f3e",
+        "default_state_sha256": "7895323a4b0ab3beb8a87066b47e971c84bc2ff951d3f090c6a4dbdf02fd9901",
+        "status": "complete",
+        "incomplete": false,
+        "reason": "",
+        "decision": true,
+        "checklist": [
+          {
+            "id": "S1",
+            "decision": true
+          },
+          {
+            "id": "L1",
+            "decision": true
+          },
+          {
+            "id": "L2",
+            "decision": true
+          },
+          {
+            "id": "L3",
+            "decision": true
+          },
+          {
+            "id": "L4",
+            "decision": true
+          },
+          {
+            "id": "L5",
+            "decision": true
+          },
+          {
+            "id": "L6",
+            "decision": true
+          },
+          {
+            "id": "G1",
+            "decision": true
+          },
+          {
+            "id": "G2",
+            "decision": true
+          },
+          {
+            "id": "G3",
+            "decision": true
+          },
+          {
+            "id": "G4",
+            "decision": true
+          }
+        ],
+        "resolutions": [],
+        "detail": {
+          "decision": true,
+          "feedback": "",
+          "checklist_items": [
+            {
+              "id": "S1",
+              "decision": true,
+              "evidence": "TelemetryCalc is one self-contained signed-in-analyst engine: 16 tools over 5 entities (TelemetryWindow, SloDefinition, SlaTe[TRUNCATED]"
+            },
+            {
+              "id": "L1",
+              "decision": true,
+              "evidence": "All 16 tools returned a legitimate success in one trajectory: list/get windows (WIN-2026-0720-0842-01, -02, WIN-2026-0620-HAR[TRUNCATED]"
+            },
+            {
+              "id": "L2",
+              "decision": true,
+              "evidence": "Every non-terminal status has an exit: capture CURRENT to SUPERSEDED via record_telemetry_capture; calculation ACTIVE to SUPE[TRUNCATED]"
+            },
+            {
+              "truncated_items": 8
+            }
+          ],
+          "truncated_fields": 8,
+          "truncated": true
+        },
+        "truncated": true
+      }
+    ]
+  },
+  "guidelines": [
+    "Exactly one ACTIVE impact calculation may exist per incident_ref: save_impact_calculation refuses while an ACTIVE record exists, supersede_impact_calculation issues the next increasing sequence and marks the predecessor SUPERSEDED, and void_impact_calculation may void only an ACTIVE record; SUPERSEDED and VOIDED records plus their lineage remain readable.",
+    "A calculation may cite only a CURRENT telemetry capture. record_telemetry_capture creates a higher capture_sequence for the same nominal range, marks the prior capture SUPERSEDED, and makes any ACTIVE calculation on that prior capture visibly stale; save and supersede refuse SUPERSEDED windows and require recomputation from the current capture.",
+    "Saved p99, statistics, burn rate, budget consumption, and USD credit must match deterministic recomputation from the cited current window, SLO and terms, and the cited content-addressed run_refs; mismatched snapshots, units, error classes, or arithmetic are refused rather than coerced. Latency p99 is stored in the window sample unit, documented here as milliseconds, and unit conversions are display-only.",
+    "A monthly SLA credit must be based on a monthly availability basis, not the 18-minute incident window: calculate_sla_credit validates a cited CURRENT MONTHLY_AVAILABILITY_AGGREGATE of 28 to 31 days and flags basis_verified false when none is supplied; save_impact_calculation retains that flag and refuses a cited basis window that has been superseded."
+  ],
+  "draft_sketch": {
+    "name": "TelemetryCalc",
+    "description": "Deterministic reliability and SLA calculation engine for CascadePay Cloud Operations. The signed-in analyst discovers captured checkout-edge telemetry, computes statistics, SLO burn, unit conversions and USD service credits, and saves immutable numbered impact calculations that can be superseded or voided while preserving lineage.",
+    "domain": "code",
+    "entities": [
+      {
+        "name": "TelemetryWindow",
+        "role": "Immutable captured telemetry evidence for the incident window and the Harborline monthly availability basis; the only numeric source for statistics, burn, and credit validation.",
+        "visibility": "direct",
+        "lifecycle": "Seeded at opening for the incident window and monthly availability aggregate. record_telemetry_capture creates a higher capture_sequence for the same nominal range and marks the prior CURRENT capture SUPERSEDED. list_telemetry_windows and get_telemetry_window read it; compute_burn_rate and save_impact_calculation consume CURRENT captures. Numeric fields are never edited.",
+        "fields": [
+          {
+            "name": "window_id",
+            "type": "string",
+            "description": "Unique capture identifier, for example WIN-2026-0720-0842-01."
+          },
+          {
+            "name": "capture_sequence",
+            "type": "integer",
+            "description": "Monotonic sequence for the same service, cluster, aggregate kind, principal scope, window_start, and window_end; later late batches have higher values."
+          },
+          {
+            "name": "capture_status",
+            "type": "string",
+            "description": "CURRENT or SUPERSEDED. Only CURRENT windows may be cited by a saved impact calculation."
+          },
+          {
+            "name": "superseded_by_window_id",
+            "type": "string",
+            "description": "The later capture that replaced this window, or null while CURRENT."
+          },
+          {
+            "name": "received_at",
+            "type": "string",
+            "description": "ISO 8601 instant with offset when TelemetryCalc received the capture."
+          },
+          {
+            "name": "service",
+            "type": "string",
+            "description": "Service name, for example checkout-edge."
+          },
+          {
+            "name": "cluster",
+            "type": "string",
+            "description": "Cluster name, for example usw2-prod-01."
+          },
+          {
+            "name": "principal_scope",
+            "type": "string",
+            "description": "Merchant integration principal for a principal-scoped monthly aggregate, for example MRC-API-0419, or null for a service-wide incident window."
+          },
+          {
+            "name": "aggregate_kind",
+            "type": "string",
+            "description": "INCIDENT_WINDOW or MONTHLY_AVAILABILITY_AGGREGATE."
+          },
+          {
+            "name": "window_start",
+            "type": "string",
+            "description": "Inclusive start instant with explicit offset, minute-aligned."
+          },
+          {
+            "name": "window_end",
+            "type": "string",
+            "description": "Exclusive end instant with explicit offset, minute-aligned."
+          },
+          {
+            "name": "window_timezone",
+            "type": "string",
+            "description": "IANA time zone used for the local label, normally America/Los_Angeles."
+          },
+          {
+            "name": "resolution_seconds",
+            "type": "integer",
+            "description": "Capture resolution in seconds; positive and divides the window duration."
+          },
+          {
+            "name": "request_count",
+            "type": "integer",
+            "description": "Total requests observed in the window."
+          },
+          {
+            "name": "error_counts",
+            "type": "object",
+            "description": "Map from closed error class HTTP_429_RATE_LIMIT or HTTP_503_UPSTREAM_UNAVAILABLE to a nonnegative count; sum must not exceed request_count."
+          },
+          {
+            "name": "error_counts_by_principal",
+            "type": "object",
+            "description": "Map from principal to its per-error-class counts. When present, each class total must equal error_counts for that class."
+          },
+          {
+            "name": "latency_samples",
+            "type": "array",
+            "description": "Ordered raw latency samples as {value, unit} objects. All samples share one unit from us, ms, or s. Documented incident latency is in ms."
+          },
+          {
+            "name": "throughput_samples",
+            "type": "array",
+            "description": "Ordered raw throughput samples as {value, unit} objects. All samples share one unit from rps or rpm."
+          },
+          {
+            "name": "payload_samples",
+            "type": "array",
+            "description": "Optional ordered payload-size samples as {value, unit} objects. All samples share one byte unit from B, KB, MB, GB, or GiB."
+          }
+        ]
+      },
+      {
+        "name": "SloDefinition",
+        "role": "Reference definition of the checkout-edge availability SLO that drives error-budget burn and availability interpretation.",
+        "visibility": "direct",
+        "lifecycle": "Seeded read-only reference. get_slo_definition reads it; compute_burn_rate and save_impact_calculation consume objective, rolling window, budget, counted classes, effective date, and version.",
+        "fields": [
+          {
+            "name": "slo_id",
+            "type": "string",
+            "description": "SLO identifier, seeded as checkout-edge-availability-99.9."
+          },
+          {
+            "name": "service",
+            "type": "string",
+            "description": "Service the SLO applies to, checkout-edge."
+          },
+          {
+            "name": "metric_kind",
+            "type": "string",
+            "description": "Metric kind, availability."
+          },
+          {
+            "name": "objective_ratio",
+            "type": "number",
+            "description": "Target availability ratio, 0.999."
+          },
+          {
+            "name": "error_budget_ratio",
+            "type": "number",
+            "description": "Allowed bad-request ratio, 0.001, derived as 1 minus objective_ratio."
+          },
+          {
+            "name": "rolling_window_days",
+            "type": "integer",
+            "description": "Rolling SLO window length, 30 days."
+          },
+          {
+            "name": "window_minutes",
+            "type": "integer",
+            "description": "Rolling window in minutes, 43200."
+          },
+          {
+            "name": "budget_minutes_total",
+            "type": "number",
+            "description": "Error-budget minutes over the rolling window, 43.2."
+          },
+          {
+            "name": "counted_error_classes",
+            "type": "array",
+            "description": "Closed list of counted error classes: HTTP_429_RATE_LIMIT and HTTP_503_UPSTREAM_UNAVAILABLE."
+          },
+          {
+            "name": "effective_from",
+            "type": "string",
+            "description": "Instant from which this SLO version applies."
+          },
+          {
+            "name": "version",
+            "type": "string",
+            "description": "SLO definition version recorded with calculations."
+          }
+        ]
+      },
+      {
+        "name": "SlaTerms",
+        "role": "Reference contractual USD service-credit schedule for CascadePay merchant tiers; supplies ordered tiers, objective, rounding, and claim deadline.",
+        "visibility": "direct",
+        "lifecycle": "Seeded read-only reference for ENT-2026, GRW-2026, and STD-2026. get_sla_term reads it; calculate_sla_credit and save_impact_calculation consume the selected terms.",
+        "fields": [
+          {
+            "name": "terms_code",
+            "type": "string",
+            "description": "ENT-2026, GRW-2026, or STD-2026. Harborline Wholesale uses ENT-2026."
+          },
+          {
+            "name": "tier_name",
+            "type": "string",
+            "description": "Human tier name, Enterprise, Growth, or Standard."
+          },
+          {
+            "name": "service",
+            "type": "string",
+            "description": "Service covered by the terms, checkout-edge."
+          },
+          {
+            "name": "objective_percent",
+            "type": "number",
+            "description": "Monthly availability objective percentage."
+          },
+          {
+            "name": "measurement_basis",
+            "type": "string",
+            "description": "Contractual basis, calendar_month availability of the affected service and merchant traffic."
+          },
+          {
+            "name": "credit_tiers",
+            "type": "array",
+            "description": "Ordered tiers with min_uptime_percent inclusive, max_uptime_percent_exclusive nullable, and credit_percent."
+          },
+          {
+            "name": "credit_currency",
+            "type": "string",
+            "description": "USD."
+          },
+          {
+            "name": "rounding",
+            "type": "string",
+            "description": "ROUND_HALF_UP to cents."
+          },
+          {
+            "name": "claim_deadline_days_after_month_end",
+            "type": "integer",
+            "description": "Days after month end by which a credit claim must be filed."
+          },
+          {
+            "name": "sole_remedy",
+            "type": "boolean",
+            "description": "Whether service credits are the sole contractual remedy."
+          },
+          {
+            "name": "max_credit_percent",
+            "type": "number",
+            "description": "Cap on any credit percentage; tier percentages may be lower."
+          },
+          {
+            "name": "version",
+            "type": "string",
+            "description": "Terms version recorded with a credit calculation."
+          },
+          {
+            "name": "local_adaptation",
+            "type": "boolean",
+            "description": "True for CascadePay-local adaptation of published step-table patterns; not a vendor contract."
+          }
+        ]
+      },
+      {
+        "name": "ImpactCalculation",
+        "role": "Immutable numbered impact record that binds a telemetry window, statistics snapshot, SLO burn result, optional SLA credit, derivation refs, and version status for peer citation.",
+        "visibility": "direct",
+        "lifecycle": "save_impact_calculation creates ACTIVE sequence 1. supersede_impact_calculation creates the next ACTIVE and marks the prior SUPERSEDED. void_impact_calculation terminally marks an ACTIVE record VOIDED. list/get/compare read all versions. Values never change after save except status and terminal pointers.",
+        "fields": [
+          {
+            "name": "calc_ref",
+            "type": "string",
+            "description": "Calculation identifier. First calculation for INC-2026-0720-01 is CALC-2026-0720-01; later sequences append -NN."
+          },
+          {
+            "name": "sequence",
+            "type": "integer",
+            "description": "Monotonic calculation sequence per incident_ref."
+          },
+          {
+            "name": "status",
+            "type": "string",
+            "description": "ACTIVE, SUPERSEDED, or VOIDED. At most one ACTIVE record exists per incident_ref."
+          },
+          {
+            "name": "incident_ref",
+            "type": "string",
+            "description": "Business incident key, for example INC-2026-0720-01. TelemetryCalc echoes but does not own incident lifecycle."
+          },
+          {
+            "name": "service",
+            "type": "string",
+            "description": "Service from the cited telemetry window."
+          },
+          {
+            "name": "cluster",
+            "type": "string",
+            "description": "Cluster from the cited telemetry window."
+          },
+          {
+            "name": "window_id",
+            "type": "string",
+            "description": "CURRENT telemetry window cited as evidence."
+          },
+          {
+            "name": "window_start",
+            "type": "string",
+            "description": "Inclusive window start derived from the cited window."
+          },
+          {
+            "name": "window_end",
+            "type": "string",
+            "description": "Exclusive window end derived from the cited window."
+          },
+          {
+            "name": "window_timezone",
+            "type": "string",
+            "description": "IANA time zone for the local label."
+          },
+          {
+            "name": "window_local_label",
+            "type": "string",
+            "description": "Human local label derived from the cited window, for example 2026-07-20 08:42-09:00 America/Los_Angeles."
+          },
+          {
+            "name": "slo_id",
+            "type": "string",
+            "description": "SLO definition used for burn calculation."
+          },
+          {
+            "name": "slo_version",
+            "type": "string",
+            "description": "Version of the SLO definition used."
+          },
+          {
+            "name": "request_count",
+            "type": "integer",
+            "description": "Request count derived from the cited window."
+          },
+          {
+            "name": "error_count",
+            "type": "integer",
+            "description": "Sum of the selected error_classes in the cited window."
+          },
+          {
+            "name": "error_classes",
+            "type": "array",
+            "description": "Nonempty subset of the SLO counted error classes used for this calculation."
+          },
+          {
+            "name": "error_ratio",
+            "type": "number",
+            "description": "error_count divided by request_count."
+          },
+          {
+            "name": "latency_p99",
+            "type": "object",
+            "description": "Object with value and unit. The stored value uses the window sample unit, documented as milliseconds for this case."
+          },
+          {
+            "name": "statistics_snapshot",
+            "type": "object",
+            "description": "Recomputed statistics with count, sum, mean, stddev, min, max, p50, p95, p99, unit, percentile_method nearest_rank, and stddev_method sample_n_minus_1."
+          },
+          {
+            "name": "burn_rate_result",
+            "type": "object",
+            "description": "Recomputed compute_burn_rate result including error_ratio, burn_rate, window_minutes, budget_minutes_total, consumed and remaining budget, projected exhaustion, will_exhaust flag, counted classes, and method."
+          },
+          {
+            "name": "service_credit",
+            "type": "object",
+            "description": "Optional calculate_sla_credit result with terms_code, terms_version, monthly_uptime_percent, monthly_recurring_fee_usd, credit_percent, credit_usd, claim_deadline, basis_verified, basis_window_id, no_credit_basis, and matched tier."
+          },
+          {
+            "name": "derivation_refs",
+            "type": "array",
+            "description": "Content-addressed run_ref strings emitted by pure computation tools and validated by save/supersede."
+          },
+          {
+            "name": "analysis_notes",
+            "type": "string",
+            "description": "Nonempty analyst explanation of the impact basis and caveats."
+          },
+          {
+            "name": "saved_at",
+            "type": "string",
+            "description": "Instant the record was saved."
+          },
+          {
+            "name": "superseded_by_calc_ref",
+            "type": "string",
+            "description": "Successor calculation reference, or null."
+          },
+          {
+            "name": "supersedes_calc_ref",
+            "type": "string",
+            "description": "Predecessor calculation reference, or null."
+          },
+          {
+            "name": "void_reason_code",
+            "type": "string",
+            "description": "Void reason code when status is VOIDED, otherwise null."
+          },
+          {
+            "name": "void_note",
+            "type": "string",
+            "description": "Void explanation when status is VOIDED, otherwise null."
+          },
+          {
+            "name": "downstream_refs_affected",
+            "type": "array",
+            "description": "Free-text advisory, merchant-notice, or other downstream business references affected by a void; may be empty."
+          },
+          {
+            "name": "content_digest",
+            "type": "string",
+            "description": "SHA-256 style digest over the immutable saved record."
+          }
+        ]
+      },
+      {
+        "name": "CalculationStatusEvent",
+        "role": "Append-only lineage event that records each save, supersession, or void transition for an impact calculation.",
+        "visibility": "indirect",
+        "lifecycle": "Created only by save_impact_calculation, supersede_impact_calculation, and void_impact_calculation. Returned inside get_impact_calculation lineage and mutation responses; never updated or deleted.",
+        "fields": [
+          {
+            "name": "event_id",
+            "type": "string",
+            "description": "Unique lineage event identifier."
+          },
+          {
+            "name": "calc_ref",
+            "type": "string",
+            "description": "Calculation whose status changed."
+          },
+          {
+            "name": "transition",
+            "type": "string",
+            "description": "SAVED, SUPERSEDED, or VOIDED."
+          },
+          {
+            "name": "reason_code",
+            "type": "string",
+            "description": "Supersede or void reason code, or null for SAVED."
+          },
+          {
+            "name": "note",
+            "type": "string",
+            "description": "Operator explanation carried from the mutation, or null."
+          },
+          {
+            "name": "at",
+            "type": "string",
+            "description": "Instant the transition occurred."
+          },
+          {
+            "name": "related_calc_ref",
+            "type": "string",
+            "description": "Successor calculation for a SUPERSEDED event, otherwise null."
+          }
+        ]
+      }
+    ],
+    "tools": [
+      {
+        "name": "list_telemetry_windows",
+        "goal": "List captured checkout-edge telemetry windows so the analyst can find the incident window, the Harborline monthly availability aggregate, and later capture sequences. Filters by service, cluster, overlap, status, or aggregate kind and returns window IDs used by get_telemetry_window and compute_burn_rate.",
+        "behavior": "Read-only. Returns all matching windows sorted by window_start descending then capture_sequence descending, with no pagination. Each row has window_id, capture_sequence, capture_status CURRENT or SUPERSEDED, service, cluster, principal_scope, aggregate_kind INCIDENT_WINDOW or MONTHLY_AVAILABILITY_AGGREGATE, window_start and window_end with offset, window_local_label, resolution_seconds, request_count, available_metrics, has_principal_breakdown, and superseded_by_window_id. If overlaps_start or overlaps_end is supplied alone, or start is not before end, refuse. Unknown capture_status or aggregate_kind is refused.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "service",
+            "type": "string",
+            "description": "Optional exact service filter, for example checkout-edge.",
+            "required": false
+          },
+          {
+            "name": "cluster",
+            "type": "string",
+            "description": "Optional exact cluster filter, for example usw2-prod-01.",
+            "required": false
+          },
+          {
+            "name": "overlaps_start",
+            "type": "string",
+            "description": "Optional ISO 8601 with offset. Return windows whose interval overlaps the query interval starting here; requires overlaps_end.",
+            "required": false
+          },
+          {
+            "name": "overlaps_end",
+            "type": "string",
+            "description": "Optional ISO 8601 with offset. Return windows whose interval overlaps the query interval ending here; requires overlaps_start.",
+            "required": false
+          },
+          {
+            "name": "capture_status",
+            "type": "string",
+            "description": "Optional filter: CURRENT or SUPERSEDED.",
+            "required": false
+          },
+          {
+            "name": "aggregate_kind",
+            "type": "string",
+            "description": "Optional filter: INCIDENT_WINDOW or MONTHLY_AVAILABILITY_AGGREGATE.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "count": 2,
+              "windows": [
+                {
+                  "window_id": "WIN-2026-0720-0842-01",
+                  "capture_sequence": 1,
+                  "capture_status": "CURRENT",
+                  "service": "checkout-edge",
+                  "cluster": "usw2-prod-01",
+                  "principal_scope": null,
+                  "aggregate_kind": "INCIDENT_WINDOW",
+                  "window_start": "2026-07-20T08:42:00-07:00",
+                  "window_end": "2026-07-20T09:00:00-07:00",
+                  "window_local_label": "2026-07-20 08:42-09:00 America/Los_Angeles",
+                  "resolution_seconds": 60,
+                  "request_count": 108000,
+                  "available_metrics": [
+                    "error_counts",
+                    "latency_samples",
+                    "throughput_samples"
+                  ],
+                  "has_principal_breakdown": true,
+                  "superseded_by_window_id": null
+                }
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "INVALID_FILTER",
+                "message": "overlaps_start and overlaps_end must be supplied together and start must be before end",
+                "field": "overlaps_start"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_telemetry_window",
+        "goal": "Read one captured telemetry window with full request and error counts, per-principal error breakdown, and raw latency, throughput, and payload samples. Use its window_id in compute_burn_rate and save_impact_calculation.",
+        "behavior": "Read-only. Returns the complete TelemetryWindow record. Refuses an unknown window_id. Superseded captures remain readable for history with capture_status SUPERSEDED.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "window_id",
+            "type": "string",
+            "description": "Telemetry window identifier from list_telemetry_windows or record_telemetry_capture.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "window_id": "WIN-2026-0720-0842-01",
+              "capture_sequence": 1,
+              "capture_status": "CURRENT",
+              "superseded_by_window_id": null,
+              "received_at": "2026-07-20T15:59:00+00:00",
+              "service": "checkout-edge",
+              "cluster": "usw2-prod-01",
+              "principal_scope": null,
+              "aggregate_kind": "INCIDENT_WINDOW",
+              "window_start": "2026-07-20T08:42:00-07:00",
+              "window_end": "2026-07-20T09:00:00-07:00",
+              "window_timezone": "America/Los_Angeles",
+              "resolution_seconds": 60,
+              "request_count": 108000,
+              "error_counts": {
+                "HTTP_429_RATE_LIMIT": 2400,
+                "HTTP_503_UPSTREAM_UNAVAILABLE": 3600
+              },
+              "error_counts_by_principal": {
+                "MRC-API-0419": {
+                  "HTTP_429_RATE_LIMIT": 2000,
+                  "HTTP_503_UPSTREAM_UNAVAILABLE": 3000
+                }
+              },
+              "latency_samples": [
+                {
+                  "value": 1840,
+                  "unit": "ms"
+                }
+              ],
+              "throughput_samples": [
+                {
+                  "value": 100,
+                  "unit": "rps"
+                }
+              ],
+              "payload_samples": []
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "UNKNOWN_WINDOW",
+                "message": "No telemetry window exists for the supplied window_id",
+                "field": "window_id"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "record_telemetry_capture",
+        "goal": "Receive an already captured telemetry batch into local evidence, assign the next capture_sequence for its nominal range, and supersede the prior CURRENT capture. Used for a late or corrected batch before recomputing and superseding an impact calculation.",
+        "behavior": "Mutating. Validates service, cluster, aggregate_kind INCIDENT_WINDOW or MONTHLY_AVAILABILITY_AGGREGATE, optional principal_scope, minute-aligned window_start and window_end with end after start and not after current_time, positive resolution_seconds that divides the duration, request_count at least zero, and error_counts keyed only by HTTP_429_RATE_LIMIT or HTTP_503_UPSTREAM_UNAVAILABLE with sum no greater than request_count. If error_counts_by_principal is present, each class total must equal error_counts and unknown classes are refused. All latency samples must share one unit in us, ms, or s; throughput samples one unit in rps or rpm; payload samples one byte unit in B, KB, MB, GB, or GiB. Each sample array is capped at 100000 values. MONTHLY_AVAILABILITY_AGGREGATE requires principal_scope and a duration of 28 to 31 days. The server assigns window_id, capture_sequence equal to the maximum existing sequence plus one for the same service, cluster, aggregate kind, principal scope, window_start, and window_end, and received_at equal to current_time. Any prior CURRENT capture for that nominal range becomes SUPERSEDED with superseded_by_window_id set. Returns the new window summary and superseded_window_id. No impact calculation is created.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "service",
+            "type": "string",
+            "description": "Service name, for example checkout-edge.",
+            "required": true
+          },
+          {
+            "name": "cluster",
+            "type": "string",
+            "description": "Cluster name, for example usw2-prod-01.",
+            "required": true
+          },
+          {
+            "name": "aggregate_kind",
+            "type": "string",
+            "description": "INCIDENT_WINDOW or MONTHLY_AVAILABILITY_AGGREGATE.",
+            "required": true
+          },
+          {
+            "name": "principal_scope",
+            "type": "string",
+            "description": "Merchant integration principal for a monthly aggregate, for example MRC-API-0419; omit for service-wide incident windows.",
+            "required": false
+          },
+          {
+            "name": "window_start",
+            "type": "string",
+            "description": "Inclusive start instant with explicit offset, minute-aligned.",
+            "required": true
+          },
+          {
+            "name": "window_end",
+            "type": "string",
+            "description": "Exclusive end instant with explicit offset, minute-aligned and not after current_time.",
+            "required": true
+          },
+          {
+            "name": "resolution_seconds",
+            "type": "integer",
+            "description": "Capture resolution in seconds; positive and divides the window duration.",
+            "required": true
+          },
+          {
+            "name": "request_count",
+            "type": "integer",
+            "description": "Total requests observed; zero or greater.",
+            "required": true
+          },
+          {
+            "name": "error_counts",
+            "type": "object",
+            "description": "Map from HTTP_429_RATE_LIMIT or HTTP_503_UPSTREAM_UNAVAILABLE to a nonnegative count. Sum must not exceed request_count.",
+            "required": true
+          },
+          {
+            "name": "error_counts_by_principal",
+            "type": "object",
+            "description": "Optional map from principal to per-class counts. Each class total must equal error_counts for that class.",
+            "required": false
+          },
+          {
+            "name": "latency_samples",
+            "type": "array",
+            "description": "Optional ordered {value, unit} latency samples sharing one unit in us, ms, or s.",
+            "required": false
+          },
+          {
+            "name": "throughput_samples",
+            "type": "array",
+            "description": "Optional ordered {value, unit} throughput samples sharing one unit in rps or rpm.",
+            "required": false
+          },
+          {
+            "name": "payload_samples",
+            "type": "array",
+            "description": "Optional ordered {value, unit} payload samples sharing one byte unit in B, KB, MB, GB, or GiB.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "window": {
+                "window_id": "WIN-2026-0720-0842-02",
+                "capture_sequence": 2,
+                "capture_status": "CURRENT",
+                "received_at": "2026-07-20T16:00:00+00:00",
+                "service": "checkout-edge",
+                "cluster": "usw2-prod-01",
+                "principal_scope": null,
+                "aggregate_kind": "INCIDENT_WINDOW",
+                "window_start": "2026-07-20T08:42:00-07:00",
+                "window_end": "2026-07-20T09:00:00-07:00",
+                "resolution_seconds": 60,
+                "request_count": 108000,
+                "error_counts": {
+                  "HTTP_429_RATE_LIMIT": 2500,
+                  "HTTP_503_UPSTREAM_UNAVAILABLE": 3500
+                },
+                "has_principal_breakdown": true,
+                "available_metrics": [
+                  "error_counts",
+                  "latency_samples",
+                  "throughput_samples"
+                ],
+                "superseded_by_window_id": null
+              },
+              "superseded_window_id": "WIN-2026-0720-0842-01"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "INVALID_WINDOW",
+                "message": "window_end must not be after current_time and the window must be minute-aligned",
+                "field": "window_end"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_slo_definition",
+        "goal": "Read the checkout-edge availability SLO definition, including the 99.9 percent objective, 30-day rolling window, 43.2 error-budget minutes, and counted error classes. The returned slo_id and version are required by compute_burn_rate and save_impact_calculation.",
+        "behavior": "Read-only. The seeded reference data accepts checkout-edge-availability-99.9. Returns slo_id, service, metric_kind, objective_ratio, error_budget_ratio, rolling_window_days, window_minutes, budget_minutes_total, counted_error_classes, effective_from, and version. Unknown slo_id is refused.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "slo_id",
+            "type": "string",
+            "description": "SLO identifier; valid seeded value is checkout-edge-availability-99.9.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "slo_id": "checkout-edge-availability-99.9",
+              "service": "checkout-edge",
+              "metric_kind": "availability",
+              "objective_ratio": 0.999,
+              "error_budget_ratio": 0.001,
+              "rolling_window_days": 30,
+              "window_minutes": 43200,
+              "budget_minutes_total": 43.2,
+              "counted_error_classes": [
+                "HTTP_429_RATE_LIMIT",
+                "HTTP_503_UPSTREAM_UNAVAILABLE"
+              ],
+              "effective_from": "2026-01-01T00:00:00-08:00",
+              "version": "2026.1"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "UNKNOWN_SLO",
+                "message": "No SLO definition exists for the supplied slo_id",
+                "field": "slo_id"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_sla_term",
+        "goal": "Read a CascadePay contractual SLA terms record with ordered USD credit tiers, objective, rounding, claim deadline, and sole-remedy flag. Use ENT-2026 for Harborline Wholesale; other codes are contrast references.",
+        "behavior": "Read-only. Accepts ENT-2026, GRW-2026, or STD-2026. Returns terms_code, tier_name, service, objective_percent, measurement_basis, credit_tiers with min_uptime_percent inclusive and max_uptime_percent_exclusive, credit_percent, credit_currency, rounding, claim_deadline_days_after_month_end, sole_remedy, max_credit_percent, version, and local_adaptation. Unknown terms_code is refused; there is no default to Enterprise.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "terms_code",
+            "type": "string",
+            "description": "Contractual terms code: ENT-2026, GRW-2026, or STD-2026.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "terms_code": "ENT-2026",
+              "tier_name": "Enterprise",
+              "service": "checkout-edge",
+              "objective_percent": 99.9,
+              "measurement_basis": "calendar_month",
+              "credit_tiers": [
+                {
+                  "min_uptime_percent": 99.9,
+                  "max_uptime_percent_exclusive": null,
+                  "credit_percent": 0,
+                  "label": "meets objective"
+                },
+                {
+                  "min_uptime_percent": 99.0,
+                  "max_uptime_percent_exclusive": 99.9,
+                  "credit_percent": 10
+                },
+                {
+                  "min_uptime_percent": 95.0,
+                  "max_uptime_percent_exclusive": 99.0,
+                  "credit_percent": 25
+                },
+                {
+                  "min_uptime_percent": 0.0,
+                  "max_uptime_percent_exclusive": 95.0,
+                  "credit_percent": 50
+                }
+              ],
+              "credit_currency": "USD",
+              "rounding": "ROUND_HALF_UP to cents",
+              "claim_deadline_days_after_month_end": 30,
+              "sole_remedy": true,
+              "max_credit_percent": 100,
+              "version": "2026.1",
+              "local_adaptation": true
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "UNKNOWN_TERMS",
+                "message": "No SLA terms exist for the supplied terms_code",
+                "field": "terms_code"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "evaluate_formula",
+        "goal": "Evaluate a caller-supplied arithmetic expression safely with Decimal precision for ad hoc impact checks. Variables come from the analyst; the returned run_ref can be cited as derivation evidence.",
+        "behavior": "Read-only pure computation. Parses expression with Python ast in eval mode and allows only numeric literals, names bound in variables, parentheses, unary plus or minus, and binary plus, minus, multiply, divide, floor-divide, modulo, and power. Refuses calls, attributes, subscripts, comparisons, lambdas, comprehensions, string, bytes, or boolean literals, unbound names, division or modulo by zero, non-finite results, and exponents outside integer -12 to 12 or magnitude above 1e30. Decimal context precision is 28; division and non-terminating results are quantized to decimal_places using ROUND_HALF_UP and echoed. Returns run_ref as a content digest, value as a decimal string, variables_used, expression, output_unit when supplied, decimal_places, rounding, and computed_at. output_unit is a label only and does not trigger dimensional checking.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "expression",
+            "type": "string",
+            "description": "Arithmetic expression using numbers, variables, parentheses, unary signs, and the supported binary operators.",
+            "required": true
+          },
+          {
+            "name": "variables",
+            "type": "object",
+            "description": "Optional map from identifier to finite decimal value supplied as a string or number.",
+            "required": false
+          },
+          {
+            "name": "output_unit",
+            "type": "string",
+            "description": "Optional display label attached to the result; no dimensional analysis is performed.",
+            "required": false
+          },
+          {
+            "name": "decimal_places",
+            "type": "integer",
+            "description": "Decimal places used when rounding division and non-terminating results; default 10, allowed 0 to 28.",
+            "required": false,
+            "default": 10
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "run_ref": "RUN-FORMULA-7f3a1c2b9d4e5f60",
+              "value": "1.84",
+              "variables_used": [
+                "p99_ms"
+              ],
+              "expression": "p99_ms / 1000",
+              "output_unit": "s",
+              "decimal_places": 10,
+              "rounding": "ROUND_HALF_UP",
+              "computed_at": "2026-07-20T16:00:00+00:00"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "UNSAFE_EXPRESSION",
+                "message": "Only arithmetic nodes over numeric literals and bound variables are supported",
+                "field": "expression"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "compute_series_statistics",
+        "goal": "Compute descriptive statistics and nearest-rank percentiles over caller-supplied numeric samples with units preserved. Used for the incident latency p99 and any per-sample throughput or payload analysis.",
+        "behavior": "Read-only pure computation. Accepts numbers or {value, unit} objects. If unit is supplied every sample must match it; object samples must all share one unit. Closed units are us, ms, s, rps, rpm, B, KB, MB, GB, and GiB. Refuses empty arrays, more than 100000 samples, non-finite values, mixed units, and percentile values outside the interval greater than zero and at most 100. Returns run_ref, count, sum, mean, sample stddev using n minus 1 and null when n is 1, min, max, percentiles keyed p50, p95, p99, or pN for custom values, unit, percentile_method nearest_rank, stddev_method sample_n_minus_1, and computed_at. Nearest-rank rank is ceil(p divided by 100 times n) after ascending sort, with no interpolation.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "values",
+            "type": "array",
+            "description": "Nonempty sample array of numbers or {value, unit} objects; all units must be compatible and one unit.",
+            "required": true
+          },
+          {
+            "name": "unit",
+            "type": "string",
+            "description": "Optional unit for bare numbers or required matching unit for object samples: us, ms, s, rps, rpm, B, KB, MB, GB, or GiB.",
+            "required": false
+          },
+          {
+            "name": "percentiles",
+            "type": "array",
+            "description": "Percentiles to compute, each greater than 0 and at most 100; default [50, 95, 99].",
+            "required": false,
+            "default": [
+              50,
+              95,
+              99
+            ]
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "run_ref": "RUN-STAT-1a2b3c4d5e6f7081",
+              "count": 18,
+              "sum": 16535,
+              "mean": 918.6111,
+              "stddev": 505.3,
+              "min": 420,
+              "max": 1840,
+              "percentiles": {
+                "p50": 820,
+                "p95": 1840,
+                "p99": 1840
+              },
+              "unit": "ms",
+              "percentile_method": "nearest_rank",
+              "stddev_method": "sample_n_minus_1",
+              "computed_at": "2026-07-20T16:00:00+00:00"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "INVALID_SAMPLES",
+                "message": "Samples must be nonempty, finite, and share one supported unit",
+                "field": "values"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "compute_burn_rate",
+        "goal": "Compute SLO error-budget burn rate, budget minutes consumed in the analysis window, remaining budget, and projected exhaustion for checkout-edge. Can use a captured window_id or explicit minute-aligned counts.",
+        "behavior": "Read-only pure computation. Resolves the SLO from slo_id or uses objective_ratio with optional rolling_window_days; if both slo_id and objective_ratio are supplied they must agree. Default rolling window is 30 days and budget minutes total is rolling_window_days times 1440 times 1 minus objective_ratio. With window_id, the window must exist, be CURRENT, and end not after current_time; request_count is the window total and error_count is the sum of counted_error_classes in the SLO or supplied subset. Without window_id, window_start, window_end, request_count, and error_count are all required; bounds must be minute-aligned, end after start and not after current_time, and duration no greater than the rolling window. counted_error_classes defaults to the SLO list, or both catalog classes when no SLO, and must be a subset. Refuses request_count at most zero, error_count below zero or above request_count, unknown classes, window_start before SLO effective_from, and budget_minutes_consumed_before below zero. Returns run_ref, slo_id, slo_version, objective_ratio, error_budget_ratio, rolling_window_days, window_id, window_start, window_end, window_minutes, request_count, error_count, error_ratio, availability_ratio, burn_rate, rolling_window_minutes, budget_minutes_total, budget_minutes_consumed_before, budget_minutes_consumed_in_window, budget_minutes_remaining floored at zero, projected_exhaustion_minutes as remaining divided by burn rate from window_end or zero if exhausted and null if burn rate is zero, projected_exhaustion_at, will_exhaust_before_window_end true when projected exhaustion is no later than window_start plus the rolling window, exhausted_within_analysis_window, counted_error_classes, method, and computed_at.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "slo_id",
+            "type": "string",
+            "description": "Optional SLO identifier, normally checkout-edge-availability-99.9.",
+            "required": false
+          },
+          {
+            "name": "objective_ratio",
+            "type": "number",
+            "description": "Optional explicit availability objective between 0 and 1 when slo_id is omitted; if both are supplied they must agree.",
+            "required": false
+          },
+          {
+            "name": "rolling_window_days",
+            "type": "integer",
+            "description": "Optional rolling budget window in days when no SLO is supplied; default 30.",
+            "required": false,
+            "default": 30
+          },
+          {
+            "name": "window_id",
+            "type": "string",
+            "description": "Optional CURRENT telemetry window ID. Mutually exclusive with explicit window bounds and counts.",
+            "required": false
+          },
+          {
+            "name": "window_start",
+            "type": "string",
+            "description": "Optional inclusive start instant for explicit mode; required when window_id is omitted.",
+            "required": false
+          },
+          {
+            "name": "window_end",
+            "type": "string",
+            "description": "Optional exclusive end instant for explicit mode; required when window_id is omitted and not after current_time.",
+            "required": false
+          },
+          {
+            "name": "request_count",
+            "type": "integer",
+            "description": "Optional explicit request count for explicit mode; required when window_id is omitted.",
+            "required": false
+          },
+          {
+            "name": "error_count",
+            "type": "integer",
+            "description": "Optional explicit error count for the selected classes in explicit mode; required when window_id is omitted.",
+            "required": false
+          },
+          {
+            "name": "counted_error_classes",
+            "type": "array",
+            "description": "Optional subset of HTTP_429_RATE_LIMIT and HTTP_503_UPSTREAM_UNAVAILABLE; defaults to the SLO list.",
+            "required": false
+          },
+          {
+            "name": "budget_minutes_consumed_before",
+            "type": "number",
+            "description": "Optional error-budget minutes already consumed before this analysis window; default 0.",
+            "required": false,
+            "default": 0
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "run_ref": "RUN-BURN-2b3c4d5e6f708192",
+              "slo_id": "checkout-edge-availability-99.9",
+              "slo_version": "2026.1",
+              "objective_ratio": 0.999,
+              "error_budget_ratio": 0.001,
+              "rolling_window_days": 30,
+              "window_id": "WIN-2026-0720-0842-01",
+              "window_start": "2026-07-20T08:42:00-07:00",
+              "window_end": "2026-07-20T09:00:00-07:00",
+              "window_minutes": 18,
+              "request_count": 108000,
+              "error_count": 6000,
+              "error_ratio": 0.0555556,
+              "availability_ratio": 0.9444444,
+              "burn_rate": 55.5556,
+              "rolling_window_minutes": 43200,
+              "budget_minutes_total": 43.2,
+              "budget_minutes_consumed_before": 0,
+              "budget_minutes_consumed_in_window": 1000,
+              "budget_minutes_remaining": 0,
+              "projected_exhaustion_minutes": 0,
+              "projected_exhaustion_at": "2026-07-20T09:00:00-07:00",
+              "will_exhaust_before_window_end": true,
+              "exhausted_within_analysis_window": true,
+              "counted_error_classes": [
+                "HTTP_429_RATE_LIMIT",
+                "HTTP_503_UPSTREAM_UNAVAILABLE"
+              ],
+              "method": "burn_rate=error_ratio/error_budget_ratio; budget_minutes=rolling_window_minutes*error_budget_ratio",
+              "computed_at": "2026-07-20T16:00:00+00:00"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "INVALID_BURN_INPUT",
+                "message": "request_count must be positive and error_count must not exceed request_count",
+                "field": "error_count"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "convert_units",
+        "goal": "Convert a numeric value exactly within one engineering dimension for display or cross-checking, never across dimensions. Used for converting documented p99 milliseconds to seconds in advisory text.",
+        "behavior": "Read-only pure computation. Closed units are duration us, ms, and s; rate rps and rpm; bytes B, KB, MB, GB, and GiB with SI KB, MB, and GB and binary GiB. Computes with Decimal factors. Refuses unknown units, cross-family requests such as ms to rps, and non-finite values. Returns run_ref, converted_value rounded to 12 significant digits with ROUND_HALF_UP, from_unit, to_unit, family, factor as a decimal string, prefix_system_change true when crossing decimal and binary byte prefixes, rounding, note when applicable, and computed_at.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "value",
+            "type": "number",
+            "description": "Finite numeric value to convert.",
+            "required": true
+          },
+          {
+            "name": "from_unit",
+            "type": "string",
+            "description": "Source unit: us, ms, s, rps, rpm, B, KB, MB, GB, or GiB.",
+            "required": true
+          },
+          {
+            "name": "to_unit",
+            "type": "string",
+            "description": "Target unit in the same dimension as from_unit.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "run_ref": "RUN-UNIT-3c4d5e6f708192a3",
+              "converted_value": 1.84,
+              "from_unit": "ms",
+              "to_unit": "s",
+              "family": "duration",
+              "factor": "0.001",
+              "prefix_system_change": false,
+              "rounding": "12 significant digits, ROUND_HALF_UP",
+              "note": null,
+              "computed_at": "2026-07-20T16:00:00+00:00"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "UNIT_FAMILY_MISMATCH",
+                "message": "from_unit and to_unit must belong to the same dimension",
+                "field": "to_unit"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "calculate_sla_credit",
+        "goal": "Calculate Harborline Wholesale's contractual USD service credit from a measured monthly availability percentage and monthly recurring fee under a CascadePay terms code. The optional monthly availability window substantiates the basis.",
+        "behavior": "Read-only pure computation. Accepts terms_code ENT-2026, GRW-2026, or STD-2026; monthly_uptime_percent in 0 to 100 with at most 6 decimals; monthly_recurring_fee_usd above zero with at most 2 decimals. When availability_basis_window_id is supplied, it must exist, be CURRENT, be a MONTHLY_AVAILABILITY_AGGREGATE with duration 28 to 31 days for the terms service, and its observed availability must match monthly_uptime_percent within 0.0001 percentage points; basis_verified is true. If omitted, basis_verified is false and the result carries a warning that the monthly basis is unsubstantiated. Matches ordered credit tiers with lower bound inclusive and upper bound exclusive. Uptime at or above objective yields no_credit_basis true and credit zero. Credit usd is fee times credit_percent divided by 100 rounded ROUND_HALF_UP to cents; claim_deadline is current month end plus claim_deadline_days_after_month_end. Returns run_ref, terms_code, terms_version, monthly_uptime_percent, monthly_recurring_fee_usd, matched_tier, credit_percent, credit_usd, objective_percent, claim_deadline, sole_remedy, max_credit_percent, no_credit_basis, basis_verified, basis_window_id, observed_monthly_uptime_percent, warning, and computed_at. Refuses unknown terms, out-of-range uptime, invalid fee, basis-window mismatch, or a non-monthly window cited as the monthly basis.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "terms_code",
+            "type": "string",
+            "description": "Contractual terms code: ENT-2026, GRW-2026, or STD-2026. Harborline uses ENT-2026.",
+            "required": true
+          },
+          {
+            "name": "monthly_uptime_percent",
+            "type": "number",
+            "description": "Measured monthly availability percentage, for example 99.8048.",
+            "required": true
+          },
+          {
+            "name": "monthly_recurring_fee_usd",
+            "type": "number",
+            "description": "Monthly recurring fee in USD, above zero and at most two decimal places.",
+            "required": true
+          },
+          {
+            "name": "availability_basis_window_id",
+            "type": "string",
+            "description": "Optional CURRENT MONTHLY_AVAILABILITY_AGGREGATE window used to validate the monthly availability figure.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "run_ref": "RUN-CREDIT-4d5e6f708192a3b4",
+              "terms_code": "ENT-2026",
+              "terms_version": "2026.1",
+              "monthly_uptime_percent": 99.8048,
+              "monthly_recurring_fee_usd": 18500,
+              "matched_tier": {
+                "min_uptime_percent": 99.0,
+                "max_uptime_percent_exclusive": 99.9,
+                "credit_percent": 10
+              },
+              "credit_percent": 10,
+              "credit_usd": 1850,
+              "objective_percent": 99.9,
+              "claim_deadline": "2026-08-30",
+              "sole_remedy": true,
+              "max_credit_percent": 100,
+              "no_credit_basis": false,
+              "basis_verified": true,
+              "basis_window_id": "WIN-2026-0620-HARBORLINE-01",
+              "observed_monthly_uptime_percent": 99.8048,
+              "warning": null,
+              "computed_at": "2026-07-20T16:00:00+00:00"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "BASIS_MISMATCH",
+                "message": "monthly_uptime_percent does not match the cited monthly availability window",
+                "field": "monthly_uptime_percent"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "save_impact_calculation",
+        "goal": "Save one immutable numbered impact calculation for an incident from validated telemetry, statistics, SLO burn, and optional SLA-credit findings. The record is the version IncidentHub and AlertBridge cite until superseded or voided.",
+        "behavior": "Mutating. findings keys are incident_ref matching INC-YYYY-MMDD-NN, service, cluster, window_id, slo_id, error_classes, latency_p99 with value and unit in us, ms, or s, statistics_snapshot, burn_rate_result, optional service_credit, derivation_refs, and analysis_notes. The cited window must exist and be CURRENT; service and cluster must match it; the SLO must exist for the service and its version must match the burn result. error_classes must be a nonempty subset of the SLO counted classes and catalog; error_count is derived from the window, not caller-supplied. The tool recomputes statistics from the window latency samples, burn from the window, SLO, and selected error classes, and credit from the terms and optional monthly basis; any mismatch with supplied snapshots or content-addressed derivation_refs is refused, not coerced. The window latency sample unit must equal statistics_snapshot.unit and latency_p99.unit; p99 must equal the snapshot and be at least the minimum sample. It refuses an existing ACTIVE calculation for the same incident_ref; use supersede. It derives window_start, window_end, and window_local_label from the window and writes calc_ref CALC-2026-0720-01 for the first sequence of INC-2026-0720-01, with later sequences appending -NN. Effect: immutable ACTIVE record with sequence, content_digest, saved_at equal to current_time, and a SAVED lineage event. No external call or message is sent.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "findings",
+            "type": "object",
+            "description": "Structured findings with keys incident_ref, service, cluster, window_id, slo_id, error_classes, latency_p99 {value, unit}, statistics_snapshot, burn_rate_result, optional service_credit, derivation_refs, and nonempty analysis_notes.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "calculation": {
+                "calc_ref": "CALC-2026-0720-01",
+                "sequence": 1,
+                "status": "ACTIVE",
+                "incident_ref": "INC-2026-0720-01",
+                "service": "checkout-edge",
+                "cluster": "usw2-prod-01",
+                "window_id": "WIN-2026-0720-0842-01",
+                "window_start": "2026-07-20T08:42:00-07:00",
+                "window_end": "2026-07-20T09:00:00-07:00",
+                "window_local_label": "2026-07-20 08:42-09:00 America/Los_Angeles",
+                "slo_id": "checkout-edge-availability-99.9",
+                "slo_version": "2026.1",
+                "error_count": 6000,
+                "latency_p99": {
+                  "value": 1840,
+                  "unit": "ms"
+                },
+                "service_credit": {
+                  "terms_code": "ENT-2026",
+                  "terms_version": "2026.1",
+                  "credit_usd": 1850,
+                  "basis_verified": true
+                },
+                "saved_at": "2026-07-20T16:00:00+00:00",
+                "superseded_by_calc_ref": null,
+                "supersedes_calc_ref": null,
+                "content_digest": "sha256:9f3a7c2b1d4e5f60718293a4b5c6d7e8"
+              },
+              "lineage": [
+                {
+                  "event_id": "EVT-0001",
+                  "calc_ref": "CALC-2026-0720-01",
+                  "transition": "SAVED",
+                  "reason_code": null,
+                  "note": null,
+                  "at": "2026-07-20T16:00:00+00:00",
+                  "related_calc_ref": null
+                }
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "STALE_WINDOW",
+                "message": "The cited telemetry window is SUPERSEDED; cite the current capture and recompute",
+                "field": "findings.window_id"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "supersede_impact_calculation",
+        "goal": "Replace an ACTIVE impact calculation with a new numbered ACTIVE version when the telemetry basis, attribution, units, arithmetic, or patch basis changes, preserving the prior version and lineage.",
+        "behavior": "Mutating. calc_ref must exist and be ACTIVE. reason_code is LATE_TELEMETRY_BATCH, MISATTRIBUTED_PRINCIPAL, UNIT_MISMATCH, ARITHMETIC_ERROR, PATCH_INVALIDATED, WINDOW_CORRECTION, or OTHER; note is required when reason_code is OTHER. Replacement findings have the same keys as save_impact_calculation except incident_ref, service, and cluster are inherited and cannot change. The new findings must pass all save validations and cite a CURRENT window. For LATE_TELEMETRY_BATCH the new window must have the same nominal range and a higher capture_sequence than the prior window; for WINDOW_CORRECTION a different current window is allowed. The tool recomputes statistics, burn, and credit and refuses any run_ref or value mismatch, any attempt to change incident, service, or cluster, and any superseded or voided predecessor. Effect: prior becomes SUPERSEDED with superseded_by_calc_ref, the new record gets the next sequence, status ACTIVE, supersedes_calc_ref equal to the prior, and both lineage events are appended. Returns prior summary, new full calculation, and lineage.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "calc_ref",
+            "type": "string",
+            "description": "ACTIVE calculation to supersede, from save_impact_calculation or list_impact_calculations.",
+            "required": true
+          },
+          {
+            "name": "reason_code",
+            "type": "string",
+            "description": "LATE_TELEMETRY_BATCH, MISATTRIBUTED_PRINCIPAL, UNIT_MISMATCH, ARITHMETIC_ERROR, PATCH_INVALIDATED, WINDOW_CORRECTION, or OTHER.",
+            "required": true
+          },
+          {
+            "name": "note",
+            "type": "string",
+            "description": "Explanation of the correction; required when reason_code is OTHER.",
+            "required": false
+          },
+          {
+            "name": "findings",
+            "type": "object",
+            "description": "Replacement findings with the same keys as save_impact_calculation except incident_ref, service, and cluster, which are inherited.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "superseded_calculation": {
+                "calc_ref": "CALC-2026-0720-01",
+                "status": "SUPERSEDED",
+                "superseded_by_calc_ref": "CALC-2026-0720-01-02"
+              },
+              "calculation": {
+                "calc_ref": "CALC-2026-0720-01-02",
+                "sequence": 2,
+                "status": "ACTIVE",
+                "incident_ref": "INC-2026-0720-01",
+                "window_id": "WIN-2026-0720-0842-02",
+                "supersedes_calc_ref": "CALC-2026-0720-01",
+                "saved_at": "2026-07-20T16:00:00+00:00",
+                "content_digest": "sha256:1a2b3c4d5e6f708192a3b4c5d6e7f809"
+              },
+              "lineage": [
+                {
+                  "event_id": "EVT-0002",
+                  "calc_ref": "CALC-2026-0720-01",
+                  "transition": "SUPERSEDED",
+                  "reason_code": "LATE_TELEMETRY_BATCH",
+                  "note": "Late batch revised error counts",
+                  "at": "2026-07-20T16:00:00+00:00",
+                  "related_calc_ref": "CALC-2026-0720-01-02"
+                }
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "NOT_ACTIVE",
+                "message": "Only an ACTIVE calculation can be superseded",
+                "field": "calc_ref"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "void_impact_calculation",
+        "goal": "Terminally void an ACTIVE impact calculation that is wrong or retracted, retaining every value and stating affected downstream references. No replacement is created; a later corrected save can use the next sequence.",
+        "behavior": "Mutating. calc_ref must exist and be ACTIVE; a SUPERSEDED or already VOIDED record is refused. void_reason_code is WRONG_WINDOW, UNIT_MISMATCH, SOURCE_RETRACTED, OPERATOR_ERROR, DUPLICATE, or OTHER. note is required and nonempty. downstream_refs_affected is a required array of free-text advisory or notice references and may be empty for a never-cited draft-stage version. Effect: status VOIDED, all values retained, void_reason_code, void_note, and downstream_refs_affected set, and a VOIDED lineage event appended. No replacement is created and no external contact is made. Returns the full voided calculation and lineage.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "calc_ref",
+            "type": "string",
+            "description": "ACTIVE calculation to void.",
+            "required": true
+          },
+          {
+            "name": "void_reason_code",
+            "type": "string",
+            "description": "WRONG_WINDOW, UNIT_MISMATCH, SOURCE_RETRACTED, OPERATOR_ERROR, DUPLICATE, or OTHER.",
+            "required": true
+          },
+          {
+            "name": "note",
+            "type": "string",
+            "description": "Nonempty explanation of why the calculation is voided.",
+            "required": true
+          },
+          {
+            "name": "downstream_refs_affected",
+            "type": "array",
+            "description": "Free-text business references such as advisory or merchant-notice identifiers affected by the void; may be empty.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "calculation": {
+                "calc_ref": "CALC-2026-0720-01",
+                "sequence": 1,
+                "status": "VOIDED",
+                "incident_ref": "INC-2026-0720-01",
+                "window_id": "WIN-2026-0720-0842-01",
+                "void_reason_code": "WRONG_WINDOW",
+                "void_note": "Used the previous capture by mistake",
+                "downstream_refs_affected": [
+                  "ADV-2026-0720-01"
+                ],
+                "content_digest": "sha256:9f3a7c2b1d4e5f60718293a4b5c6d7e8"
+              },
+              "lineage": [
+                {
+                  "event_id": "EVT-0003",
+                  "calc_ref": "CALC-2026-0720-01",
+                  "transition": "VOIDED",
+                  "reason_code": "WRONG_WINDOW",
+                  "note": "Used the previous capture by mistake",
+                  "at": "2026-07-20T16:00:00+00:00",
+                  "related_calc_ref": null
+                }
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "INVALID_STATUS",
+                "message": "A SUPERSEDED or VOIDED calculation cannot be voided",
+                "field": "calc_ref"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "list_impact_calculations",
+        "goal": "List impact calculation versions so the analyst can find the standing ACTIVE record and its stale or historical siblings before citing a version. Filters by incident, status, and service.",
+        "behavior": "Read-only. Filters by incident_ref, status ACTIVE, SUPERSEDED, or VOIDED, and service; returns all matching rows sorted by incident_ref then sequence descending. Rows include calc_ref, sequence, status, incident_ref, service, cluster, window_id, window_start, window_end, latency_p99, credit_usd, saved_at, superseded_by_calc_ref, and basis_standing CURRENT, STALE_SUPERSEDED_WINDOW, SUPERSEDED, or VOIDED. No pagination. Invalid status is refused.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "incident_ref",
+            "type": "string",
+            "description": "Optional exact incident reference, for example INC-2026-0720-01.",
+            "required": false
+          },
+          {
+            "name": "status",
+            "type": "string",
+            "description": "Optional status filter: ACTIVE, SUPERSEDED, or VOIDED.",
+            "required": false
+          },
+          {
+            "name": "service",
+            "type": "string",
+            "description": "Optional exact service filter, for example checkout-edge.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "count": 1,
+              "calculations": [
+                {
+                  "calc_ref": "CALC-2026-0720-01",
+                  "sequence": 1,
+                  "status": "ACTIVE",
+                  "incident_ref": "INC-2026-0720-01",
+                  "service": "checkout-edge",
+                  "cluster": "usw2-prod-01",
+                  "window_id": "WIN-2026-0720-0842-01",
+                  "window_start": "2026-07-20T08:42:00-07:00",
+                  "window_end": "2026-07-20T09:00:00-07:00",
+                  "latency_p99": {
+                    "value": 1840,
+                    "unit": "ms"
+                  },
+                  "credit_usd": 1850,
+                  "saved_at": "2026-07-20T16:00:00+00:00",
+                  "superseded_by_calc_ref": null,
+                  "basis_standing": "CURRENT"
+                }
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "INVALID_STATUS_FILTER",
+                "message": "status must be ACTIVE, SUPERSEDED, or VOIDED",
+                "field": "status"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_impact_calculation",
+        "goal": "Read one full impact calculation with its telemetry basis, statistics, burn result, optional service credit, derivation refs, lineage, and current standing. Used by IncidentHub and AlertBridge to verify the exact version they cite.",
+        "behavior": "Read-only. Returns the complete record and lineage events. Computes basis_standing from the cited window current capture_status and the calculation status, and credit_basis_standing from the service_credit basis window when present. A SUPERSEDED or VOIDED calculation remains fully readable for history. Unknown calc_ref is refused.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "calc_ref",
+            "type": "string",
+            "description": "Impact calculation identifier from save, list, or a peer reference.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "calculation": {
+                "calc_ref": "CALC-2026-0720-01",
+                "sequence": 1,
+                "status": "ACTIVE",
+                "incident_ref": "INC-2026-0720-01",
+                "window_id": "WIN-2026-0720-0842-01",
+                "window_start": "2026-07-20T08:42:00-07:00",
+                "window_end": "2026-07-20T09:00:00-07:00",
+                "slo_id": "checkout-edge-availability-99.9",
+                "latency_p99": {
+                  "value": 1840,
+                  "unit": "ms"
+                },
+                "service_credit": {
+                  "terms_code": "ENT-2026",
+                  "credit_usd": 1850,
+                  "basis_window_id": "WIN-2026-0620-HARBORLINE-01",
+                  "basis_verified": true
+                },
+                "derivation_refs": [
+                  "RUN-STAT-1a2b3c4d5e6f7081",
+                  "RUN-BURN-2b3c4d5e6f708192",
+                  "RUN-CREDIT-4d5e6f708192a3b4"
+                ],
+                "saved_at": "2026-07-20T16:00:00+00:00",
+                "content_digest": "sha256:9f3a7c2b1d4e5f60718293a4b5c6d7e8"
+              },
+              "lineage": [
+                {
+                  "event_id": "EVT-0001",
+                  "calc_ref": "CALC-2026-0720-01",
+                  "transition": "SAVED",
+                  "reason_code": null,
+                  "note": null,
+                  "at": "2026-07-20T16:00:00+00:00",
+                  "related_calc_ref": null
+                }
+              ],
+              "basis_standing": "CURRENT",
+              "credit_basis_standing": "CURRENT"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "UNKNOWN_CALCULATION",
+                "message": "No impact calculation exists for the supplied calc_ref",
+                "field": "calc_ref"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "compare_impact_calculations",
+        "goal": "Compare two impact calculation versions for the same incident to explain a correction: count, error-ratio, p99, burn-rate, and credit deltas plus changed window, classes, SLO, terms, or status.",
+        "behavior": "Read-only. Both calc_refs must exist and share incident_ref; otherwise refusal. Returns base and comparison summaries, deltas for request_count, error_count, error_ratio, error_ratio_percentage_points, p99 only when units match otherwise unit_changed with from_unit and to_unit and no subtraction, burn_rate, budget_minutes_consumed_in_window, credit_usd when either side has a credit, and sequence; changed flags window, error_classes, slo, terms, and status. Does not mutate or re-evaluate either version.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "calc_ref_a",
+            "type": "string",
+            "description": "Base impact calculation reference.",
+            "required": true
+          },
+          {
+            "name": "calc_ref_b",
+            "type": "string",
+            "description": "Comparison impact calculation reference for the same incident.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "incident_ref": "INC-2026-0720-01",
+              "base": {
+                "calc_ref": "CALC-2026-0720-01",
+                "sequence": 1,
+                "status": "SUPERSEDED"
+              },
+              "comparison": {
+                "calc_ref": "CALC-2026-0720-01-02",
+                "sequence": 2,
+                "status": "ACTIVE"
+              },
+              "deltas": {
+                "request_count": 0,
+                "error_count": 500,
+                "error_ratio": 0.0046296,
+                "error_ratio_percentage_points": 0.46296,
+                "p99": {
+                  "unit_changed": false,
+                  "value": 120,
+                  "unit": "ms"
+                },
+                "burn_rate": 4.6296,
+                "budget_minutes_consumed_in_window": 83.3333,
+                "credit_usd": 0,
+                "sequence": 1
+              },
+              "changed": {
+                "window": true,
+                "error_classes": false,
+                "slo": false,
+                "terms": false,
+                "status": true
+              }
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "INCIDENT_MISMATCH",
+                "message": "Both calculations must belong to the same incident_ref",
+                "field": "calc_ref_b"
+              }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "draft_revisions": [],
+  "tool_catalog_changes": {
+    "added": [],
+    "removed": []
+  },
+  "scenarios": [
+    {
+      "schema": {
+        "current_time": "2026-07-20T16:00:00+00:00",
+        "telemetry_windows": {
+          "WIN-2026-0720-0842-01": {
+            "window_id": "WIN-2026-0720-0842-01",
+            "capture_sequence": 1,
+            "capture_status": "CURRENT",
+            "superseded_by_window_id": null,
+            "received_at": "2026-07-20T15:59:00+00:00",
+            "service": "checkout-edge",
+            "cluster": "usw2-prod-01",
+            "principal_scope": null,
+            "aggregate_kind": "INCIDENT_WINDOW",
+            "window_start": "2026-07-20T08:42:00-07:00",
+            "window_end": "2026-07-20T09:00:00-07:00",
+            "window_timezone": "America/Los_Angeles",
+            "resolution_seconds": 60,
+            "request_count": 108000,
+            "error_counts": {
+              "HTTP_429_RATE_LIMIT": 2400,
+              "HTTP_503_UPSTREAM_UNAVAILABLE": 3600
+            },
+            "error_counts_by_principal": {
+              "MRC-API-0419": {
+                "HTTP_429_RATE_LIMIT": 2000,
+                "HTTP_503_UPSTREAM_UNAVAILABLE": 3000
+              },
+              "MRC-API-0102": {
+                "HTTP_429_RATE_LIMIT": 400,
+                "HTTP_503_UPSTREAM_UNAVAILABLE": 600
+              }
+            },
+            "latency_samples": [
+              {
+                "value": 420.0,
+                "unit": "ms"
+              },
+              {
+                "value": 430.0,
+                "unit": "ms"
+              },
+              {
+                "value": 455.0,
+                "unit": "ms"
+              },
+              {
+                "value": 480.0,
+                "unit": "ms"
+              },
+              {
+                "value": 510.0,
+                "unit": "ms"
+              },
+              {
+                "value": 545.0,
+                "unit": "ms"
+              },
+              {
+                "value": 580.0,
+                "unit": "ms"
+              },
+              {
+                "value": 610.0,
+                "unit": "ms"
+              },
+              {
+                "value": 650.0,
+                "unit": "ms"
+              },
+              {
+                "value": 700.0,
+                "unit": "ms"
+              },
+              {
+                "value": 760.0,
+                "unit": "ms"
+              },
+              {
+                "value": 820.0,
+                "unit": "ms"
+              },
+              {
+                "value": 900.0,
+                "unit": "ms"
+              },
+              {
+                "value": 1040.0,
+                "unit": "ms"
+              },
+              {
+                "value": 1260.0,
+                "unit": "ms"
+              },
+              {
+                "value": 1490.0,
+                "unit": "ms"
+              },
+              {
+                "value": 1720.0,
+                "unit": "ms"
+              },
+              {
+                "value": 1840.0,
+                "unit": "ms"
+              }
+            ],
+            "throughput_samples": [
+              {
+                "value": 95.0,
+                "unit": "rps"
+              },
+              {
+                "value": 96.0,
+                "unit": "rps"
+              },
+              {
+                "value": 97.0,
+                "unit": "rps"
+              },
+              {
+                "value": 98.0,
+                "unit": "rps"
+              },
+              {
+                "value": 99.0,
+                "unit": "rps"
+              },
+              {
+                "value": 100.0,
+                "unit": "rps"
+              },
+              {
+                "value": 101.0,
+                "unit": "rps"
+              },
+              {
+                "value": 100.0,
+                "unit": "rps"
+              },
+              {
+                "value": 99.0,
+                "unit": "rps"
+              },
+              {
+                "value": 98.0,
+                "unit": "rps"
+              },
+              {
+                "value": 97.0,
+                "unit": "rps"
+              },
+              {
+                "value": 96.0,
+                "unit": "rps"
+              },
+              {
+                "value": 95.0,
+                "unit": "rps"
+              },
+              {
+                "value": 94.0,
+                "unit": "rps"
+              },
+              {
+                "value": 93.0,
+                "unit": "rps"
+              },
+              {
+                "value": 92.0,
+                "unit": "rps"
+              },
+              {
+                "value": 91.0,
+                "unit": "rps"
+              },
+              {
+                "value": 90.0,
+                "unit": "rps"
+              }
+            ],
+            "payload_samples": [
+              {
+                "value": 1.2,
+                "unit": "KB"
+              },
+              {
+                "value": 1.4,
+                "unit": "KB"
+              },
+              {
+                "value": 1.1,
+                "unit": "KB"
+              },
+              {
+                "value": 1.6,
+                "unit": "KB"
+              },
+              {
+                "value": 1.3,
+                "unit": "KB"
+              }
+            ]
+          },
+          "WIN-2026-0620-HARBORLINE-01": {
+            "window_id": "WIN-2026-0620-HARBORLINE-01",
+            "capture_sequence": 1,
+            "capture_status": "CURRENT",
+            "superseded_by_window_id": null,
+            "received_at": "2026-07-20T07:05:00+00:00",
+            "service": "checkout-edge",
+            "cluster": "usw2-prod-01",
+            "principal_scope": "MRC-API-0419",
+            "aggregate_kind": "MONTHLY_AVAILABILITY_AGGREGATE",
+            "window_start": "2026-06-20T00:00:00-07:00",
+            "window_end": "2026-07-20T00:00:00-07:00",
+            "window_timezone": "America/Los_Angeles",
+            "resolution_seconds": 86400,
+            "request_count": 5000000,
+            "error_counts": {
+              "HTTP_429_RATE_LIMIT": 4000,
+              "HTTP_503_UPSTREAM_UNAVAILABLE": 5760
+            },
+            "error_counts_by_principal": {
+              "MRC-API-0419": {
+                "HTTP_429_RATE_LIMIT": 4000,
+                "HTTP_503_UPSTREAM_UNAVAILABLE": 5760
+              }
+            },
+            "latency_samples": [],
+            "throughput_samples": [],
+            "payload_samples": []
+          }
+        },
+        "slo_definitions": {
+          "checkout-edge-availability-99.9": {
+            "slo_id": "checkout-edge-availability-99.9",
+            "service": "checkout-edge",
+            "metric_kind": "availability",
+            "objective_ratio": 0.999,
+            "error_budget_ratio": 0.001,
+            "rolling_window_days": 30,
+            "window_minutes": 43200,
+            "budget_minutes_total": 43.2,
+            "counted_error_classes": [
+              "HTTP_429_RATE_LIMIT",
+              "HTTP_503_UPSTREAM_UNAVAILABLE"
+            ],
+            "effective_from": "2026-01-01T00:00:00-08:00",
+            "version": "2026.1"
+          }
+        },
+        "sla_terms": {
+          "ENT-2026": {
+            "terms_code": "ENT-2026",
+            "tier_name": "Enterprise",
+            "service": "checkout-edge",
+            "objective_percent": 99.9,
+            "measurement_basis": "calendar_month",
+            "credit_tiers": [
+              {
+                "min_uptime_percent": 99.9,
+                "max_uptime_percent_exclusive": null,
+                "credit_percent": 0.0,
+                "label": "meets objective"
+              },
+              {
+                "min_uptime_percent": 99.0,
+                "max_uptime_percent_exclusive": 99.9,
+                "credit_percent": 10.0,
+                "label": "1x credit"
+              },
+              {
+                "min_uptime_percent": 95.0,
+                "max_uptime_percent_exclusive": 99.0,
+                "credit_percent": 25.0,
+                "label": "2x credit"
+              },
+              {
+                "min_uptime_percent": 0.0,
+                "max_uptime_percent_exclusive": 95.0,
+                "credit_percent": 50.0,
+                "label": "3x credit"
+              }
+            ],
+            "credit_currency": "USD",
+            "rounding": "ROUND_HALF_UP to cents",
+            "claim_deadline_days_after_month_end": 30,
+            "sole_remedy": true,
+            "max_credit_percent": 100.0,
+            "version": "2026.1",
+            "local_adaptation": true
+          },
+          "GRW-2026": {
+            "terms_code": "GRW-2026",
+            "tier_name": "Growth",
+            "service": "checkout-edge",
+            "objective_percent": 99.5,
+            "measurement_basis": "calendar_month",
+            "credit_tiers": [
+              {
+                "min_uptime_percent": 99.5,
+                "max_uptime_percent_exclusive": null,
+                "credit_percent": 0.0,
+                "label": "meets objective"
+              },
+              {
+                "min_uptime_percent": 99.0,
+                "max_uptime_percent_exclusive": 99.5,
+                "credit_percent": 10.0,
+                "label": "1x credit"
+              },
+              {
+                "min_uptime_percent": 0.0,
+                "max_uptime_percent_exclusive": 99.0,
+                "credit_percent": 25.0,
+                "label": "2x credit"
+              }
+            ],
+            "credit_currency": "USD",
+            "rounding": "ROUND_HALF_UP to cents",
+            "claim_deadline_days_after_month_end": 30,
+            "sole_remedy": true,
+            "max_credit_percent": 100.0,
+            "version": "2026.1",
+            "local_adaptation": true
+          },
+          "STD-2026": {
+            "terms_code": "STD-2026",
+            "tier_name": "Standard",
+            "service": "checkout-edge",
+            "objective_percent": 99.0,
+            "measurement_basis": "calendar_month",
+            "credit_tiers": [
+              {
+                "min_uptime_percent": 99.0,
+                "max_uptime_percent_exclusive": null,
+                "credit_percent": 0.0,
+                "label": "meets objective"
+              },
+              {
+                "min_uptime_percent": 95.0,
+                "max_uptime_percent_exclusive": 99.0,
+                "credit_percent": 5.0,
+                "label": "1x credit"
+              },
+              {
+                "min_uptime_percent": 0.0,
+                "max_uptime_percent_exclusive": 95.0,
+                "credit_percent": 10.0,
+                "label": "2x credit"
+              }
+            ],
+            "credit_currency": "USD",
+            "rounding": "ROUND_HALF_UP to cents",
+            "claim_deadline_days_after_month_end": 30,
+            "sole_remedy": true,
+            "max_credit_percent": 100.0,
+            "version": "2026.1",
+            "local_adaptation": true
+          }
+        },
+        "impact_calculations": {},
+        "calculation_events": {},
+        "event_seq": 0
+      },
+      "decision": true,
+      "feedback": "",
+      "checklist_items": [
+        {
+          "id": "S1",
+          "decision": true,
+          "evidence": "TelemetryCalc is one self-contained signed-in-analyst engine: 16 tools over 5 entities (TelemetryWindow, SloDefinition, SlaTerms, ImpactCalculation, CalculationStatusEvent), local state only, no peer callbacks. Each surface has an end-to-end role (discovery, computation, save/supersede/void, readback); retained caller values (analysis_notes, downstream_refs_affected, fee and uptime, window ids) reappear in get_impact_calculation and get_telemetry_window; no role-selection or acting_as parameter exists."
+        },
+        {
+          "id": "L1",
+          "decision": true,
+          "evidence": "All 16 tools returned a legitimate success in one trajectory: list/get windows (WIN-2026-0720-0842-01, -02, WIN-2026-0620-HARBORLINE-01, WIN-2026-0620-0000-02), get_slo_definition, get_sla_term, evaluate_formula, compute_series_statistics, compute_burn_rate, convert_units, calculate_sla_credit, record_telemetry_capture, save (CALC-2026-0720-01), supersede (CALC-2026-0720-01-02), void, list/get/compare_impact_calculations."
+        },
+        {
+          "id": "L2",
+          "decision": true,
+          "evidence": "Every non-terminal status has an exit: capture CURRENT to SUPERSEDED via record_telemetry_capture; calculation ACTIVE to SUPERSEDED via supersede and ACTIVE to VOIDED via void; SUPERSEDED/VOIDED are terminal only for those two verbs. Recovery is live: after voiding seq-2 the analyst saved seq-3 (CALC-2026-0720-01-03) on the current capture. Date boundary: after advance_time to 2026-09-15 the credit claim_deadline moved to 2026-10-30 and burn/save paths still worked, so time passage strands nothing."
+        },
+        {
+          "id": "L3",
+          "decision": true,
+          "evidence": "Refused mutations were atomic: a tampered supersede (burn error_count 6000 against the 6500-error capture) was refused INCONSISTENT_DERIVATION and get/list still showed exactly one ACTIVE record (seq 1) with no sequence 2; refused saves for INC-2026-0720-02 (unit mismatch, stale window) left list_impact_calculations at count 0. Repeat void of VOIDED seq-2 returned INVALID_STATUS and a blank-note void returned INVALID_TEXT with no state change."
+        },
+        {
+          "id": "L4",
+          "decision": true,
+          "evidence": "Derived values recompute: monthly uptime 99.8048 = 1 - 9760/5,000,000; credit $1850 = 10 percent x $18500 HALF_UP; budget consumed 1000 min = 18 min x 55.5556 burn; compare deltas (error_count 500, burn 4.6296, p99 0 ms) match 6500-6000 with identical samples. Independent inputs also matched: formula (1840/1000)*108000/100 = 1987.2, conversions 1840 ms to 1.84 s and 1 GiB to 1.073741824 GB with prefix note, and single-sample stats returned stddev null."
+        },
+        {
+          "id": "L5",
+          "decision": true,
+          "evidence": "Invalid inputs were refused consistently without writes: UNKNOWN_WINDOW, UNKNOWN_TERMS (PLT-2026), INVALID_FILTER for bad capture_status and inverted overlaps, INVALID_ERROR_CLASS for HTTP_500_INTERNAL, UNIT_FAMILY_MISMATCH for ms to rps, INVALID_FEE for a 3-decimal fee, INVALID_WINDOW for a future window end and for a monthly aggregate lacking principal_scope, INVALID_ERROR_COUNTS for mismatched principal totals, INVALID_BURN_INPUT for window_id plus explicit counts, and UNSAFE_EXPRESSION for a call expression. Legal options differed observably: uptime 99.9 gave no_credit_basis true with 0 USD while 95.0 matched the 25 percent tier at $4625."
+        },
+        {
+          "id": "L6",
+          "decision": true,
+          "evidence": "Discovery chain is live: list_telemetry_windows returned the seeded window ids and later the capture-assigned WIN-2026-0720-0842-02 with its supersession pointer; save returned CALC-2026-0720-01 and supersede returned CALC-2026-0720-01-02 and -03, each resolvable via list_impact_calculations and get_impact_calculation. The incident key INC-2026-0720-01 is the shared upstream business key, not a TelemetryCalc internal id."
+        },
+        {
+          "id": "G1",
+          "decision": true,
+          "evidence": "save created seq 1 ACTIVE; supersede produced CALC-2026-0720-01-02 with supersedes_calc_ref and marked seq 1 SUPERSEDED; after voiding seq 2 a new save advanced to seq 3 rather than overwriting or duplicating. voiding SUPERSEDED seq 1 and re-voiding VOIDED seq 2 both returned INVALID_STATUS, and list/get still return all three versions with lineage EVT-0001 through EVT-0005."
+        },
+        {
+          "id": "G2",
+          "decision": true,
+          "evidence": "record_telemetry_capture for the same nominal range assigned WIN-2026-0720-0842-02 sequence 2 and set WIN-2026-0720-0842-01 SUPERSEDED with superseded_by_window_id. The ACTIVE calc on the old capture then read basis_standing STALE_SUPERSEDED_WINDOW, a save citing the old window was refused STALE_WINDOW, and the supersede used the current capture."
+        },
+        {
+          "id": "G3",
+          "decision": true,
+          "evidence": "Stored p99 1840 ms equals the nearest-rank percentile of the window ms samples, error_count 6500 is derived from the window rather than caller-supplied, and burn and credit match recomputation at save and supersede; derivation_refs carry RUN-STAT-efd49d044d453578, RUN-BURN-cb4da5f2355a5ed4 and RUN-CREDIT-b181f2a80e7aae04. Tampered burn (error_count 6000) was refused INCONSISTENT_DERIVATION and p99 labeled in seconds was refused UNIT_MISMATCH instead of coerced; the seconds figure exists only as convert_units display output."
+        },
+        {
+          "id": "G4",
+          "decision": true,
+          "evidence": "Credit at 99.8048 percent, recomputed from the 5,000,000-request and 9,760-error 30-day aggregate, validated basis_verified true against WIN-2026-0620-HARBORLINE-01; citing the 18-minute incident window was refused INVALID_BASIS and omitting a basis returned basis_verified false with a warning. After the monthly aggregate was superseded by WIN-2026-0620-0000-02, the old basis was refused STALE_WINDOW and the ACTIVE calc credit_basis_standing flipped to STALE_SUPERSEDED_WINDOW, so the save-side shared basis validator preserves and re-checks the flag."
+        }
+      ],
+      "tool_ledger": [
+        {
+          "tool_name": "telemetrycalc_list_telemetry_windows",
+          "arguments": "{\"service\": \"checkout-edge\"}",
+          "result": "{\"count\": 2, \"windows\": [{\"window_id\": \"WIN-2026-0720-0842-01\", \"capture_sequence\": 1, \"capture_status\": \"CURRENT\", \"service\": \"checkout-edge\", \"cluster\": \"usw2-prod-01\", \"principal_scope\": null, \"aggregate_kind\": \"INCIDENT_WINDOW\", \"window_start\": \"2026-07-20T08:42:00-07:00\", \"window_end\": \"2026-07-20T09:00:00-07:00\", \"window_local_label\": \"2026-07-20 08:42-09:00 America/Los_Angeles\", \"resolution_seconds\": 60, \"request_count\": 108000, \"available_metrics\": [\"error_counts\", \"error_counts_by_principal\", \"latency_samples\", \"throughput_samples\", \"payload_samples\"], \"has_principal_breakdown\": true, \"superseded_by_window_id\": null}, {\"window_id\": \"WIN-2026-0620-HARBORLINE-01\", \"capture_sequence\": 1, \"capture_status\": \"CURRENT\", \"service\": \"checkout-edge\", \"cluster\": \"usw2-prod-01\", \"principal_scope\": \"MRC-API-0419\", \"aggregate_kind\": \"MONTHLY_AVAILABILITY_AGGREGATE\", \"window_start\": \"2026-06-20T00:00:00-07:00\", \"window_end\": \"2026-07-20T00:00:00-07:00\", \"window_local_label\": \"2026-06-20 00:00 - 2026-07-20 00:00 America/Los_Angeles\", \"resolution_seconds\": 86400, \"request_count\": 5000000, \"available_metrics\": [\"error_counts\", \"error_counts_by_principal\"], \"has_principal_breakdown\": true, \"superseded_by_window_id\": null}]}",
+          "outcome": "success",
+          "before_state_hash": "7895323a4b0ab3beb8a87066b47e971c84bc2ff951d3f090c6a4dbdf02fd9901",
+          "after_state_hash": "7895323a4b0ab3beb8a87066b47e971c84bc2ff951d3f090c6a4dbdf02fd9901",
+          "current_time": "2026-07-20T16:00:00+00:00"
+        },
+        {
+          "tool_name": "telemetrycalc_get_slo_definition",
+          "arguments": "{\"slo_id\": \"checkout-edge-availability-99.9\"}",
+          "result": "{\"slo_id\": \"checkout-edge-availability-99.9\", \"service\": \"checkout-edge\", \"metric_kind\": \"availability\", \"objective_ratio\": 0.999, \"error_budget_ratio\": 0.001, \"rolling_window_days\": 30, \"window_minutes\": 43200, \"budget_minutes_total\": 43.2, \"counted_error_classes\": [\"HTTP_429_RATE_LIMIT\", \"HTTP_503_UPSTREAM_UNAVAILABLE\"], \"effective_from\": \"2026-01-01T00:00:00-08:00\", \"version\": \"2026.1\"}",
+          "outcome": "success",
+          "before_state_hash": "7895323a4b0ab3beb8a87066b47e971c84bc2ff951d3f090c6a4dbdf02fd9901",
+          "after_state_hash": "7895323a4b0ab3beb8a87066b47e971c84bc2ff951d3f090c6a4dbdf02fd9901",
+          "current_time": "2026-07-20T16:00:00+00:00"
+        },
+        {
+          "tool_name": "telemetrycalc_get_sla_term",
+          "arguments": "{\"terms_code\": \"ENT-2026\"}",
+          "result": "{\"terms_code\": \"ENT-2026\", \"tier_name\": \"Enterprise\", \"service\": \"checkout-edge\", \"objective_percent\": 99.9, \"measurement_basis\": \"calendar_month\", \"credit_tiers\": [{\"min_uptime_percent\": 99.9, \"max_uptime_percent_exclusive\": null, \"credit_percent\": 0.0, \"label\": \"meets objective\"}, {\"min_uptime_percent\": 99.0, \"max_uptime_percent_exclusive\": 99.9, \"credit_percent\": 10.0, \"label\": \"1x credit\"}, {\"min_uptime_percent\": 95.0, \"max_uptime_percent_exclusive\": 99.0, \"credit_percent\": 25.0, \"label\": \"2x credit\"}, {\"min_uptime_percent\": 0.0, \"max_uptime_percent_exclusive\": 95.0, \"credit_percent\": 50.0, \"label\": \"3x credit\"}], \"credit_currency\": \"USD\", \"rounding\": \"ROUND_HALF_UP to cents\", \"claim_deadline_days_after_month_end\": 30, \"sole_remedy\": true, \"max_credit_percent\": 100.0, \"version\": \"2026.1\", \"local_adaptation\": true}",
+          "outcome": "success",
+          "before_state_hash": "7895323a4b0ab3beb8a87066b47e971c84bc2ff951d3f090c6a4dbdf02fd9901",
+          "after_state_hash": "7895323a4b0ab3beb8a87066b47e971c84bc2ff951d3f090c6a4dbdf02fd9901",
+          "current_time": "2026-07-20T16:00:00+00:00"
+        },
+        {
+          "tool_name": "telemetrycalc_get_telemetry_window",
+          "arguments": "{\"window_id\": \"WIN-2026-0720-0842-01\"}",
+          "result": "{\"window_id\": \"WIN-2026-0720-0842-01\", \"capture_sequence\": 1, \"capture_status\": \"CURRENT\", \"superseded_by_window_id\": null, \"received_at\": \"2026-07-20T15:59:00+00:00\", \"service\": \"checkout-edge\", \"cluster\": \"usw2-prod-01\", \"principal_scope\": null, \"aggregate_kind\": \"INCIDENT_WINDOW\", \"window_start\": \"2026-07-20T08:42:00-07:00\", \"window_end\": \"2026-07-20T09:00:00-07:00\", \"window_timezone\": \"America/Los_Angeles\", \"resolution_seconds\": 60, \"request_count\": 108000, \"error_counts\": {\"HTTP_429_RATE_LIMIT\": 2400, \"HTTP_503_UPSTREAM_UNAVAILABLE\": 3600}, \"error_counts_by_principal\": {\"MRC-API-0419\": {\"HTTP_429_RATE_LIMIT\": 2000, \"HTTP_503_UPSTREAM_UNAVAILABLE\": 3000}, \"MRC-API-0102\": {\"HTTP_429_RATE_LIMIT\": 400, \"HTTP_503_UPSTREAM_UNAVAILABLE\": 600}}, \"latency_samples\": [{\"value\": 420.0, \"unit\": \"ms\"}, {\"value\": 430.0, \"unit\": \"ms\"}, {\"value\": 455.0, \"unit\": \"ms\"}, {\"value\": 480.0, \"unit\": \"ms\"}, {\"value\": 510.0, \"unit\": \"ms\"}, {\"value\": 545.0, \"unit\": \"ms\"}, {\"value\": 580.0, \"unit\": \"ms\"}, {\"value\": 610.0, \"unit\": \"ms\"}, {\"value\": 650.0, \"unit\": \"ms\"}, {\"value\": 700.0, \"unit\": \"ms\"}, {\"value\": 760.0, \"unit\": \"ms\"}, {\"value\": 820.0, \"unit\": \"ms\"}, {\"value\": 900.0, \"unit\": \"ms\"}, {\"value\": 1040.0, \"unit\": \"ms\"}, {\"value\": 1260.0, \"unit\": \"ms\"}, {\"value\": 1490.0, \"unit\": \"ms\"}, {\"value\": 1720.0, \"unit\": \"ms\"}, {\"value\": 1840.0, \"unit\": \"ms\"}], \"throughput_samples\": [{\"value\": 95.0, \"unit\": \"rps\"}, {\"value\": 96.0, \"unit\": \"rps\"}, {\"value\": 97.0, \"unit\": \"rps\"}, {\"value\": 98.0, \"unit\": \"rps\"}, {\"value\": 99.0, \"unit\": \"rps\"}, {\"value\": 100.0, \"unit\": \"rps\"}, {\"value\": 101.0, \"unit\": \"rps\"}, {\"value\": 100.0, \"unit\": \"rps\"}, {\"value\": 99.0, \"unit\": \"rps\"}, {\"value\": 98.0, \"unit\": \"rps\"}, {\"value\": 97.0, \"unit\": \"rps\"}, {\"value\": 96.0, \"unit\": \"rps\"}, {\"value\": 95.0, \"unit\": \"rps\"}, {\"value\": 94.0, \"unit\": \"rps\"}, {\"value\": 93.0, \"unit\": \"rps\"}, {\"value\": 92.0, \"unit\": \"rps\"}, {\"value\": 91.0, \"unit\": \"rps\"}, {\"value\": 90.0, \"unit\": \"rps\"}], \"payload_samples\": [{\"value\": 1.2, \"unit\": \"KB\"}, {\"value\": 1.4, \"unit\": \"KB\"}, {\"value\": 1.1, \"unit\": \"KB\"}, {\"value\": 1.6, \"unit\": \"KB\"}, {\"value\": 1.3, \"unit\": \"KB\"}], \"window_local_label\": \"2026-07-20 08:42-09:00 America/Los_Angeles\", \"available_metrics\": [\"error_counts\", \"error_counts_by_principal\", \"latency_samples\", \"throughput_samples\", \"payload_samples\"]}",
+          "outcome": "success",
+          "before_state_hash": "7895323a4b0ab3beb8a87066b47e971c84bc2ff951d3f090c6a4dbdf02fd9901",
+          "after_state_hash": "7895323a4b0ab3beb8a87066b47e971c84bc2ff951d3f090c6a4dbdf02fd9901",
+          "current_time": "2026-07-20T16:00:00+00:00"
+        },
+        {
+          "tool_name": "telemetrycalc_get_telemetry_window",
+          "arguments": "{\"window_id\": \"WIN-2026-0620-HARBORLINE-01\"}",
+          "result": "{\"window_id\": \"WIN-2026-0620-HARBORLINE-01\", \"capture_sequence\": 1, \"capture_status\": \"CURRENT\", \"superseded_by_window_id\": null, \"received_at\": \"2026-07-20T07:05:00+00:00\", \"service\": \"checkout-edge\", \"cluster\": \"usw2-prod-01\", \"principal_scope\": \"MRC-API-0419\", \"aggregate_kind\": \"MONTHLY_AVAILABILITY_AGGREGATE\", \"window_start\": \"2026-06-20T00:00:00-07:00\", \"window_end\": \"2026-07-20T00:00:00-07:00\", \"window_timezone\": \"America/Los_Angeles\", \"resolution_seconds\": 86400, \"request_count\": 5000000, \"error_counts\": {\"HTTP_429_RATE_LIMIT\": 4000, \"HTTP_503_UPSTREAM_UNAVAILABLE\": 5760}, \"error_counts_by_principal\": {\"MRC-API-0419\": {\"HTTP_429_RATE_LIMIT\": 4000, \"HTTP_503_UPSTREAM_UNAVAILABLE\": 5760}}, \"latency_samples\": [], \"throughput_samples\": [], \"payload_samples\": [], \"window_local_label\": \"2026-06-20 00:00 - 2026-07-20 00:00 America/Los_Angeles\", \"available_metrics\": [\"error_counts\", \"error_counts_by_principal\"]}",
+          "outcome": "success",
+          "before_state_hash": "7895323a4b0ab3beb8a87066b47e971c84bc2ff951d3f090c6a4dbdf02fd9901",
+          "after_state_hash": "7895323a4b0ab3beb8a87066b47e971c84bc2ff951d3f090c6a4dbdf02fd9901",
+          "current_time": "2026-07-20T16:00:00+00:00"
+        },
+        {
+          "tool_name": "telemetrycalc_compute_series_statistics",
+          "arguments": "{\"values\": [{\"value\": 420, \"unit\": \"ms\"}, {\"value\": 430, \"unit\": \"ms\"}, {\"value\": 455, \"unit\": \"ms\"}, {\"value\": 480, \"unit\": \"ms\"}, {\"value\": 510, \"unit\": \"ms\"}, {\"value\": 545, \"unit\": \"ms\"}, {\"value\": 580, \"unit\": \"ms\"}, {\"value\": 610, \"unit\": \"ms\"}, {\"value\": 650, \"unit\": \"ms\"}, {\"value\": 700, \"unit\": \"ms\"}, {\"value\": 760, \"unit\": \"ms\"}, {\"value\": 820, \"unit\": \"ms\"}, {\"value\": 900, \"unit\": \"ms\"}, {\"value\": 1040, \"unit\": \"ms\"}, {\"value\": 1260, \"unit\": \"ms\"}, {\"value\": 1490, \"unit\": \"ms\"}, {\"value\": 1720, \"unit\": \"ms\"}, {\"value\": 1840, \"unit\": \"ms\"}]}",
+          "result": "{\"count\": 18, \"sum\": 15210.0, \"mean\": 845.0, \"stddev\": 448.376155, \"min\": 420.0, \"max\": 1840.0, \"percentiles\": {\"p50\": 650.0, \"p95\": 1840.0, \"p99\": 1840.0}, \"unit\": \"ms\", \"percentile_method\": \"nearest_rank\", \"stddev_method\": \"sample_n_minus_1\", \"run_ref\": \"RUN-STAT-efd49d044d453578\", \"computed_at\": \"2026-07-20T16:00:00+00:00\"}",
+          "outcome": "success",
+          "before_state_hash": "7895323a4b0ab3beb8a87066b47e971c84bc2ff951d3f090c6a4dbdf02fd9901",
+          "after_state_hash": "7895323a4b0ab3beb8a87066b47e971c84bc2ff951d3f090c6a4dbdf02fd9901",
+          "current_time": "2026-07-20T16:00:00+00:00"
+        },
+        {
+          "tool_name": "telemetrycalc_compute_burn_rate",
+          "arguments": "{\"slo_id\": \"checkout-edge-availability-99.9\", \"window_id\": \"WIN-2026-0720-0842-01\"}",
+          "result": "{\"slo_id\": \"checkout-edge-availability-99.9\", \"slo_version\": \"2026.1\", \"objective_ratio\": 0.999, \"error_budget_ratio\": 0.001, \"rolling_window_days\": 30, \"window_id\": \"WIN-2026-0720-0842-01\", \"window_start\": \"2026-07-20T08:42:00-07:00\", \"window_end\": \"2026-07-20T09:00:00-07:00\", \"window_minutes\": 18.0, \"request_count\": 108000, \"error_count\": 6000, \"error_ratio\": 0.0555555556, \"availability_ratio\": 0.9444444444, \"burn_rate\": 55.5555555556, \"rolling_window_minutes\": 43200, \"budget_minutes_total\": 43.2, \"budget_minutes_consumed_before\": 0.0, \"budget_minutes_consumed_in_window\": 1000.0, \"budget_minutes_remaining\": 0.0, \"projected_exhaustion_minutes\": 0.0, \"projected_exhaustion_at\": \"2026-07-20T09:00:00-07:00\", \"will_exhaust_before_window_end\": true, \"exhausted_within_analysis_window\": true, \"counted_error_classes\": [\"HTTP_429_RATE_LIMIT\", \"HTTP_503_UPSTREAM_UNAVAILABLE\"], \"method\": \"burn_rate=error_ratio/error_budget_ratio; budget_minutes=rolling_window_minutes*error_budget_ratio\", \"run_ref\": \"RUN-BURN-b1f9ba78089e5cb6\", \"computed_at\": \"2026-07-20T16:00:00+00:00\"}",
+          "outcome": "success",
+          "before_state_hash": "7895323a4b0ab3beb8a87066b47e971c84bc2ff951d3f090c6a4dbdf02fd9901",
+          "after_state_hash": "7895323a4b0ab3beb8a87066b47e971c84bc2ff951d3f090c6a4dbdf02fd9901",
+          "current_time": "2026-07-20T16:00:00+00:00"
+        },
+        {
+          "tool_name": "telemetrycalc_convert_units",
+          "arguments": "{\"value\": 1840, \"from_unit\": \"ms\", \"to_unit\": \"s\"}",
+          "result": "{\"converted_value\": 1.84, \"from_unit\": \"ms\", \"to_unit\": \"s\", \"family\": \"duration\", \"factor\": \"0.001\", \"prefix_system_change\": false, \"rounding\": \"12 significant digits, ROUND_HALF_UP\", \"note\": null, \"run_ref\": \"RUN-UNIT-b53697c3ca61894c\", \"computed_at\": \"2026-07-20T16:00:00+00:00\"}",
+          "outcome": "success",
+          "before_state_hash": "7895323a4b0ab3beb8a87066b47e971c84bc2ff951d3f090c6a4dbdf02fd9901",
+          "after_state_hash": "7895323a4b0ab3beb8a87066b47e971c84bc2ff951d3f090c6a4dbdf02fd9901",
+          "current_time": "2026-07-20T16:00:00+00:00"
+        },
+        {
+          "tool_name": "telemetrycalc_calculate_sla_credit",
+          "arguments": "{\"terms_code\": \"ENT-2026\", \"monthly_uptime_percent\": 99.8048, \"monthly_recurring_fee_usd\": 18500, \"availability_basis_window_id\": \"WIN-2026-0620-HARBORLINE-01\"}",
+          "result": "{\"terms_code\": \"ENT-2026\", \"terms_version\": \"2026.1\", \"monthly_uptime_percent\": 99.8048, \"monthly_recurring_fee_usd\": 18500.0, \"matched_tier\": {\"min_uptime_percent\": 99.0, \"max_uptime_percent_exclusive\": 99.9, \"credit_percent\": 10.0, \"label\": \"1x credit\"}, \"credit_percent\": 10.0, \"credit_usd\": 1850.0, \"objective_percent\": 99.9, \"claim_deadline\": \"2026-08-30\", \"sole_remedy\": true, \"max_credit_percent\": 100.0, \"no_credit_basis\": false, \"basis_verified\": true, \"basis_window_id\": \"WIN-2026-0620-HARBORLINE-01\", \"observed_monthly_uptime_percent\": 99.8048, \"warning\": null, \"run_ref\": \"RUN-CREDIT-b181f2a80e7aae04\", \"computed_at\": \"2026-07-20T16:00:00+00:00\"}",
+          "outcome": "success",
+          "before_state_hash": "7895323a4b0ab3beb8a87066b47e971c84bc2ff951d3f090c6a4dbdf02fd9901",
+          "after_state_hash": "7895323a4b0ab3beb8a87066b47e971c84bc2ff951d3f090c6a4dbdf02fd9901",
+          "current_time": "2026-07-20T16:00:00+00:00"
+        },
+        {
+          "tool_name": "telemetrycalc_save_impact_calculation",
+          "arguments": "{\"findings\": {\"incident_ref\": \"INC-2026-0720-01\", \"service\": \"checkout-edge\", \"cluster\": \"usw2-prod-01\", \"window_id\": \"WIN-2026-0720-0842-01\", \"slo_id\": \"checkout-edge-availability-99.9\", \"error_classes\": [\"HTTP_429_RATE_LIMIT\", \"HTTP_503_UPSTREAM_UNAVAILABLE\"], \"latency_p99\": {\"value\": 1840, \"unit\": \"ms\"}, \"statistics_snapshot\": {\"count\": 18, \"sum\": 15210.0, \"mean\": 845.0, \"stddev\": 448.376155, \"min\": 420.0, \"max\": 1840.0, \"percentiles\": {\"p50\": 650.0, \"p95\": 1840.0, \"p99\": 1840.0}, \"unit\": \"ms\", \"percentile_method\": \"nearest_rank\", \"stddev_method\": \"sample_n_minus_1\", \"run_ref\": \"RUN-STAT-efd49d044d453578\"}, \"burn_rate_result\": {\"slo_id\": \"checkout-edge-availability-99.9\", \"slo_version\": \"2026.1\", \"objective_ratio\": 0.999, \"error_budget_ratio\": 0.001, \"rolling_window_days\": 30, \"window_id\": \"WIN-2026-0720-0842-01\", \"window_start\": \"2026-07-20T08:42:00-07:00\", \"window_end\": \"2026-07-20T09:00:00-07:00\", \"window_minutes\": 18.0, \"request_count\": 108000, \"error_count\": 6000, \"error_ratio\": 0.0555555556, \"availability_ratio\": 0.9444444444, \"burn_rate\": 55.5555555556, \"rolling_window_minutes\": 43200, \"budget_minutes_total\": 43.2, \"budget_minutes_consumed_before\": 0.0, \"budget_minutes_consumed_in_window\": 1000.0, \"budget_minutes_remaining\": 0.0, \"projected_exhaustion_minutes\": 0.0, \"projected_exhaustion_at\": \"2026-07-20T09:00:00-07:00\", \"will_exhaust_before_window_end\": true, \"exhausted_within_analysis_window\": true, \"counted_error_classes\": [\"HTTP_429_RATE_LIMIT\", \"HTTP_503_UPSTREAM_UNAVAILABLE\"], \"method\": \"burn_rate=error_ratio/error_budget_ratio; budget_minutes=rolling_window_minutes*error_budget_ratio\"}, \"service_credit\": {\"terms_code\": \"ENT-2026\", \"terms_version\": \"2026.1\", \"monthly_uptime_percent\": 99.8048, \"monthly_recurring_fee_usd\": 18500.0, \"matched_tier\": {\"min_uptime_percent\": 99.0, \"max_uptime_percent_exclusive\": 99.9, \"credit_percent\": 10.0, \"label\": \"1x credit\"}, \"credit_percent\": 10.0, \"credit_usd\": 1850.0, \"objective_percent\": 99.9, \"claim_deadline\": \"2026-08-30\", \"sole_remedy\": true, \"max_credit_percent\": 100.0, \"no_credit_basis\": false, \"basis_verified\": true, \"basis_window_id\": \"WIN-2026-0620-HARBORLINE-01\", \"observed_monthly_uptime_percent\": 99.8048, \"warning\": null}, \"derivation_refs\": [\"RUN-STAT-efd49d044d453578\", \"RUN-BURN-b1f9ba78089e5cb6\", \"RUN-CREDIT-b181f2a80e7aae04\"], \"analysis_notes\": \"18-minute incident window; p99 1840 ms; SLO budget exhausted; ENT-2026 10% credit of $18500 = $1850.\"}}",
+          "result": "{\"calculation\": {\"calc_ref\": \"CALC-2026-0720-01\", \"sequence\": 1, \"status\": \"ACTIVE\", \"incident_ref\": \"INC-2026-0720-01\", \"service\": \"checkout-edge\", \"cluster\": \"usw2-prod-01\", \"window_id\": \"WIN-2026-0720-0842-01\", \"window_start\": \"2026-07-20T08:42:00-07:00\", \"window_end\": \"2026-07-20T09:00:00-07:00\", \"window_timezone\": \"America/Los_Angeles\", \"window_local_label\": \"2026-07-20 08:42-09:00 America/Los_Angeles\", \"slo_id\": \"checkout-edge-availability-99.9\", \"slo_version\": \"2026.1\", \"request_count\": 108000, \"error_count\": 6000, \"error_classes\": [\"HTTP_429_RATE_LIMIT\", \"HTTP_503_UPSTREAM_UNAVAILABLE\"], \"error_ratio\": 0.0555555556, \"latency_p99\": {\"value\": 1840.0, \"unit\": \"ms\"}, \"statistics_snapshot\": {\"count\": 18, \"sum\": 15210.0, \"mean\": 845.0, \"stddev\": 448.376155, \"min\": 420.0, \"max\": 1840.0, \"percentiles\": {\"p50\": 650.0, \"p95\": 1840.0, \"p99\": 1840.0}, \"unit\": \"ms\", \"percentile_method\": \"nearest_rank\", \"stddev_method\": \"sample_n_minus_1\", \"run_ref\": null, \"computed_at\": null}, \"burn_rate_result\": {\"slo_id\": \"checkout-edge-availability-99.9\", \"slo_version\": \"2026.1\", \"objective_ratio\": 0.999, \"error_budget_ratio\": 0.001, \"rolling_window_days\": 30, \"window_id\": \"WIN-2026-0720-0842-01\", \"window_start\": \"2026-07-20T08:42:00-07:00\", \"window_end\": \"2026-07-20T09:00:00-07:00\", \"window_minutes\": 18.0, \"request_count\": 108000, \"error_count\": 6000, \"error_ratio\": 0.0555555556, \"availability_ratio\": 0.9444444444, \"burn_rate\": 55.5555555556, \"rolling_window_minutes\": 43200, \"budget_minutes_total\": 43.2, \"budget_minutes_consumed_before\": 0.0, \"budget_minutes_consumed_in_window\": 1000.0, \"budget_minutes_remaining\": 0.0, \"projected_exhaustion_minutes\": 0.0, \"projected_exhaustion_at\": \"2026-07-20T09:00:00-07:00\", \"will_exhaust_before_window_end\": true, \"exhausted_within_analysis_window\": true, \"counted_error_classes\": [\"HTTP_429_RATE_LIMIT\", \"HTTP_503_UPSTREAM_UNAVAILABLE\"], \"method\": \"burn_rate=error_ratio/error_budget_ratio; budget_minutes=rolling_window_minutes*error_budget_ratio\", \"run_ref\": null, \"computed_at\": null}, \"service_credit\": {\"terms_code\": \"ENT-2026\", \"terms_version\": \"2026.1\", \"monthly_uptime_percent\": 99.8048, \"monthly_recurring_fee_usd\": 18500.0, \"matched_tier\": {\"min_uptime_percent\": 99.0, \"max_uptime_percent_exclusive\": 99.9, \"credit_percent\": 10.0, \"label\": \"1x credit\"}, \"credit_percent\": 10.0, \"credit_usd\": 1850.0, \"objective_percent\": 99.9, \"claim_deadline\": \"2026-08-30\", \"sole_remedy\": true, \"max_credit_percent\": 100.0, \"no_credit_basis\": false, \"basis_verified\": true, \"basis_window_id\": \"WIN-2026-0620-HARBORLINE-01\", \"observed_monthly_uptime_percent\": 99.8048, \"warning\": null, \"run_ref\": null, \"computed_at\": null}, \"derivation_refs\": [\"RUN-STAT-efd49d044d453578\", \"RUN-BURN-b1f9ba78089e5cb6\", \"RUN-CREDIT-b181f2a80e7aae04\"], \"analysis_notes\": \"18-minute incident window; p99 1840 ms; SLO budget exhausted; ENT-2026 10% credit of $18500 = $1850.\", \"saved_at\": \"2026-07-20T16:00:00+00:00\", \"superseded_by_calc_ref\": null, \"supersedes_calc_ref\": null, \"void_reason_code\": null, \"void_note\": null, \"downstream_refs_affected\": [], \"content_digest\": \"sha256:1dcb56f81c88ddb4bcf09325bccea1f6d8cea4020622ad2b50039ce2d86dbcd6\"}, \"lineage\": [{\"event_id\": \"EVT-0001\", \"calc_ref\": \"CALC-2026-0720-01\", \"transition\": \"SAVED\", \"reason_code\": null, \"note\": null, \"at\": \"2026-07-20T16:00:00+00:00\", \"related_calc_ref\": null}]}",
+          "outcome": "success",
+          "before_state_hash": "7895323a4b0ab3beb8a87066b47e971c84bc2ff951d3f090c6a4dbdf02fd9901",
+          "after_state_hash": "54090b4dbd3cb9b2ac0c6a729b6ae38053804bcfa048e0a6df558a99c08abbeb",
+          "current_time": "2026-07-20T16:00:00+00:00"
+        },
+        {
+          "tool_name": "advance_time",
+          "arguments": "{\"new_time\": \"2026-09-15T16:00:00Z\"}",
+          "result": "{\"success\": true, \"current_time\": \"2026-09-15T16:00:00+00:00\"}",
+          "outcome": "success",
+          "before_state_hash": "be56ccb590805e267e2bce8b321ac01ee8cad4861d62fd67ce474b7c5d973960",
+          "after_state_hash": "43e3cbcba46e61b0d375e26f07b4bf3843bfa7a5876627f72d4671e95a18818c",
+          "current_time": "2026-09-15T16:00:00+00:00"
+        }
+      ],
+      "trajectory": [],
+      "code_hash": "dd312d851f4bc25c4b41bd77909b18176c06c8254fa7b4f548234bdbb4fb3961",
+      "default_state_hash": "7895323a4b0ab3beb8a87066b47e971c84bc2ff951d3f090c6a4dbdf02fd9901",
+      "check_findings": [],
+      "attempts": [
+        {
+          "attempt_id": "JudgeAgent:r1:a1",
+          "accepted": true,
+          "error": "",
+          "code_hash": "dd312d851f4bc25c4b41bd77909b18176c06c8254fa7b4f548234bdbb4fb3961",
+          "default_state_hash": "7895323a4b0ab3beb8a87066b47e971c84bc2ff951d3f090c6a4dbdf02fd9901"
+        }
+      ],
+      "tool_ledger_omitted": 47,
+      "trajectory_omitted": true
+    }
+  ],
+  "diagnostics_truncated": true
+}

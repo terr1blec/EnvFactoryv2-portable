@@ -1,0 +1,1306 @@
+{
+  "name": "ChartVault",
+  "description": "The attending nephrologist's chart, guideline-search and care-memory console at Cascade Valley Specialty Clinic in Portland (America/Los_Angeles, PDT UTC-7, 08:00-18:00 local Mon-Fri). It serves Elena Vance (PAT-2026-0418) through a chart graph, a seeded clinical guideline and formulary corpus, append-only notes, versioned care digests and the clinical review lifecycle.",
+  "domain": "health",
+  "entities": [
+    {
+      "name": "PatientChart",
+      "role": "Chart of record for the one seeded patient; supplies demographics, payer, care team and lab-history node references used by decisions, digests and searches.",
+      "visibility": "direct",
+      "lifecycle": "Seeded once at 2026-07-20T16:00:00Z (09:00-07:00); read by get_patient_chart and joined into reviews, notes and digests. No tool edits demographics or lab history; the historical and current lab facts live in ClinicalNode records.",
+      "fields": [
+        {
+          "name": "patient_id",
+          "type": "string",
+          "description": "Fixed chart identifier: PAT-2026-0418."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Patient name: Elena Vance."
+        },
+        {
+          "name": "sex",
+          "type": "string",
+          "description": "Recorded sex: F, mapping to FHIR gender female."
+        },
+        {
+          "name": "birth_date",
+          "type": "string",
+          "description": "Date of birth: 1958-03-14; age 68 at opening is computed from this date and current_time."
+        },
+        {
+          "name": "height_cm",
+          "type": "number",
+          "description": "Height in cm: 162.0."
+        },
+        {
+          "name": "actual_body_weight_kg",
+          "type": "number",
+          "description": "Actual body weight in kg: 64.0."
+        },
+        {
+          "name": "payer_plan",
+          "type": "string",
+          "description": "Commercial payer plan: PLN-PAC-PPO26."
+        },
+        {
+          "name": "member_id",
+          "type": "string",
+          "description": "Payer member identifier: MBR-884120."
+        },
+        {
+          "name": "attending_nephrologist",
+          "type": "string",
+          "description": "Attending nephrologist and sole signed-in operator: PRV-NEPH-104."
+        },
+        {
+          "name": "clinical_pharmacist",
+          "type": "string",
+          "description": "Clinical pharmacist referenced by the care team: PRV-PHARM-208."
+        },
+        {
+          "name": "lab_result_node_ids",
+          "type": "array",
+          "description": "IDs of seeded lab_result ClinicalNodes: LAB-CR-2026-04-10, LAB-SPEC-2026-0720-A and LAB-SPEC-2026-0720-B."
+        }
+      ]
+    },
+    {
+      "name": "ClinicalNode",
+      "role": "One node in the patient's clinical graph; problems, allergies, medications, lab results, providers and the patient node provide the facts searched and related by the chart.",
+      "visibility": "direct",
+      "lifecycle": "Seeded and read by search_clinical_nodes, get_clinical_relations and get_patient_chart. No create, update or delete tool exists. Lab_result nodes are immutable recorded facts; their final status records chart filing, not LabWorkspace reportability.",
+      "fields": [
+        {
+          "name": "node_id",
+          "type": "string",
+          "description": "Stable local ID: patient node PAT-2026-0418; problems PRB-AF, PRB-CKD3, PRB-HTN; allergies ALG-PCN, ALG-APIX; medication MED-APIXABAN; labs LAB-CR-2026-04-10, LAB-SPEC-2026-0720-A, LAB-SPEC-2026-0720-B; providers PRV-NEPH-104, PRV-PHARM-208."
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "Closed set: patient, problem, allergy, medication, lab_result, provider."
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "description": "Human-readable node label."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "For problem: active or resolved; for allergy and medication: active or inactive; for patient and provider: active; for lab_result: final."
+        },
+        {
+          "name": "codes",
+          "type": "array",
+          "description": "Array of objects {system, code, display}: ICD-10-CM for problems (I48.91, N18.30, I10), LOINC for labs (2160-0 creatinine, 2823-3 potassium), otherwise empty where a verified code is not seeded."
+        },
+        {
+          "name": "attributes",
+          "type": "object",
+          "description": "Kind-specific. Lab_result: {specimen_id|null, collection_date, creatinine_mg_dl, potassium_meq_l, hemolysis_flag, qc_note}. Allergy: {criticality, reaction, verification_status, note}. Medication: {route, frequency, standard_strength}. Provider: {specialty}."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "ISO-8601 chart recording timestamp with America/Los_Angeles offset."
+        }
+      ]
+    },
+    {
+      "name": "ClinicalRelation",
+      "role": "Directed graph edge that makes the allergy and contraindication screen and medication-to-lab monitoring walkable from a chart node.",
+      "visibility": "direct",
+      "lifecycle": "Seeded and read by get_clinical_relations. Relations are never edited. The closed relation vocabulary supports has_problem, has_allergy, takes_medication, contraindicated_with, interacts_with, documented_by and monitored_by_lab; seeded edges connect the patient to problems, allergies, apixaban and providers, and connect apixaban and CKD to creatinine specimens.",
+      "fields": [
+        {
+          "name": "relation_id",
+          "type": "string",
+          "description": "Stable edge identifier."
+        },
+        {
+          "name": "from_node",
+          "type": "string",
+          "description": "Source ClinicalNode node_id."
+        },
+        {
+          "name": "to_node",
+          "type": "string",
+          "description": "Target ClinicalNode node_id."
+        },
+        {
+          "name": "relation_type",
+          "type": "string",
+          "description": "Closed set: has_problem, has_allergy, takes_medication, contraindicated_with, interacts_with, documented_by, monitored_by_lab."
+        },
+        {
+          "name": "severity",
+          "type": "string",
+          "description": "Allergy or contraindication severity when applicable; otherwise null."
+        },
+        {
+          "name": "evidence_date",
+          "type": "string",
+          "description": "Date of the supporting chart evidence in YYYY-MM-DD form."
+        },
+        {
+          "name": "source_citation",
+          "type": "string",
+          "description": "Short source label, such as a chart problem list entry or a monograph doc_id."
+        }
+      ]
+    },
+    {
+      "name": "GuidelineDocument",
+      "role": "Seeded clinical practice guideline, consensus statement or formulary monograph whose addressable sections are the retrieval unit for evidence search.",
+      "visibility": "direct",
+      "lifecycle": "Static reference corpus seeded at startup; searched by search_clinical_guidelines and read in full by get_guideline_section. No operator writes. The 13 documents are GD-AF-ACC-AHA-2023, GD-AF-ESC-2024, GD-AF-AHA-2019, GD-CKD-KDIGO-2024, GD-BP-KDIGO-2021, GD-K-KDIGO-2020, GD-BLEED-ACC-2020, MONO-APIXABAN, MONO-WARFARIN, MONO-RIVAROXABAN, MONO-ENOXAPARIN, MONO-PATIROMER and MONO-BEERS-2023.",
+      "fields": [
+        {
+          "name": "doc_id",
+          "type": "string",
+          "description": "Stable corpus identifier, e.g. MONO-APIXABAN."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Full document title."
+        },
+        {
+          "name": "issuing_body",
+          "type": "string",
+          "description": "Issuing organization or manufacturer."
+        },
+        {
+          "name": "publication_year",
+          "type": "integer",
+          "description": "Publication or current-label year used in citations."
+        },
+        {
+          "name": "version",
+          "type": "string",
+          "description": "Corpus version label for the seeded document."
+        },
+        {
+          "name": "doc_type",
+          "type": "string",
+          "description": "Closed set: clinical_practice_guideline, formulary_monograph, consensus_statement."
+        },
+        {
+          "name": "keywords",
+          "type": "array",
+          "description": "Indexed search keywords for the document."
+        },
+        {
+          "name": "sections",
+          "type": "array",
+          "description": "Array of objects {section_id, heading, body}. MONO-APIXABAN sections contain the exact strings age >= 80, weight <= 60.0 kg, serum_creatinine >= 1.5 mg/dL, 2.5 mg BID, 5.0 mg BID and CrCl < 30.0 mL/min, plus a payer-policy quotation of monthly WAC $540.00 and PLM-PAC-PPO26 Tier-3 20 percent copay capped at $75.00 per 30-day fill. ChartVault quotes these; it does not compute clearance, dose or copay."
+        }
+      ]
+    },
+    {
+      "name": "CareNote",
+      "role": "Append-only narrative memory on the patient chart; carries progress, lab-review, consult, escalation and correction context for later reads and digest narratives.",
+      "visibility": "direct",
+      "lifecycle": "Created by append_care_note; never edited or deleted. At opening no notes exist. Read by list_care_notes and included in compile_care_digest's narrative section.",
+      "fields": [
+        {
+          "name": "note_id",
+          "type": "string",
+          "description": "Generated note identifier in NOTE-YYYY-MM-DD-NNN form."
+        },
+        {
+          "name": "patient_id",
+          "type": "string",
+          "description": "Patient the note belongs to."
+        },
+        {
+          "name": "author",
+          "type": "string",
+          "description": "Always PRV-NEPH-104, derived from the signed-in operator."
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "Closed set: progress, lab_review, consult_reply, escalation, correction."
+        },
+        {
+          "name": "text",
+          "type": "string",
+          "description": "Non-empty narrative text."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "America/Los_Angeles offset timestamp at append time."
+        },
+        {
+          "name": "references",
+          "type": "array",
+          "description": "Opaque local or external case references supplied by the caller and stored verbatim, such as a review_id, specimen id or peer assessment version."
+        }
+      ]
+    },
+    {
+      "name": "CareDigest",
+      "role": "Immutable versioned longitudinal care memory for the patient, compiled against one clinical review and cited by closure.",
+      "visibility": "direct",
+      "lifecycle": "Created by compile_care_digest only while its review is open. Each call creates the next digest_version per patient, sets supersedes to the previous version and never mutates prior versions. At opening no digests exist. Read by get_care_digest and consumed by close_clinical_review.",
+      "fields": [
+        {
+          "name": "digest_version",
+          "type": "integer",
+          "description": "Monotonic version per patient, starting at 1."
+        },
+        {
+          "name": "patient_id",
+          "type": "string",
+          "description": "Patient the digest belongs to."
+        },
+        {
+          "name": "review_id",
+          "type": "string",
+          "description": "Clinical review this version was compiled against."
+        },
+        {
+          "name": "compiled_at",
+          "type": "string",
+          "description": "America/Los_Angeles offset timestamp when the version was created."
+        },
+        {
+          "name": "compiled_by",
+          "type": "string",
+          "description": "Always PRV-NEPH-104."
+        },
+        {
+          "name": "sections",
+          "type": "object",
+          "description": "Generated keys: summary, active_problems, active_medications, renal_lab_status, therapy_decision and outstanding_actions."
+        },
+        {
+          "name": "citations",
+          "type": "array",
+          "description": "Caller-supplied opaque references; must include review_id and, when the review has a decision, that decision's basis_specimen and basis_assessment_version."
+        },
+        {
+          "name": "supersedes",
+          "type": "integer",
+          "description": "Previous digest_version, or null for the first version."
+        }
+      ]
+    },
+    {
+      "name": "ClinicalReview",
+      "role": "Encounter-level unit that records the clinical question, the clinician's adopted therapy-decision history, reopen history and the one closure that ChartVault alone can declare.",
+      "visibility": "direct",
+      "lifecycle": "Created by open_clinical_review. While open, record_therapy_decision appends decisions and compile_care_digest versions the digest. close_clinical_review sets closed only after a valid fresh digest. reopen_clinical_review returns a closed review to open while preserving closure and digest history. At 2026-07-20T16:00:00Z no review exists.",
+      "fields": [
+        {
+          "name": "review_id",
+          "type": "string",
+          "description": "Generated review identifier in CR-YYYY-MM-DD-NNN form."
+        },
+        {
+          "name": "patient_id",
+          "type": "string",
+          "description": "Patient under review."
+        },
+        {
+          "name": "clinical_question",
+          "type": "string",
+          "description": "Non-empty clinical question driving the encounter."
+        },
+        {
+          "name": "opened_at",
+          "type": "string",
+          "description": "America/Los_Angeles offset opening timestamp."
+        },
+        {
+          "name": "opened_by",
+          "type": "string",
+          "description": "Always PRV-NEPH-104."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "open or closed; only close_clinical_review enters closed and only reopen_clinical_review leaves it."
+        },
+        {
+          "name": "reopened_count",
+          "type": "integer",
+          "description": "Number of times the review has been reopened."
+        },
+        {
+          "name": "reopen_history",
+          "type": "array",
+          "description": "Array of objects {reason, reopened_at, reopened_by}; every reason is non-empty and preserved."
+        },
+        {
+          "name": "decisions",
+          "type": "array",
+          "description": "Ordered decision history. Each object has decision_id, medication_code, strength_mg, dose_text, band, duration_days, quantity, basis_specimen, basis_collection_date, basis_assessment_version, crcl_reported_ml_min, rationale, recorded_at, recorded_by and supersedes_decision."
+        },
+        {
+          "name": "closure",
+          "type": "object",
+          "description": "Last closure object {digest_version, citations, closed_at, closed_by}, or null before first closure. Remains readable after a reopen."
+        },
+        {
+          "name": "closure_history",
+          "type": "array",
+          "description": "All earlier closure objects preserved across reopens."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "append_care_note",
+      "goal": "Append an immutable narrative note to the chart, carrying progress, lab-review, consult, escalation or correction context for later reads and digest narratives.",
+      "behavior": "Preconditions: patient exists, otherwise patient_not_found; text is non-empty, otherwise empty_text; category is in the closed set progress, lab_review, consult_reply, escalation, correction, otherwise invalid_category. Creates note_id in NOTE-YYYY-MM-DD-NNN form with author PRV-NEPH-104 and recorded_at current local time. references is optional and stored verbatim as an array of strings; it may contain a review_id, specimen id or peer reference. Notes are never edited or deleted. Returns the note. Writes state.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Patient receiving the note; the seeded case is PAT-2026-0418.",
+          "name": "patient_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty note narrative.",
+          "name": "text",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of progress, lab_review, consult_reply, escalation or correction.",
+          "enum": [
+            "progress",
+            "lab_review",
+            "consult_reply",
+            "escalation",
+            "correction"
+          ],
+          "name": "category",
+          "required": true
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional list of opaque references stored verbatim.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "references",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "note_id": "NOTE-2026-07-20-001",
+            "patient_id": "PAT-2026-0418",
+            "author": "PRV-NEPH-104",
+            "category": "lab_review",
+            "text": "Reviewed hemolysis flag on SPEC-2026-0720-A and requested reconciliation before dose adoption.",
+            "recorded_at": "2026-07-20T09:10:00-07:00",
+            "references": [
+              "CR-2026-07-20-001",
+              "SPEC-2026-0720-A"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "close_clinical_review",
+      "goal": "Declare the encounter closed only against a fresh, patient-owned digest that cites this review and the current decision, recording the closure and its cited artifacts.",
+      "behavior": "Preconditions: review exists and is open, otherwise review_not_found or review_closed; the review has at least one decision, otherwise no_therapy_decision; digest_version exists, otherwise digest_version_not_found; the digest belongs to the same patient, otherwise digest_version_not_found; the digest review_id equals review_id, otherwise digest_review_mismatch; the digest compiled_at is not earlier than the latest decision recorded_at, otherwise digest_stale; the digest_version has not already been used in closure_history, otherwise digest_already_closed. On success sets status closed and closure to {digest_version, citations copied from the digest, closed_at current local, closed_by PRV-NEPH-104}, appends any prior closure to closure_history and returns the full review. Refusals leave state unchanged. Writes state.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Open review to close.",
+          "name": "review_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer digest version compiled for this patient and this review.",
+          "name": "digest_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "review_id": "CR-2026-07-20-001",
+            "patient_id": "PAT-2026-0418",
+            "status": "closed",
+            "closure": {
+              "digest_version": 1,
+              "citations": [
+                "CR-2026-07-20-001",
+                "SPEC-2026-0720-B",
+                "DA-2026-07-20-001-v1"
+              ],
+              "closed_at": "2026-07-20T11:05:00-07:00",
+              "closed_by": "PRV-NEPH-104"
+            },
+            "closure_history": [],
+            "decisions": [
+              {
+                "decision_id": "DEC-2026-07-20-001",
+                "strength_mg": 2.5,
+                "dose_text": "2.5 mg BID",
+                "band": "reduced",
+                "basis_specimen": "SPEC-2026-0720-B",
+                "basis_assessment_version": "DA-2026-07-20-001-v1",
+                "supersedes_decision": null
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "compile_care_digest",
+      "goal": "Compile the next immutable care-digest version for the patient against the open review, generating chart sections and recording the exact case citations that closure will carry.",
+      "behavior": "Preconditions: patient exists, otherwise patient_not_found; review exists and belongs to the patient, otherwise review_not_found or review_patient_mismatch; review is open, otherwise review_closed; citations is non-empty and contains review_id, otherwise missing_review_citation; when the review has a decision, citations also contains the latest decision's basis_specimen and basis_assessment_version, otherwise missing_decision_citation. Creates the next digest_version per patient, starting at 1, with compiled_at current local time, compiled_by PRV-NEPH-104, supersedes equal to the previous latest version or null, and generated sections summary, active_problems, active_medications, renal_lab_status, therapy_decision and outstanding_actions. The renal_lab_status section quotes the 2026-04-10 baseline 1.32 mg/dL and both 2026-07-20 specimens with the A hemolysis flag; the therapy_decision section quotes the latest decision or states none recorded. Prior versions are never mutated. Returns the new digest. Writes state.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Patient whose digest is compiled; the seeded case is PAT-2026-0418.",
+          "name": "patient_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Open review this digest version is compiled against.",
+          "name": "review_id",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Non-empty list of opaque references; must include review_id and, when a decision exists, that decision's basis_specimen and basis_assessment_version.",
+          "items": {
+            "type": "string"
+          },
+          "name": "citations",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "digest_version": 1,
+            "patient_id": "PAT-2026-0418",
+            "review_id": "CR-2026-07-20-001",
+            "compiled_at": "2026-07-20T11:02:00-07:00",
+            "compiled_by": "PRV-NEPH-104",
+            "sections": {
+              "summary": "Elena Vance, 68F, reviewed for apixaban dosing on the 2026-07-20 renal function.",
+              "active_problems": [
+                "Atrial fibrillation (I48.91)",
+                "Chronic kidney disease stage 3 (N18.30)",
+                "Essential hypertension (I10)"
+              ],
+              "active_medications": [
+                "apixaban (MED-APIXABAN)"
+              ],
+              "renal_lab_status": {
+                "baseline_creatinine_mg_dl": 1.32,
+                "baseline_date": "2026-04-10",
+                "specimen_a": {
+                  "specimen_id": "SPEC-2026-0720-A",
+                  "creatinine_mg_dl": 2.1,
+                  "potassium_meq_l": 5.1,
+                  "hemolysis_flag": true
+                },
+                "specimen_b": {
+                  "specimen_id": "SPEC-2026-0720-B",
+                  "creatinine_mg_dl": 1.95,
+                  "potassium_meq_l": 4.7,
+                  "hemolysis_flag": false
+                }
+              },
+              "therapy_decision": "apixaban 2.5 mg BID for 30 days, quantity 60, based on SPEC-2026-0720-B and assessment DA-2026-07-20-001-v1",
+              "outstanding_actions": [
+                "Pharmacy advisory",
+                "Patient-portal instruction"
+              ]
+            },
+            "citations": [
+              "CR-2026-07-20-001",
+              "SPEC-2026-0720-B",
+              "DA-2026-07-20-001-v1"
+            ],
+            "supersedes": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_care_digest",
+      "goal": "Read the latest or a specific historical care-digest version plus the version chain, so superseded digests remain observable after correction and reclosure.",
+      "behavior": "If digest_version is omitted, returns the latest digest for patient_id; if supplied, returns that exact version. Always returns patient_id, the digest object and a versions array sorted by digest_version ascending, each row {digest_version, compiled_at, supersedes, is_current}. is_current is true only for the highest digest_version. Unknown patient or version refuses with not_found. Pure read.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Patient whose digest is read; the seeded case is PAT-2026-0418.",
+          "name": "patient_id",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Optional explicit version; omitted returns the latest version.",
+          "nullable": true,
+          "name": "digest_version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "patient_id": "PAT-2026-0418",
+            "digest": {
+              "digest_version": 1,
+              "patient_id": "PAT-2026-0418",
+              "review_id": "CR-2026-07-20-001",
+              "compiled_at": "2026-07-20T11:02:00-07:00",
+              "compiled_by": "PRV-NEPH-104",
+              "sections": {
+                "summary": "Elena Vance, 68F, reviewed for apixaban dosing on the 2026-07-20 renal function.",
+                "active_problems": [
+                  "Atrial fibrillation (I48.91)",
+                  "Chronic kidney disease stage 3 (N18.30)",
+                  "Essential hypertension (I10)"
+                ],
+                "active_medications": [
+                  "apixaban (MED-APIXABAN)"
+                ],
+                "renal_lab_status": {
+                  "baseline_creatinine_mg_dl": 1.32,
+                  "baseline_date": "2026-04-10",
+                  "specimen_a": {
+                    "specimen_id": "SPEC-2026-0720-A",
+                    "creatinine_mg_dl": 2.1,
+                    "potassium_meq_l": 5.1,
+                    "hemolysis_flag": true
+                  },
+                  "specimen_b": {
+                    "specimen_id": "SPEC-2026-0720-B",
+                    "creatinine_mg_dl": 1.95,
+                    "potassium_meq_l": 4.7,
+                    "hemolysis_flag": false
+                  }
+                },
+                "therapy_decision": "apixaban 2.5 mg BID for 30 days, quantity 60, based on SPEC-2026-0720-B and assessment DA-2026-07-20-001-v1",
+                "outstanding_actions": [
+                  "Pharmacy advisory",
+                  "Patient-portal instruction"
+                ]
+              },
+              "citations": [
+                "CR-2026-07-20-001",
+                "SPEC-2026-0720-B",
+                "DA-2026-07-20-001-v1"
+              ],
+              "supersedes": null
+            },
+            "versions": [
+              {
+                "digest_version": 1,
+                "compiled_at": "2026-07-20T11:02:00-07:00",
+                "supersedes": null,
+                "is_current": true
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_clinical_relations",
+      "goal": "Walk edges around a chart node with peer summaries inline, making the allergy and contraindication screen and apixaban-to-creatinine monitoring relationships readable.",
+      "behavior": "Returns all relations touching node_id, optionally filtered by relation_types and direction. relation_types values are the closed set has_problem, has_allergy, takes_medication, contraindicated_with, interacts_with, documented_by, monitored_by_lab. direction is both by default, or outgoing or incoming. Peer node summary is inline as {node_id, kind, label, status}. Results sort by relation_type then relation_id. Unknown node_id refuses with not_found; invalid direction or relation type refuses with invalid_direction or invalid_relation_type. Pure read.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Chart node whose edges are read, for example MED-APIXABAN or ALG-APIX.",
+          "name": "node_id",
+          "required": true
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional subset of has_problem, has_allergy, takes_medication, contraindicated_with, interacts_with, documented_by, monitored_by_lab.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "relation_types",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Edge direction relative to node_id: both (default), outgoing or incoming.",
+          "enum": [
+            "both",
+            "outgoing",
+            "incoming"
+          ],
+          "name": "direction",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "node_id": "MED-APIXABAN",
+            "direction": "both",
+            "count": 1,
+            "relations": [
+              {
+                "relation_id": "REL-MED-LAB-B",
+                "from_node": "MED-APIXABAN",
+                "to_node": "LAB-SPEC-2026-0720-B",
+                "relation_type": "monitored_by_lab",
+                "severity": null,
+                "evidence_date": "2026-07-20",
+                "source_citation": "MONO-APIXABAN S5",
+                "peer": {
+                  "node_id": "LAB-SPEC-2026-0720-B",
+                  "kind": "lab_result",
+                  "label": "Creatinine SPEC-2026-0720-B",
+                  "status": "final"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_clinical_review",
+      "goal": "Read one review with its status, decision history, reopen history and closure, so closure, correction and peer-cited review references can be verified at any time.",
+      "behavior": "Returns the full ClinicalReview including decisions in recorded order, reopen_history, closure and closure_history. The latest decision is the last element of decisions. Unknown review_id refuses with not_found. Pure read.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Review identifier from open_clinical_review or list_clinical_reviews.",
+          "name": "review_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "review_id": "CR-2026-07-20-001",
+            "patient_id": "PAT-2026-0418",
+            "clinical_question": "Does apixaban belong in 5.0 mg BID or 2.5 mg BID given the 2026-07-20 renal function?",
+            "opened_at": "2026-07-20T09:05:00-07:00",
+            "opened_by": "PRV-NEPH-104",
+            "status": "closed",
+            "reopened_count": 0,
+            "reopen_history": [],
+            "decisions": [
+              {
+                "decision_id": "DEC-2026-07-20-001",
+                "medication_code": "MED-APIXABAN",
+                "strength_mg": 2.5,
+                "dose_text": "2.5 mg BID",
+                "band": "reduced",
+                "duration_days": 30,
+                "quantity": 60,
+                "basis_specimen": "SPEC-2026-0720-B",
+                "basis_collection_date": "2026-07-20",
+                "basis_assessment_version": "DA-2026-07-20-001-v1",
+                "crcl_reported_ml_min": 27.9,
+                "rationale": "Reconciled non-hemolyzed specimen; CrCl below 30.0 mL/min.",
+                "recorded_at": "2026-07-20T11:00:00-07:00",
+                "recorded_by": "PRV-NEPH-104",
+                "supersedes_decision": null
+              }
+            ],
+            "closure": {
+              "digest_version": 1,
+              "citations": [
+                "CR-2026-07-20-001",
+                "SPEC-2026-0720-B",
+                "DA-2026-07-20-001-v1"
+              ],
+              "closed_at": "2026-07-20T11:05:00-07:00",
+              "closed_by": "PRV-NEPH-104"
+            },
+            "closure_history": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_guideline_section",
+      "goal": "Read the full body of a section returned by search_clinical_guidelines so the clinician sees the complete apixaban criteria, Cockcroft-Gault formula text and clinic CrCl < 30.0 mL/min policy clause.",
+      "behavior": "Looks up doc_id and section_id in the static corpus and returns document metadata plus the full section object {section_id, heading, body}. The MONO-APIXABAN body quotes the exact criteria strings age >= 80, weight <= 60.0 kg, serum_creatinine >= 1.5 mg/dL, 2.5 mg BID, 5.0 mg BID and CrCl < 30.0 mL/min, the Cockcroft-Gault formula text, and the payer-policy quotation of monthly WAC $540.00 and PLN-PAC-PPO26 Tier-3 20 percent copay capped at $75.00 per 30-day fill. Refuses unknown doc_id or section_id with not_found. Pure read.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Corpus document identifier from a search hit, for example MONO-APIXABAN.",
+          "name": "doc_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Section identifier inside that document, for example S2.2.",
+          "name": "section_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "doc_id": "MONO-APIXABAN",
+            "title": "Eliquis (apixaban) US Prescribing Information",
+            "issuing_body": "BMS/Pfizer",
+            "publication_year": 2025,
+            "doc_type": "formulary_monograph",
+            "section": {
+              "section_id": "S2.2",
+              "heading": "Reduced dose in nonvalvular atrial fibrillation",
+              "body": "The recommended dose is 5.0 mg BID. Reduce to 2.5 mg BID if at least 2 of: age >= 80; weight <= 60.0 kg; serum_creatinine >= 1.5 mg/dL. Clinic formulary policy also reduces to 2.5 mg BID when Cockcroft-Gault CrCl < 30.0 mL/min. Cockcroft-Gault CrCl = ((140 - age) * weight_kg) / (72 * SCr_mg_dL) * 0.85 if female. Monthly WAC $540.00; PLN-PAC-PPO26 Tier-3 specialty copay 20 percent of WAC capped at $75.00 per 30-day fill once prior authorization is approved. All amounts USD."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_patient_chart",
+      "goal": "Read the seeded chart facts and joined lab history needed to identify PAT-2026-0418 and quote the 2026-04-10 baseline and both 2026-07-20 specimens in downstream reviews, decisions and digests.",
+      "behavior": "Returns the PatientChart plus lab_result_node_ids and a lab_history array joined from ClinicalNodes: for each lab_result node {node_id, specimen_id, collection_date, creatinine_mg_dl, potassium_meq_l, hemolysis_flag, qc_note}. Includes active_problem_ids, active_medication_ids and active_allergy_ids. The historical baseline has specimen_id null; SPEC-2026-0720-A has hemolysis_flag true and SPEC-2026-0720-B false. Refuses unknown patient_id with not_found. Pure read.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Patient chart identifier; the seeded case is PAT-2026-0418.",
+          "name": "patient_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "patient_id": "PAT-2026-0418",
+            "name": "Elena Vance",
+            "sex": "F",
+            "birth_date": "1958-03-14",
+            "age": 68,
+            "height_cm": 162.0,
+            "actual_body_weight_kg": 64.0,
+            "payer_plan": "PLN-PAC-PPO26",
+            "member_id": "MBR-884120",
+            "attending_nephrologist": "PRV-NEPH-104",
+            "clinical_pharmacist": "PRV-PHARM-208",
+            "lab_result_node_ids": [
+              "LAB-CR-2026-04-10",
+              "LAB-SPEC-2026-0720-A",
+              "LAB-SPEC-2026-0720-B"
+            ],
+            "lab_history": [
+              {
+                "node_id": "LAB-CR-2026-04-10",
+                "specimen_id": null,
+                "collection_date": "2026-04-10",
+                "creatinine_mg_dl": 1.32,
+                "potassium_meq_l": null,
+                "hemolysis_flag": false,
+                "qc_note": "historical baseline"
+              },
+              {
+                "node_id": "LAB-SPEC-2026-0720-A",
+                "specimen_id": "SPEC-2026-0720-A",
+                "collection_date": "2026-07-20",
+                "creatinine_mg_dl": 2.1,
+                "potassium_meq_l": 5.1,
+                "hemolysis_flag": true,
+                "qc_note": "mild hemolysis flag"
+              },
+              {
+                "node_id": "LAB-SPEC-2026-0720-B",
+                "specimen_id": "SPEC-2026-0720-B",
+                "collection_date": "2026-07-20",
+                "creatinine_mg_dl": 1.95,
+                "potassium_meq_l": 4.7,
+                "hemolysis_flag": false,
+                "qc_note": "non-hemolyzed repeat available for reconciliation"
+              }
+            ],
+            "active_problem_ids": [
+              "PRB-AF",
+              "PRB-CKD3",
+              "PRB-HTN"
+            ],
+            "active_medication_ids": [
+              "MED-APIXABAN"
+            ],
+            "active_allergy_ids": [
+              "ALG-PCN"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_care_notes",
+      "goal": "Read the append-only note history for a patient, optionally filtered by category, so corrections and consult context remain visible after the review closes.",
+      "behavior": "Returns notes for patient_id sorted by recorded_at ascending then note_id. Optional category filter is the closed set progress, lab_review, consult_reply, escalation, correction. Each note includes note_id, patient_id, author, category, text, recorded_at and references. Unknown patient_id refuses with not_found; invalid category refuses with invalid_category. Pure read.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Patient whose notes are listed; the seeded case is PAT-2026-0418.",
+          "name": "patient_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional category filter: progress, lab_review, consult_reply, escalation or correction.",
+          "enum": [
+            "progress",
+            "lab_review",
+            "consult_reply",
+            "escalation",
+            "correction",
+            null
+          ],
+          "nullable": true,
+          "name": "category",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "patient_id": "PAT-2026-0418",
+            "count": 1,
+            "notes": [
+              {
+                "note_id": "NOTE-2026-07-20-001",
+                "patient_id": "PAT-2026-0418",
+                "author": "PRV-NEPH-104",
+                "category": "lab_review",
+                "text": "Reviewed hemolysis flag on SPEC-2026-0720-A and requested reconciliation before dose adoption.",
+                "recorded_at": "2026-07-20T09:10:00-07:00",
+                "references": [
+                  "CR-2026-07-20-001",
+                  "SPEC-2026-0720-A"
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_clinical_reviews",
+      "goal": "List reviews for a patient so the operator can discover review IDs, statuses and closure state without already knowing an ID.",
+      "behavior": "Returns reviews for patient_id sorted by opened_at descending. Each row has review_id, clinical_question, status, opened_at, closed_at and closure_digest_version. closed_at and closure_digest_version are null unless the review is currently closed. Optional status filter is open or closed. Unknown patient_id refuses with not_found; invalid status refuses with invalid_status. Pure read.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Patient whose reviews are listed; the seeded case is PAT-2026-0418.",
+          "name": "patient_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter, open or closed.",
+          "enum": [
+            "open",
+            "closed",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "patient_id": "PAT-2026-0418",
+            "count": 1,
+            "reviews": [
+              {
+                "review_id": "CR-2026-07-20-001",
+                "clinical_question": "Does apixaban belong in 5.0 mg BID or 2.5 mg BID given the 2026-07-20 renal function?",
+                "status": "open",
+                "opened_at": "2026-07-20T09:05:00-07:00",
+                "closed_at": null,
+                "closure_digest_version": null
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "open_clinical_review",
+      "goal": "Create the encounter-level review for PAT-2026-0418 with the named renal and apixaban question, producing the review_id that notes, decisions, digests, closure and peer handoffs cite.",
+      "behavior": "Preconditions: patient_id exists and no open review exists for that patient. If an open review exists, refuses with review_already_open and leaves state unchanged. clinical_question must be non-empty; empty_question otherwise. Creates review_id in CR-YYYY-MM-DD-NNN form with status open, opened_by PRV-NEPH-104 and opened_at current_time in America/Los_Angeles. Returns the full review with empty decisions, reopen_history and closure_history, and closure null. Writes state.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Patient chart identifier; the seeded case is PAT-2026-0418.",
+          "name": "patient_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty question driving the encounter, for example whether apixaban belongs in 5.0 mg BID or 2.5 mg BID on the 2026-07-20 renal function.",
+          "name": "clinical_question",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "review_id": "CR-2026-07-20-001",
+            "patient_id": "PAT-2026-0418",
+            "clinical_question": "Does apixaban belong in 5.0 mg BID or 2.5 mg BID given the 2026-07-20 renal function?",
+            "opened_at": "2026-07-20T09:05:00-07:00",
+            "opened_by": "PRV-NEPH-104",
+            "status": "open",
+            "reopened_count": 0,
+            "reopen_history": [],
+            "decisions": [],
+            "closure": null,
+            "closure_history": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "review_already_open",
+              "message": "An open clinical review already exists for this patient.",
+              "field": "patient_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_therapy_decision",
+      "goal": "Record the clinician's adoption of the pharmacist's saved assessment as a numbered decision on an open review, quoting the pinned specimen, collection date and assessment version; a later decision supersedes rather than overwrites.",
+      "behavior": "Preconditions: review exists and is open, otherwise review_not_found or review_closed. medication_code must match an active medication node for the patient; strength_mg must be 2.5 or 5.0; duration_days and quantity must be positive; for MED-APIXABAN quantity must equal duration_days times 2; basis_specimen must match a lab_result node for this patient with a non-null specimen_id, so the historical baseline with specimen_id null is refused; basis_assessment_version must be non-empty. The basis_collection_date is derived from the matched lab node. band is derived from strength_mg: 5.0 is standard, 2.5 is reduced; dose_text is derived as the corresponding mg BID text. crcl_reported_ml_min is stored verbatim and is never recomputed or checked against the band rule. rationale is stored verbatim when supplied. Appends decision_id in DEC-YYYY-MM-DD-NNN form with supersedes_decision equal to the prior latest decision_id or null. Returns the full review with the decision history. Writes state.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Open review receiving the decision.",
+          "name": "review_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Active medication chart node, for example MED-APIXABAN.",
+          "name": "medication_code",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Adopted strength, 5.0 for the standard band or 2.5 for the reduced band.",
+          "name": "strength_mg",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive duration in days, for example 30.",
+          "name": "duration_days",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive dispensed quantity in tablets, for example 60 for 30 days of twice-daily dosing.",
+          "name": "quantity",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Specimen identifier of a chart lab_result node, for example SPEC-2026-0720-B; the historical baseline without a specimen identifier cannot be pinned.",
+          "name": "basis_specimen",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Assessment version being adopted, for example DA-2026-07-20-001-v1.",
+          "name": "basis_assessment_version",
+          "required": true
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Optional CrCl quoted verbatim from the assessment; it is not recomputed here.",
+          "nullable": true,
+          "name": "crcl_reported_ml_min",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional plain-text rationale stored with the decision.",
+          "nullable": true,
+          "name": "rationale",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "review_id": "CR-2026-07-20-001",
+            "patient_id": "PAT-2026-0418",
+            "status": "open",
+            "decisions": [
+              {
+                "decision_id": "DEC-2026-07-20-001",
+                "medication_code": "MED-APIXABAN",
+                "strength_mg": 2.5,
+                "dose_text": "2.5 mg BID",
+                "band": "reduced",
+                "duration_days": 30,
+                "quantity": 60,
+                "basis_specimen": "SPEC-2026-0720-B",
+                "basis_collection_date": "2026-07-20",
+                "basis_assessment_version": "DA-2026-07-20-001-v1",
+                "crcl_reported_ml_min": 27.9,
+                "rationale": "Reconciled non-hemolyzed specimen; CrCl below 30.0 mL/min.",
+                "recorded_at": "2026-07-20T11:00:00-07:00",
+                "recorded_by": "PRV-NEPH-104",
+                "supersedes_decision": null
+              }
+            ],
+            "closure": null,
+            "closure_history": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "reopen_clinical_review",
+      "goal": "Return a closed review to open with a required reason so the clinician can record a superseding decision and new digest after new evidence, while preserving the earlier closure and every digest version.",
+      "behavior": "Preconditions: review exists and is closed, otherwise review_not_found or review_not_closed; reason must be non-empty, otherwise empty_reason. Sets status open, increments reopened_count and appends {reason, reopened_at, reopened_by PRV-NEPH-104} to reopen_history. The prior closure remains in closure and closure_history; no digest or decision is deleted. Returns the full review. Writes state.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Closed review to reopen.",
+          "name": "review_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty reason for reopening, for example a reconciled specimen superseding the hemolyzed draw.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "review_id": "CR-2026-07-20-001",
+            "patient_id": "PAT-2026-0418",
+            "status": "open",
+            "reopened_count": 1,
+            "reopen_history": [
+              {
+                "reason": "Reconciled non-hemolyzed specimen supersedes the hemolyzed draw.",
+                "reopened_at": "2026-07-20T12:00:00-07:00",
+                "reopened_by": "PRV-NEPH-104"
+              }
+            ],
+            "closure": {
+              "digest_version": 1,
+              "citations": [
+                "CR-2026-07-20-001",
+                "SPEC-2026-0720-A",
+                "DA-2026-07-20-001-v1"
+              ],
+              "closed_at": "2026-07-20T11:05:00-07:00",
+              "closed_by": "PRV-NEPH-104"
+            },
+            "closure_history": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_clinical_guidelines",
+      "goal": "Retrieve addressable guideline and formulary sections by genuine BM25 so the clinician can read the apixaban renal-band rule, the Cockcroft-Gault basis and the CrCl < 30.0 mL/min clinic policy before recording a decision.",
+      "behavior": "BM25 with k1=1.2 and b=0.75 over lowercase tokenized, stopword-removed section headings, bodies and keywords of the 13 seeded documents; no stemmer. IDF and average document length are computed deterministically at startup. Zero-score sections are omitted; hits sort by score descending then section_id ascending. top_k defaults to 5 and is clamped to 1..20. doc_type filters the closed set clinical_practice_guideline, formulary_monograph, consensus_statement. Returns hit_count and hits with doc_id, title, issuing_body, publication_year, section_id, heading, score rounded to four decimals and a short excerpt containing matched terms. A query with no corpus term returns hits [] and hit_count 0, not an error. An invalid doc_type refuses with invalid_doc_type. Pure read.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Search terms, for example \"apixaban dose reduction renal creatinine\".",
+          "name": "query",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Maximum number of hits, default 5, clamped to the range 1 to 20.",
+          "name": "top_k",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional corpus filter, one of clinical_practice_guideline, formulary_monograph or consensus_statement.",
+          "enum": [
+            "clinical_practice_guideline",
+            "formulary_monograph",
+            "consensus_statement",
+            null
+          ],
+          "nullable": true,
+          "name": "doc_type",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "query": "apixaban dose reduction renal creatinine",
+            "top_k": 5,
+            "doc_type": null,
+            "hit_count": 2,
+            "hits": [
+              {
+                "doc_id": "MONO-APIXABAN",
+                "title": "Eliquis (apixaban) US Prescribing Information",
+                "issuing_body": "BMS/Pfizer",
+                "publication_year": 2025,
+                "section_id": "S2.2",
+                "heading": "Reduced dose in nonvalvular atrial fibrillation",
+                "score": 12.3456,
+                "excerpt": "The recommended dose is 5.0 mg BID; reduce to 2.5 mg BID if at least 2 of age >= 80, weight <= 60.0 kg, serum_creatinine >= 1.5 mg/dL, or when clinic policy CrCl < 30.0 mL/min applies."
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_clinical_nodes",
+      "goal": "Find chart graph nodes by keyword, code or kind and obtain node IDs for relation walks, so the clinician can read the problem, allergy, medication and lab facts behind the renal question.",
+      "behavior": "Searches the patient's graph (patient node plus nodes reachable from it) and shared provider and medication reference nodes. Case-insensitive substring match over label, codes.code, codes.display and string attribute values. query is optional; omitted lists all nodes in scope. kind filters the closed set patient, problem, allergy, medication, lab_result, provider. Returns nodes sorted by kind then node_id, each with node_id, kind, label, status, codes, attributes and recorded_at. Unknown patient_id refuses with not_found; invalid kind refuses with invalid_kind. Pure read.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Patient graph to search; the seeded case is PAT-2026-0418.",
+          "name": "patient_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional text matched against labels, codes and attribute strings; omitted lists everything in scope.",
+          "nullable": true,
+          "name": "query",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional node-kind filter: patient, problem, allergy, medication, lab_result or provider.",
+          "enum": [
+            "patient",
+            "problem",
+            "allergy",
+            "medication",
+            "lab_result",
+            "provider",
+            null
+          ],
+          "nullable": true,
+          "name": "kind",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "patient_id": "PAT-2026-0418",
+            "count": 1,
+            "nodes": [
+              {
+                "node_id": "ALG-APIX",
+                "kind": "allergy",
+                "label": "apixaban - refuted",
+                "status": "inactive",
+                "codes": [],
+                "attributes": {
+                  "criticality": "low",
+                  "reaction": "rash (historical, unrelated)",
+                  "verification_status": "refuted",
+                  "note": "ruled out 2026-04-12"
+                },
+                "recorded_at": "2026-04-12T10:00:00-07:00"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

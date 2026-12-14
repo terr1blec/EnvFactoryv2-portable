@@ -1,0 +1,2001 @@
+{
+  "name": "FlexBroker",
+  "description": "FlexBroker is the campus resource quota broker and OpenADR/tenant communications console for Sunbelt CleanGrid & Compute Park in Austin. One signed-in broker allocates flexible campus curtailment quotas for DR-2026-0720-PEAK within peer-cited permit and calculation limits, pages the field engineer, runs ops threads, notices tenants, and publishes versioned grid advisories.",
+  "domain": "resource",
+  "entities": [
+    {
+      "name": "FlexibleWorkloadPool",
+      "role": "The curtailable campus capacity pools the broker can commit and constrain for a DR event; search supplies availability, current constraints, and unallocated MW.",
+      "visibility": "direct",
+      "lifecycle": "Seeded at opening with four pools; `search_flexible_workloads` reads them; `record_pool_constraint` appends to `constraint_history` and updates current availability/capacity; allocations consume available capacity. GPU-POOL-A is tenant-held and cannot be cleared by the broker.",
+      "fields": [
+        {
+          "name": "pool_id",
+          "type": "string",
+          "description": "Closed local set: GPU-POOL-A, GPU-POOL-B, DEPOT-EV-01, HVAC-ZONE-WEST."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name of the flexible resource pool."
+        },
+        {
+          "name": "resource_type",
+          "type": "string",
+          "description": "One of batch-gpu-compute, ev-charging-bank, hvac-zone."
+        },
+        {
+          "name": "curtailable_mw",
+          "type": "number",
+          "description": "Current available curtailable capacity in MW. Opening seeds: GPU-POOL-A 2.40, GPU-POOL-B 1.80, DEPOT-EV-01 1.10, HVAC-ZONE-WEST 0.50. Reduced or restored by record_pool_constraint for broker-origin constraints."
+        },
+        {
+          "name": "feeder_id",
+          "type": "string",
+          "description": "Hosting feeder, FDR-ATX-12KV-02 for all campus pools; automatically cited in allocation evidence."
+        },
+        {
+          "name": "tenant_id",
+          "type": "string",
+          "description": "Owning tenant: TENANT-AICLUSTER, TENANT-FLEET, or TENANT-FACILITIES; copied onto allocations and notices."
+        },
+        {
+          "name": "ven_id",
+          "type": "string",
+          "description": "OpenADR VEN identifier for the tenant, e.g. VEN-TENANT-AICLUSTER; used by tenant notices."
+        },
+        {
+          "name": "availability",
+          "type": "string",
+          "description": "available or unavailable. GPU-POOL-A opens unavailable; other pools open available."
+        },
+        {
+          "name": "min_notice_minutes",
+          "type": "integer",
+          "description": "Minimum advance notice before the event window: GPU-POOL-A 120, GPU-POOL-B 60, DEPOT-EV-01 30, HVAC-ZONE-WEST 30; enforced by send_tenant_curtailment_notice."
+        },
+        {
+          "name": "constraint_reason",
+          "type": "string",
+          "description": "Current constraint reason, or null when no constraint is active."
+        },
+        {
+          "name": "constraint_origin",
+          "type": "string",
+          "description": "tenant, broker, or none. GPU-POOL-A opens tenant; other pools open none; record_pool_constraint sets broker for broker constraints."
+        },
+        {
+          "name": "constraint_history",
+          "type": "array",
+          "description": "Append-only entries {availability, curtailable_mw, reason, evidence_ref, origin, recorded_at} written by record_pool_constraint and read by search_flexible_workloads. GPU-POOL-A opens with its tenant-hold entry."
+        }
+      ]
+    },
+    {
+      "name": "CurtailmentAllocation",
+      "role": "One pool's committed curtailment quota for the DR window; the versioned active record the broker amends, releases, and cites in notices and advisories.",
+      "visibility": "direct",
+      "lifecycle": "`allocate_curtailment_quota` creates version 1 active; `amend_curtailment_quota` supersedes the prior version and creates version+1 active; `release_curtailment_quota` sets released before window end; at window_end active allocations are reported expired. All versions remain readable; no deletion.",
+      "fields": [
+        {
+          "name": "allocation_id",
+          "type": "string",
+          "description": "Unique allocation version identifier, returned by allocate/amend and used by release, notice, and advisory tools."
+        },
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "DR event identifier, fixed to DR-2026-0720-PEAK for this environment."
+        },
+        {
+          "name": "campus_id",
+          "type": "string",
+          "description": "Campus identifier, fixed to CAMPUS-ATX-01."
+        },
+        {
+          "name": "pool_id",
+          "type": "string",
+          "description": "Flexible pool committed by this allocation."
+        },
+        {
+          "name": "tenant_id",
+          "type": "string",
+          "description": "Tenant copied from the pool at allocation time."
+        },
+        {
+          "name": "allocated_mw",
+          "type": "number",
+          "description": "Committed curtailment in MW for the 4.0-hour window."
+        },
+        {
+          "name": "allocated_mwh",
+          "type": "number",
+          "description": "Committed energy in MWh, equal to allocated_mw * 4.0."
+        },
+        {
+          "name": "window_start",
+          "type": "string",
+          "description": "UTC window start, fixed to 2026-07-20T20:00:00Z (15:00 CDT)."
+        },
+        {
+          "name": "window_end",
+          "type": "string",
+          "description": "UTC window end, fixed to 2026-07-21T00:00:00Z (19:00 CDT)."
+        },
+        {
+          "name": "duration_hours",
+          "type": "number",
+          "description": "Window duration, fixed to 4.0 hours."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Stored status: active, superseded, or released. Active allocations past window_end are reported as expired by reads."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "1-based allocation version within the pool/event; amend increments it."
+        },
+        {
+          "name": "supersedes_allocation_id",
+          "type": "string",
+          "description": "Prior allocation_id replaced by this version, or null for version 1."
+        },
+        {
+          "name": "permit_ref",
+          "type": "string",
+          "description": "Operator-declared SwitchyardGate permit reference that authorizes this curtailment."
+        },
+        {
+          "name": "calculation_ref",
+          "type": "string",
+          "description": "Operator-declared PowerCalc calculation version used as evidence."
+        },
+        {
+          "name": "declared_permit_cap_mw",
+          "type": "number",
+          "description": "Curtailment cap read from the permit; the event effective cap is the minimum of these among active allocations, further capped at 4.50 MW."
+        },
+        {
+          "name": "evidence_refs",
+          "type": "array",
+          "description": "Cited telemetry, feeder, tenant-hold, or other evidence strings; feeder_id is always included."
+        },
+        {
+          "name": "amend_reason",
+          "type": "string",
+          "description": "Reason supplied when this version was created by amend, or null."
+        },
+        {
+          "name": "release_reason",
+          "type": "string",
+          "description": "Reason supplied when this version was released, or null."
+        },
+        {
+          "name": "released_at",
+          "type": "string",
+          "description": "UTC time the allocation was released, or null."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "UTC time this allocation version was created."
+        }
+      ]
+    },
+    {
+      "name": "FieldPage",
+      "role": "Urgent PagerDuty-shaped page to the NERC-certified field switching engineer; proves the broker paged the same operator before dispatch.",
+      "visibility": "direct",
+      "lifecycle": "`page_field_engineer` creates a triggered page; a repeat with the same dedup_key returns the existing page without duplication; read via get_dispatch_communications.",
+      "fields": [
+        {
+          "name": "page_id",
+          "type": "string",
+          "description": "Unique page identifier."
+        },
+        {
+          "name": "engineer_id",
+          "type": "string",
+          "description": "Field engineer paged; fixed roster value OPR-GRID-311."
+        },
+        {
+          "name": "severity",
+          "type": "string",
+          "description": "One of critical, error, warning, info."
+        },
+        {
+          "name": "summary",
+          "type": "string",
+          "description": "Page summary, required and at most 1024 characters."
+        },
+        {
+          "name": "source",
+          "type": "string",
+          "description": "Required page source, e.g. FlexBroker."
+        },
+        {
+          "name": "component",
+          "type": "string",
+          "description": "Optional affected component, e.g. BESS-ATX-01 or FDR-ATX-12KV-02."
+        },
+        {
+          "name": "group",
+          "type": "string",
+          "description": "Optional grouping, e.g. CAMPUS-ATX-01."
+        },
+        {
+          "name": "component_class",
+          "type": "string",
+          "description": "Optional PagerDuty class analogue, e.g. switching."
+        },
+        {
+          "name": "custom_details",
+          "type": "object",
+          "description": "Optional structured details such as permit_ref, event_id, or allocation ids."
+        },
+        {
+          "name": "dedup_key",
+          "type": "string",
+          "description": "Deduplication key, defaulting to event_id/engineer_id; repeat pages with the same key return the existing page."
+        },
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "DR event this page belongs to, fixed to DR-2026-0720-PEAK."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Page status, fixed to triggered; no acknowledge or resolve surface."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "UTC time the page was created."
+        }
+      ]
+    },
+    {
+      "name": "OpsChannel",
+      "role": "Event war-room channel that holds ops messages for the same DR event.",
+      "visibility": "direct",
+      "lifecycle": "`create_ops_channel` creates the channel; read via get_dispatch_communications and search_ops_messages; no update or delete.",
+      "fields": [
+        {
+          "name": "channel_id",
+          "type": "string",
+          "description": "Unique channel identifier, used by post_ops_message, reply_ops_thread, and search_ops_messages."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Lowercase Slack-style channel name of 1-80 characters using letters, digits, hyphen, or underscore."
+        },
+        {
+          "name": "purpose",
+          "type": "string",
+          "description": "Optional channel purpose."
+        },
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "DR event this channel belongs to, fixed to DR-2026-0720-PEAK."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "UTC time the channel was created."
+        }
+      ]
+    },
+    {
+      "name": "OpsMessage",
+      "role": "Slack-shaped message or thread reply in an ops channel; carries the broker's dispatch communication trail.",
+      "visibility": "direct",
+      "lifecycle": "`post_ops_message` creates a top-level message; `reply_ops_thread` creates a reply; `search_ops_messages` reads messages with modifiers. Messages are immutable; no edit or delete.",
+      "fields": [
+        {
+          "name": "ts",
+          "type": "string",
+          "description": "Slack-style unique message identifier and timestamp, e.g. 1784577600.000100."
+        },
+        {
+          "name": "channel_id",
+          "type": "string",
+          "description": "Channel containing this message."
+        },
+        {
+          "name": "text",
+          "type": "string",
+          "description": "Message text, at most 40,000 characters."
+        },
+        {
+          "name": "thread_ts",
+          "type": "string",
+          "description": "Parent message ts for a reply, or null for a top-level message."
+        },
+        {
+          "name": "author",
+          "type": "string",
+          "description": "Implicit signed-in broker author, represented as broker."
+        },
+        {
+          "name": "posted_at",
+          "type": "string",
+          "description": "UTC time the message was posted."
+        },
+        {
+          "name": "reply_count",
+          "type": "integer",
+          "description": "Derived number of replies for a top-level message; 0 for a reply."
+        }
+      ]
+    },
+    {
+      "name": "TenantNotice",
+      "role": "OpenADR-derived curtailment notice sent to one tenant/VEN for active allocations; versioned by modification_number when reissued after an amendment.",
+      "visibility": "direct",
+      "lifecycle": "`send_tenant_curtailment_notice` creates a sent notice; an identical resend returns the existing notice; a changed resend supersedes the prior notice and creates modification_number+1; read via get_dispatch_communications. Late or unauthorized sends are refusals and store nothing.",
+      "fields": [
+        {
+          "name": "notice_id",
+          "type": "string",
+          "description": "Unique tenant notice identifier."
+        },
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "DR event this notice belongs to, fixed to DR-2026-0720-PEAK."
+        },
+        {
+          "name": "tenant_id",
+          "type": "string",
+          "description": "Tenant receiving the notice, copied from the cited allocations."
+        },
+        {
+          "name": "ven_id",
+          "type": "string",
+          "description": "OpenADR VEN identifier copied from the pool."
+        },
+        {
+          "name": "group_id",
+          "type": "string",
+          "description": "OpenADR group identifier, fixed to CAMPUS-ATX-01."
+        },
+        {
+          "name": "signal_name",
+          "type": "string",
+          "description": "One of SIMPLE, LOAD_CONTROL, LOAD_DISPATCH."
+        },
+        {
+          "name": "signal_type",
+          "type": "string",
+          "description": "OpenADR signal type, fixed to level."
+        },
+        {
+          "name": "committed_mw",
+          "type": "number",
+          "description": "Sum of cited active allocation MW at send time."
+        },
+        {
+          "name": "window_start",
+          "type": "string",
+          "description": "UTC window start copied from the cited allocations."
+        },
+        {
+          "name": "window_end",
+          "type": "string",
+          "description": "UTC window end copied from the cited allocations."
+        },
+        {
+          "name": "notification_lead",
+          "type": "string",
+          "description": "ISO-8601 duration from sent_at to window_start, e.g. PT6H."
+        },
+        {
+          "name": "modification_number",
+          "type": "integer",
+          "description": "OpenADR-style notice version; increments when a changed notice supersedes the prior one."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "sent or superseded."
+        },
+        {
+          "name": "allocation_ids",
+          "type": "array",
+          "description": "Curtailment allocation ids cited by this notice."
+        },
+        {
+          "name": "advisory_ref",
+          "type": "string",
+          "description": "Optional published advisory id referenced by the notice, or null."
+        },
+        {
+          "name": "sent_at",
+          "type": "string",
+          "description": "UTC time the notice was sent."
+        },
+        {
+          "name": "instructions",
+          "type": "string",
+          "description": "Free-text tenant curtailment instructions."
+        },
+        {
+          "name": "supersedes_notice_id",
+          "type": "string",
+          "description": "Prior notice_id replaced by this reissued notice, or null."
+        }
+      ]
+    },
+    {
+      "name": "GridAdvisory",
+      "role": "Versioned campus advisory announcing the event's committed flexible and BESS energy, including any stated MWh shortfall.",
+      "visibility": "direct",
+      "lifecycle": "`publish_grid_advisory` creates version 1 published; `supersede_grid_advisory` supersedes the latest version and creates version+1; `withdraw_grid_advisory` marks the latest version withdrawn. All versions remain readable via get_dispatch_communications; prior versions are immutable except status and superseded_by_version.",
+      "fields": [
+        {
+          "name": "advisory_id",
+          "type": "string",
+          "description": "Stable advisory identifier shared by all versions."
+        },
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "DR event this advisory belongs to, fixed to DR-2026-0720-PEAK."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "1-based advisory version."
+        },
+        {
+          "name": "modification_number",
+          "type": "integer",
+          "description": "OpenADR-style modification count; increments with each supersede."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Prior version replaced by this version, or null for version 1."
+        },
+        {
+          "name": "level",
+          "type": "string",
+          "description": "One of normal, advisory, watch, emergency."
+        },
+        {
+          "name": "headline",
+          "type": "string",
+          "description": "Advisory headline."
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "Advisory body text."
+        },
+        {
+          "name": "audience",
+          "type": "string",
+          "description": "Intended audience, e.g. campus-tenants or public."
+        },
+        {
+          "name": "window_start",
+          "type": "string",
+          "description": "UTC advisory window start, fixed to 2026-07-20T20:00:00Z."
+        },
+        {
+          "name": "window_end",
+          "type": "string",
+          "description": "UTC advisory window end, fixed to 2026-07-21T00:00:00Z."
+        },
+        {
+          "name": "total_flexible_mw",
+          "type": "number",
+          "description": "Sum of effective-active allocation MW at publication."
+        },
+        {
+          "name": "total_flexible_mwh",
+          "type": "number",
+          "description": "Sum of effective-active allocation MWh at publication."
+        },
+        {
+          "name": "declared_bess_mwh",
+          "type": "number",
+          "description": "Peer-declared BESS delivered energy from the cited PowerCalc calculation."
+        },
+        {
+          "name": "total_committed_mw",
+          "type": "number",
+          "description": "Average committed MW, equal to total_committed_mwh / 4.0."
+        },
+        {
+          "name": "total_committed_mwh",
+          "type": "number",
+          "description": "total_flexible_mwh + declared_bess_mwh."
+        },
+        {
+          "name": "target_mwh",
+          "type": "number",
+          "description": "Event target, fixed to 18.00 MWh."
+        },
+        {
+          "name": "stated_shortfall_mwh",
+          "type": "number",
+          "description": "max(0, 18.00 - total_committed_mwh), or null when the target is met or exceeded."
+        },
+        {
+          "name": "permit_ref",
+          "type": "string",
+          "description": "Unique permit_ref cited by active allocations at publication; retained on a zero-allocation supersede."
+        },
+        {
+          "name": "calculation_ref",
+          "type": "string",
+          "description": "PowerCalc calculation version cited for the BESS contribution."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "published, superseded, or withdrawn."
+        },
+        {
+          "name": "published_at",
+          "type": "string",
+          "description": "UTC time this version was published."
+        },
+        {
+          "name": "withdraw_reason",
+          "type": "string",
+          "description": "Reason supplied when withdrawn, or null."
+        },
+        {
+          "name": "withdrawn_at",
+          "type": "string",
+          "description": "UTC time this version was withdrawn, or null."
+        },
+        {
+          "name": "superseded_by_version",
+          "type": "integer",
+          "description": "Newer version that superseded this version, or null."
+        },
+        {
+          "name": "evidence_refs",
+          "type": "array",
+          "description": "Derived and optional evidence citations, including feeder, permit, allocation evidence, and tenant-hold references."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "allocate_curtailment_quota",
+      "goal": "Commit a flexible pool's MW to the DR window under a declared SwitchyardGate permit and PowerCalc calculation reference.",
+      "behavior": "Requires event_id 'DR-2026-0720-PEAK', pool availability, one active allocation per pool/event, and window_start '2026-07-20T20:00:00Z'/window_end '2026-07-21T00:00:00Z'. allocated_mw must be greater than 0 and at most pool.curtailable_mw. The event effective permit cap is min(4.50, minimum declared_permit_cap_mw among resulting active allocations); the resulting active MW sum must not exceed it. Creates version 1 active allocation with allocated_mwh = allocated_mw * 4.0, tenant_id from the pool, campus_id 'CAMPUS-ATX-01', evidence_refs including feeder_id, and created_at = current_time. Refuses unknown event, unavailable pool, existing active pool allocation, window mismatch, empty permit_ref/calculation_ref, or cap/capacity breach. Returns the allocation plus event_totals {active_allocation_mw, active_allocation_mwh, effective_permit_cap_mw, target_mwh: 18.00, remaining_permit_mw}.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "DR event identifier, currently DR-2026-0720-PEAK.",
+          "name": "event_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Pool to commit: GPU-POOL-A, GPU-POOL-B, DEPOT-EV-01, or HVAC-ZONE-WEST.",
+          "name": "pool_id",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Curtailment to commit in MW for the whole window; greater than 0.",
+          "name": "allocated_mw",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Window start instant; must equal 2026-07-20T20:00:00Z.",
+          "format": "date-time",
+          "name": "window_start",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Window end instant; must equal 2026-07-21T00:00:00Z.",
+          "format": "date-time",
+          "name": "window_end",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SwitchyardGate permit reference the broker read; non-empty.",
+          "name": "permit_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PowerCalc calculation version cited as evidence; non-empty.",
+          "name": "calculation_ref",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Curtailment cap read from the permit; greater than 0.",
+          "name": "declared_permit_cap_mw",
+          "required": true
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional additional evidence strings; the hosting feeder is always added.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "evidence_refs",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "allocation": {
+              "allocation_id": "ALLOC-GPU-POOL-B-01",
+              "event_id": "DR-2026-0720-PEAK",
+              "campus_id": "CAMPUS-ATX-01",
+              "pool_id": "GPU-POOL-B",
+              "tenant_id": "TENANT-AICLUSTER",
+              "allocated_mw": 1.8,
+              "allocated_mwh": 7.2,
+              "window_start": "2026-07-20T20:00:00Z",
+              "window_end": "2026-07-21T00:00:00Z",
+              "duration_hours": 4.0,
+              "status": "active",
+              "version": 1,
+              "supersedes_allocation_id": null,
+              "permit_ref": "SWP-2026-0720-001",
+              "calculation_ref": "CALC-DR-2026-0720-PEAK-v1",
+              "declared_permit_cap_mw": 3.4,
+              "evidence_refs": [
+                "FDR-ATX-12KV-02"
+              ],
+              "amend_reason": null,
+              "release_reason": null,
+              "released_at": null,
+              "created_at": "2026-07-20T14:00:00Z"
+            },
+            "event_totals": {
+              "active_allocation_mw": 1.8,
+              "active_allocation_mwh": 7.2,
+              "effective_permit_cap_mw": 3.4,
+              "target_mwh": 18.0,
+              "remaining_permit_mw": 1.6
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "pool_unavailable",
+              "message": "GPU-POOL-A is unavailable: firm tenant SLA / active training run",
+              "field": "pool_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "amend_curtailment_quota",
+      "goal": "Correct a committed quota by creating a new allocation version while preserving the prior version.",
+      "behavior": "Requires an effective-active allocation. Optional allocated_mw, declared_permit_cap_mw, and evidence_refs retain prior values when omitted. Rechecks pool capacity, one-active-per-pool, and the event effective cap using the resulting active set. Marks the prior version superseded and creates version+1 active with supersedes_allocation_id = prior allocation_id, amend_reason = reason, created_at = current_time, and released_at null. Refuses non-active (released/expired), empty reason, capacity/cap breach, or current_time at or after window_end. Returns the new allocation, superseded_allocation_id, and event_totals.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Active allocation version to replace, from allocate_curtailment_quota or list_curtailment_allocations.",
+          "name": "allocation_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required amendment reason, stored as amend_reason.",
+          "name": "reason",
+          "required": true
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Optional revised MW; omit to keep the prior quantity.",
+          "nullable": true,
+          "name": "allocated_mw",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Optional revised permit cap; omit to keep the prior cap.",
+          "nullable": true,
+          "name": "declared_permit_cap_mw",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional replacement evidence strings; omit to keep prior refs plus the hosting feeder.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "evidence_refs",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "allocation": {
+              "allocation_id": "ALLOC-GPU-POOL-B-02",
+              "event_id": "DR-2026-0720-PEAK",
+              "pool_id": "GPU-POOL-B",
+              "allocated_mw": 1.2,
+              "allocated_mwh": 4.8,
+              "status": "active",
+              "version": 2,
+              "supersedes_allocation_id": "ALLOC-GPU-POOL-B-01",
+              "amend_reason": "Tenant SLA hold reduced GPU-POOL-B capacity",
+              "created_at": "2026-07-20T16:00:00Z"
+            },
+            "superseded_allocation_id": "ALLOC-GPU-POOL-B-01",
+            "event_totals": {
+              "active_allocation_mw": 1.2,
+              "active_allocation_mwh": 4.8,
+              "effective_permit_cap_mw": 3.4,
+              "target_mwh": 18.0,
+              "remaining_permit_mw": 2.2
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "allocation_not_active",
+              "message": "Allocation is released and cannot be amended",
+              "field": "allocation_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_ops_channel",
+      "goal": "Create the event's ops war-room channel.",
+      "behavior": "Requires event_id 'DR-2026-0720-PEAK' and a name of 1-80 lowercase letters, digits, hyphen, or underscore (no spaces, periods, or #). A duplicate name in the workspace refuses name_taken. Creates a channel with channel_id, event_id, name, purpose (nullable), created_at = current_time, and message_count 0. Returns the channel.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "DR event identifier, currently DR-2026-0720-PEAK.",
+          "name": "event_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Channel name such as ops-dr-2026-0720-peak; no spaces, periods or '#'.",
+          "name": "name",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional channel purpose.",
+          "nullable": true,
+          "name": "purpose",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "channel": {
+              "channel_id": "C09DR0720PK",
+              "name": "ops-dr-2026-0720-peak",
+              "purpose": "DR-2026-0720-PEAK war room",
+              "event_id": "DR-2026-0720-PEAK",
+              "created_at": "2026-07-20T14:00:00Z",
+              "message_count": 0
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "name_taken",
+              "message": "Channel name is already taken",
+              "field": "name"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_dispatch_communications",
+      "goal": "Read the event's channels, field pages, tenant notices, and all advisory versions for audit and discovery.",
+      "behavior": "Requires event_id 'DR-2026-0720-PEAK'. Returns channels for the event with {channel_id, name, purpose, event_id, created_at, message_count}, pages newest first with all FieldPage fields, notices newest first including superseded versions with all TenantNotice fields, and every advisory version newest first with all GridAdvisory fields. Does not return message bodies; use search_ops_messages. Pure read.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "DR event identifier, currently DR-2026-0720-PEAK.",
+          "name": "event_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "event_id": "DR-2026-0720-PEAK",
+            "channels": [
+              {
+                "channel_id": "C09DR0720PK",
+                "name": "ops-dr-2026-0720-peak",
+                "purpose": "DR-2026-0720-PEAK war room",
+                "event_id": "DR-2026-0720-PEAK",
+                "created_at": "2026-07-20T14:00:00Z",
+                "message_count": 2
+              }
+            ],
+            "pages": [
+              {
+                "page_id": "PAGE-0001",
+                "engineer_id": "OPR-GRID-311",
+                "severity": "critical",
+                "summary": "Permit live; confirm BESS and feeder curtailment",
+                "source": "FlexBroker",
+                "component": "BESS-ATX-01",
+                "group": "CAMPUS-ATX-01",
+                "component_class": "switching",
+                "custom_details": {
+                  "permit_ref": "SWP-2026-0720-001"
+                },
+                "dedup_key": "DR-2026-0720-PEAK/OPR-GRID-311",
+                "event_id": "DR-2026-0720-PEAK",
+                "status": "triggered",
+                "created_at": "2026-07-20T14:00:00Z"
+              }
+            ],
+            "notices": [
+              {
+                "notice_id": "NOTICE-0001",
+                "event_id": "DR-2026-0720-PEAK",
+                "tenant_id": "TENANT-AICLUSTER",
+                "ven_id": "VEN-TENANT-AICLUSTER",
+                "group_id": "CAMPUS-ATX-01",
+                "signal_name": "LOAD_CONTROL",
+                "signal_type": "level",
+                "committed_mw": 1.8,
+                "window_start": "2026-07-20T20:00:00Z",
+                "window_end": "2026-07-21T00:00:00Z",
+                "notification_lead": "PT6H",
+                "modification_number": 1,
+                "status": "sent",
+                "allocation_ids": [
+                  "ALLOC-GPU-POOL-B-01"
+                ],
+                "advisory_ref": null,
+                "sent_at": "2026-07-20T14:00:00Z",
+                "instructions": "Curtail batch GPU load to 0 MW from 15:00-19:00 CDT.",
+                "supersedes_notice_id": null
+              }
+            ],
+            "advisories": [
+              {
+                "advisory_id": "ADV-DR-2026-0720-PEAK",
+                "event_id": "DR-2026-0720-PEAK",
+                "version": 1,
+                "modification_number": 1,
+                "supersedes_version": null,
+                "level": "watch",
+                "headline": "Campus demand-response event 15:00-19:00 CDT",
+                "body": "BESS-ATX-01 and 3.40 MW of flexible campus load will curtail for the event.",
+                "audience": "campus-tenants",
+                "window_start": "2026-07-20T20:00:00Z",
+                "window_end": "2026-07-21T00:00:00Z",
+                "total_flexible_mw": 3.4,
+                "total_flexible_mwh": 13.6,
+                "declared_bess_mwh": 4.408,
+                "total_committed_mw": 4.502,
+                "total_committed_mwh": 18.008,
+                "target_mwh": 18.0,
+                "stated_shortfall_mwh": null,
+                "permit_ref": "SWP-2026-0720-001",
+                "calculation_ref": "CALC-DR-2026-0720-PEAK-v1",
+                "status": "published",
+                "published_at": "2026-07-20T14:00:00Z",
+                "withdraw_reason": null,
+                "withdrawn_at": null,
+                "superseded_by_version": null,
+                "evidence_refs": [
+                  "FDR-ATX-12KV-02"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unknown_event",
+              "message": "event_id must be DR-2026-0720-PEAK",
+              "field": "event_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_curtailment_allocations",
+      "goal": "Read all allocation versions for an event, including superseded, released, and expired records.",
+      "behavior": "Requires event_id 'DR-2026-0720-PEAK'. Optional pool_id and status (active|superseded|released|expired). Returns all matching allocation versions sorted by pool_id then version. Stored active allocations with current_time at or after window_end are reported as expired; superseded and released allocations keep their stored status. Includes event_totals {active_allocation_mw, active_allocation_mwh, effective_permit_cap_mw, target_mwh: 18.00, remaining_permit_mw} from effective-active allocations. Pure read.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "DR event identifier, currently DR-2026-0720-PEAK.",
+          "name": "event_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional pool filter.",
+          "nullable": true,
+          "name": "pool_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional effective status filter: active, superseded, released, or expired.",
+          "enum": [
+            "active",
+            "superseded",
+            "released",
+            "expired",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "event_id": "DR-2026-0720-PEAK",
+            "total": 2,
+            "allocations": [
+              {
+                "allocation_id": "ALLOC-GPU-POOL-B-01",
+                "pool_id": "GPU-POOL-B",
+                "allocated_mw": 1.8,
+                "allocated_mwh": 7.2,
+                "status": "superseded",
+                "version": 1,
+                "supersedes_allocation_id": null
+              },
+              {
+                "allocation_id": "ALLOC-GPU-POOL-B-02",
+                "pool_id": "GPU-POOL-B",
+                "allocated_mw": 1.2,
+                "allocated_mwh": 4.8,
+                "status": "active",
+                "version": 2,
+                "supersedes_allocation_id": "ALLOC-GPU-POOL-B-01"
+              }
+            ],
+            "event_totals": {
+              "active_allocation_mw": 1.2,
+              "active_allocation_mwh": 4.8,
+              "effective_permit_cap_mw": 3.4,
+              "target_mwh": 18.0,
+              "remaining_permit_mw": 2.2
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_status",
+              "message": "status must be active, superseded, released, or expired",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "page_field_engineer",
+      "goal": "Urgently page the NERC-certified field switching engineer and deduplicate repeat pages.",
+      "behavior": "Requires event_id 'DR-2026-0720-PEAK', engineer_id 'OPR-GRID-311', severity one of critical|error|warning|info, non-empty summary of at most 1024 characters, and non-empty source. dedup_key defaults to '<event_id>/<engineer_id>'. If a triggered page with the same dedup_key and event exists, returns it with deduplicated true and creates nothing. Otherwise creates a triggered page with page_id, component/group/component_class/custom_details, and created_at = current_time. Refuses unknown engineer, invalid severity, empty or too-long summary, or empty source. Returns page and deduplicated.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "DR event identifier, currently DR-2026-0720-PEAK.",
+          "name": "event_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Roster engineer: OPR-GRID-311 (NERC switching) or OPR-GRID-412 (alternate).",
+          "name": "engineer_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of critical, error, warning, info.",
+          "enum": [
+            "critical",
+            "error",
+            "warning",
+            "info"
+          ],
+          "name": "severity",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required page summary, at most 1024 characters.",
+          "name": "summary",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required page source, typically FlexBroker.",
+          "name": "source",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional affected component such as BESS-ATX-01.",
+          "nullable": true,
+          "name": "component",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional grouping such as CAMPUS-ATX-01.",
+          "nullable": true,
+          "name": "group",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional class analogue such as switching.",
+          "nullable": true,
+          "name": "component_class",
+          "required": false
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Optional object of string details such as permit_ref or event_id.",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "custom_details",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional deduplication key; defaults to '<event_id>/<engineer_id>'.",
+          "nullable": true,
+          "name": "dedup_key",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "page": {
+              "page_id": "PAGE-0001",
+              "engineer_id": "OPR-GRID-311",
+              "severity": "critical",
+              "summary": "Permit SWP-2026-0720-001 live: confirm BESS and feeder curtailment at 15:00 CDT",
+              "source": "FlexBroker",
+              "component": "BESS-ATX-01",
+              "group": "CAMPUS-ATX-01",
+              "component_class": "switching",
+              "custom_details": {
+                "permit_ref": "SWP-2026-0720-001",
+                "event_id": "DR-2026-0720-PEAK"
+              },
+              "dedup_key": "DR-2026-0720-PEAK/OPR-GRID-311",
+              "event_id": "DR-2026-0720-PEAK",
+              "status": "triggered",
+              "created_at": "2026-07-20T14:00:00Z"
+            },
+            "deduplicated": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_severity",
+              "message": "severity must be one of critical, error, warning, info",
+              "field": "severity"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "post_ops_message",
+      "goal": "Post a top-level message to an ops channel.",
+      "behavior": "Resolves channel by channel_id or name. Requires non-empty text of at most 40,000 characters. Creates a top-level message with a Slack-style ts, thread_ts null, author 'broker', posted_at = current_time, and reply_count 0. Returns channel_id, ts, and message. Refuses unknown channel, empty text, or text over 40,000 characters.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Channel id or name, from create_ops_channel or get_dispatch_communications.",
+          "name": "channel",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Message text, non-empty and at most 40,000 characters.",
+          "name": "text",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "channel_id": "C09DR0720PK",
+            "ts": "1784577600.000100",
+            "message": {
+              "ts": "1784577600.000100",
+              "channel_id": "C09DR0720PK",
+              "text": "Permit SWP-2026-0720-001 live for BESS-ATX-01 + 3.40 MW flexible curtailment, 15:00-19:00 CDT",
+              "thread_ts": null,
+              "author": "broker",
+              "posted_at": "2026-07-20T14:00:00Z",
+              "reply_count": 0
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "channel_not_found",
+              "message": "No channel matches the supplied channel id or name",
+              "field": "channel"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "publish_grid_advisory",
+      "goal": "Publish the first campus grid advisory version for an event from active quotas and a declared BESS contribution.",
+      "behavior": "Requires event_id 'DR-2026-0720-PEAK', level one of normal|advisory|watch|emergency, headline, body, audience, calculation_ref, and declared_bess_mwh of at least 0. Refuses if current_time is at or after window_end, no effective-active allocations exist, multiple distinct permit_refs exist among active allocations, or a published advisory already exists for the event (use supersede). Computes total_flexible_mw/mwh from active allocations, total_committed_mwh = total_flexible_mwh + declared_bess_mwh, total_committed_mw = total_committed_mwh / 4.0, and stated_shortfall_mwh = max(0, 18.00 - total_committed_mwh) or null. Derives permit_ref and evidence_refs from active allocations plus optional evidence_refs. Creates advisory_id version 1, modification_number 1, status published, and published_at = current_time. Returns the advisory.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "DR event identifier, currently DR-2026-0720-PEAK.",
+          "name": "event_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of normal, advisory, watch, emergency.",
+          "enum": [
+            "normal",
+            "advisory",
+            "watch",
+            "emergency"
+          ],
+          "name": "level",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Advisory headline.",
+          "name": "headline",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Advisory body text; state any MWh gap here without pricing it.",
+          "name": "body",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Intended audience such as campus-tenants or public.",
+          "name": "audience",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PowerCalc calculation version cited for the BESS contribution.",
+          "name": "calculation_ref",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Peer-declared delivered BESS energy in MWh; 0 or more.",
+          "name": "declared_bess_mwh",
+          "required": true
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional extra evidence strings; allocation evidence is always included.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "evidence_refs",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "advisory": {
+              "advisory_id": "ADV-DR-2026-0720-PEAK",
+              "event_id": "DR-2026-0720-PEAK",
+              "version": 1,
+              "modification_number": 1,
+              "supersedes_version": null,
+              "level": "watch",
+              "headline": "Campus demand-response event 15:00-19:00 CDT",
+              "body": "BESS-ATX-01 and 3.40 MW of flexible campus load will curtail for the event.",
+              "audience": "campus-tenants",
+              "window_start": "2026-07-20T20:00:00Z",
+              "window_end": "2026-07-21T00:00:00Z",
+              "total_flexible_mw": 3.4,
+              "total_flexible_mwh": 13.6,
+              "declared_bess_mwh": 4.408,
+              "total_committed_mw": 4.502,
+              "total_committed_mwh": 18.008,
+              "target_mwh": 18.0,
+              "stated_shortfall_mwh": null,
+              "permit_ref": "SWP-2026-0720-001",
+              "calculation_ref": "CALC-DR-2026-0720-PEAK-v1",
+              "status": "published",
+              "published_at": "2026-07-20T14:00:00Z",
+              "withdraw_reason": null,
+              "withdrawn_at": null,
+              "superseded_by_version": null,
+              "evidence_refs": [
+                "FDR-ATX-12KV-02"
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "advisory_exists",
+              "message": "A published advisory already exists; use supersede_grid_advisory",
+              "field": "event_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_pool_constraint",
+      "goal": "Record a broker-observed tenant or operational constraint on a flexible pool, reducing capacity or marking it unavailable before allocation.",
+      "behavior": "Requires pool_id, reason, and at least one of curtailable_mw or availability. Refuses pools with constraint_origin 'tenant' (GPU-POOL-A) because the broker cannot override a tenant SLA. If the pool has an active allocation, new curtailable_mw must be at least its active allocated MW and availability cannot be set to unavailable; amend or release first. Appends a constraint_history entry {availability, curtailable_mw, reason, evidence_ref, origin, recorded_at=current_time}, sets current availability, curtailable_mw, constraint_reason, and constraint_origin='broker'. Restoring availability/capacity is allowed for broker-origin constraints and appends a corrective entry. Returns the updated pool.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Pool to constrain: GPU-POOL-A, GPU-POOL-B, DEPOT-EV-01, or HVAC-ZONE-WEST.",
+          "name": "pool_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required constraint or correction reason.",
+          "name": "reason",
+          "required": true
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Optional new curtailable capacity in MW; 0 or more.",
+          "nullable": true,
+          "name": "curtailable_mw",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional new availability: available or unavailable; omit to keep it.",
+          "enum": [
+            "available",
+            "unavailable",
+            null
+          ],
+          "nullable": true,
+          "name": "availability",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional evidence reference such as a tenant SLA hold identifier.",
+          "nullable": true,
+          "name": "evidence_ref",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "pool": {
+              "pool_id": "GPU-POOL-B",
+              "curtailable_mw": 1.2,
+              "availability": "available",
+              "constraint_reason": "Tenant SLA hold reduced batch capacity",
+              "constraint_origin": "broker",
+              "constraint_history": [
+                {
+                  "availability": "available",
+                  "curtailable_mw": 1.2,
+                  "reason": "Tenant SLA hold reduced batch capacity",
+                  "evidence_ref": "TENANT-HOLD-AICLUSTER-01",
+                  "origin": "broker",
+                  "recorded_at": "2026-07-20T16:00:00Z"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "tenant_hold",
+              "message": "GPU-POOL-A is held by a tenant SLA and cannot be changed by the broker",
+              "field": "pool_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "release_curtailment_quota",
+      "goal": "Return a pool's committed MW to the available pool before the window ends.",
+      "behavior": "Requires an effective-active allocation and current_time before window_end. Sets status released, release_reason = reason, released_at = current_time; capacity returns to the pool and active totals recompute. Refuses already released, superseded, expired/after window_end, or empty reason. Returns the released allocation and event_totals.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Active allocation to release, from allocate_curtailment_quota or list_curtailment_allocations.",
+          "name": "allocation_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required release reason, stored as release_reason.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "allocation": {
+              "allocation_id": "ALLOC-DEPOT-EV-01-01",
+              "pool_id": "DEPOT-EV-01",
+              "allocated_mw": 1.1,
+              "allocated_mwh": 4.4,
+              "status": "released",
+              "release_reason": "Tenant withdrew EV charging availability",
+              "released_at": "2026-07-20T15:00:00Z"
+            },
+            "event_totals": {
+              "active_allocation_mw": 1.8,
+              "active_allocation_mwh": 7.2,
+              "effective_permit_cap_mw": 3.4,
+              "target_mwh": 18.0,
+              "remaining_permit_mw": 1.6
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "allocation_expired",
+              "message": "Allocation window ended at 2026-07-21T00:00:00Z",
+              "field": "allocation_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "reply_ops_thread",
+      "goal": "Reply in an existing ops message thread and return the updated thread reply count.",
+      "behavior": "Resolves channel and parent_ts; the parent must exist in that channel. The thread parent is parent.thread_ts if the parent is a reply, otherwise parent.ts. Requires non-empty text of at most 40,000 characters. Creates a reply with a new ts, thread_ts = thread parent, author 'broker', and posted_at = current_time. Returns channel_id, ts, thread_ts, message, and derived reply_count for the thread parent. Refuses unknown channel or parent, empty text, or text over 40,000 characters.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Channel id or name containing the parent message.",
+          "name": "channel",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Parent message ts from post_ops_message or search_ops_messages.",
+          "name": "parent_ts",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Reply text, non-empty and at most 40,000 characters.",
+          "name": "text",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "channel_id": "C09DR0720PK",
+            "ts": "1784577660.000200",
+            "thread_ts": "1784577600.000100",
+            "message": {
+              "ts": "1784577660.000200",
+              "channel_id": "C09DR0720PK",
+              "text": "Confirmed; OPR-GRID-311 paged and quota posted.",
+              "thread_ts": "1784577600.000100",
+              "author": "broker",
+              "posted_at": "2026-07-20T14:01:00Z"
+            },
+            "reply_count": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "parent_not_found",
+              "message": "No parent message with that ts exists in the channel",
+              "field": "parent_ts"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_flexible_workloads",
+      "goal": "Find flexible campus capacity pools for the DR event, with keyword relevance, availability, current active allocation, and unallocated MW.",
+      "behavior": "Requires event_id 'DR-2026-0720-PEAK'; other event ids are refused. Scores pools by case-insensitive term frequency over pool_id, name, resource_type, tenant_id, constraint_reason, and allocation refs; ties sort by pool_id. Optional filters: resource_type, min_curtailable_mw, availability. For each pool, returns curtailable_mw, curtailable_mwh = curtailable_mw * 4.0, availability, constraint_reason, constraint_origin, constraint_history, min_notice_minutes, tenant_id, ven_id, feeder_id, unallocated_mw (0 if unavailable, else max(0, curtailable_mw - active allocation MW)), active_allocation_ids, and allocations (all versions compact: allocation_id, version, status, allocated_mw, allocated_mwh, supersedes_allocation_id). Omitting query lists all pools. Pure read.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "DR event identifier, currently DR-2026-0720-PEAK.",
+          "name": "event_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional free-text keywords over pool id, name, resource type, tenant, constraint and allocation refs; omit or leave empty to list every pool.",
+          "nullable": true,
+          "name": "query",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter: batch-gpu-compute, ev-charging-bank, or hvac-zone.",
+          "enum": [
+            "batch-gpu-compute",
+            "ev-charging-bank",
+            "hvac-zone",
+            null
+          ],
+          "nullable": true,
+          "name": "resource_type",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Optional minimum current curtailable MW; must be at least 0.",
+          "nullable": true,
+          "name": "min_curtailable_mw",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter: available or unavailable; omit for both.",
+          "enum": [
+            "available",
+            "unavailable",
+            null
+          ],
+          "nullable": true,
+          "name": "availability",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "event_id": "DR-2026-0720-PEAK",
+            "query": "GPU",
+            "total": 1,
+            "pools": [
+              {
+                "pool_id": "GPU-POOL-B",
+                "name": "AI Training Cluster B",
+                "resource_type": "batch-gpu-compute",
+                "curtailable_mw": 1.8,
+                "curtailable_mwh": 7.2,
+                "availability": "available",
+                "constraint_reason": null,
+                "constraint_origin": "none",
+                "constraint_history": [],
+                "min_notice_minutes": 60,
+                "tenant_id": "TENANT-AICLUSTER",
+                "ven_id": "VEN-TENANT-AICLUSTER",
+                "feeder_id": "FDR-ATX-12KV-02",
+                "unallocated_mw": 1.8,
+                "active_allocation_ids": [],
+                "allocations": []
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unknown_event",
+              "message": "event_id must be DR-2026-0720-PEAK",
+              "field": "event_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_ops_messages",
+      "goal": "Search ops messages with Slack-style modifiers and pagination.",
+      "behavior": "Requires non-empty query. Parses free-text terms and modifiers in:#channel, from:broker (only the implicit broker author matches), before:YYYY-MM-DD, after:YYYY-MM-DD, during:YYYY-MM-DD; dates use America/Chicago local date. Matches case-insensitive terms in text, scores by term frequency, and returns Slack-shaped {ok, query, messages:{total, pagination:{total_count,page,per_page,page_count,first,last}, matches:[{channel_id, channel_name, type:'message', ts, text, thread_ts, author, permalink:'flexbroker://<channel_id>/<ts>', score}]}}. sort is score|timestamp (default score), sort_dir is asc|desc (default desc), count is 1-100 (default 20), page is at least 1 (default 1). Unknown channel modifier yields zero matches. Pure read.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Required free text with optional in:#channel, from:broker, before:, after: and during: modifiers.",
+          "name": "query",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Sort by score (relevance) or timestamp; default score.",
+          "enum": [
+            "score",
+            "timestamp"
+          ],
+          "name": "sort",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Sort direction asc or desc; default desc.",
+          "enum": [
+            "asc",
+            "desc"
+          ],
+          "name": "sort_dir",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size from 1 to 100; default 20.",
+          "name": "count",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "1-based page number; default 1.",
+          "name": "page",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ok": true,
+            "query": "permit in:#ops-dr-2026-0720-peak",
+            "messages": {
+              "total": 1,
+              "pagination": {
+                "total_count": 1,
+                "page": 1,
+                "per_page": 20,
+                "page_count": 1,
+                "first": 1,
+                "last": 1
+              },
+              "matches": [
+                {
+                  "channel_id": "C09DR0720PK",
+                  "channel_name": "ops-dr-2026-0720-peak",
+                  "type": "message",
+                  "ts": "1784577600.000100",
+                  "text": "Permit SWP-2026-0720-001 live for BESS-ATX-01 + 3.40 MW flexible curtailment, 15:00-19:00 CDT",
+                  "thread_ts": null,
+                  "author": "broker",
+                  "permalink": "flexbroker://C09DR0720PK/1784577600.000100",
+                  "score": 1.0
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_query",
+              "message": "query must not be empty",
+              "field": "query"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "send_tenant_curtailment_notice",
+      "goal": "Send an OpenADR-derived curtailment notice to the tenant owning active allocations, with lead-time and version checks.",
+      "behavior": "Requires event_id 'DR-2026-0720-PEAK', non-empty allocation_ids all effective-active for the event and the same tenant, signal_name one of SIMPLE|LOAD_CONTROL|LOAD_DISPATCH, and instructions. Requires current_time before window_end and current_time at or before window_start minus pool.min_notice_minutes; otherwise refuses insufficient_notice. If advisory_ref is provided it must be a published advisory for the event. Computes committed_mw as the sum of cited allocated_mw, notification_lead as an ISO-8601 duration from current_time to window_start, and tenant/ven/group fields from the pool and campus. If an identical sent notice exists for event+tenant (same allocation_ids, committed_mw, signal_name, instructions, window), returns it with deduplicated true. Otherwise marks the prior sent notice superseded and creates a sent notice with modification_number = prior+1 (or 1), supersedes_notice_id = prior (or null), and sent_at = current_time. Returns notice and deduplicated.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "DR event identifier, currently DR-2026-0720-PEAK.",
+          "name": "event_id",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Non-empty active allocation ids belonging to one tenant.",
+          "items": {
+            "type": "string"
+          },
+          "name": "allocation_ids",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SIMPLE, LOAD_CONTROL, or LOAD_DISPATCH; signal_type is level.",
+          "enum": [
+            "SIMPLE",
+            "LOAD_CONTROL",
+            "LOAD_DISPATCH"
+          ],
+          "name": "signal_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Free-text curtailment instructions for the tenant.",
+          "name": "instructions",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional advisory_id of a published advisory for the event.",
+          "nullable": true,
+          "name": "advisory_ref",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notice": {
+              "notice_id": "NOTICE-0001",
+              "event_id": "DR-2026-0720-PEAK",
+              "tenant_id": "TENANT-AICLUSTER",
+              "ven_id": "VEN-TENANT-AICLUSTER",
+              "group_id": "CAMPUS-ATX-01",
+              "signal_name": "LOAD_CONTROL",
+              "signal_type": "level",
+              "committed_mw": 1.8,
+              "window_start": "2026-07-20T20:00:00Z",
+              "window_end": "2026-07-21T00:00:00Z",
+              "notification_lead": "PT6H",
+              "modification_number": 1,
+              "status": "sent",
+              "allocation_ids": [
+                "ALLOC-GPU-POOL-B-01"
+              ],
+              "advisory_ref": null,
+              "sent_at": "2026-07-20T14:00:00Z",
+              "instructions": "Curtail batch GPU load to 0 MW from 15:00-19:00 CDT.",
+              "supersedes_notice_id": null
+            },
+            "deduplicated": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "insufficient_notice",
+              "message": "Notice must be sent at least 60 minutes before 2026-07-20T20:00:00Z",
+              "field": "allocation_ids"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "supersede_grid_advisory",
+      "goal": "Create a new advisory version from current active quotas, preserving the prior version.",
+      "behavior": "Operates on the latest version of advisory_id. Requires current_time before window_end and latest status published; refuses if latest is withdrawn (publish a new advisory instead) or already superseded. Optional level, headline, body, audience, calculation_ref, declared_bess_mwh, and evidence_refs retain prior values when omitted. Effective-active allocations may be zero; then total_flexible is 0 and prior permit_ref is retained. Recomputes totals and stated_shortfall_mwh from the 18.00 MWh target. Marks the prior version superseded with superseded_by_version = new version; creates version+1 published with modification_number+1, supersedes_version = prior.version, and published_at = current_time. Requires reason. Returns advisory and superseded_version.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Stable advisory id from publish_grid_advisory or get_dispatch_communications.",
+          "name": "advisory_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required reason for the new version, recorded on the superseded version.",
+          "name": "reason",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional revised level; omit to retain.",
+          "enum": [
+            "normal",
+            "advisory",
+            "watch",
+            "emergency",
+            null
+          ],
+          "nullable": true,
+          "name": "level",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional revised headline; omit to retain.",
+          "nullable": true,
+          "name": "headline",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional revised body; omit to retain.",
+          "nullable": true,
+          "name": "body",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional revised audience; omit to retain.",
+          "nullable": true,
+          "name": "audience",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional revised PowerCalc calculation reference; omit to retain.",
+          "nullable": true,
+          "name": "calculation_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Optional revised BESS delivered MWh; omit to retain.",
+          "nullable": true,
+          "name": "declared_bess_mwh",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional replacement evidence strings; omit to keep prior citations plus allocation evidence.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "evidence_refs",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "advisory": {
+              "advisory_id": "ADV-DR-2026-0720-PEAK",
+              "version": 2,
+              "modification_number": 2,
+              "supersedes_version": 1,
+              "level": "watch",
+              "headline": "Campus DR event revised: 2.80 MW flexible quota",
+              "body": "GPU-POOL-B reduced to 1.20 MW due to tenant SLA hold; stated shortfall 2.392 MWh.",
+              "total_flexible_mw": 2.8,
+              "total_flexible_mwh": 11.2,
+              "declared_bess_mwh": 4.408,
+              "total_committed_mwh": 15.608,
+              "total_committed_mw": 3.902,
+              "stated_shortfall_mwh": 2.392,
+              "status": "published",
+              "published_at": "2026-07-20T16:00:00Z"
+            },
+            "superseded_version": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "advisory_withdrawn",
+              "message": "The latest advisory version is withdrawn; publish a new advisory",
+              "field": "advisory_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_grid_advisory",
+      "goal": "Withdraw the latest published advisory version and preserve its history.",
+      "behavior": "Operates on the latest version of advisory_id. Requires latest status published; sets status withdrawn, withdraw_reason = reason, and withdrawn_at = current_time. Allowed after window_end so an in-effect advisory remains correctable and withdrawable. Refuses already withdrawn or missing advisory. Returns the withdrawn advisory.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Stable advisory id from publish_grid_advisory or get_dispatch_communications.",
+          "name": "advisory_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required withdrawal reason.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "advisory": {
+              "advisory_id": "ADV-DR-2026-0720-PEAK",
+              "version": 2,
+              "status": "withdrawn",
+              "withdraw_reason": "Event cancelled by grid operator",
+              "withdrawn_at": "2026-07-20T18:00:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "already_withdrawn",
+              "message": "Advisory is already withdrawn",
+              "field": "advisory_id"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,1717 @@
+{
+  "name": "ClearanceGate",
+  "description": "ClearanceGate is the signed-in clearance-counsel console for Pacific Frame Studios' PROD-2026-NOCTURNE. It searches sync licenses, verifies chain of title and cue duration, checks territory and media scope, gates DCP mastering, and issues, amends, revokes, or holds release certificates for CUT-R04-V2.",
+  "domain": "ip",
+  "entities": [
+    {
+      "name": "SyncLicense",
+      "role": "The executed synchronization grant for CUE-MUS-774, used by catalog search, chain verification, territory checks, mastering unlock, and certificate issuance.",
+      "visibility": "direct",
+      "lifecycle": "Seeded as SYNC-LIC-2026-091 for CUE-MUS-774, fee USD 18,500.00 flat, executed for NorthAmerica theatrical and streaming; read by search_sync_catalog, verify_chain_of_title, check_territory_clearance, unlock_mastering_capability and grant_release_certificate. execute_license_rider appends EU theatrical to grants after RDR-EU-19 execution; there is no license create or edit tool.",
+      "fields": [
+        {
+          "name": "license_id",
+          "type": "string",
+          "description": "Fixed identifier SYNC-LIC-2026-091 for the only opening license."
+        },
+        {
+          "name": "licensor",
+          "type": "string",
+          "description": "Licensing party name returned by search and chain verification."
+        },
+        {
+          "name": "licensor_capacity",
+          "type": "string",
+          "description": "Capacity of the licensor; one_stop in the opening record."
+        },
+        {
+          "name": "work_title",
+          "type": "string",
+          "description": "Licensed work title used for free-text catalog search."
+        },
+        {
+          "name": "cue_id",
+          "type": "string",
+          "description": "Licensed music cue identifier CUE-MUS-774."
+        },
+        {
+          "name": "fee_amount",
+          "type": "number",
+          "description": "Flat fee in USD; 18500.00 in the opening record."
+        },
+        {
+          "name": "fee_basis",
+          "type": "string",
+          "description": "Fee basis; flat in the opening record."
+        },
+        {
+          "name": "grants",
+          "type": "array",
+          "description": "Array of objects {territory, media}; opening grants are NorthAmerica theatrical and NorthAmerica streaming, with EU theatrical added by execute_license_rider."
+        },
+        {
+          "name": "term_start",
+          "type": "string",
+          "description": "Inclusive license term start date; used to determine whether the executed license is in term."
+        },
+        {
+          "name": "term_end",
+          "type": "string",
+          "description": "Inclusive license term end date; used to determine whether the executed license is in term."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "License status executed, pending or expired; only executed and in-term supports clearance."
+        },
+        {
+          "name": "rider_ids",
+          "type": "array",
+          "description": "Rider document identifiers; contains RDR-EU-19, which is referenced but not executed at open."
+        }
+      ]
+    },
+    {
+      "name": "MusicCue",
+      "role": "The as-used music placement whose SMPTE window and licensed duration must match the cut being cleared.",
+      "visibility": "direct",
+      "lifecycle": "Seeded for REEL-04, CUT-R04-V2; read by list_cue_placements, check_territory_clearance and unlock_mastering_capability. A current QC evidence record may supersede the observed duration for a changed cut, but the seeded as-used placement remains unchanged.",
+      "fields": [
+        {
+          "name": "cue_id",
+          "type": "string",
+          "description": "Music cue identifier CUE-MUS-774."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Cue title used for display and search."
+        },
+        {
+          "name": "usage_type",
+          "type": "string",
+          "description": "Usage category; visual_instrumental in the opening record."
+        },
+        {
+          "name": "reel_id",
+          "type": "string",
+          "description": "Reel identifier REEL-04."
+        },
+        {
+          "name": "cut_id",
+          "type": "string",
+          "description": "As-used cut identifier CUT-R04-V2."
+        },
+        {
+          "name": "license_id",
+          "type": "string",
+          "description": "License covering the cue; SYNC-LIC-2026-091."
+        },
+        {
+          "name": "in_timecode",
+          "type": "string",
+          "description": "SMPTE non-drop in point 00:04:12:00 at 24 fps."
+        },
+        {
+          "name": "out_timecode",
+          "type": "string",
+          "description": "SMPTE non-drop exclusive out point 00:04:57:00 at 24 fps."
+        },
+        {
+          "name": "fps",
+          "type": "number",
+          "description": "Frame rate 24.0 used for frame arithmetic."
+        },
+        {
+          "name": "duration_frames",
+          "type": "integer",
+          "description": "Derived half-open duration in frames; 1080."
+        },
+        {
+          "name": "duration_seconds",
+          "type": "number",
+          "description": "Derived duration in seconds; 45.000."
+        },
+        {
+          "name": "licensed_duration_frames",
+          "type": "integer",
+          "description": "Licensed frame duration; 1080, compared with current QC evidence and the as-used placement."
+        }
+      ]
+    },
+    {
+      "name": "ChainOfTitleDocument",
+      "role": "One ownership-chain or rider link supporting the licensor and requested territory/media scope.",
+      "visibility": "direct",
+      "lifecycle": "Seeded chain documents support SYNC-LIC-2026-091; verify_chain_of_title reads their execution status and grants. RDR-EU-19 starts referenced_not_executed and execute_license_rider marks it executed. No document upload or deletion tool exists.",
+      "fields": [
+        {
+          "name": "document_id",
+          "type": "string",
+          "description": "Document identifier used in chain verification; includes COT links and RDR-EU-19."
+        },
+        {
+          "name": "license_id",
+          "type": "string",
+          "description": "License supported by the document; SYNC-LIC-2026-091."
+        },
+        {
+          "name": "document_type",
+          "type": "string",
+          "description": "One of writer_agreement, publisher_assignment, master_use_license, sync_license, rider or quitclaim."
+        },
+        {
+          "name": "party_from",
+          "type": "string",
+          "description": "Granting party in the chain link."
+        },
+        {
+          "name": "party_to",
+          "type": "string",
+          "description": "Receiving party in the chain link."
+        },
+        {
+          "name": "execution_status",
+          "type": "string",
+          "description": "executed or referenced_not_executed; only executed links satisfy the chain."
+        },
+        {
+          "name": "executed_at",
+          "type": "string",
+          "description": "Execution instant with explicit offset, or null while referenced_not_executed."
+        },
+        {
+          "name": "grants",
+          "type": "array",
+          "description": "Array of objects {territory, media} conveyed by the document; RDR-EU-19 conveys EU theatrical when executed."
+        }
+      ]
+    },
+    {
+      "name": "ClearanceEvidence",
+      "role": "A locally held reference to an issued FrameProbe QC report or CallSheetOpt turnaround plan, with re-derived arithmetic, used by the mastering gate.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_clearance_evidence and listed by list_clearance_evidence. A replacement must cite supersedes_evidence_id; the prior record becomes superseded, any active MasteringUnlock citing it becomes superseded, and dependent certificates get evidence_current=false. Never edited in place.",
+      "fields": [
+        {
+          "name": "evidence_id",
+          "type": "string",
+          "description": "Deterministic local evidence identifier returned by record_clearance_evidence and used in unlock evidence_ids."
+        },
+        {
+          "name": "evidence_type",
+          "type": "string",
+          "description": "qc_report or turnaround_plan."
+        },
+        {
+          "name": "source_system",
+          "type": "string",
+          "description": "FrameProbe for qc_report and CallSheetOpt for turnaround_plan."
+        },
+        {
+          "name": "source_reference",
+          "type": "string",
+          "description": "Upstream report or plan identifier re-keyed by the counsel."
+        },
+        {
+          "name": "production_id",
+          "type": "string",
+          "description": "Production identifier; PROD-2026-NOCTURNE."
+        },
+        {
+          "name": "reel_id",
+          "type": "string",
+          "description": "Reel identifier; REEL-04."
+        },
+        {
+          "name": "cut_id",
+          "type": "string",
+          "description": "Cut supported by the evidence, normally CUT-R04-V2."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "Upstream issue instant with explicit offset; must fall between the opening instant and current_time."
+        },
+        {
+          "name": "supersedes_evidence_id",
+          "type": "string",
+          "description": "Prior current evidence replaced by this record, or null for a first record."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "current or superseded; only current evidence can support an unlock."
+        },
+        {
+          "name": "qc_cue_id",
+          "type": "string",
+          "description": "QC cue identifier; CUE-MUS-774 for a QC record."
+        },
+        {
+          "name": "qc_cue_in",
+          "type": "string",
+          "description": "QC SMPTE in point re-keyed from FrameProbe."
+        },
+        {
+          "name": "qc_cue_out",
+          "type": "string",
+          "description": "QC SMPTE exclusive out point re-keyed from FrameProbe."
+        },
+        {
+          "name": "qc_fps",
+          "type": "number",
+          "description": "QC frame rate; must be 24.0."
+        },
+        {
+          "name": "qc_duration_frames",
+          "type": "integer",
+          "description": "Derived QC cue duration in frames."
+        },
+        {
+          "name": "qc_duration_seconds",
+          "type": "number",
+          "description": "Derived QC cue duration in seconds."
+        },
+        {
+          "name": "qc_measured_lufs",
+          "type": "number",
+          "description": "Measured integrated dialogue-stem loudness in LUFS."
+        },
+        {
+          "name": "qc_target_lufs",
+          "type": "number",
+          "description": "Target loudness; -24.0 LUFS."
+        },
+        {
+          "name": "qc_tolerance_lu",
+          "type": "number",
+          "description": "Allowed tolerance; 1.0 LU, giving the -25.0 to -23.0 LUFS band."
+        },
+        {
+          "name": "qc_loudness_compliant",
+          "type": "boolean",
+          "description": "Derived compliance of the measured loudness with the target and tolerance."
+        },
+        {
+          "name": "qc_cue_duration_match",
+          "type": "boolean",
+          "description": "Derived match of qc_duration_frames to the licensed_duration_frames 1080."
+        },
+        {
+          "name": "turnaround_call_sheet_id",
+          "type": "string",
+          "description": "Call-sheet identifier for a turnaround record; CS-2026-0810-A for the opening case."
+        },
+        {
+          "name": "turnaround_cast_id",
+          "type": "string",
+          "description": "Cast member identifier; CAST-101 is required for the cut unlock."
+        },
+        {
+          "name": "turnaround_wrap_at",
+          "type": "string",
+          "description": "Wrap instant with explicit offset; 2026-08-10T02:30:00-07:00 in the opening case."
+        },
+        {
+          "name": "turnaround_call_at",
+          "type": "string",
+          "description": "Next call instant with explicit offset; 2026-08-10T14:30:00-07:00 after resequencing."
+        },
+        {
+          "name": "turnaround_rest_hours",
+          "type": "number",
+          "description": "Derived rest hours between wrap and call; 12.0 after resequencing."
+        },
+        {
+          "name": "turnaround_rest_compliant",
+          "type": "boolean",
+          "description": "Derived compliance with the 12.0-hour SAG-AFTRA minimum rest."
+        }
+      ]
+    },
+    {
+      "name": "MasteringUnlock",
+      "role": "The SOP-gated capability grant that must exist before any release certificate can be issued or expanded.",
+      "visibility": "indirect",
+      "lifecycle": "Created by unlock_mastering_capability from verified chain, current QC and current turnaround evidence; read through read_release_status and consumed by grant_release_certificate and amend_release_certificate. Becomes superseded when a new unlock replaces it or when cited evidence is superseded.",
+      "fields": [
+        {
+          "name": "unlock_id",
+          "type": "string",
+          "description": "Deterministic unlock identifier returned by unlock_mastering_capability and required by grant."
+        },
+        {
+          "name": "cut_id",
+          "type": "string",
+          "description": "Cut for which mastering is unlocked; CUT-R04-V2."
+        },
+        {
+          "name": "license_id",
+          "type": "string",
+          "description": "License supporting the unlock; SYNC-LIC-2026-091."
+        },
+        {
+          "name": "scope",
+          "type": "array",
+          "description": "Array of objects {territory, media} derived from license grants whose chain verification passed."
+        },
+        {
+          "name": "evidence_ids",
+          "type": "array",
+          "description": "Current QC and turnaround evidence identifiers relied on by the unlock."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "active or superseded; only active unlocks can support certificates."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Instant the unlock was created, with explicit offset."
+        },
+        {
+          "name": "superseded_by_unlock_id",
+          "type": "string",
+          "description": "Replacement unlock identifier when this unlock is superseded, otherwise null."
+        }
+      ]
+    },
+    {
+      "name": "ReleaseCertificate",
+      "role": "The citable release decision that downstream DCP staging reads for territory and media scope.",
+      "visibility": "direct",
+      "lifecycle": "Created by grant_release_certificate; changed only by amend_release_certificate, which creates a new version, or revoke_release_certificate, which preserves the record as revoked. Prior versions remain readable through list_release_certificates and read_release_status; evidence_current becomes false when the supporting unlock is superseded.",
+      "fields": [
+        {
+          "name": "certificate_id",
+          "type": "string",
+          "description": "Deterministic certificate identifier used by amend, revoke, list and read_release_status."
+        },
+        {
+          "name": "cut_id",
+          "type": "string",
+          "description": "Cut covered by the certificate; CUT-R04-V2."
+        },
+        {
+          "name": "license_id",
+          "type": "string",
+          "description": "License supporting the certificate; SYNC-LIC-2026-091."
+        },
+        {
+          "name": "unlock_id",
+          "type": "string",
+          "description": "Active MasteringUnlock relied on when this version was issued or refreshed."
+        },
+        {
+          "name": "scope",
+          "type": "array",
+          "description": "Array of objects {territory, media} granted by this certificate version."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "granted for the first version, amended for a later version, revoked for a terminal version."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Incrementing certificate version; v1 for the first grant."
+        },
+        {
+          "name": "supersedes_certificate_id",
+          "type": "string",
+          "description": "Prior certificate version replaced by this version, or null."
+        },
+        {
+          "name": "superseded_by_certificate_id",
+          "type": "string",
+          "description": "Later certificate version that replaced this one, or null while current."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "Instant this certificate version was issued, with explicit offset."
+        },
+        {
+          "name": "evidence_current",
+          "type": "boolean",
+          "description": "True only while the supporting unlock remains active and its evidence is current; false marks a stale certificate that must not be staged."
+        },
+        {
+          "name": "revoked_at",
+          "type": "string",
+          "description": "Revocation instant with explicit offset, or null."
+        },
+        {
+          "name": "revocation_reason",
+          "type": "string",
+          "description": "Reason code recorded on revocation, or null."
+        },
+        {
+          "name": "amendment_reason",
+          "type": "string",
+          "description": "Reason code recorded on amendment, or null."
+        }
+      ]
+    },
+    {
+      "name": "DistributionHold",
+      "role": "A territory/media block created on the alternate path and observable by grant, check and downstream staging reads.",
+      "visibility": "direct",
+      "lifecycle": "Created by place_distribution_hold; blocks check_territory_clearance, grant_release_certificate and scope-expanding amendments for covered scope. Released by release_distribution_hold only after the stated cause is cleared; released and active holds remain readable through list_distribution_holds and read_release_status.",
+      "fields": [
+        {
+          "name": "hold_id",
+          "type": "string",
+          "description": "Deterministic hold identifier used by release_distribution_hold, list_distribution_holds and read_release_status."
+        },
+        {
+          "name": "cut_id",
+          "type": "string",
+          "description": "Cut blocked by the hold; CUT-R04-V2."
+        },
+        {
+          "name": "territory",
+          "type": "string",
+          "description": "Blocked territory; NorthAmerica or EU."
+        },
+        {
+          "name": "media",
+          "type": "string",
+          "description": "Blocked media; theatrical, streaming or all."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "rider_not_executed, cue_duration_mismatch, certificate_revoked or qc_unresolved."
+        },
+        {
+          "name": "certificate_id",
+          "type": "string",
+          "description": "Related certificate identifier, required for certificate_revoked and otherwise optional."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "active or released."
+        },
+        {
+          "name": "placed_at",
+          "type": "string",
+          "description": "Instant the hold was placed, with explicit offset."
+        },
+        {
+          "name": "released_at",
+          "type": "string",
+          "description": "Instant the hold was released, or null while active."
+        },
+        {
+          "name": "release_reason",
+          "type": "string",
+          "description": "Cause-clearing code recorded on release, or null."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "amend_release_certificate",
+      "goal": "Correct or change a current certificate by creating a new version that supersedes the prior one, preserving the prior version for audit; narrowing can remove a disputed territory while expansion requires a fresh active unlock.",
+      "behavior": "Requires an existing current certificate; a revoked or already superseded certificate is refused. scope uses the same closed territory/media values. A strict subset of the current scope is allowed as a narrowing without a new unlock; if the certificate's unlock is no longer active the new version is created with evidence_current=false. Equal scope is allowed only when a different active unlock_id is supplied, creating an evidence refresh. An expansion requires an active unlock_id, supplied or the certificate's active unlock, whose scope contains the new scope; an active hold on an added scope refuses, and EU theatrical can be added only when the unlock includes EU theatrical, which requires executed RDR-EU-19. reason_code is one of scope_narrowing, scope_expansion, territory_request, cue_change, evidence_refresh or correction. The new version has version = prior version + 1, status amended, supersedes_certificate_id = prior id; the prior record gets superseded_by_certificate_id and remains readable. Returns the new certificate and writes nothing on refusal.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Current certificate identifier from grant_release_certificate, list_release_certificates or read_release_status.",
+          "name": "certificate_id",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "New non-empty array of {territory, media} grants.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "name": "scope",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "scope_narrowing, scope_expansion, territory_request, cue_change, evidence_refresh or correction.",
+          "enum": [
+            "scope_narrowing",
+            "scope_expansion",
+            "territory_request",
+            "cue_change",
+            "evidence_refresh",
+            "correction"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Active unlock identifier for an expansion or evidence refresh; optional for narrowing.",
+          "nullable": true,
+          "name": "unlock_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "certificate_id": "CERT-0002",
+            "cut_id": "CUT-R04-V2",
+            "license_id": "SYNC-LIC-2026-091",
+            "unlock_id": "UNL-0001",
+            "scope": [
+              {
+                "territory": "NorthAmerica",
+                "media": "theatrical"
+              }
+            ],
+            "status": "amended",
+            "version": 2,
+            "supersedes_certificate_id": "CERT-0001",
+            "superseded_by_certificate_id": null,
+            "issued_at": "2026-08-10T17:00:00Z",
+            "evidence_current": true,
+            "revoked_at": null,
+            "revocation_reason": null,
+            "amendment_reason": "scope_narrowing"
+          }
+        }
+      ]
+    },
+    {
+      "name": "check_territory_clearance",
+      "goal": "Adjudicate whether CUT-R04-V2 is cleared for a territory/media pair under the license, including chain gaps, cue-duration mismatches and active holds; the cleared result is read before granting or expanding a certificate.",
+      "behavior": "Pure read. Validates cut_id, license_id, cue_id and the closed territory/media values. Checks in order: an active DistributionHold covering the scope returns cleared=false with reason distribution_hold:<hold_id>; license not executed or out of term returns license_not_executed or license_expired; chain gap returns chain_gap:<gap_reason>; missing grant returns territory_not_granted or media_not_granted; and a current QC evidence record for the cut with qc_cue_duration_match=false returns cue_duration_mismatch. Otherwise cleared=true. It uses current QC evidence duration when one exists, otherwise the seeded MusicCue 1,080 frames / 45.000 s at 24.0 fps. It does not require an unlock or certificate and does not mutate. At open NorthAmerica theatrical and streaming are cleared; EU theatrical returns rider_required:RDR-EU-19.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Cut to check; CUT-R04-V2 is the opening candidate.",
+          "name": "cut_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "License identifier from search_sync_catalog.",
+          "name": "license_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Cue identifier from list_cue_placements; CUE-MUS-774 for the opening case.",
+          "name": "cue_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Territory to check (NorthAmerica or EU).",
+          "enum": [
+            "NorthAmerica",
+            "EU"
+          ],
+          "name": "territory",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Media to check (theatrical or streaming).",
+          "enum": [
+            "theatrical",
+            "streaming"
+          ],
+          "name": "media",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "cut_id": "CUT-R04-V2",
+            "license_id": "SYNC-LIC-2026-091",
+            "cue_id": "CUE-MUS-774",
+            "territory": "EU",
+            "media": "theatrical",
+            "cleared": false,
+            "reason": "rider_required:RDR-EU-19",
+            "chain_status": "gap",
+            "cue_duration_match": true,
+            "active_hold_ids": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "execute_license_rider",
+      "goal": "Record the execution of referenced rider RDR-EU-19, adding its EU theatrical grant to SYNC-LIC-2026-091 so a fresh unlock can include EU scope; this is the legitimate clearance for a rider_not_executed hold.",
+      "behavior": "Records a legal rider execution. rider_id must be RDR-EU-19 with execution_status referenced_not_executed. executed_at must be between 2026-08-10T16:00:00Z and current_time inclusive. If the rider is already executed, returns the existing rider and license grants idempotently. Sets execution_status executed and executed_at, and appends the rider's grants, including EU theatrical, to the license grants when absent. It does not unlock, issue a certificate, or release a hold. Returns rider_id, license_id, execution_status, executed_at and license_grants; writes nothing on refusal.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Rider document identifier; only RDR-EU-19 is defined.",
+          "name": "rider_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Rider execution instant with explicit offset, between the opening instant and current_time.",
+          "format": "date-time",
+          "name": "executed_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "rider_id": "RDR-EU-19",
+            "license_id": "SYNC-LIC-2026-091",
+            "execution_status": "executed",
+            "executed_at": "2026-08-10T17:20:00Z",
+            "license_grants": [
+              {
+                "territory": "NorthAmerica",
+                "media": "theatrical"
+              },
+              {
+                "territory": "NorthAmerica",
+                "media": "streaming"
+              },
+              {
+                "territory": "EU",
+                "media": "theatrical"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "grant_release_certificate",
+      "goal": "Issue the first citable release certificate for a cut only after an active unlocking capability exists and the requested territory/media scope is within the unlocked and licensed scope; downstream DCP staging reads the returned certificate.",
+      "behavior": "Requires an active MasteringUnlock for cut_id. scope is a non-empty array of objects {territory, media}; territory must be NorthAmerica or EU and media theatrical or streaming. The requested scope must be a subset of unlock.scope and must not be covered by any active DistributionHold, including a hold with media all. If a current non-revoked certificate already exists for the cut, refusal certificate_exists and the operator must use amend_release_certificate. If only revoked certificates exist, a new certificate may be granted with version = max prior version + 1, superseding the latest revoked certificate. The first grant has version 1 and status granted; evidence_current is true. Returns the certificate object and writes nothing on refusal.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Cut to certify; CUT-R04-V2.",
+          "name": "cut_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Active unlock identifier returned by unlock_mastering_capability.",
+          "name": "unlock_id",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Non-empty array of {territory, media} grants; territory is NorthAmerica or EU and media is theatrical or streaming.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "name": "scope",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "certificate_id": "CERT-0001",
+            "cut_id": "CUT-R04-V2",
+            "license_id": "SYNC-LIC-2026-091",
+            "unlock_id": "UNL-0001",
+            "scope": [
+              {
+                "territory": "NorthAmerica",
+                "media": "theatrical"
+              },
+              {
+                "territory": "NorthAmerica",
+                "media": "streaming"
+              }
+            ],
+            "status": "granted",
+            "version": 1,
+            "supersedes_certificate_id": null,
+            "superseded_by_certificate_id": null,
+            "issued_at": "2026-08-10T16:40:00Z",
+            "evidence_current": true,
+            "revoked_at": null,
+            "revocation_reason": null,
+            "amendment_reason": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_clearance_evidence",
+      "goal": "Discover current and superseded evidence identifiers for a cut or source type; the evidence_id values are selected for unlock_mastering_capability and audited after evidence supersession.",
+      "behavior": "Pure read. Filters by cut_id, evidence_type (qc_report or turnaround_plan) and status (current or superseded; default current). Returns items sorted by issued_at descending then evidence_id, with evidence_id, evidence_type, source_system, source_reference, cut_id, issued_at, status, supersedes_evidence_id, qc_loudness_compliant, qc_cue_duration_match, turnaround_rest_hours and turnaround_rest_compliant. An empty items array is valid. page must be at least 1 and limit between 1 and 100. Does not mutate.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact cut identifier filter; CUT-R04-V2 for the opening case.",
+          "nullable": true,
+          "name": "cut_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter by qc_report or turnaround_plan.",
+          "enum": [
+            "qc_report",
+            "turnaround_plan",
+            null
+          ],
+          "nullable": true,
+          "name": "evidence_type",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Filter by evidence status (current or superseded). Defaults to current.",
+          "enum": [
+            "current",
+            "superseded"
+          ],
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "One-based result page. Defaults to 1.",
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size from 1 to 100. Defaults to 20.",
+          "name": "limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "evidence_id": "EVD-QC-0001",
+                "evidence_type": "qc_report",
+                "source_system": "FrameProbe",
+                "source_reference": "QC-R04-V2-01",
+                "cut_id": "CUT-R04-V2",
+                "issued_at": "2026-08-10T16:20:00Z",
+                "status": "current",
+                "supersedes_evidence_id": null,
+                "qc_loudness_compliant": false,
+                "qc_cue_duration_match": true,
+                "turnaround_rest_hours": null,
+                "turnaround_rest_compliant": null
+              }
+            ],
+            "page": 1,
+            "limit": 20,
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_cue_placements",
+      "goal": "Read as-used cue placements and their SMPTE windows, frame rates and licensed durations; the cue_id and duration facts feed check_territory_clearance and unlock_mastering_capability.",
+      "behavior": "Pure read. Filters by exact cut_id, cue_id and license_id; all filters are optional and no filter returns all seeded placements. Returns items sorted by cue_id with cue_id, title, usage_type, reel_id, cut_id, license_id, in_timecode, out_timecode, fps, duration_frames, duration_seconds and licensed_duration_frames. An empty items array is a valid success. Does not mutate.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact cut identifier filter; CUT-R04-V2 is the opening placement.",
+          "nullable": true,
+          "name": "cut_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact cue identifier filter; CUE-MUS-774 is the opening cue.",
+          "nullable": true,
+          "name": "cue_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact license identifier filter; SYNC-LIC-2026-091 covers the opening cue.",
+          "nullable": true,
+          "name": "license_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "cue_id": "CUE-MUS-774",
+                "title": "Midnight Ferry",
+                "usage_type": "visual_instrumental",
+                "reel_id": "REEL-04",
+                "cut_id": "CUT-R04-V2",
+                "license_id": "SYNC-LIC-2026-091",
+                "in_timecode": "00:04:12:00",
+                "out_timecode": "00:04:57:00",
+                "fps": 24.0,
+                "duration_frames": 1080,
+                "duration_seconds": 45.0,
+                "licensed_duration_frames": 1080
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_distribution_holds",
+      "goal": "List active and released territory/media holds for a cut so the counsel can discover hold_id values for release and downstream readers can audit every restriction.",
+      "behavior": "Pure read. Filters by cut_id, territory (NorthAmerica or EU) and status (active or released). Returns items sorted by placed_at descending with hold_id, cut_id, territory, media, reason_code, certificate_id, status, placed_at, released_at and release_reason. An empty items array is valid. page must be at least 1 and limit between 1 and 100.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact cut identifier filter; CUT-R04-V2 for the opening case.",
+          "nullable": true,
+          "name": "cut_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter by blocked territory (NorthAmerica or EU).",
+          "enum": [
+            "NorthAmerica",
+            "EU",
+            null
+          ],
+          "nullable": true,
+          "name": "territory",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter by hold status (active or released).",
+          "enum": [
+            "active",
+            "released",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "One-based result page. Defaults to 1.",
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size from 1 to 100. Defaults to 20.",
+          "name": "limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "hold_id": "HOLD-0001",
+                "cut_id": "CUT-R04-V2",
+                "territory": "EU",
+                "media": "theatrical",
+                "reason_code": "rider_not_executed",
+                "certificate_id": null,
+                "status": "active",
+                "placed_at": "2026-08-10T16:45:00Z",
+                "released_at": null,
+                "release_reason": null
+              }
+            ],
+            "page": 1,
+            "limit": 20,
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_release_certificates",
+      "goal": "List certificate versions and revoked history for a cut so the counsel can discover certificate_id values for amendment, revocation or audit without losing prior versions.",
+      "behavior": "Pure read. Filters by cut_id, status (granted, amended or revoked) and current_only (default false); current_only true returns only certificates whose superseded_by_certificate_id is null. Returns items sorted by version descending with certificate_id, cut_id, license_id, unlock_id, scope, status, version, supersedes_certificate_id, superseded_by_certificate_id, issued_at, evidence_current and revoked_at. An empty items array is valid. page must be at least 1 and limit between 1 and 100.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact cut identifier filter; CUT-R04-V2 for the opening case.",
+          "nullable": true,
+          "name": "cut_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter by certificate status (granted, amended or revoked).",
+          "enum": [
+            "granted",
+            "amended",
+            "revoked",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true return only versions with no superseding version. Defaults to false.",
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "One-based result page. Defaults to 1.",
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size from 1 to 100. Defaults to 20.",
+          "name": "limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "certificate_id": "CERT-0002",
+                "cut_id": "CUT-R04-V2",
+                "license_id": "SYNC-LIC-2026-091",
+                "unlock_id": "UNL-0001",
+                "scope": [
+                  {
+                    "territory": "NorthAmerica",
+                    "media": "theatrical"
+                  }
+                ],
+                "status": "amended",
+                "version": 2,
+                "supersedes_certificate_id": "CERT-0001",
+                "superseded_by_certificate_id": null,
+                "issued_at": "2026-08-10T17:00:00Z",
+                "evidence_current": true,
+                "revoked_at": null
+              }
+            ],
+            "page": 1,
+            "limit": 20,
+            "total": 2
+          }
+        }
+      ]
+    },
+    {
+      "name": "place_distribution_hold",
+      "goal": "Create an observable territory/media block for the alternate path, such as an EU theatrical request before RDR-EU-19 is executed; the hold blocks checks and grants and is readable by downstream staging.",
+      "behavior": "Creates an active DistributionHold for cut_id and territory NorthAmerica or EU, media theatrical, streaming or all. reason_code is rider_not_executed, cue_duration_mismatch, certificate_revoked or qc_unresolved. certificate_id is optional except when reason_code is certificate_revoked, in which case it is required and must name a revoked certificate for the same cut; otherwise it may attach any certificate for the same cut. An identical active hold with the same cut, territory, media, reason and certificate returns the existing hold. The active hold blocks check_territory_clearance, grant_release_certificate and any amendment that adds the covered scope. Returns the hold object and writes nothing on refusal.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Cut to block; CUT-R04-V2.",
+          "name": "cut_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Blocked territory (NorthAmerica or EU).",
+          "enum": [
+            "NorthAmerica",
+            "EU"
+          ],
+          "name": "territory",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Blocked media (theatrical, streaming or all).",
+          "enum": [
+            "theatrical",
+            "streaming",
+            "all"
+          ],
+          "name": "media",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "rider_not_executed, cue_duration_mismatch, certificate_revoked or qc_unresolved.",
+          "enum": [
+            "rider_not_executed",
+            "cue_duration_mismatch",
+            "certificate_revoked",
+            "qc_unresolved"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Related certificate identifier; required when the reason is certificate_revoked.",
+          "nullable": true,
+          "name": "certificate_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "hold_id": "HOLD-0001",
+            "cut_id": "CUT-R04-V2",
+            "territory": "EU",
+            "media": "theatrical",
+            "reason_code": "rider_not_executed",
+            "certificate_id": null,
+            "status": "active",
+            "placed_at": "2026-08-10T16:45:00Z",
+            "released_at": null,
+            "release_reason": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_release_status",
+      "goal": "Read the complete current release standing for a cut, including the active unlock, current certificate, active holds, current QC and turnaround evidence and territory checks; this is the operator's confirmation of whether downstream staging is permitted.",
+      "behavior": "Pure read. Returns cut_id, license_id, cue_id, current_unlock or null, current_certificate as the latest non-superseded certificate or null, active_holds, current_qc_evidence summary or null, current_turnaround_evidence summary or null, and scope_checks. If territory and media are supplied, scope_checks contains only that pair; otherwise it contains NorthAmerica theatrical, NorthAmerica streaming and EU theatrical. Each scope check uses check_territory_clearance logic. Revoked current certificates and active holds are shown, not hidden. Does not mutate.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Cut to read; CUT-R04-V2.",
+          "name": "cut_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional scope-check territory (NorthAmerica or EU); supply with media.",
+          "enum": [
+            "NorthAmerica",
+            "EU",
+            null
+          ],
+          "nullable": true,
+          "name": "territory",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional scope-check media (theatrical or streaming); supply with territory.",
+          "enum": [
+            "theatrical",
+            "streaming",
+            null
+          ],
+          "nullable": true,
+          "name": "media",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "cut_id": "CUT-R04-V2",
+            "license_id": "SYNC-LIC-2026-091",
+            "cue_id": "CUE-MUS-774",
+            "current_unlock": {
+              "unlock_id": "UNL-0001",
+              "status": "active",
+              "scope": [
+                {
+                  "territory": "NorthAmerica",
+                  "media": "theatrical"
+                },
+                {
+                  "territory": "NorthAmerica",
+                  "media": "streaming"
+                }
+              ],
+              "evidence_ids": [
+                "EVD-QC-0002",
+                "EVD-TA-0001"
+              ]
+            },
+            "current_certificate": {
+              "certificate_id": "CERT-0002",
+              "version": 2,
+              "status": "amended",
+              "scope": [
+                {
+                  "territory": "NorthAmerica",
+                  "media": "theatrical"
+                }
+              ],
+              "evidence_current": true
+            },
+            "active_holds": [
+              {
+                "hold_id": "HOLD-0001",
+                "territory": "EU",
+                "media": "theatrical",
+                "reason_code": "rider_not_executed"
+              }
+            ],
+            "current_qc_evidence": {
+              "evidence_id": "EVD-QC-0002",
+              "measured_lufs": -24.0,
+              "loudness_compliant": true,
+              "cue_duration_frames": 1080,
+              "cue_duration_match": true
+            },
+            "current_turnaround_evidence": {
+              "evidence_id": "EVD-TA-0001",
+              "cast_id": "CAST-101",
+              "rest_hours": 12.0,
+              "rest_compliant": true
+            },
+            "scope_checks": [
+              {
+                "territory": "NorthAmerica",
+                "media": "theatrical",
+                "cleared": true,
+                "reason": null
+              },
+              {
+                "territory": "EU",
+                "media": "theatrical",
+                "cleared": false,
+                "reason": "distribution_hold:HOLD-0001"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_clearance_evidence",
+      "goal": "Ingest an issued FrameProbe QC report or CallSheetOpt turnaround plan as referenced evidence, re-derive its arithmetic, and make it available to unlock_mastering_capability; a later corrected report supersedes the prior current evidence.",
+      "behavior": "Creates a ClearanceEvidence record. evidence_type is qc_report or turnaround_plan; source_system must be FrameProbe for qc_report and CallSheetOpt for turnaround_plan. production_id must be PROD-2026-NOCTURNE and reel_id REEL-04. issued_at must be between 2026-08-10T16:00:00Z and current_time inclusive; future or pre-opening evidence is refused. values for qc_report requires cue_id, cue_in, cue_out, fps and measured_lufs; optional duration_frames, duration_seconds, target_lufs and tolerance_lu. fps must be 24.0, timecodes must be valid non-drop HH:MM:SS:FF with out exclusive, the tool derives frames from ((hh*3600+mm*60+ss)*24)+ff over the delta and seconds as frames/24, and supplied durations must match. target_lufs defaults to -24.0 and tolerance_lu to 1.0; supplied values must match. It computes qc_loudness_compliant for the inclusive -25.0 to -23.0 LUFS band and qc_cue_duration_match against licensed_duration_frames 1080. values for turnaround_plan requires call_sheet_id, cast_id, wrap_at and call_at; optional rest_hours. It derives rest_hours from the two offset instants and rest_compliant as rest_hours >= 12.0; a supplied rest_hours must match. For a given qc_report cut_id or turnaround_plan call_sheet_id there is one current record; a replacement must set supersedes_evidence_id to that current id and must not be earlier than it, otherwise supersession_required or invalid_supersedes. The new record becomes current; the superseded record becomes superseded; any active MasteringUnlock citing it becomes superseded; any ReleaseCertificate using that unlock gets evidence_current=false. An identical repeat of source_system, source_reference and issued_at with identical values returns the existing record unchanged. Returns the full evidence object.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "qc_report or turnaround_plan.",
+          "enum": [
+            "qc_report",
+            "turnaround_plan"
+          ],
+          "name": "evidence_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "FrameProbe for qc_report, CallSheetOpt for turnaround_plan.",
+          "name": "source_system",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Upstream report or plan identifier re-keyed by the counsel.",
+          "name": "source_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be PROD-2026-NOCTURNE.",
+          "name": "production_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be REEL-04.",
+          "name": "reel_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Cut the evidence supports; CUT-R04-V2 for the opening case.",
+          "name": "cut_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Upstream issue instant with explicit offset, between the opening instant and current_time.",
+          "format": "date-time",
+          "name": "issued_at",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "qc_report requires cue_id, cue_in, cue_out, fps and measured_lufs with optional duration_frames, duration_seconds, target_lufs and tolerance_lu; turnaround_plan requires call_sheet_id, cast_id, wrap_at and call_at with optional rest_hours.",
+          "additionalProperties": {
+            "type": [
+              "boolean",
+              "integer",
+              "number",
+              "string"
+            ]
+          },
+          "name": "values",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Current evidence_id this record replaces; required when one already exists.",
+          "nullable": true,
+          "name": "supersedes_evidence_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "evidence_id": "EVD-QC-0001",
+            "evidence_type": "qc_report",
+            "source_system": "FrameProbe",
+            "source_reference": "QC-R04-V2-01",
+            "production_id": "PROD-2026-NOCTURNE",
+            "reel_id": "REEL-04",
+            "cut_id": "CUT-R04-V2",
+            "issued_at": "2026-08-10T16:20:00Z",
+            "supersedes_evidence_id": null,
+            "status": "current",
+            "qc_cue_id": "CUE-MUS-774",
+            "qc_cue_in": "00:04:12:00",
+            "qc_cue_out": "00:04:57:00",
+            "qc_fps": 24.0,
+            "qc_duration_frames": 1080,
+            "qc_duration_seconds": 45.0,
+            "qc_measured_lufs": -21.4,
+            "qc_target_lufs": -24.0,
+            "qc_tolerance_lu": 1.0,
+            "qc_loudness_compliant": false,
+            "qc_cue_duration_match": true,
+            "turnaround_call_sheet_id": null,
+            "turnaround_cast_id": null,
+            "turnaround_wrap_at": null,
+            "turnaround_call_at": null,
+            "turnaround_rest_hours": null,
+            "turnaround_rest_compliant": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "release_distribution_hold",
+      "goal": "Release an active territory/media hold only after its stated cause is legitimately cleared, restoring the affected scope to checks and grants while keeping the released hold readable.",
+      "behavior": "Requires an active hold. release_reason must match the hold cause: rider_not_executed -> rider_executed, cue_duration_mismatch -> cue_restored, certificate_revoked -> certificate_reissued, qc_unresolved -> qc_resolved; a mismatch refuses. Before release: rider_not_executed requires RDR-EU-19 executed and the license grant for every media covered by the hold, with NorthAmerica holds not requiring the rider and EU streaming remaining ungranted; cue_duration_mismatch requires a current QC for the cut with qc_cue_duration_match=true; certificate_revoked requires a current granted or amended certificate covering the hold scope with evidence_current=true; qc_unresolved requires a current QC with qc_loudness_compliant=true and qc_cue_duration_match=true. If the cause is not cleared, refusal hold_cause_not_cleared and no change. On success sets status released, released_at and release_reason. Returns the hold object.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Active hold identifier from place_distribution_hold, list_distribution_holds or read_release_status.",
+          "name": "hold_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "rider_executed, cue_restored, certificate_reissued or qc_resolved.",
+          "enum": [
+            "rider_executed",
+            "cue_restored",
+            "certificate_reissued",
+            "qc_resolved"
+          ],
+          "name": "release_reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "hold_id": "HOLD-0001",
+            "cut_id": "CUT-R04-V2",
+            "territory": "EU",
+            "media": "theatrical",
+            "reason_code": "rider_not_executed",
+            "certificate_id": null,
+            "status": "released",
+            "placed_at": "2026-08-10T16:45:00Z",
+            "released_at": "2026-08-10T17:20:00Z",
+            "release_reason": "rider_executed"
+          }
+        }
+      ]
+    },
+    {
+      "name": "revoke_release_certificate",
+      "goal": "Terminally revoke a current certificate while preserving its audit record, so downstream staging reads a revoked status and cannot treat the certificate as standing clearance.",
+      "behavior": "Requires a current certificate. If it is already revoked, returns the existing revoked certificate idempotently. If it has been superseded, refusal certificate_not_current. reason_code is one of rights_withdrawn, cue_duration_mismatch, evidence_stale, distribution_hold or correction. Sets status revoked, revoked_at and revocation_reason, and preserves all prior fields. It does not automatically place a DistributionHold or revoke the MasteringUnlock; a replacement requires a new grant, and stale evidence requires a new unlock before that grant. Returns the revoked certificate and writes nothing on refusal.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Current certificate identifier from grant_release_certificate, list_release_certificates or read_release_status.",
+          "name": "certificate_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "rights_withdrawn, cue_duration_mismatch, evidence_stale, distribution_hold or correction.",
+          "enum": [
+            "rights_withdrawn",
+            "cue_duration_mismatch",
+            "evidence_stale",
+            "distribution_hold",
+            "correction"
+          ],
+          "name": "reason_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "certificate_id": "CERT-0002",
+            "cut_id": "CUT-R04-V2",
+            "license_id": "SYNC-LIC-2026-091",
+            "unlock_id": "UNL-0001",
+            "scope": [
+              {
+                "territory": "NorthAmerica",
+                "media": "theatrical"
+              }
+            ],
+            "status": "revoked",
+            "version": 2,
+            "supersedes_certificate_id": "CERT-0001",
+            "superseded_by_certificate_id": null,
+            "issued_at": "2026-08-10T17:00:00Z",
+            "evidence_current": true,
+            "revoked_at": "2026-08-10T17:10:00Z",
+            "revocation_reason": "rights_withdrawn",
+            "amendment_reason": "scope_narrowing"
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_sync_catalog",
+      "goal": "Discover sync-license records and their cue, fee, grant and rider summaries; the default catalog contains SYNC-LIC-2026-091 and the returned license_id feeds verify_chain_of_title and check_territory_clearance.",
+      "behavior": "Pure read. query matches license_id, cue_id, work_title or licensor by case-insensitive substring. media must be theatrical or streaming; territory must be NorthAmerica or EU; status must be executed, pending or expired. Returns items sorted by license_id with the documented summary fields, plus page, limit and total. An empty items array is a valid success. page must be at least 1 and limit between 1 and 100. Unknown filter values return the shared refusal with code invalid_filter and no state change.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Case-insensitive substring matched against license_id, cue_id, work_title and licensor.",
+          "nullable": true,
+          "name": "query",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter to licenses granting this media (theatrical or streaming).",
+          "enum": [
+            "theatrical",
+            "streaming",
+            null
+          ],
+          "nullable": true,
+          "name": "media",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter to licenses granting this territory (NorthAmerica or EU).",
+          "enum": [
+            "NorthAmerica",
+            "EU",
+            null
+          ],
+          "nullable": true,
+          "name": "territory",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter by license status (executed, pending or expired).",
+          "enum": [
+            "executed",
+            "pending",
+            "expired",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "One-based result page. Defaults to 1.",
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size from 1 to 100. Defaults to 20.",
+          "name": "limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "license_id": "SYNC-LIC-2026-091",
+                "cue_id": "CUE-MUS-774",
+                "work_title": "Midnight Ferry",
+                "licensor": "Blue Lantern Music",
+                "licensor_capacity": "one_stop",
+                "fee_amount": 18500.0,
+                "fee_basis": "flat",
+                "status": "executed",
+                "grants": [
+                  {
+                    "territory": "NorthAmerica",
+                    "media": "theatrical"
+                  },
+                  {
+                    "territory": "NorthAmerica",
+                    "media": "streaming"
+                  }
+                ],
+                "rider_ids": [
+                  "RDR-EU-19"
+                ],
+                "term_start": "2026-01-01",
+                "term_end": "2036-12-31"
+              }
+            ],
+            "page": 1,
+            "limit": 20,
+            "total": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_filter",
+              "message": "territory must be NorthAmerica or EU",
+              "field": "territory"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "unlock_mastering_capability",
+      "goal": "Apply the SOP gate that creates the active MasteringUnlock required before any release certificate can be issued; it consumes verified chain, current QC and current turnaround evidence and returns the unlock_id used by grant_release_certificate.",
+      "behavior": "Creates an active MasteringUnlock. evidence_ids must contain exactly one current qc_report for cut_id and exactly one current turnaround_plan for CAST-101 for that cut. The QC must have qc_cue_duration_match=true and qc_loudness_compliant=true; the turnaround must have turnaround_rest_compliant=true and rest_hours >= 12.0. The license and cue placement must exist and match cut_id. Scope is every license grant whose verify_chain_of_title returns verified; if none, refusal chain_not_verified. It refuses missing or superseded evidence, out-of-band loudness, cue mismatch, short rest, unknown subject, or a request outside the license. An active unlock for the same cut, license and evidence_ids is returned idempotently; a different evidence set supersedes the prior active unlock for that cut and license. Returns the unlock object and writes nothing on refusal.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Cut to unlock; CUT-R04-V2.",
+          "name": "cut_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "License identifier from search_sync_catalog; SYNC-LIC-2026-091.",
+          "name": "license_id",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Exactly one current QC evidence_id and one current CAST-101 turnaround evidence_id from list_clearance_evidence.",
+          "items": {
+            "type": "string"
+          },
+          "name": "evidence_ids",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "unlock_id": "UNL-0001",
+            "cut_id": "CUT-R04-V2",
+            "license_id": "SYNC-LIC-2026-091",
+            "scope": [
+              {
+                "territory": "NorthAmerica",
+                "media": "theatrical"
+              },
+              {
+                "territory": "NorthAmerica",
+                "media": "streaming"
+              }
+            ],
+            "evidence_ids": [
+              "EVD-QC-0002",
+              "EVD-TA-0001"
+            ],
+            "status": "active",
+            "created_at": "2026-08-10T16:35:00Z",
+            "superseded_by_unlock_id": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "verify_chain_of_title",
+      "goal": "Walk the ownership and rider chain for a license at a requested territory/media scope; the overall verdict is required before unlock_mastering_capability can create a mastering unlock.",
+      "behavior": "Pure read. Unknown license_id returns the shared refusal. territory must be NorthAmerica or EU; media must be theatrical or streaming. Walks every ChainOfTitleDocument for the license from author to licensor and marks each link link_status verified, gap or missing based on execution_status, executed_at and grants covering the requested scope. For EU theatrical, RDR-EU-19 must be executed; while it is referenced_not_executed the call succeeds with overall_status gap and gap_reason rider_required:RDR-EU-19. For NorthAmerica theatrical or streaming with the base chain executed, overall_status is verified. Returns license_id, requested_scope, overall_status, gap_reason and links; no state change.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "License identifier from search_sync_catalog; SYNC-LIC-2026-091 is the opening record.",
+          "name": "license_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Requested territory scope group (NorthAmerica or EU).",
+          "enum": [
+            "NorthAmerica",
+            "EU"
+          ],
+          "name": "territory",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Requested media (theatrical or streaming).",
+          "enum": [
+            "theatrical",
+            "streaming"
+          ],
+          "name": "media",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "license_id": "SYNC-LIC-2026-091",
+            "requested_scope": {
+              "territory": "EU",
+              "media": "theatrical"
+            },
+            "overall_status": "gap",
+            "gap_reason": "rider_required:RDR-EU-19",
+            "links": [
+              {
+                "document_id": "RDR-EU-19",
+                "document_type": "rider",
+                "party_from": "BLUE-LANTERN-PUB",
+                "party_to": "PACIFIC-FRAME",
+                "execution_status": "referenced_not_executed",
+                "executed_at": null,
+                "covers_scope": false,
+                "link_status": "gap"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

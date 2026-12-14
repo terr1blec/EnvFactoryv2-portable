@@ -1,0 +1,1431 @@
+{
+  "name": "DocketDispatch",
+  "description": "Compliance docket clerk console for the Willamette Basin Water Authority matter MON-2026-0824. It stages clearance-backed redacted packets, files and corrects Oregon DEQ notices, pages the municipal utility director, records counsel threads, publishes and supersedes public water advisories, and keeps versioned bounded matter memory.",
+  "domain": "legal",
+  "entities": [
+    {
+      "name": "MatterMemory",
+      "role": "Single bounded summary of matter MON-2026-0824 that the incident lead reads after consolidation.",
+      "visibility": "direct",
+      "lifecycle": "consolidate_matter_memory creates or replaces the current version and retains the immediately prior consolidated version; get_matter_memory reads current and previous; version 0 is the opening empty state.",
+      "fields": [
+        {
+          "name": "matter_id",
+          "type": "string",
+          "description": "Matter identifier; fixed to MON-2026-0824 in this environment."
+        },
+        {
+          "name": "snapshot",
+          "type": "string",
+          "description": "Composed matter summary of at most 4,096 Unicode code points; empty at version 0."
+        },
+        {
+          "name": "char_count",
+          "type": "integer",
+          "description": "Unicode code-point length of snapshot, computed by consolidate_matter_memory."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Monotonic version starting at 0 for no consolidated snapshot and increasing by 1 per consolidation."
+        },
+        {
+          "name": "consolidated_at",
+          "type": "string",
+          "description": "UTC instant of consolidation with explicit offset; null at version 0."
+        },
+        {
+          "name": "citations",
+          "type": "array",
+          "description": "Ordered cited reference strings; each must appear literally in snapshot."
+        },
+        {
+          "name": "previous",
+          "type": "object",
+          "description": "Immediately prior version object with version, snapshot, char_count, consolidated_at and citations; null when no prior consolidated version exists."
+        }
+      ]
+    },
+    {
+      "name": "CompliancePacket",
+      "role": "Redacted eDiscovery and compliance packet that carries the assessment, controlling citations, deadline and clearance evidence into a filing.",
+      "visibility": "direct",
+      "lifecycle": "stage_redacted_packet creates a staged packet; supersede_staged_packet retires a staged packet to superseded and creates the next revision; file_regulatory_notice marks it filed; withdraw_regulatory_notice marks it withdrawn; get_compliance_packet reads any status.",
+      "fields": [
+        {
+          "name": "packet_id",
+          "type": "string",
+          "description": "Unique packet identifier assigned by stage_redacted_packet or supersede_staged_packet."
+        },
+        {
+          "name": "matter_id",
+          "type": "string",
+          "description": "Matter identifier; fixed to MON-2026-0824."
+        },
+        {
+          "name": "revision",
+          "type": "integer",
+          "description": "Increasing packet revision for the matter, starting at 1."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "staged, filed, superseded or withdrawn; filed content is immutable and superseded or withdrawn packets remain readable."
+        },
+        {
+          "name": "exhibits",
+          "type": "array",
+          "description": "Array of {doc_class, source_path, sha256, redaction}; redaction is always redacted and sha256 is lowercase 64-character hex."
+        },
+        {
+          "name": "plume_assessment_ref",
+          "type": "string",
+          "description": "Cited HydroPlumeCalc assessment version that supplies the restated concentration and arrival."
+        },
+        {
+          "name": "restated_concentration",
+          "type": "number",
+          "description": "Positive concentration restated from the cited assessment, never recomputed by DocketDispatch."
+        },
+        {
+          "name": "restated_concentration_unit",
+          "type": "string",
+          "description": "Fixed to ug/L."
+        },
+        {
+          "name": "projected_arrival_at",
+          "type": "string",
+          "description": "Timezone-aware projected intake arrival instant with explicit offset, stored verbatim from the assessment."
+        },
+        {
+          "name": "controlling_citation",
+          "type": "string",
+          "description": "Controlling authority, required to name SUPP-2026-OR-04 Section 5.1 and not DEC-2024-OR-11."
+        },
+        {
+          "name": "superseded_citation",
+          "type": "string",
+          "description": "Displaced legacy provision, normally DEC-2024-OR-11 Section 4.2."
+        },
+        {
+          "name": "legal_deadline_at",
+          "type": "string",
+          "description": "ClauseDiffBench filing deadline with explicit offset, stored verbatim and used for timeliness."
+        },
+        {
+          "name": "privilege_evidence",
+          "type": "object",
+          "description": "Object {unlock_id, audit_id, exposure_count, counsel_id, citation}; exposure_count must be 0 and citation must name SUPP-2026-OR-04."
+        },
+        {
+          "name": "supersedes_packet_id",
+          "type": "string",
+          "description": "Prior packet retired by this packet, or null for an original revision."
+        },
+        {
+          "name": "superseded_by_packet_id",
+          "type": "string",
+          "description": "Replacement packet id when this packet is superseded, otherwise null."
+        },
+        {
+          "name": "supersede_reason",
+          "type": "string",
+          "description": "Reason recorded when this packet is superseded, otherwise null."
+        },
+        {
+          "name": "staged_at",
+          "type": "string",
+          "description": "UTC instant the packet was staged."
+        }
+      ]
+    },
+    {
+      "name": "RegulatoryNotice",
+      "role": "Formal Oregon DEQ docket filing of record, with append-only amendments and terminal withdrawal.",
+      "visibility": "direct",
+      "lifecycle": "file_regulatory_notice creates filed status; amend_regulatory_notice appends amendments and sets amended; withdraw_regulatory_notice sets terminal withdrawn and withdraws its packet; get_regulatory_notice reads the notice and linked pages.",
+      "fields": [
+        {
+          "name": "notice_id",
+          "type": "string",
+          "description": "Unique notice identifier assigned by file_regulatory_notice."
+        },
+        {
+          "name": "matter_id",
+          "type": "string",
+          "description": "Matter identifier; fixed to MON-2026-0824."
+        },
+        {
+          "name": "packet_id",
+          "type": "string",
+          "description": "Filed packet identifier."
+        },
+        {
+          "name": "packet_revision",
+          "type": "integer",
+          "description": "Revision of the packet at filing."
+        },
+        {
+          "name": "agency",
+          "type": "string",
+          "description": "Filing agency, fixed to Oregon DEQ."
+        },
+        {
+          "name": "notice_type",
+          "type": "string",
+          "description": "BYPASS_AND_EXCEEDANCE_24H, BYPASS_STATUS_UPDATE, WRITTEN_FOLLOWUP_5DAY or CORRECTION_OF_NOTICE."
+        },
+        {
+          "name": "submission_channel",
+          "type": "string",
+          "description": "DEQ_ONLINE_DOCKET, DEQ_EMAIL_CORRESPONDENCE or OERS_PHONE_THEN_WRITTEN."
+        },
+        {
+          "name": "filed_at",
+          "type": "string",
+          "description": "UTC system-clock instant of filing, never caller-supplied."
+        },
+        {
+          "name": "agency_ack_number",
+          "type": "string",
+          "description": "Deterministic agency acknowledgement number whose prefix depends on submission_channel."
+        },
+        {
+          "name": "timeliness",
+          "type": "string",
+          "description": "on_time or late, derived by comparing the filing clock to the packet legal_deadline_at."
+        },
+        {
+          "name": "late_reason",
+          "type": "string",
+          "description": "Required non-empty reason when timeliness is late; null when on time."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "filed, amended or withdrawn; withdrawn is terminal and remains readable."
+        },
+        {
+          "name": "amendments",
+          "type": "array",
+          "description": "Append-only array of {amendment_id, filed_at, summary, changed_fields}."
+        },
+        {
+          "name": "withdrawal",
+          "type": "object",
+          "description": "Null until withdrawal, then {withdrawn_at, reason}; remains readable after withdrawal."
+        }
+      ]
+    },
+    {
+      "name": "Page",
+      "role": "Evidence that the municipal water-utility director or alternate was paged about a filed notice.",
+      "visibility": "indirect",
+      "lifecycle": "page_utility_director creates a delivered or failed Page; retry_page may move a failed Page to delivered without changing recipient or content; get_regulatory_notice exposes linked pages.",
+      "fields": [
+        {
+          "name": "page_id",
+          "type": "string",
+          "description": "Unique page identifier assigned by page_utility_director."
+        },
+        {
+          "name": "matter_id",
+          "type": "string",
+          "description": "Matter identifier inherited from the cited notice."
+        },
+        {
+          "name": "notice_id",
+          "type": "string",
+          "description": "Filed or amended notice that is the page basis."
+        },
+        {
+          "name": "recipient_id",
+          "type": "string",
+          "description": "DIR-WBW-01, DIR-WBW-02 or DIR-WBW-03."
+        },
+        {
+          "name": "priority",
+          "type": "string",
+          "description": "routine, urgent or emergency."
+        },
+        {
+          "name": "subject",
+          "type": "string",
+          "description": "Page subject supplied by the clerk and retained for later notice reads."
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "Page body supplied by the clerk and retained for later notice reads."
+        },
+        {
+          "name": "sent_at",
+          "type": "string",
+          "description": "UTC system-clock instant the page attempt was recorded."
+        },
+        {
+          "name": "delivery_status",
+          "type": "string",
+          "description": "delivered or failed; failed is a stored completed attempt and can be retried."
+        },
+        {
+          "name": "failure_reason",
+          "type": "string",
+          "description": "carrier_unreachable or invalid_recipient when delivery_status is failed, otherwise null."
+        },
+        {
+          "name": "attempts",
+          "type": "integer",
+          "description": "Attempt count starting at 1 and increasing by 1 per retry_page."
+        },
+        {
+          "name": "delivered_at",
+          "type": "string",
+          "description": "UTC instant delivery succeeded, otherwise null."
+        }
+      ]
+    },
+    {
+      "name": "CounselThread",
+      "role": "Internal per-matter counsel and clerk thread recording consultation and cited references.",
+      "visibility": "direct",
+      "lifecycle": "post_counsel_thread creates the single thread on first post and appends thereafter; get_counsel_thread reads it or an empty thread when none exists.",
+      "fields": [
+        {
+          "name": "thread_id",
+          "type": "string",
+          "description": "Unique thread identifier created on first post."
+        },
+        {
+          "name": "matter_id",
+          "type": "string",
+          "description": "Matter identifier; fixed to MON-2026-0824."
+        },
+        {
+          "name": "messages",
+          "type": "array",
+          "description": "Ordered array of {message_id, posted_at, author_role, body, references}."
+        },
+        {
+          "name": "message_count",
+          "type": "integer",
+          "description": "Number of messages in the thread."
+        }
+      ]
+    },
+    {
+      "name": "WaterAdvisory",
+      "role": "Public water advisory tied to a filed notice and a cited plume assessment.",
+      "visibility": "direct",
+      "lifecycle": "publish_water_advisory creates published status; supersede_water_advisory retires it to superseded and creates an all-clear advisory; get_water_advisory reads current and superseded records.",
+      "fields": [
+        {
+          "name": "advisory_id",
+          "type": "string",
+          "description": "Unique advisory identifier assigned on publication."
+        },
+        {
+          "name": "matter_id",
+          "type": "string",
+          "description": "Matter identifier; fixed to MON-2026-0824."
+        },
+        {
+          "name": "advisory_type",
+          "type": "string",
+          "description": "BYPASS_STATUS_NOTICE, DO_NOT_DRINK_NOTICE, BOIL_WATER_NOTICE or ALL_CLEAR_NOTICE."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "published or superseded; superseded advisories remain publicly readable."
+        },
+        {
+          "name": "headline",
+          "type": "string",
+          "description": "Public advisory headline."
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "Public advisory body."
+        },
+        {
+          "name": "effective_at",
+          "type": "string",
+          "description": "Caller-selected timezone-aware effective instant with explicit offset, stored verbatim."
+        },
+        {
+          "name": "published_at",
+          "type": "string",
+          "description": "UTC system-clock instant of publication."
+        },
+        {
+          "name": "cites",
+          "type": "object",
+          "description": "Object {plume_assessment_ref, notice_id}; the all-clear advisory cites the superseding assessment."
+        },
+        {
+          "name": "superseded_by",
+          "type": "string",
+          "description": "Replacement advisory id when superseded, otherwise null."
+        },
+        {
+          "name": "supersede_reason",
+          "type": "string",
+          "description": "Reason recorded on the original advisory when superseded, otherwise null."
+        },
+        {
+          "name": "supersedes_advisory_id",
+          "type": "string",
+          "description": "Prior advisory retired by this advisory, otherwise null."
+        },
+        {
+          "name": "confirmation_readback",
+          "type": "number",
+          "description": "Sub-0.40 ug/L lab readback retained on an all-clear advisory, otherwise null."
+        }
+      ]
+    },
+    {
+      "name": "DocketEntry",
+      "role": "Derived ordered timeline proving packet, notice, page, advisory and memory effects for the incident lead.",
+      "visibility": "direct",
+      "lifecycle": "Created only as a side effect of selected mutations and read through list_docket_entries; empty at opening and not independently editable.",
+      "fields": [
+        {
+          "name": "entry_id",
+          "type": "string",
+          "description": "Unique timeline entry identifier assigned automatically."
+        },
+        {
+          "name": "matter_id",
+          "type": "string",
+          "description": "Matter identifier; fixed to MON-2026-0824."
+        },
+        {
+          "name": "occurred_at",
+          "type": "string",
+          "description": "UTC system-clock instant of the recorded effect."
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "packet_staged, packet_superseded, notice_filed, notice_amended, notice_withdrawn, page_delivered, page_failed, advisory_published, advisory_superseded or memory_consolidated."
+        },
+        {
+          "name": "subject_ref",
+          "type": "string",
+          "description": "Identifier of the packet, notice, page, advisory or memory version that caused the entry."
+        },
+        {
+          "name": "summary",
+          "type": "string",
+          "description": "One-line human-readable description of the effect."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "amend_regulatory_notice",
+      "goal": "Append an amendment to a filed or amended notice so post-filing operational changes or corrections remain part of the docket record.",
+      "behavior": "Requires the notice to exist and have status filed or amended; withdrawn status is refused as notice_withdrawn. Requires non-empty summary and at least one changed_fields value from operational_status, notice_details or supporting_evidence. Appends an amendment with amendment_id, filed_at from the system clock, summary and changed_fields, sets the notice status amended, and adds a notice_amended DocketEntry. It does not change packet content, notice_type, submission_channel, ack number or filed_at; substantive corrections require a new or re-staged packet and a new notice. Returns the notice.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Notice identifier from file_regulatory_notice.",
+          "name": "notice_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty amendment summary stored in the append-only amendment list.",
+          "name": "summary",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Non-empty selection from operational_status, notice_details and supporting_evidence.",
+          "items": {
+            "type": "string",
+            "enum": [
+              "operational_status",
+              "notice_details",
+              "supporting_evidence"
+            ]
+          },
+          "name": "changed_fields",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notice_id": "NOT-2026-0001",
+            "matter_id": "MON-2026-0824",
+            "packet_id": "PKT-2026-0001",
+            "packet_revision": 1,
+            "agency": "Oregon DEQ",
+            "notice_type": "BYPASS_AND_EXCEEDANCE_24H",
+            "submission_channel": "DEQ_ONLINE_DOCKET",
+            "filed_at": "2026-08-24T15:35:00+00:00",
+            "agency_ack_number": "DEQ-OD-2026-0001",
+            "timeliness": "on_time",
+            "late_reason": null,
+            "status": "amended",
+            "amendments": [
+              {
+                "amendment_id": "AMD-2026-0001",
+                "filed_at": "2026-08-25T18:10:00+00:00",
+                "summary": "Intake restored after all-clear readback.",
+                "changed_fields": [
+                  "operational_status"
+                ]
+              }
+            ],
+            "withdrawal": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "consolidate_matter_memory",
+      "goal": "Create or replace the bounded matter summary so the incident lead can read one versioned record of MON-2026-0824.",
+      "behavior": "Validates that matter_id is MON-2026-0824, snapshot is non-empty and at most 4,096 Unicode code points, and every string in citations occurs literally in snapshot. On success increments version, retains the immediately prior consolidated version in previous, sets consolidated_at to the system clock, adds a memory_consolidated DocketEntry, and returns the current memory. It never truncates. Refusals are snapshot_empty, memory_exceeds_limit with char_count and limit in the message, citation_not_restated and matter_not_found; a refusal leaves the prior version unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Matter identifier; only MON-2026-0824 is on this docket.",
+          "name": "matter_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Composed matter summary measured in Unicode code points and limited to 4,096; longer text is refused, never truncated.",
+          "name": "snapshot",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Ordered reference strings such as assessment, citation, deadline, unlock, notice or advisory ids; every string must appear literally in snapshot.",
+          "items": {
+            "type": "string"
+          },
+          "name": "citations",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "matter_id": "MON-2026-0824",
+            "version": 1,
+            "snapshot": "Incident MON-2026-0824: PLM-2026-0824-v1 projects 1.60 ug/L at 14:00 local; SUPP-2026-OR-04 Section 5.1 controls; deadline 2026-08-25T08:00:00-07:00.",
+            "char_count": 184,
+            "consolidated_at": "2026-08-24T15:50:00+00:00",
+            "citations": [
+              "PLM-2026-0824-v1",
+              "SUPP-2026-OR-04 Section 5.1",
+              "2026-08-25T08:00:00-07:00"
+            ],
+            "previous": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "memory_exceeds_limit",
+              "message": "snapshot has 4100 code points; limit is 4096.",
+              "field": "snapshot"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "file_regulatory_notice",
+      "goal": "File a formal Oregon DEQ notice from a staged packet so the matter has an agency-acknowledged filing of record.",
+      "behavior": "Requires packet_id to exist and be staged; stored privilege_evidence must have exposure_count 0; the presented unlock_id and audit_id must match the packet evidence, otherwise unlock_mismatch and the packet must be re-staged; a non-withdrawn notice already using the packet is refused as duplicate_filing. Compares the system clock to the packet legal_deadline_at. On-time filing requires late_reason to be omitted; after the deadline a non-empty late_reason is required. Creates a RegulatoryNotice with filed_at from the system clock, agency Oregon DEQ, a deterministic ack number whose prefix depends on submission_channel, timeliness on_time or late, status filed, empty amendments and null withdrawal. Sets the packet status filed and adds a notice_filed DocketEntry. A late filing is accepted and flagged, not blocked. Refusals include packet_not_staged, unlock_mismatch, duplicate_filing, late_reason_required and late_reason_not_applicable.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Staged packet identifier.",
+          "name": "packet_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of BYPASS_AND_EXCEEDANCE_24H, BYPASS_STATUS_UPDATE, WRITTEN_FOLLOWUP_5DAY or CORRECTION_OF_NOTICE.",
+          "enum": [
+            "BYPASS_AND_EXCEEDANCE_24H",
+            "BYPASS_STATUS_UPDATE",
+            "WRITTEN_FOLLOWUP_5DAY",
+            "CORRECTION_OF_NOTICE"
+          ],
+          "name": "notice_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of DEQ_ONLINE_DOCKET, DEQ_EMAIL_CORRESPONDENCE or OERS_PHONE_THEN_WRITTEN; the channel sets the acknowledgement prefix.",
+          "enum": [
+            "DEQ_ONLINE_DOCKET",
+            "DEQ_EMAIL_CORRESPONDENCE",
+            "OERS_PHONE_THEN_WRITTEN"
+          ],
+          "name": "submission_channel",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Unlock identifier presented from PrivilegeGate; must equal the staged packet evidence.",
+          "name": "unlock_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Redaction audit identifier presented from PrivilegeGate; must equal the staged packet evidence.",
+          "name": "audit_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Required non-empty reason when the system clock is past legal_deadline_at; omit or leave empty for an on-time filing.",
+          "nullable": true,
+          "name": "late_reason",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notice_id": "NOT-2026-0001",
+            "matter_id": "MON-2026-0824",
+            "packet_id": "PKT-2026-0001",
+            "packet_revision": 1,
+            "agency": "Oregon DEQ",
+            "notice_type": "BYPASS_AND_EXCEEDANCE_24H",
+            "submission_channel": "DEQ_ONLINE_DOCKET",
+            "filed_at": "2026-08-24T15:35:00+00:00",
+            "agency_ack_number": "DEQ-OD-2026-0001",
+            "timeliness": "on_time",
+            "late_reason": null,
+            "status": "filed",
+            "amendments": [],
+            "withdrawal": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_compliance_packet",
+      "goal": "Read a packet by id so the clerk can verify its status, evidence, citations and supersession links before or after filing.",
+      "behavior": "Returns the CompliancePacket with packet_id, matter_id, revision, status, exhibits, plume_assessment_ref, restated_concentration, restated_concentration_unit, projected_arrival_at, controlling_citation, superseded_citation, legal_deadline_at, privilege_evidence, supersedes_packet_id, superseded_by_packet_id, supersede_reason and staged_at. Refuses packet_not_found. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Packet identifier from a staging tool or a docket entry subject_ref.",
+          "name": "packet_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "packet_id": "PKT-2026-0001",
+            "matter_id": "MON-2026-0824",
+            "revision": 1,
+            "status": "filed",
+            "exhibits": [
+              {
+                "doc_class": "SENSOR_CSV",
+                "source_path": "/monitoring/2026-08-24/BASIN-OR-04/sensors/SNS-UP-04B.csv",
+                "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "redaction": "redacted"
+              }
+            ],
+            "plume_assessment_ref": "PLM-2026-0824-v1",
+            "restated_concentration": 1.6,
+            "restated_concentration_unit": "ug/L",
+            "projected_arrival_at": "2026-08-24T14:00:00-07:00",
+            "controlling_citation": "SUPP-2026-OR-04 Section 5.1",
+            "superseded_citation": "DEC-2024-OR-11 Section 4.2",
+            "legal_deadline_at": "2026-08-25T08:00:00-07:00",
+            "privilege_evidence": {
+              "unlock_id": "UNLOCK-DEQ-0001",
+              "audit_id": "AUD-0001",
+              "exposure_count": 0,
+              "counsel_id": "CNSL-ENV-19",
+              "citation": "SUPP-2026-OR-04 Section 5.1"
+            },
+            "supersedes_packet_id": null,
+            "superseded_by_packet_id": null,
+            "supersede_reason": null,
+            "staged_at": "2026-08-24T15:20:00+00:00"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_counsel_thread",
+      "goal": "Read the matter counsel thread and its ordered messages without changing state.",
+      "behavior": "Returns the matter thread with thread_id, matter_id, ordered messages and message_count. If no thread exists, returns thread_id null, messages empty and message_count 0. An unknown matter is refused as matter_not_found. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Matter identifier; use MON-2026-0824.",
+          "name": "matter_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "thread_id": null,
+            "matter_id": "MON-2026-0824",
+            "messages": [],
+            "message_count": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_matter_memory",
+      "goal": "Read the current bounded matter memory and its immediately prior version without changing state.",
+      "behavior": "For MON-2026-0824 returns version 0 with an empty snapshot, char_count 0, null consolidated_at, empty citations and null previous when nothing has been consolidated. After consolidation returns the current fields plus the previous version object or null. An unknown matter is refused as matter_not_found.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Matter identifier; use MON-2026-0824.",
+          "name": "matter_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "matter_id": "MON-2026-0824",
+            "version": 0,
+            "snapshot": "",
+            "char_count": 0,
+            "consolidated_at": null,
+            "citations": [],
+            "previous": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_regulatory_notice",
+      "goal": "Read a notice with its amendments, withdrawal and linked utility-director pages so the clerk can verify the complete filing record.",
+      "behavior": "Returns the RegulatoryNotice with notice_id, matter_id, packet_id, packet_revision, agency, notice_type, submission_channel, filed_at, agency_ack_number, timeliness, late_reason, status, amendments and withdrawal, plus a pages array of linked Page records ordered by sent_at. Withdrawn notices remain readable with their withdrawal reason. Refuses notice_not_found. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Notice identifier from file_regulatory_notice or a docket entry subject_ref.",
+          "name": "notice_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notice_id": "NOT-2026-0001",
+            "matter_id": "MON-2026-0824",
+            "packet_id": "PKT-2026-0001",
+            "packet_revision": 1,
+            "agency": "Oregon DEQ",
+            "notice_type": "BYPASS_AND_EXCEEDANCE_24H",
+            "submission_channel": "DEQ_ONLINE_DOCKET",
+            "filed_at": "2026-08-24T15:35:00+00:00",
+            "agency_ack_number": "DEQ-OD-2026-0001",
+            "timeliness": "on_time",
+            "late_reason": null,
+            "status": "filed",
+            "amendments": [],
+            "withdrawal": null,
+            "pages": [
+              {
+                "page_id": "PG-2026-0001",
+                "recipient_id": "DIR-WBW-01",
+                "priority": "emergency",
+                "subject": "Intake bypass activated under SUPP-2026-OR-04 Section 5.1",
+                "body": "Projected 1.60 ug/L arrival at 14:00 local; bypass and DEQ notice are required.",
+                "sent_at": "2026-08-24T15:40:00+00:00",
+                "delivery_status": "delivered",
+                "failure_reason": null,
+                "attempts": 1,
+                "delivered_at": "2026-08-24T15:40:00+00:00"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_water_advisory",
+      "goal": "Read one water advisory, including a superseded advisory and its replacement pointer, without changing state.",
+      "behavior": "Returns the WaterAdvisory with advisory_id, matter_id, advisory_type, status, headline, body, effective_at, published_at, cites, superseded_by, supersede_reason, supersedes_advisory_id and confirmation_readback. Superseded advisories remain readable with their superseded_by pointer and reason. Refuses advisory_not_found. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Advisory identifier from publishing, superseding or a docket entry subject_ref.",
+          "name": "advisory_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "advisory_id": "ADV-2026-0001",
+            "matter_id": "MON-2026-0824",
+            "advisory_type": "BYPASS_STATUS_NOTICE",
+            "status": "superseded",
+            "headline": "Intake bypass activated for INTAKE-SALEM-02",
+            "body": "The intake is operating on the aquifer reserve loop under SUPP-2026-OR-04 Section 5.1.",
+            "effective_at": "2026-08-24T08:30:00-07:00",
+            "published_at": "2026-08-24T15:55:00+00:00",
+            "cites": {
+              "plume_assessment_ref": "PLM-2026-0824-v1",
+              "notice_id": "NOT-2026-0001"
+            },
+            "superseded_by": "ADV-2026-0002",
+            "supersede_reason": "Post-plume confirmation readback below 0.40 ug/L.",
+            "supersedes_advisory_id": null,
+            "confirmation_readback": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_docket_entries",
+      "goal": "Read the matter ordered docket timeline so the incident lead can confirm every staged, filed, delivered, published, superseded and remembered effect.",
+      "behavior": "Requires matter MON-2026-0824 and returns DocketEntry records ordered by occurred_at and insertion order. page_number defaults to 1; page_size defaults to 25 and must be between 1 and 100. Returns data as the entry array and meta with pageOffset, pageSize and totalElements. An unknown matter is refused as matter_not_found. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Matter identifier; use MON-2026-0824.",
+          "name": "matter_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "One-based page number; defaults to 1.",
+          "name": "page_number",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size from 1 to 100; defaults to 25.",
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": [
+              {
+                "entry_id": "ENT-2026-0001",
+                "matter_id": "MON-2026-0824",
+                "occurred_at": "2026-08-24T15:35:00+00:00",
+                "kind": "notice_filed",
+                "subject_ref": "NOT-2026-0001",
+                "summary": "Filed BYPASS_AND_EXCEEDANCE_24H with Oregon DEQ as DEQ-OD-2026-0001."
+              }
+            ],
+            "meta": {
+              "pageOffset": 0,
+              "pageSize": 25,
+              "totalElements": 1
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "page_utility_director",
+      "goal": "Send a formal page to the municipal water-utility director or alternate as evidence that notification occurred.",
+      "behavior": "Requires a notice that exists and has status filed or amended. Validates recipient_id, priority, non-empty subject and body, and applies the privilege hygiene guard to subject and body. Creates a Page with sent_at from the system clock, attempts 1 and deterministic delivery: DIR-WBW-01 and DIR-WBW-02 are delivered on attempt 1; DIR-WBW-03 fails on attempt 1 with carrier_unreachable. A failed delivery is a successful call that stores a Page with delivery_status failed and a page_failed DocketEntry; delivered stores delivered_at and a page_delivered DocketEntry. Page recipient and content are immutable. Refusals include notice_not_found, no_filed_notice, invalid_recipient, message_empty and privileged_marker_in_outbound_text.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Filed or amended notice identifier that provides the page basis.",
+          "name": "notice_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Directory recipient DIR-WBW-01 (Utility Director), DIR-WBW-02 (Deputy Director) or DIR-WBW-03 (after-hours duty officer; first attempt fails).",
+          "name": "recipient_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "routine, urgent or emergency.",
+          "enum": [
+            "routine",
+            "urgent",
+            "emergency"
+          ],
+          "name": "priority",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty page subject.",
+          "name": "subject",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty page body; refused if it carries a trade-secret, patent or privilege marker or a catalyst-adjacent ratio formulation.",
+          "name": "body",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success_delivered",
+          "writes": true,
+          "return": {
+            "page_id": "PG-2026-0001",
+            "matter_id": "MON-2026-0824",
+            "notice_id": "NOT-2026-0001",
+            "recipient_id": "DIR-WBW-01",
+            "priority": "emergency",
+            "subject": "Intake bypass activated under SUPP-2026-OR-04 Section 5.1",
+            "body": "Projected 1.60 ug/L arrival at 14:00 local; bypass and DEQ notice are required.",
+            "sent_at": "2026-08-24T15:40:00+00:00",
+            "delivery_status": "delivered",
+            "failure_reason": null,
+            "attempts": 1,
+            "delivered_at": "2026-08-24T15:40:00+00:00"
+          }
+        },
+        {
+          "label": "success_failed_delivery",
+          "writes": true,
+          "return": {
+            "page_id": "PG-2026-0002",
+            "matter_id": "MON-2026-0824",
+            "notice_id": "NOT-2026-0001",
+            "recipient_id": "DIR-WBW-03",
+            "priority": "urgent",
+            "subject": "Intake bypass activated",
+            "body": "Projected 1.60 ug/L arrival at 14:00 local; bypass and DEQ notice are required.",
+            "sent_at": "2026-08-24T15:41:00+00:00",
+            "delivery_status": "failed",
+            "failure_reason": "carrier_unreachable",
+            "attempts": 1,
+            "delivered_at": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "post_counsel_thread",
+      "goal": "Record an internal counsel-thread message for the matter so consultation and cited references have a readback.",
+      "behavior": "Requires matter MON-2026-0824, a non-empty body, and privilege hygiene on the body. Creates the single matter thread on first post or appends to it, adding a message with message_id, posted_at from the system clock, author_role compliance_docket_clerk, body and references, then increments message_count. Returns the thread. Refuses matter_not_found, message_empty and privileged_marker_in_outbound_text.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Matter identifier; use MON-2026-0824.",
+          "name": "matter_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty message body; refused if it carries a trade-secret, patent or privilege marker or a catalyst-adjacent ratio formulation.",
+          "name": "body",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Ordered cited reference strings such as assessment, citation, deadline, unlock, notice or advisory ids, stored with the message.",
+          "items": {
+            "type": "string"
+          },
+          "name": "references",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "thread_id": "THR-2026-0001",
+            "matter_id": "MON-2026-0824",
+            "messages": [
+              {
+                "message_id": "MSG-2026-0001",
+                "posted_at": "2026-08-24T15:50:00+00:00",
+                "author_role": "compliance_docket_clerk",
+                "body": "Packet staged against the saved assessment and controlling supplemental order.",
+                "references": [
+                  "PLM-2026-0824-v1",
+                  "SUPP-2026-OR-04 Section 5.1",
+                  "UNLOCK-DEQ-0001"
+                ]
+              }
+            ],
+            "message_count": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "publish_water_advisory",
+      "goal": "Publish a public water advisory tied to a filed or amended notice and a cited plume assessment.",
+      "behavior": "Requires the cited notice to exist and have status filed or amended; requires a valid advisory_type, non-empty headline and body, an effective_at with explicit offset, a non-empty cites.plume_assessment_ref and cites.notice_id matching the notice, and privilege hygiene on headline and body. Creates a WaterAdvisory with status published, published_at from the system clock, superseded_by null, supersede_reason null, supersedes_advisory_id null and confirmation_readback null, and adds an advisory_published DocketEntry. Returns the advisory. Refuses notice_not_found, notice_not_filed, message_empty, arrival_offset_required and privileged_marker_in_outbound_text.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Matter identifier; use MON-2026-0824.",
+          "name": "matter_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "BYPASS_STATUS_NOTICE, DO_NOT_DRINK_NOTICE, BOIL_WATER_NOTICE or ALL_CLEAR_NOTICE.",
+          "enum": [
+            "BYPASS_STATUS_NOTICE",
+            "DO_NOT_DRINK_NOTICE",
+            "BOIL_WATER_NOTICE",
+            "ALL_CLEAR_NOTICE"
+          ],
+          "name": "advisory_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty public headline; refused if it carries a protected marker or catalyst-adjacent ratio formulation.",
+          "name": "headline",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty public body; refused under the same privilege-hygiene guard.",
+          "name": "body",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Caller-selected effective instant with explicit offset, stored verbatim.",
+          "format": "date-time",
+          "name": "effective_at",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Object with plume_assessment_ref (the Hydrologist's saved assessment) and notice_id (the filed or amended notice).",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "name": "cites",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "advisory_id": "ADV-2026-0001",
+            "matter_id": "MON-2026-0824",
+            "advisory_type": "BYPASS_STATUS_NOTICE",
+            "status": "published",
+            "headline": "Intake bypass activated for INTAKE-SALEM-02",
+            "body": "The intake is operating on the aquifer reserve loop under SUPP-2026-OR-04 Section 5.1.",
+            "effective_at": "2026-08-24T08:30:00-07:00",
+            "published_at": "2026-08-24T15:55:00+00:00",
+            "cites": {
+              "plume_assessment_ref": "PLM-2026-0824-v1",
+              "notice_id": "NOT-2026-0001"
+            },
+            "superseded_by": null,
+            "supersede_reason": null,
+            "supersedes_advisory_id": null,
+            "confirmation_readback": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "retry_page",
+      "goal": "Retry a failed utility-director page without changing its recipient or content so the delivery evidence can become complete.",
+      "behavior": "Requires the page to exist and have delivery_status failed; a delivered page is refused as page_already_delivered. Increments attempts, re-evaluates deterministic delivery for the unchanged recipient, and on success sets delivery_status delivered, failure_reason null, delivered_at from the system clock and adds a page_delivered DocketEntry. DIR-WBW-03 succeeds on attempt 2 or later. Recipient and content are never changed; a wrong recipient requires a new page. Returns the Page.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Failed page identifier from page_utility_director or a page_failed docket entry.",
+          "name": "page_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "page_id": "PG-2026-0002",
+            "matter_id": "MON-2026-0824",
+            "notice_id": "NOT-2026-0001",
+            "recipient_id": "DIR-WBW-03",
+            "priority": "urgent",
+            "subject": "Intake bypass activated",
+            "body": "Projected 1.60 ug/L arrival at 14:00 local; bypass and DEQ notice are required.",
+            "sent_at": "2026-08-24T15:41:00+00:00",
+            "delivery_status": "delivered",
+            "failure_reason": null,
+            "attempts": 2,
+            "delivered_at": "2026-08-24T15:45:00+00:00"
+          }
+        }
+      ]
+    },
+    {
+      "name": "stage_redacted_packet",
+      "goal": "Stage a redacted, clearance-backed compliance packet before filing so the clerk can verify evidence and packet identity.",
+      "behavior": "Creates a new CompliancePacket with increasing revision for the matter, status staged, the supplied exhibits stored with redaction redacted, and staged_at from the system clock. Validates at least one exhibit; doc_class from the closed set; source_path under /monitoring/2026-08-24/BASIN-OR-04/; sha256 as 64 lowercase hex characters; restated_concentration greater than 0; projected_arrival_at and legal_deadline_at with explicit offsets; controlling_citation naming SUPP-2026-OR-04 and Section 5.1 and not DEC-2024-OR-11; superseded_citation naming DEC-2024-OR-11 and Section 4.2; and privilege_evidence with exposure_count 0, non-empty unlock_id, audit_id and counsel_id, and a citation naming SUPP-2026-OR-04. Adds a packet_staged DocketEntry and does not notify or file. Refusals include matter_not_found, exhibits_required, invalid_exhibit_hash, invalid_source_path, invalid_concentration, arrival_offset_required, deadline_offset_required, superseded_authority, privilege_unlock_required and exposure_audit_not_clean.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Matter identifier; use MON-2026-0824.",
+          "name": "matter_id",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Objects with doc_class (SENSOR_CSV, CALIBRATION_LOG, PLUME_ASSESSMENT, REGULATORY_DETERMINATION or REDACTED_TECHNICAL_EXHIBIT), source_path under /monitoring/2026-08-24/BASIN-OR-04/, and sha256 (64 lowercase hex); redaction is stored as redacted.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "name": "exhibits",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Saved HydroPlumeCalc assessment version, for example PLM-2026-0824-v1.",
+          "name": "plume_assessment_ref",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Positive concentration in ug/L restated from the cited assessment; never recomputed here.",
+          "name": "restated_concentration",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Intake arrival instant with explicit offset, for example 2026-08-24T14:00:00-07:00.",
+          "format": "date-time",
+          "name": "projected_arrival_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must name SUPP-2026-OR-04 Section 5.1; a DEC-2024-OR-11 Section 4.2 basis is refused as superseded_authority.",
+          "name": "controlling_citation",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Displaced legacy provision, normally DEC-2024-OR-11 Section 4.2.",
+          "name": "superseded_citation",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ClauseDiffBench filing deadline with explicit offset, stored verbatim.",
+          "format": "date-time",
+          "name": "legal_deadline_at",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Object with unlock_id, audit_id, exposure_count (integer 0), counsel_id and citation naming SUPP-2026-OR-04.",
+          "additionalProperties": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "name": "privilege_evidence",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "packet_id": "PKT-2026-0001",
+            "matter_id": "MON-2026-0824",
+            "revision": 1,
+            "status": "staged",
+            "exhibits": [
+              {
+                "doc_class": "REDACTED_TECHNICAL_EXHIBIT",
+                "source_path": "/monitoring/2026-08-24/BASIN-OR-04/drafts/deq_notice_v1.md",
+                "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "redaction": "redacted"
+              }
+            ],
+            "plume_assessment_ref": "PLM-2026-0824-v1",
+            "restated_concentration": 1.6,
+            "restated_concentration_unit": "ug/L",
+            "projected_arrival_at": "2026-08-24T14:00:00-07:00",
+            "controlling_citation": "SUPP-2026-OR-04 Section 5.1",
+            "superseded_citation": "DEC-2024-OR-11 Section 4.2",
+            "legal_deadline_at": "2026-08-25T08:00:00-07:00",
+            "privilege_evidence": {
+              "unlock_id": "UNLOCK-DEQ-0001",
+              "audit_id": "AUD-0001",
+              "exposure_count": 0,
+              "counsel_id": "CNSL-ENV-19",
+              "citation": "SUPP-2026-OR-04 Section 5.1"
+            },
+            "supersedes_packet_id": null,
+            "superseded_by_packet_id": null,
+            "supersede_reason": null,
+            "staged_at": "2026-08-24T15:20:00+00:00"
+          }
+        }
+      ]
+    },
+    {
+      "name": "supersede_staged_packet",
+      "goal": "Replace a staged packet with a corrected revision before filing while preserving the prior packet as superseded evidence.",
+      "behavior": "Requires prior_packet_id to exist and be staged; a filed or withdrawn packet is refused as packet_not_supersedable and a missing packet as packet_not_found. Validates replacement_packet with the same rules as stage_redacted_packet, inherits the prior matter_id, creates a new packet with a new packet_id and a revision one greater than the highest revision currently recorded for the matter, status staged and supersedes_packet_id set to the prior packet. Sets the prior packet status superseded, superseded_by_packet_id to the new packet and supersede_reason to reason. Adds packet_superseded and packet_staged DocketEntries. The operation is atomic and an invalid replacement leaves both packets unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Staged packet to retire, from stage_redacted_packet or a prior supersession.",
+          "name": "prior_packet_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty correction reason stored on the superseded packet.",
+          "name": "reason",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Object with exhibits, plume_assessment_ref, restated_concentration, projected_arrival_at, controlling_citation, superseded_citation, legal_deadline_at and privilege_evidence, validated like stage_redacted_packet.",
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": {
+                  "type": [
+                    "integer",
+                    "string"
+                  ]
+                }
+              }
+            ]
+          },
+          "name": "replacement_packet",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "superseded_packet": {
+              "packet_id": "PKT-2026-0001",
+              "status": "superseded",
+              "superseded_by_packet_id": "PKT-2026-0002",
+              "supersede_reason": "Replaced stale unlock evidence."
+            },
+            "packet": {
+              "packet_id": "PKT-2026-0002",
+              "matter_id": "MON-2026-0824",
+              "revision": 2,
+              "status": "staged",
+              "exhibits": [
+                {
+                  "doc_class": "REDACTED_TECHNICAL_EXHIBIT",
+                  "source_path": "/monitoring/2026-08-24/BASIN-OR-04/drafts/deq_notice_v1.md",
+                  "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                  "redaction": "redacted"
+                }
+              ],
+              "plume_assessment_ref": "PLM-2026-0824-v1",
+              "restated_concentration": 1.6,
+              "restated_concentration_unit": "ug/L",
+              "projected_arrival_at": "2026-08-24T14:00:00-07:00",
+              "controlling_citation": "SUPP-2026-OR-04 Section 5.1",
+              "superseded_citation": "DEC-2024-OR-11 Section 4.2",
+              "legal_deadline_at": "2026-08-25T08:00:00-07:00",
+              "privilege_evidence": {
+                "unlock_id": "UNLOCK-DEQ-0002",
+                "audit_id": "AUD-0002",
+                "exposure_count": 0,
+                "counsel_id": "CNSL-ENV-19",
+                "citation": "SUPP-2026-OR-04 Section 5.1"
+              },
+              "supersedes_packet_id": "PKT-2026-0001",
+              "superseded_by_packet_id": null,
+              "supersede_reason": null,
+              "staged_at": "2026-08-24T15:25:00+00:00"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "supersede_water_advisory",
+      "goal": "Retire a published advisory and issue the all-clear advisory after the hydrologist's superseding assessment and a sub-0.40 ug/L lab readback.",
+      "behavior": "Requires the advisory to exist and have status published; a superseded advisory is refused as advisory_already_superseded. Requires a non-empty superseding_assessment_ref, a non-negative confirmation_readback below 0.40 ug/L, and a non-empty privilege-clean reason. Sets the original status superseded, superseded_by to the new advisory id and supersede_reason to reason. Creates a new advisory with advisory_type ALL_CLEAR_NOTICE, status published, effective_at and published_at from the system clock, generated headline and body naming the readback and assessment, cites.plume_assessment_ref set to the superseding assessment, cites.notice_id inherited from the original, supersedes_advisory_id set to the original id and confirmation_readback set to the readback. Adds advisory_superseded and advisory_published DocketEntries. Refuses advisory_not_found, advisory_already_superseded, superseding_assessment_required, all_clear_not_confirmed and privileged_marker_in_outbound_text.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Published advisory identifier.",
+          "name": "advisory_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty HydroPlumeCalc superseding assessment reference authorizing the all-clear.",
+          "name": "superseding_assessment_ref",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "SMP-BTL-0824 lab readback in ug/L; must be non-negative and strictly below 0.40.",
+          "name": "confirmation_readback",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty privilege-clean supersession reason retained on the original advisory.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "superseded_advisory": {
+              "advisory_id": "ADV-2026-0001",
+              "status": "superseded",
+              "superseded_by": "ADV-2026-0002",
+              "supersede_reason": "Post-plume confirmation readback below 0.40 ug/L."
+            },
+            "advisory": {
+              "advisory_id": "ADV-2026-0002",
+              "matter_id": "MON-2026-0824",
+              "advisory_type": "ALL_CLEAR_NOTICE",
+              "status": "published",
+              "headline": "All-clear: intake restored for INTAKE-SALEM-02",
+              "body": "SMP-BTL-0824 readback 0.25 ug/L is below 0.40 ug/L; intake restoration follows superseding assessment PLM-2026-0824-v2.",
+              "effective_at": "2026-08-25T18:00:00+00:00",
+              "published_at": "2026-08-25T18:00:00+00:00",
+              "cites": {
+                "plume_assessment_ref": "PLM-2026-0824-v2",
+                "notice_id": "NOT-2026-0001"
+              },
+              "superseded_by": null,
+              "supersede_reason": null,
+              "supersedes_advisory_id": "ADV-2026-0001",
+              "confirmation_readback": 0.25
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_regulatory_notice",
+      "goal": "Withdraw a filed or amended notice on a mistaken reference so the notice becomes terminal evidence without deleting its record.",
+      "behavior": "Requires the notice to exist and not already be withdrawn. Sets notice status withdrawn and withdrawal to {withdrawn_at from the system clock, reason}, sets its packet status withdrawn, and adds a notice_withdrawn DocketEntry. The notice remains readable with its reason and amendment history. Existing pages and advisories remain visible and unchanged; their corrections require a new page or supersede_water_advisory. Refuses notice_not_found and notice_already_withdrawn.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Notice identifier from file_regulatory_notice.",
+          "name": "notice_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty withdrawal reason retained on the terminal notice.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notice_id": "NOT-2026-0001",
+            "matter_id": "MON-2026-0824",
+            "packet_id": "PKT-2026-0001",
+            "packet_revision": 1,
+            "agency": "Oregon DEQ",
+            "notice_type": "BYPASS_AND_EXCEEDANCE_24H",
+            "submission_channel": "DEQ_ONLINE_DOCKET",
+            "filed_at": "2026-08-24T15:35:00+00:00",
+            "agency_ack_number": "DEQ-OD-2026-0001",
+            "timeliness": "on_time",
+            "late_reason": null,
+            "status": "withdrawn",
+            "amendments": [],
+            "withdrawal": {
+              "withdrawn_at": "2026-08-24T16:05:00+00:00",
+              "reason": "Filed against a mistaken packet reference."
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

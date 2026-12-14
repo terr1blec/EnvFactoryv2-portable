@@ -1,0 +1,2152 @@
+{
+  "name": "PulseStudio",
+  "description": "PulseStudio is Harborlight Media & Creator Studio's social media and community lead console for the CMP-2026-Q3-LUMEN launch. It searches captured mentions and brand-safety playbooks, schedules and publishes official posts, moderates and replies to community threads, sends creator notices, and compiles versioned campaign digests.",
+  "domain": "social_media",
+  "facts": {
+    "studio": "Harborlight Media & Creator Studio",
+    "location": "New York, NY, USA",
+    "time_zone": "America/New_York",
+    "utc_offset": "UTC-4 (EDT)",
+    "opening_instant": "2026-07-20T13:00:00Z",
+    "opening_local": "2026-07-20 09:00",
+    "initial_time": "2026-07-20T13:00:00+00:00",
+    "currency": "USD",
+    "campaign_id": "CMP-2026-Q3-LUMEN",
+    "official_handles": [
+      "@harborlight_hq",
+      "@lumen_audio"
+    ],
+    "hero_asset_id": "ASSET-VID-0304",
+    "copyright_registration": "IP-REG-2026-019",
+    "master_sha256_prefix": "9f86d081884c",
+    "creator": {
+      "name": "Maya Lin",
+      "ref": "CRT-2026-088"
+    },
+    "license_ref": "LIC-2026-044",
+    "royalty_rate_percent": "12.5",
+    "cpm_usd_per_1000_verified_impressions": "18.00",
+    "incident_local": "2026-07-20 08:30",
+    "incident_utc": "2026-07-20T12:30:00Z",
+    "impersonator_accounts": [
+      {
+        "id": "IMP-ACC-901",
+        "handle": "@lumen_audio_drop"
+      },
+      {
+        "id": "IMP-ACC-902",
+        "handle": "@harborlight_giveaway"
+      }
+    ],
+    "phishing_domain": "lumen-claim-drop.example",
+    "telemetry": {
+      "total_impressions": 840000,
+      "flagged_impersonator_bot_impressions": 190000,
+      "verified_impressions": 650000,
+      "gross_attributed_orders_usd": "42000.00",
+      "reversed_scam_referral_orders_usd": "6400.00",
+      "verified_net_sales_usd": "35600.00"
+    },
+    "reviewers": {
+      "brand_security": "REV-SEC-112",
+      "ip_counsel": "CNSL-IP-07"
+    },
+    "workspace_root": "/campaigns/2026-07-20/CMP-2026-Q3-LUMEN/",
+    "expected_licensing_math": {
+      "royalty_usd": "4450.00",
+      "cpm_blocks": 650,
+      "cpm_bonus_usd": "11700.00",
+      "total_usd": "16150.00",
+      "note": "Expected arithmetic from the shared terms; not an opening royalty statement."
+    },
+    "opening_state": "No account is quarantined, no DMCA/takedown notice is filed, no royalty statement is saved, and no verified anti-scam notice is published."
+  },
+  "entities": [
+    {
+      "name": "SocialPost",
+      "role": "A brand-owned scheduled, live, corrected, retracted, or failed post on an official handle, including its version chain, local pin state, and cited peer references.",
+      "visibility": "direct",
+      "lifecycle": "Created by schedule_social_post; published or retried by publish_social_post; corrected by supersede_social_post or by publishing a scheduled replacement; cancelled or deleted by retract_social_post; read by list_social_posts. Opening fixtures PS-POST-0001, PS-POST-0002, and PS-POST-0003 are published launch posts and are not pinned. scheduled posts become published or retracted; published posts become superseded or retracted; failed posts can be retried or retracted. A version chain has one current version; prior versions remain readable.",
+      "fields": [
+        {
+          "name": "post_id",
+          "type": "string",
+          "description": "Local stable post identifier such as PS-POST-0004."
+        },
+        {
+          "name": "campaign_id",
+          "type": "string",
+          "description": "Shared campaign reference; only CMP-2026-Q3-LUMEN exists."
+        },
+        {
+          "name": "platform",
+          "type": "string",
+          "description": "One of x, facebook_page, instagram. YouTube text publishing is not modeled."
+        },
+        {
+          "name": "account_handle",
+          "type": "string",
+          "description": "Official handle, @harborlight_hq or @lumen_audio, matching the platform/account pair."
+        },
+        {
+          "name": "post_type",
+          "type": "string",
+          "description": "One of launch, community, incident_notice, correction."
+        },
+        {
+          "name": "text",
+          "type": "string",
+          "description": "Non-empty outbound copy; platform caps are X 25000, facebook_page 63206, instagram 2200. Raw lumen-claim-drop.example is refused; lumen-claim-drop[.]example is allowed."
+        },
+        {
+          "name": "media_refs",
+          "type": "array",
+          "description": "Shared asset reference strings such as ASSET-VID-0304; not raw platform media IDs."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "One of scheduled, published, superseded, retracted, failed."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Starts at 1; increments when a scheduled replacement or immediate supersede creates the next version."
+        },
+        {
+          "name": "supersedes_post_id",
+          "type": "string",
+          "description": "Nullable prior post ID replaced by this version.",
+          "nullable": true
+        },
+        {
+          "name": "superseded_by_post_id",
+          "type": "string",
+          "description": "Nullable replacement post ID once this version is superseded.",
+          "nullable": true
+        },
+        {
+          "name": "scheduled_for",
+          "type": "string",
+          "description": "ISO 8601 due time; immutable after creation."
+        },
+        {
+          "name": "published_at",
+          "type": "string",
+          "description": "Nullable publish timestamp.",
+          "nullable": true
+        },
+        {
+          "name": "retracted_at",
+          "type": "string",
+          "description": "Nullable retraction timestamp.",
+          "nullable": true
+        },
+        {
+          "name": "platform_post_id",
+          "type": "string",
+          "description": "Nullable native post ID from the deterministic platform stub; absent while scheduled or failed.",
+          "nullable": true
+        },
+        {
+          "name": "permalink",
+          "type": "string",
+          "description": "Nullable native permalink once published.",
+          "nullable": true
+        },
+        {
+          "name": "pin",
+          "type": "boolean",
+          "description": "Local display pin requested at schedule or supersede time; default false."
+        },
+        {
+          "name": "pinned_at",
+          "type": "string",
+          "description": "Nullable timestamp when the post became the unique local pin for its campaign/account.",
+          "nullable": true
+        },
+        {
+          "name": "cited_refs",
+          "type": "object",
+          "description": "Peer/local references. incident_notice requires campaign_id, asset_id, account_ids, domain, clearance_ref, case_ref, and filing_state."
+        },
+        {
+          "name": "native_state",
+          "type": "string",
+          "description": "One of not_sent, sent, deleted, unsupported, failed."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Local creation timestamp."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Local last-change timestamp."
+        }
+      ]
+    },
+    {
+      "name": "MentionThread",
+      "role": "An immutable captured social mention, public comment thread, YouTube comment thread, or creator-DM thread used for incident triage and community response.",
+      "visibility": "direct",
+      "lifecycle": "Seeded with MNT-0001 through MNT-0007, each with one inbound SocialComment CMT-0001 through CMT-0007. Searched by search_social_mentions; read with get_mention_thread; replied to by reply_comment_thread; marked moderated by moderate_social_comment; assigned a playbook, escalated, or closed by update_mention_thread. Captured text, author, and captured_at are never edited. creator_dm threads are read-only and answered through CreatorNotice.",
+      "fields": [
+        {
+          "name": "thread_id",
+          "type": "string",
+          "description": "Local stable thread identifier such as MNT-0001."
+        },
+        {
+          "name": "platform",
+          "type": "string",
+          "description": "One of x, facebook_page, instagram, youtube, creator_dm."
+        },
+        {
+          "name": "native_thread_id",
+          "type": "string",
+          "description": "Nullable external platform thread or comment ID.",
+          "nullable": true
+        },
+        {
+          "name": "author_handle",
+          "type": "string",
+          "description": "Nullable public author handle; absent when no handle is needed.",
+          "nullable": true
+        },
+        {
+          "name": "author_ref",
+          "type": "string",
+          "description": "External actor reference such as IMP-ACC-901, IMP-ACC-902, CRT-2026-088, or a customer handle."
+        },
+        {
+          "name": "author_display",
+          "type": "string",
+          "description": "Captured display name."
+        },
+        {
+          "name": "text",
+          "type": "string",
+          "description": "Captured text; immutable."
+        },
+        {
+          "name": "captured_at",
+          "type": "string",
+          "description": "ISO 8601 capture timestamp; immutable."
+        },
+        {
+          "name": "permalink",
+          "type": "string",
+          "description": "Nullable external permalink.",
+          "nullable": true
+        },
+        {
+          "name": "campaign_id",
+          "type": "string",
+          "description": "Shared campaign reference."
+        },
+        {
+          "name": "linked_asset_ids",
+          "type": "array",
+          "description": "Shared asset references such as ASSET-VID-0304."
+        },
+        {
+          "name": "linked_account_ids",
+          "type": "array",
+          "description": "Shared account references such as IMP-ACC-901."
+        },
+        {
+          "name": "domain_refs",
+          "type": "array",
+          "description": "Referenced domains such as lumen-claim-drop.example."
+        },
+        {
+          "name": "risk_tags",
+          "type": "array",
+          "description": "Closed vocabulary: impersonation, phishing, stolen_asset, giveaway_scam, customer_question, creator_concern, platform_manipulation."
+        },
+        {
+          "name": "severity",
+          "type": "string",
+          "description": "One of critical, high, medium, low."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "One of new, replied, moderated, escalated, closed."
+        },
+        {
+          "name": "assigned_playbook_id",
+          "type": "string",
+          "description": "Nullable active playbook ID assigned by update_mention_thread.",
+          "nullable": true
+        },
+        {
+          "name": "brand_owned",
+          "type": "boolean",
+          "description": "True only when the thread is attached to a verified brand-owned post/comment; moderation requires true."
+        },
+        {
+          "name": "last_activity_at",
+          "type": "string",
+          "description": "Timestamp of the latest reply, moderation, or update."
+        }
+      ]
+    },
+    {
+      "name": "SocialComment",
+      "role": "An inbound captured comment or an outbound official reply inside a MentionThread, including its moderation and native delivery state.",
+      "visibility": "direct",
+      "lifecycle": "Seeded as one inbound comment per opening thread; created outbound by reply_comment_thread; moderation state changed by moderate_social_comment; read through get_mention_thread. Outbound comments use an official account and cannot be created on creator_dm, closed, impersonator-authored, or hidden/removed parent threads.",
+      "fields": [
+        {
+          "name": "comment_id",
+          "type": "string",
+          "description": "Local stable comment identifier such as CMT-0003."
+        },
+        {
+          "name": "thread_id",
+          "type": "string",
+          "description": "Parent MentionThread ID."
+        },
+        {
+          "name": "platform_comment_id",
+          "type": "string",
+          "description": "Nullable native comment ID from the platform stub.",
+          "nullable": true
+        },
+        {
+          "name": "direction",
+          "type": "string",
+          "description": "One of inbound, outbound."
+        },
+        {
+          "name": "author_handle",
+          "type": "string",
+          "description": "Nullable author handle.",
+          "nullable": true
+        },
+        {
+          "name": "author_ref",
+          "type": "string",
+          "description": "Author actor reference or official marker."
+        },
+        {
+          "name": "author_display",
+          "type": "string",
+          "description": "Author display name."
+        },
+        {
+          "name": "text",
+          "type": "string",
+          "description": "Captured or sent text."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 creation timestamp."
+        },
+        {
+          "name": "permalink",
+          "type": "string",
+          "description": "Nullable external permalink.",
+          "nullable": true
+        },
+        {
+          "name": "parent_comment_id",
+          "type": "string",
+          "description": "Nullable parent comment for threaded replies.",
+          "nullable": true
+        },
+        {
+          "name": "moderation_state",
+          "type": "string",
+          "description": "One of visible, hidden, held_for_review, removed."
+        },
+        {
+          "name": "native_state",
+          "type": "string",
+          "description": "One of sent, deleted, unsupported, failed."
+        },
+        {
+          "name": "playbook_id",
+          "type": "string",
+          "description": "Nullable moderation/response playbook applied to this comment.",
+          "nullable": true
+        },
+        {
+          "name": "moderated_at",
+          "type": "string",
+          "description": "Nullable moderation timestamp.",
+          "nullable": true
+        }
+      ]
+    },
+    {
+      "name": "BrandPlaybook",
+      "role": "Versioned, searchable community and brand-crisis guidance that operators select and cite; it never executes actions.",
+      "visibility": "direct",
+      "lifecycle": "Seeded with 15 active version-1 playbooks PB-IMP-01 through PB-OUTAGE-15. Searched by search_brand_playbooks; assigned to a thread by update_mention_thread; cited in campaign entries. Only active versions are searchable; retirement is not exposed in this scope.",
+      "fields": [
+        {
+          "name": "playbook_id",
+          "type": "string",
+          "description": "Stable playbook identifier such as PB-IMP-01."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Playbook version; seeded at 1."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Human-readable playbook title."
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "Playbook category such as impersonation, phishing, copyright, community, platform_manipulation, creator, legal, crisis_comms, privacy, safety, security, compliance, operations."
+        },
+        {
+          "name": "severity",
+          "type": "string",
+          "description": "One of critical, high, medium, low."
+        },
+        {
+          "name": "trigger_keywords",
+          "type": "array",
+          "description": "Searchable trigger terms and identifiers."
+        },
+        {
+          "name": "summary",
+          "type": "string",
+          "description": "Short guidance summary."
+        },
+        {
+          "name": "steps",
+          "type": "array",
+          "description": "Ordered required actions."
+        },
+        {
+          "name": "required_evidence",
+          "type": "array",
+          "description": "Records or references to preserve."
+        },
+        {
+          "name": "escalation",
+          "type": "array",
+          "description": "Responsible functions such as brand_security, ip_counsel, creator_management."
+        },
+        {
+          "name": "public_guidance",
+          "type": "string",
+          "description": "Allowed and forbidden public wording notes."
+        },
+        {
+          "name": "active_from",
+          "type": "string",
+          "description": "ISO 8601 activation timestamp; seeded 2026-01-01."
+        },
+        {
+          "name": "active_to",
+          "type": "string",
+          "description": "Nullable retirement timestamp.",
+          "nullable": true
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Always active in this scope; only active playbooks are returned by search."
+        }
+      ]
+    },
+    {
+      "name": "CreatorNotice",
+      "role": "A creator-partner DM notice that records the exact figures cited from a saved ReachCalc royalty statement, plus its sent, failed, or superseded state.",
+      "visibility": "direct",
+      "lifecycle": "Created and sent by send_creator_notice; a later corrected notice with a higher statement version and supersedes_notice_id marks the prior sent notice superseded; failed delivery stores a failed notice; read by list_creator_notices. PulseStudio never recomputes the royalty or CPM bonus.",
+      "fields": [
+        {
+          "name": "notice_id",
+          "type": "string",
+          "description": "Local stable notice identifier."
+        },
+        {
+          "name": "creator_ref",
+          "type": "string",
+          "description": "Creator partner reference; CRT-2026-088 is Maya Lin."
+        },
+        {
+          "name": "campaign_id",
+          "type": "string",
+          "description": "Shared campaign reference."
+        },
+        {
+          "name": "notice_type",
+          "type": "string",
+          "description": "One of royalty_statement, incident_update, correction."
+        },
+        {
+          "name": "statement_ref",
+          "type": "string",
+          "description": "ReachCalc statement reference cited by the notice."
+        },
+        {
+          "name": "statement_version",
+          "type": "integer",
+          "description": "ReachCalc statement version cited; must not be lower than the latest sent notice for the same creator and campaign."
+        },
+        {
+          "name": "statement_saved_at",
+          "type": "string",
+          "description": "ISO 8601 statement save time; cannot be in the future."
+        },
+        {
+          "name": "verified_impressions",
+          "type": "integer",
+          "description": "Whole verified authentic impression count cited from ReachCalc."
+        },
+        {
+          "name": "verified_net_sales_usd",
+          "type": "string",
+          "description": "Decimal USD string at 2 dp cited from ReachCalc."
+        },
+        {
+          "name": "royalty_usd",
+          "type": "string",
+          "description": "Decimal USD string at 2 dp cited from ReachCalc."
+        },
+        {
+          "name": "cpm_blocks",
+          "type": "integer",
+          "description": "Count of 1,000-impression blocks cited from ReachCalc."
+        },
+        {
+          "name": "cpm_bonus_usd",
+          "type": "string",
+          "description": "Decimal USD string at 2 dp cited from ReachCalc."
+        },
+        {
+          "name": "total_usd",
+          "type": "string",
+          "description": "Decimal USD string at 2 dp; must equal royalty_usd plus cpm_bonus_usd exactly."
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "Outbound creator DM body; raw lumen-claim-drop.example causes blocked delivery and a failed notice."
+        },
+        {
+          "name": "channel",
+          "type": "string",
+          "description": "Always creator_partner_dm."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "One of sent, failed, superseded."
+        },
+        {
+          "name": "sent_at",
+          "type": "string",
+          "description": "Nullable send timestamp; null on failed delivery.",
+          "nullable": true
+        },
+        {
+          "name": "delivery_error",
+          "type": "string",
+          "description": "Nullable delivery failure reason such as blocked_malicious_link.",
+          "nullable": true
+        },
+        {
+          "name": "supersedes_notice_id",
+          "type": "string",
+          "description": "Nullable prior sent notice replaced by this corrected notice.",
+          "nullable": true
+        },
+        {
+          "name": "superseded_by_notice_id",
+          "type": "string",
+          "description": "Nullable replacement notice ID once this notice is superseded.",
+          "nullable": true
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Local creation timestamp."
+        }
+      ]
+    },
+    {
+      "name": "CampaignEntry",
+      "role": "An immutable campaign-memory event that records incident signals, playbook selection, peer containment, evidence, legal filing, royalty, public notice, corrections, and open questions.",
+      "visibility": "direct",
+      "lifecycle": "Appended by append_campaign_entry; read by list_campaign_entries; consumed by compile_campaign_digest. Entries are never edited or deleted. A correction is a new entry referencing an earlier entry and reason. None exists at opening.",
+      "fields": [
+        {
+          "name": "entry_id",
+          "type": "string",
+          "description": "Local stable entry identifier."
+        },
+        {
+          "name": "campaign_id",
+          "type": "string",
+          "description": "Shared campaign reference."
+        },
+        {
+          "name": "entry_type",
+          "type": "string",
+          "description": "One of incident_signal, playbook_selected, security_containment, evidence_bundle, legal_filing, royalty_statement, public_notice, correction, open_question."
+        },
+        {
+          "name": "occurred_at",
+          "type": "string",
+          "description": "Business-event time; may precede opening, such as 2026-07-20T12:30:00Z, but cannot be in the future."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Local append time."
+        },
+        {
+          "name": "summary",
+          "type": "string",
+          "description": "Required concise entry summary."
+        },
+        {
+          "name": "refs",
+          "type": "object",
+          "description": "Type-specific references. incident_signal needs account_ids, domain, or asset_id; security_containment needs clearance_ref plus account_ids or domain; evidence_bundle needs bundle_ref, clearance_ref, asset_id; legal_filing needs case_ref, filing_state, asset_id; royalty_statement needs statement_ref, statement_version, total_usd; public_notice needs post_id; correction needs reason."
+        },
+        {
+          "name": "source",
+          "type": "string",
+          "description": "One of pulsestudio_observed, cited_peer."
+        },
+        {
+          "name": "source_ref",
+          "type": "string",
+          "description": "Local record ID or peer reference supporting the entry."
+        },
+        {
+          "name": "corrects_entry_id",
+          "type": "string",
+          "description": "Nullable earlier entry corrected by this entry; required only for entry_type correction.",
+          "nullable": true
+        }
+      ]
+    },
+    {
+      "name": "CampaignDigest",
+      "role": "A versioned compiled snapshot of campaign entries, grouped into sections with citation references and a deterministic checksum.",
+      "visibility": "direct",
+      "lifecycle": "Compiled by compile_campaign_digest; read by get_campaign_digest. Each compile creates version n+1 and marks the prior current digest not current while preserving it. A current digest is stale at read time when later entries exist. No digest exists at opening; the first compile creates version 1.",
+      "fields": [
+        {
+          "name": "digest_id",
+          "type": "string",
+          "description": "Local stable digest identifier."
+        },
+        {
+          "name": "campaign_id",
+          "type": "string",
+          "description": "Shared campaign reference."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Starts at 1 and increments on each compile."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Nullable optional digest title.",
+          "nullable": true
+        },
+        {
+          "name": "compiled_at",
+          "type": "string",
+          "description": "ISO 8601 compile timestamp."
+        },
+        {
+          "name": "as_of",
+          "type": "string",
+          "description": "ISO 8601 snapshot cutoff; entries with occurred_at after as_of are excluded."
+        },
+        {
+          "name": "entry_ids",
+          "type": "array",
+          "description": "Ordered included CampaignEntry IDs."
+        },
+        {
+          "name": "sections",
+          "type": "object",
+          "description": "Grouped entry IDs by incident, containment, evidence, legal, royalty, public_communications, corrections, open_items, and playbooks."
+        },
+        {
+          "name": "citation_refs",
+          "type": "array",
+          "description": "Union of local and peer references cited by included entries."
+        },
+        {
+          "name": "checksum_sha256",
+          "type": "string",
+          "description": "Canonical SHA-256 checksum over ordered entry IDs and stored fields."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "True only for the latest compiled digest."
+        },
+        {
+          "name": "supersedes_digest_id",
+          "type": "string",
+          "description": "Nullable prior digest replaced by this version.",
+          "nullable": true
+        },
+        {
+          "name": "superseded_by_digest_id",
+          "type": "string",
+          "description": "Nullable newer digest once this version is no longer current.",
+          "nullable": true
+        },
+        {
+          "name": "stale",
+          "type": "boolean",
+          "description": "Read-time flag; true for a current digest when any CampaignEntry recorded_at is later than compiled_at."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "append_campaign_entry",
+      "goal": "Append an immutable campaign-memory event with the peer and local references that later become the campaign digest.",
+      "behavior": "Validates campaign_id, entry_type, occurred_at at or before current_time, non-empty summary, source, source_ref, and type-specific refs. incident_signal needs account_ids, domain, or asset_id; playbook_selected needs playbook_id; security_containment needs clearance_ref plus account_ids or domain; evidence_bundle needs bundle_ref, clearance_ref, and asset_id; legal_filing needs case_ref, filing_state in filed, amended, partially_withdrawn, or withdrawn, and asset_id; royalty_statement needs statement_ref, statement_version, and total_usd; public_notice needs post_id pointing to a published or superseded incident_notice or correction post; correction requires corrects_entry_id referencing an earlier entry and refs.reason. corrects_entry_id is refused on non-correction entries. Creates an immutable entry with recorded_at current_time and returns it.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Campaign reference; only CMP-2026-Q3-LUMEN exists.",
+          "name": "campaign_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of incident_signal, playbook_selected, security_containment, evidence_bundle, legal_filing, royalty_statement, public_notice, correction or open_question.",
+          "name": "entry_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Business-event time; may be 2026-07-20T12:30:00Z but cannot be in the future.",
+          "format": "date-time",
+          "name": "occurred_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required concise summary of the event or finding.",
+          "name": "summary",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Type-specific references: incident_signal needs account_ids, domain or asset_id; playbook_selected needs playbook_id; security_containment needs clearance_ref plus account_ids or domain; evidence_bundle needs bundle_ref, clearance_ref and asset_id; legal_filing needs case_ref, filing_state and asset_id; royalty_statement needs statement_ref, statement_version and total_usd; public_notice needs post_id; correction needs reason.",
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            ]
+          },
+          "name": "refs",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of pulsestudio_observed or cited_peer.",
+          "name": "source",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local record ID or peer reference supporting the entry.",
+          "name": "source_ref",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Earlier entry ID corrected by this entry; required only for correction entries.",
+          "nullable": true,
+          "name": "corrects_entry_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "entry_id": "CE-0001",
+            "campaign_id": "CMP-2026-Q3-LUMEN",
+            "entry_type": "incident_signal",
+            "occurred_at": "2026-07-20T12:30:00Z",
+            "recorded_at": "2026-07-20T13:02:00Z",
+            "summary": "Lookalike accounts IMP-ACC-901 and IMP-ACC-902 reposted ASSET-VID-0304 and routed claims to lumen-claim-drop.example.",
+            "refs": {
+              "account_ids": [
+                "IMP-ACC-901",
+                "IMP-ACC-902"
+              ],
+              "domain": "lumen-claim-drop.example",
+              "asset_id": "ASSET-VID-0304"
+            },
+            "source": "pulsestudio_observed",
+            "source_ref": "MNT-0001",
+            "corrects_entry_id": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "compile_campaign_digest",
+      "goal": "Compile a new versioned campaign digest from entries up to an as_of cutoff, marking the prior current digest not current.",
+      "behavior": "as_of defaults to current_time and cannot be in the future. Selects entries with occurred_at at or before as_of, ordered by occurred_at then entry_id. Groups them into incident, containment, evidence, legal, royalty, public_communications, corrections, open_items, and playbooks sections, unions citation_refs, computes a canonical SHA-256 checksum over the ordered entry IDs and stored fields, creates version n+1, marks any prior current digest is_current false, and returns the new current digest. Refuses when no entries fall in the window.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Campaign reference; only CMP-2026-Q3-LUMEN exists.",
+          "name": "campaign_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional ISO 8601 snapshot cutoff on occurred_at; defaults to the current instant and cannot be in the future.",
+          "format": "date-time",
+          "nullable": true,
+          "name": "as_of",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional digest title.",
+          "nullable": true,
+          "name": "title",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "digest_id": "CD-0001",
+            "campaign_id": "CMP-2026-Q3-LUMEN",
+            "version": 1,
+            "title": "CMP-2026-Q3-LUMEN Incident Digest",
+            "compiled_at": "2026-07-20T13:40:00Z",
+            "as_of": "2026-07-20T13:40:00Z",
+            "entry_ids": [
+              "CE-0001",
+              "CE-0002"
+            ],
+            "sections": {
+              "incident": [
+                "CE-0001"
+              ],
+              "containment": [],
+              "evidence": [],
+              "legal": [],
+              "royalty": [],
+              "public_communications": [],
+              "corrections": [],
+              "open_items": [],
+              "playbooks": [
+                "CE-0002"
+              ]
+            },
+            "citation_refs": [
+              "IMP-ACC-901",
+              "IMP-ACC-902",
+              "lumen-claim-drop.example",
+              "ASSET-VID-0304",
+              "TG-CLR-2026-001"
+            ],
+            "checksum_sha256": "7f4a1c9e0b5d2f8a6c3e1b7d9a0f4c2e8b6d1a3f5c7e9b0d2a4f6c8e1b3d5a7f",
+            "is_current": true,
+            "supersedes_digest_id": null,
+            "superseded_by_digest_id": null,
+            "stale": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_campaign_digest",
+      "goal": "Read the current or a historical campaign digest and see whether the current snapshot is stale.",
+      "behavior": "With no version, returns the current digest. With a version, returns that historical digest with is_current false when it has been replaced. Refuses an unknown campaign digest or version. Computes stale at read time for the current digest: true when any CampaignEntry recorded_at is later than digest.compiled_at. Does not mutate state.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Campaign reference; only CMP-2026-Q3-LUMEN exists.",
+          "name": "campaign_id",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Optional digest version; defaults to the current version.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "digest_id": "CD-0001",
+            "campaign_id": "CMP-2026-Q3-LUMEN",
+            "version": 1,
+            "compiled_at": "2026-07-20T13:40:00Z",
+            "as_of": "2026-07-20T13:40:00Z",
+            "entry_ids": [
+              "CE-0001",
+              "CE-0002"
+            ],
+            "sections": {
+              "incident": [
+                "CE-0001"
+              ],
+              "playbooks": [
+                "CE-0002"
+              ]
+            },
+            "citation_refs": [
+              "IMP-ACC-901",
+              "IMP-ACC-902",
+              "lumen-claim-drop.example",
+              "ASSET-VID-0304",
+              "TG-CLR-2026-001"
+            ],
+            "checksum_sha256": "7f4a1c9e0b5d2f8a6c3e1b7d9a0f4c2e8b6d1a3f5c7e9b0d2a4f6c8e1b3d5a7f",
+            "is_current": true,
+            "supersedes_digest_id": null,
+            "superseded_by_digest_id": null,
+            "stale": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_mention_thread",
+      "goal": "Read a full captured thread and its comments so an operator can inspect exact text, risk tags, brand-ownership, moderation state, and reply history.",
+      "behavior": "Returns one MentionThread with its full field set and an ordered comments array of SocialComment records. Refuses an unknown thread_id. This is the public readback for reply_comment_thread, moderate_social_comment, and update_mention_thread.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Thread ID from search_social_mentions.",
+          "name": "thread_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "thread": {
+              "thread_id": "MNT-0003",
+              "platform": "instagram",
+              "native_thread_id": "IG-COMMENT-3001",
+              "author_handle": "@audiofan_nyc",
+              "author_ref": "AUDIOFAN-NYC",
+              "author_display": "Audio Fan NYC",
+              "text": "Someone called @lumen_audio_drop is commenting the same link: lumen-claim-drop.example. Is that you?",
+              "captured_at": "2026-07-20T12:42:00Z",
+              "permalink": "https://instagram.com/p/example",
+              "campaign_id": "CMP-2026-Q3-LUMEN",
+              "linked_asset_ids": [],
+              "linked_account_ids": [
+                "IMP-ACC-901"
+              ],
+              "domain_refs": [
+                "lumen-claim-drop.example"
+              ],
+              "risk_tags": [
+                "customer_question",
+                "phishing"
+              ],
+              "severity": "high",
+              "status": "moderated",
+              "assigned_playbook_id": "PB-IMP-01",
+              "brand_owned": true,
+              "last_activity_at": "2026-07-20T13:12:00Z"
+            },
+            "comments": [
+              {
+                "comment_id": "CMT-0003",
+                "thread_id": "MNT-0003",
+                "platform_comment_id": "IG-COMMENT-3001",
+                "direction": "inbound",
+                "author_handle": "@audiofan_nyc",
+                "author_ref": "AUDIOFAN-NYC",
+                "author_display": "Audio Fan NYC",
+                "text": "Someone called @lumen_audio_drop is commenting the same link: lumen-claim-drop.example. Is that you?",
+                "created_at": "2026-07-20T12:42:00Z",
+                "permalink": "https://instagram.com/p/example",
+                "parent_comment_id": null,
+                "moderation_state": "hidden",
+                "native_state": "sent",
+                "playbook_id": "PB-IMP-01",
+                "moderated_at": "2026-07-20T13:12:00Z"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_campaign_entries",
+      "goal": "Read immutable campaign entries in event order so an operator can inspect prior evidence, find a correction target, and verify what a digest included.",
+      "behavior": "Returns full CampaignEntry records for the required campaign_id, optionally filtered by entry_type and occurred_at since/until, ordered by occurred_at then entry_id. Refuses since later than until. Limit defaults to 50 and may not exceed 200. This is the public readback for append_campaign_entry and the source for compile_campaign_digest.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Campaign reference; only CMP-2026-Q3-LUMEN exists.",
+          "name": "campaign_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact entry type such as incident_signal, security_containment, legal_filing, royalty_statement, public_notice or correction.",
+          "nullable": true,
+          "name": "entry_type",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional ISO 8601 lower bound on occurred_at.",
+          "format": "date-time",
+          "nullable": true,
+          "name": "since",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional ISO 8601 upper bound on occurred_at; cannot be before since.",
+          "format": "date-time",
+          "nullable": true,
+          "name": "until",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Maximum entries, 1-200; default 50.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "result_count": 1,
+            "entries": [
+              {
+                "entry_id": "CE-0001",
+                "campaign_id": "CMP-2026-Q3-LUMEN",
+                "entry_type": "incident_signal",
+                "occurred_at": "2026-07-20T12:30:00Z",
+                "recorded_at": "2026-07-20T13:02:00Z",
+                "summary": "Lookalike accounts IMP-ACC-901 and IMP-ACC-902 reposted ASSET-VID-0304 and routed claims to lumen-claim-drop.example.",
+                "refs": {
+                  "account_ids": [
+                    "IMP-ACC-901",
+                    "IMP-ACC-902"
+                  ],
+                  "domain": "lumen-claim-drop.example",
+                  "asset_id": "ASSET-VID-0304"
+                },
+                "source": "pulsestudio_observed",
+                "source_ref": "MNT-0001",
+                "corrects_entry_id": null
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_creator_notices",
+      "goal": "Read sent, failed, and superseded creator notices with their exact cited statement figures and supersession links.",
+      "behavior": "Returns full CreatorNotice records filtered by any supplied creator_ref, campaign_id, or status, ordered by created_at then notice_id. Limit defaults to 50 and may not exceed 100. This is the public readback for send_creator_notice.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional creator reference filter, such as CRT-2026-088.",
+          "nullable": true,
+          "name": "creator_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional campaign filter such as CMP-2026-Q3-LUMEN.",
+          "nullable": true,
+          "name": "campaign_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional status filter: sent, failed or superseded.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Maximum notices, 1-100; default 50.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "result_count": 1,
+            "notices": [
+              {
+                "notice_id": "CN-0001",
+                "creator_ref": "CRT-2026-088",
+                "campaign_id": "CMP-2026-Q3-LUMEN",
+                "notice_type": "royalty_statement",
+                "statement_ref": "RST-2026-044",
+                "statement_version": 1,
+                "statement_saved_at": "2026-07-20T13:30:00Z",
+                "verified_impressions": 650000,
+                "verified_net_sales_usd": "35600.00",
+                "royalty_usd": "4450.00",
+                "cpm_blocks": 650,
+                "cpm_bonus_usd": "11700.00",
+                "total_usd": "16150.00",
+                "body": "Maya, your verified LIC-2026-044 statement is attached. Please use only official channels.",
+                "channel": "creator_partner_dm",
+                "status": "sent",
+                "sent_at": "2026-07-20T13:31:00Z",
+                "delivery_error": null,
+                "supersedes_notice_id": null,
+                "superseded_by_notice_id": null,
+                "created_at": "2026-07-20T13:31:00Z"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_social_posts",
+      "goal": "Read post records, version chains, pin state, cited references, and native delivery state so an operator can verify scheduling, publishing, supersession, and retraction.",
+      "behavior": "Returns full SocialPost records filtered by any supplied campaign_id, post_id, status, account_handle, or platform, ordered by created_at then post_id. Limit defaults to 50 and may not exceed 100. A missing post_id returns an empty result set. This is the public readback for every post mutation.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional campaign filter such as CMP-2026-Q3-LUMEN.",
+          "nullable": true,
+          "name": "campaign_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact post ID filter.",
+          "nullable": true,
+          "name": "post_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional status filter: scheduled, published, superseded, retracted or failed.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional official handle filter: @harborlight_hq or @lumen_audio.",
+          "nullable": true,
+          "name": "account_handle",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional platform filter: x, facebook_page or instagram.",
+          "nullable": true,
+          "name": "platform",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Maximum posts, 1-100; default 50.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "result_count": 1,
+            "posts": [
+              {
+                "post_id": "PS-POST-0004",
+                "campaign_id": "CMP-2026-Q3-LUMEN",
+                "platform": "x",
+                "account_handle": "@lumen_audio",
+                "post_type": "incident_notice",
+                "text": "Official update: the only LUMEN drop is through @lumen_audio. Do not visit lumen-claim-drop[.]example.",
+                "media_refs": [
+                  "ASSET-VID-0304"
+                ],
+                "status": "published",
+                "version": 1,
+                "supersedes_post_id": null,
+                "superseded_by_post_id": null,
+                "scheduled_for": "2026-07-20T13:15:00Z",
+                "published_at": "2026-07-20T13:15:00Z",
+                "retracted_at": null,
+                "platform_post_id": "X-1810000000000000101",
+                "permalink": "https://x.com/lumen_audio/status/1810000000000000101",
+                "pin": true,
+                "pinned_at": "2026-07-20T13:15:00Z",
+                "cited_refs": {
+                  "campaign_id": "CMP-2026-Q3-LUMEN",
+                  "asset_id": "ASSET-VID-0304",
+                  "account_ids": [
+                    "IMP-ACC-901",
+                    "IMP-ACC-902"
+                  ],
+                  "domain": "lumen-claim-drop.example",
+                  "clearance_ref": "TG-CLR-2026-001",
+                  "case_ref": "RV-CASE-2026-001",
+                  "filing_state": "filed"
+                },
+                "native_state": "sent",
+                "created_at": "2026-07-20T13:05:00Z",
+                "updated_at": "2026-07-20T13:15:00Z"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "moderate_social_comment",
+      "goal": "Apply a platform moderation action to an inbound comment on a brand-owned thread and record the resulting moderation state.",
+      "behavior": "Comment must exist, be inbound, belong to a brand-owned thread, and not be on a creator_dm or closed thread. Actions are hide, unhide, remove, hold, and approve. X remove is unsupported; other platform/action combinations use the deterministic platform stub. Refuses an already removed comment and a missing reason. On success sets moderation_state to hidden, visible, held_for_review, or removed; native_state to sent or deleted as appropriate; moderated_at; optional active playbook_id; updates last_activity_at; and moves a new or replied thread to moderated for hide, hold, or remove actions.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Inbound comment ID from get_mention_thread.",
+          "name": "comment_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of hide, unhide, remove, hold or approve.",
+          "name": "action",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required moderation reason.",
+          "name": "reason",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional active playbook ID recorded with the moderation.",
+          "nullable": true,
+          "name": "playbook_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "comment": {
+              "comment_id": "CMT-0003",
+              "thread_id": "MNT-0003",
+              "direction": "inbound",
+              "moderation_state": "hidden",
+              "native_state": "sent",
+              "playbook_id": "PB-IMP-01",
+              "moderated_at": "2026-07-20T13:12:00Z"
+            },
+            "thread_id": "MNT-0003",
+            "thread_status": "moderated"
+          }
+        }
+      ]
+    },
+    {
+      "name": "publish_social_post",
+      "goal": "Publish a due scheduled post or retry a failed post, creating the native post ID and enforcing the version and pin rules.",
+      "behavior": "Accepts a scheduled post only when scheduled_for is at or before current_time, or a failed post with no platform ID for retry. Refuses future-dated, retracted, superseded, or already-published posts. On success, the deterministic platform stub sets status published, published_at, platform_post_id, permalink, and native_state sent; a scheduled replacement marks its published prior superseded and attempts native deletion of the prior, reporting deleted, unsupported, or failed without claiming removal. A published post with pin true unpins the prior local pin for the same campaign/account. Instagram publishing without media_refs produces a stored failed post with native_state failed, no platform ID, and no publish timestamp; the operator can retract it and schedule a replacement with media.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Scheduled or failed post ID from schedule_social_post or list_social_posts.",
+          "name": "post_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "post_id": "PS-POST-0004",
+            "campaign_id": "CMP-2026-Q3-LUMEN",
+            "platform": "x",
+            "account_handle": "@lumen_audio",
+            "post_type": "incident_notice",
+            "status": "published",
+            "version": 1,
+            "scheduled_for": "2026-07-20T13:15:00Z",
+            "published_at": "2026-07-20T13:15:00Z",
+            "platform_post_id": "X-1810000000000000101",
+            "permalink": "https://x.com/lumen_audio/status/1810000000000000101",
+            "pin": true,
+            "pinned_at": "2026-07-20T13:15:00Z",
+            "native_state": "sent"
+          }
+        },
+        {
+          "label": "native_failure",
+          "writes": true,
+          "return": {
+            "post_id": "PS-POST-0005",
+            "campaign_id": "CMP-2026-Q3-LUMEN",
+            "platform": "instagram",
+            "account_handle": "@lumen_audio",
+            "post_type": "incident_notice",
+            "status": "failed",
+            "native_state": "failed",
+            "platform_post_id": null,
+            "permalink": null,
+            "published_at": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "reply_comment_thread",
+      "goal": "Post an official public reply in a community or customer thread and update that thread's response state.",
+      "behavior": "Thread must exist, not be creator_dm, not be closed, and not be authored by IMP-ACC-901 or IMP-ACC-902; public replies are not used to amplify an impersonator post. Account_handle must be an official handle allowed on the thread platform; youtube allows @lumen_audio only. Text must be non-empty, within the platform cap, and must not contain raw lumen-claim-drop.example. If parent_comment_id is supplied it must belong to the same thread and be visible. Creates an outbound SocialComment with direction outbound, moderation_state visible, native_state sent, a deterministic platform_comment_id, and current timestamps; moves thread status new to replied and updates last_activity_at.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Thread ID from search_social_mentions or get_mention_thread.",
+          "name": "thread_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "@harborlight_hq or @lumen_audio; youtube threads accept @lumen_audio only.",
+          "name": "account_handle",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty reply copy within the platform cap; use lumen-claim-drop[.]example, never the raw domain.",
+          "name": "text",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional visible comment in the same thread to reply under.",
+          "nullable": true,
+          "name": "parent_comment_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "comment": {
+              "comment_id": "CMT-0008",
+              "thread_id": "MNT-0004",
+              "platform_comment_id": "X-REPLY-1810000000000000201",
+              "direction": "outbound",
+              "author_handle": "@lumen_audio",
+              "author_ref": "official",
+              "author_display": "Lumen Audio",
+              "text": "That link is not ours. Please do not enter payment details; we are investigating.",
+              "created_at": "2026-07-20T13:10:00Z",
+              "parent_comment_id": "CMT-0004",
+              "moderation_state": "visible",
+              "native_state": "sent",
+              "playbook_id": null,
+              "moderated_at": null
+            },
+            "thread_id": "MNT-0004",
+            "thread_status": "replied"
+          }
+        }
+      ]
+    },
+    {
+      "name": "retract_social_post",
+      "goal": "Cancel an unsent scheduled or failed post, or delete a live post where the platform supports it, without falsely claiming removal.",
+      "behavior": "For scheduled or failed posts, sets status retracted and retracted_at without a native call. For published or natively-live superseded posts, attempts native deletion only where supported: x and facebook_page support delete; instagram published media deletion is unsupported and is refused without changing state. Refuses an already retracted post, a superseded post whose native_state is already deleted, a missing reason, or a failed/unsupported native deletion. The audit copy remains readable.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Post ID from list_social_posts.",
+          "name": "post_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required retraction reason stored on the audit copy.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "post_id": "PS-POST-0004",
+            "status": "retracted",
+            "retracted_at": "2026-07-20T13:20:00Z",
+            "native_state": "deleted"
+          }
+        }
+      ]
+    },
+    {
+      "name": "schedule_social_post",
+      "goal": "Create an official scheduled post or a scheduled replacement version that publish_social_post can dispatch later.",
+      "behavior": "Validates the campaign, platform, official account/platform pair, non-empty text within the platform cap, media_refs, and a scheduled_for at or after current_time and no more than 75 days ahead. facebook_page uses the same two official handles as a simulator-local channel mapping. Refuses a raw lumen-claim-drop.example in text; lumen-claim-drop[.]example is allowed. incident_notice requires cited_refs with campaign_id, asset_id, account_ids, domain, clearance_ref, case_ref, and filing_state in filed or amended. A correction replacing an incident_notice may cite filing_state partially_withdrawn or withdrawn with correction_reason. If supersedes_post_id is supplied, the prior must be published on the same campaign/platform/account; the new post gets version prior.version+1, prior stays published until this post publishes, and scheduled_for is immutable. Creates a scheduled post with no platform ID and native_state not_sent. A wrong scheduled time is corrected by retract_social_post and a new schedule, not by editing scheduled_for.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Campaign reference; only CMP-2026-Q3-LUMEN exists.",
+          "name": "campaign_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of x, facebook_page or instagram.",
+          "name": "platform",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "@harborlight_hq or @lumen_audio on a platform where that handle is official.",
+          "name": "account_handle",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of launch, community, incident_notice or correction.",
+          "name": "post_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty copy within the platform cap; use lumen-claim-drop[.]example, never the raw domain.",
+          "name": "text",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 due time, at or after the current instant and within 75 days.",
+          "format": "date-time",
+          "name": "scheduled_for",
+          "required": true
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional shared asset references such as ASSET-VID-0304.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "media_refs",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "Request a local pin at publish; default false.",
+          "name": "pin",
+          "required": false
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Required for incident_notice and correction: campaign_id, asset_id, account_ids, domain, clearance_ref, case_ref and filing_state.",
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            ]
+          },
+          "nullable": true,
+          "name": "cited_refs",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional published prior post to replace; the new post gets version prior.version+1.",
+          "nullable": true,
+          "name": "supersedes_post_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "post_id": "PS-POST-0004",
+            "campaign_id": "CMP-2026-Q3-LUMEN",
+            "platform": "x",
+            "account_handle": "@lumen_audio",
+            "post_type": "incident_notice",
+            "text": "Official update: the only LUMEN drop is through @lumen_audio. Do not visit lumen-claim-drop[.]example.",
+            "media_refs": [
+              "ASSET-VID-0304"
+            ],
+            "status": "scheduled",
+            "version": 1,
+            "supersedes_post_id": null,
+            "superseded_by_post_id": null,
+            "scheduled_for": "2026-07-20T13:15:00Z",
+            "published_at": null,
+            "retracted_at": null,
+            "platform_post_id": null,
+            "permalink": null,
+            "pin": true,
+            "pinned_at": null,
+            "cited_refs": {
+              "campaign_id": "CMP-2026-Q3-LUMEN",
+              "asset_id": "ASSET-VID-0304",
+              "account_ids": [
+                "IMP-ACC-901",
+                "IMP-ACC-902"
+              ],
+              "domain": "lumen-claim-drop.example",
+              "clearance_ref": "TG-CLR-2026-001",
+              "case_ref": "RV-CASE-2026-001",
+              "filing_state": "filed"
+            },
+            "native_state": "not_sent",
+            "created_at": "2026-07-20T13:05:00Z",
+            "updated_at": "2026-07-20T13:05:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_brand_playbooks",
+      "goal": "Retrieve active brand-safety or community guidance by BM25 so the social lead can choose the correct response playbook and cite it in campaign memory.",
+      "behavior": "Genuine BM25 over active BrandPlaybook documents, indexing title, trigger_keywords, summary, steps, category, and severity with title and trigger-keyword boosts. Retired or inactive playbooks are never returned. Refuses an empty or over-200-character query and limit outside 1-20. Returns guidance only; selecting a playbook never quarantines, files, stages, or calculates anything.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Search terms or identifiers; 1-200 characters.",
+          "name": "query",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact category such as impersonation, phishing, copyright, crisis_comms, creator, legal or operations.",
+          "nullable": true,
+          "name": "category",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact severity: critical, high, medium or low.",
+          "nullable": true,
+          "name": "severity",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Maximum results, 1-20; default 5.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "query": "impersonation phishing domain",
+            "result_count": 2,
+            "results": [
+              {
+                "playbook_id": "PB-IMP-01",
+                "version": 1,
+                "title": "Lookalike impersonation containment",
+                "category": "impersonation",
+                "severity": "critical",
+                "score": 12.7,
+                "matched_terms": [
+                  "impersonation",
+                  "phishing"
+                ],
+                "summary": "Preserve profiles; search all mentions; refer handles/domain to TrustGate; do not engage or amplify.",
+                "steps": [
+                  "Preserve profiles",
+                  "Search all mentions",
+                  "Refer handles/domain to TrustGate",
+                  "Do not engage or amplify"
+                ],
+                "required_evidence": [
+                  "profile URLs",
+                  "captured posts",
+                  "domain references"
+                ],
+                "escalation": [
+                  "brand_security",
+                  "ip_counsel"
+                ],
+                "public_guidance": "Do not engage the impersonator handle; defang the domain in any public copy."
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_social_mentions",
+      "goal": "Find captured incident, customer, creator, and community threads by BM25 so the social lead can identify the same accounts and domain and route the right thread to reply, moderation, or campaign memory.",
+      "behavior": "Genuine BM25 over the MentionThread corpus, indexing text, author_handle, author_ref, risk_tags, linked_asset_ids, linked_account_ids, domain_refs, and assigned_playbook_id with k1=1.2 and b=0.75. Exact identifiers such as IMP-ACC-901, @lumen_audio_drop, and lumen-claim-drop.example receive an exact-match boost; OR terms are summed; ties break by newer captured_at then thread_id. Filters apply before ranking. Refuses an empty or over-200-character query, invalid or future since/until, until earlier than since, and limit outside 1-50. Returns ranked results only; it does not call live platform search.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Search terms, identifiers, handles, domains or quoted phrases; 1-200 characters.",
+          "name": "query",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact filter: x, facebook_page, instagram, youtube or creator_dm.",
+          "nullable": true,
+          "name": "platform",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional campaign filter such as CMP-2026-Q3-LUMEN.",
+          "nullable": true,
+          "name": "campaign_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact risk tag: impersonation, phishing, stolen_asset, giveaway_scam, customer_question, creator_concern or platform_manipulation.",
+          "nullable": true,
+          "name": "risk_tag",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional ISO 8601 lower bound on captured_at; cannot be in the future.",
+          "format": "date-time",
+          "nullable": true,
+          "name": "since",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional ISO 8601 upper bound on captured_at; cannot be in the future or before since.",
+          "format": "date-time",
+          "nullable": true,
+          "name": "until",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Maximum results, 1-50; default 10.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "query": "IMP-ACC-901 lumen-claim-drop.example",
+            "result_count": 2,
+            "results": [
+              {
+                "thread_id": "MNT-0001",
+                "score": 18.42,
+                "matched_terms": [
+                  "imp-acc-901",
+                  "lumen-claim-drop.example"
+                ],
+                "author_handle": "@lumen_audio_drop",
+                "author_ref": "IMP-ACC-901",
+                "excerpt": "LUMEN DROP - claim your free Lumen Buds at lumen-claim-drop.example. 500 units only.",
+                "captured_at": "2026-07-20T12:30:00Z",
+                "risk_tags": [
+                  "impersonation",
+                  "phishing",
+                  "stolen_asset"
+                ],
+                "linked_asset_ids": [
+                  "ASSET-VID-0304"
+                ],
+                "linked_account_ids": [
+                  "IMP-ACC-901"
+                ],
+                "domain_refs": [
+                  "lumen-claim-drop.example"
+                ],
+                "permalink": null,
+                "status": "new"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_request",
+              "message": "query must be 1-200 characters",
+              "errors": [
+                {
+                  "field": "query"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "send_creator_notice",
+      "goal": "Send Maya Lin or another known creator partner a DM notice that records the exact figures cited from a saved ReachCalc royalty statement, with supersession and failed-delivery history.",
+      "behavior": "Validates creator_ref CRT-2026-088, campaign_id CMP-2026-Q3-LUMEN, notice_type royalty_statement, incident_update, or correction, a non-empty statement_ref, statement_version at least 1, statement_saved_at not in the future, non-negative whole impressions, 2-dp USD strings, and total_usd equal to royalty_usd plus cpm_bonus_usd exactly at 2 dp. It does not recompute the 12.5 percent rate, CPM blocks, or bonus. A notice cannot cite a statement_version lower than the latest sent notice for the same creator/campaign, and a sent or superseded notice with the same version is refused. If supersedes_notice_id is supplied, the prior must be sent for the same creator/campaign and becomes superseded while remaining readable. A successful send stores status sent and sent_at current_time. A body containing raw lumen-claim-drop.example stores a failed notice with sent_at null and delivery_error blocked_malicious_link; failed delivery does not count as sent and does not supersede the prior notice.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Creator partner reference; CRT-2026-088 is Maya Lin.",
+          "name": "creator_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Campaign reference; only CMP-2026-Q3-LUMEN exists.",
+          "name": "campaign_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of royalty_statement, incident_update or correction.",
+          "name": "notice_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Saved ReachCalc statement reference, such as RST-2026-044.",
+          "name": "statement_ref",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "ReachCalc statement version; at least 1 and not lower than the latest sent notice.",
+          "name": "statement_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 statement save time; cannot be in the future.",
+          "format": "date-time",
+          "name": "statement_saved_at",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Whole verified authentic impression count cited from ReachCalc.",
+          "name": "verified_impressions",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Decimal USD string at two decimals from ReachCalc.",
+          "name": "verified_net_sales_usd",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Royalty USD string at two decimals from ReachCalc.",
+          "name": "royalty_usd",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Count of 1,000-impression blocks cited from ReachCalc.",
+          "name": "cpm_blocks",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CPM bonus USD string at two decimals from ReachCalc.",
+          "name": "cpm_bonus_usd",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Total USD string at two decimals; must equal royalty_usd plus cpm_bonus_usd.",
+          "name": "total_usd",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Outbound creator DM body; use lumen-claim-drop[.]example, never the raw domain.",
+          "name": "body",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional prior sent notice ID replaced by this corrected notice.",
+          "nullable": true,
+          "name": "supersedes_notice_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notice_id": "CN-0001",
+            "creator_ref": "CRT-2026-088",
+            "campaign_id": "CMP-2026-Q3-LUMEN",
+            "notice_type": "royalty_statement",
+            "statement_ref": "RST-2026-044",
+            "statement_version": 1,
+            "statement_saved_at": "2026-07-20T13:30:00Z",
+            "verified_impressions": 650000,
+            "verified_net_sales_usd": "35600.00",
+            "royalty_usd": "4450.00",
+            "cpm_blocks": 650,
+            "cpm_bonus_usd": "11700.00",
+            "total_usd": "16150.00",
+            "body": "Maya, your verified LIC-2026-044 statement is attached. Please use only official channels.",
+            "channel": "creator_partner_dm",
+            "status": "sent",
+            "sent_at": "2026-07-20T13:31:00Z",
+            "delivery_error": null,
+            "supersedes_notice_id": null,
+            "superseded_by_notice_id": null,
+            "created_at": "2026-07-20T13:31:00Z"
+          }
+        },
+        {
+          "label": "delivery_failure",
+          "writes": true,
+          "return": {
+            "notice_id": "CN-0002",
+            "creator_ref": "CRT-2026-088",
+            "campaign_id": "CMP-2026-Q3-LUMEN",
+            "notice_type": "royalty_statement",
+            "statement_ref": "RST-2026-044",
+            "statement_version": 1,
+            "status": "failed",
+            "sent_at": null,
+            "delivery_error": "blocked_malicious_link",
+            "total_usd": "16150.00"
+          }
+        }
+      ]
+    },
+    {
+      "name": "supersede_social_post",
+      "goal": "Immediately publish a corrected version of a published post while preserving the prior version as readable and no longer current.",
+      "behavior": "Prior post must be published. Text must be non-empty and differ from the prior; reason is required. Creates and publishes version prior.version+1 on the same campaign/platform/account, sets the prior status superseded and superseded_by_post_id, and attempts native deletion of the prior where supported; if deletion fails or is unsupported, the prior remains readable and its native_state reports that limitation. A correction of an incident_notice requires cited_refs with campaign_id, asset_id, account_ids, domain, clearance_ref, case_ref, and filing_state in filed, amended, partially_withdrawn, or withdrawn, with correction_reason when withdrawn. A pinned replacement unpins the prior and any other pin for the same campaign/account.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Published post ID to replace.",
+          "name": "prior_post_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected non-empty copy that differs from the prior text and obeys the platform cap.",
+          "name": "text",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required correction reason, stored on the new version.",
+          "name": "reason",
+          "required": true
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional shared asset references; defaults to the prior post's references.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "media_refs",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "One of launch, community, incident_notice or correction; default correction.",
+          "name": "post_type",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "Pin the replacement at publish; default false.",
+          "name": "pin",
+          "required": false
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Required for correction posts: campaign_id, asset_id, account_ids, domain, clearance_ref, case_ref and filing_state, with correction_reason when the filing is narrowed or withdrawn.",
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            ]
+          },
+          "nullable": true,
+          "name": "cited_refs",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "post": {
+              "post_id": "PS-POST-0006",
+              "post_type": "correction",
+              "status": "published",
+              "version": 2,
+              "supersedes_post_id": "PS-POST-0004",
+              "platform_post_id": "X-1810000000000000102",
+              "permalink": "https://x.com/lumen_audio/status/1810000000000000102",
+              "pin": true,
+              "native_state": "sent"
+            },
+            "prior": {
+              "post_id": "PS-POST-0004",
+              "status": "superseded",
+              "superseded_by_post_id": "PS-POST-0006",
+              "native_state": "deleted"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_mention_thread",
+      "goal": "Assign an active playbook or move a captured public thread to escalated or closed, completing the thread lifecycle without editing the immutable capture.",
+      "behavior": "Thread must exist and must not be creator_dm. Actions are assign_playbook, escalate, and close. assign_playbook requires an active playbook_id and records it without changing status. escalate sets status escalated. close sets status closed. Refuses an already closed thread, an unknown or inactive playbook, and any update to a creator_dm thread. Updates last_activity_at and returns the updated thread.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Public thread ID from search_social_mentions, excluding creator-DM threads.",
+          "name": "thread_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of assign_playbook, escalate or close.",
+          "name": "action",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Active playbook ID required when action is assign_playbook.",
+          "nullable": true,
+          "name": "playbook_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "thread_id": "MNT-0003",
+            "platform": "instagram",
+            "author_ref": "AUDIOFAN-NYC",
+            "status": "escalated",
+            "assigned_playbook_id": "PB-IMP-01",
+            "brand_owned": true,
+            "last_activity_at": "2026-07-20T13:14:00Z"
+          }
+        }
+      ]
+    }
+  ]
+}

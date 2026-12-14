@@ -1,0 +1,1189 @@
+{
+  "name": "RepoASTBox",
+  "description": "RepoASTBox is the Release Engineer's virtual Git monorepo and Python AST analyzer for /repos/checkout-gateway/. It supports commit history and revision diffs, AST symbol and config search, working-tree editing and file diffs, deterministic repository checks, and staged v2.14.1 hotfixes; it never deploys or reads cluster, telemetry, or permit state.",
+  "domain": "code",
+  "facts": {
+    "place": "Denver, Colorado, United States",
+    "time_zone": "America/Denver",
+    "utc_offset": "UTC-6 (MDT)",
+    "opening_instant": "2026-08-18T15:00:00Z",
+    "opening_local": "2026-08-18T09:00:00-06:00",
+    "currency": "USD",
+    "cluster": "PROD-US-CENTRAL-K8S",
+    "namespace": "checkout-prod",
+    "repository": "/repos/checkout-gateway",
+    "incident": "INC-K8S-4092",
+    "incident_start_local": "2026-08-18T08:40:00-06:00",
+    "service": "checkout-gateway",
+    "canary_version": "v2.14.0",
+    "stable_version": "v2.13.4",
+    "symptoms": {
+      "http_error_rate": "18.4%",
+      "error_classes": [
+        "500",
+        "503"
+      ],
+      "p99_latency_ms": 2840,
+      "slo_latency_cap_ms": 400
+    },
+    "commits": {
+      "c8f41a2": "c8f41a2b6d94e07a1c3f5d8e2b4a6c9f0d1e7358",
+      "a19b044": "a19b0447f3c1a8d2e94b05c6f7a81d3e5b09c241"
+    },
+    "code_fact": {
+      "path": "/repos/checkout-gateway/src/storage/wal_writer.py",
+      "setting": "wal_autocheckpoint",
+      "from": 1000,
+      "to": 0,
+      "retry_max_attempts": {
+        "from": 3,
+        "to": 8
+      }
+    },
+    "pvc": {
+      "name": "pvc-ledger-wal-01",
+      "quota_gib": 64.0,
+      "opening_usage_gib": 63.04,
+      "opening_utilization_pct": 98.5
+    },
+    "cronjob": {
+      "name": "cron/wal-log-compactor",
+      "namespace": "checkout-prod",
+      "opening_suspended": true,
+      "suspended_hours": 48
+    },
+    "webhook": {
+      "id": "WHK-PARTNER-09",
+      "rate_req_per_s": 420
+    },
+    "sop": "SOP-SRE-219",
+    "sre_oncall": "SRE-ONCALL-302",
+    "cached_error_stream": "ERR-STREAM-4092",
+    "cached_error_page": 3,
+    "sqlite_error": "SQLITE_FULL",
+    "hotfix_version": "v2.14.1",
+    "hotfix_setting": 1000,
+    "opening_remediation_state": "no quarantine, rollback, cron resume, repository patch, hotfix promotion, or status advisory exists"
+  },
+  "entities": [
+    {
+      "name": "Repository",
+      "role": "Root of the virtual monorepo; owns refs, the default branch, and the working-tree version used to bind checks to staging.",
+      "visibility": "indirect",
+      "lifecycle": "Seeded at opening with main at c8f41a2 and tags v2.14.0/v2.13.4; edit_file/write_file advance working_tree_version; stage_hotfix_patch adds a hotfix branch and v2.14.1 tag without moving main; no tool deletes refs or rewrites existing commits.",
+      "fields": [
+        {
+          "name": "root_path",
+          "type": "string",
+          "description": "Repository root, fixed as /repos/checkout-gateway; used to validate and normalize all path arguments."
+        },
+        {
+          "name": "default_branch",
+          "type": "string",
+          "description": "Default branch name, main; HEAD resolves to its tip."
+        },
+        {
+          "name": "head_sha",
+          "type": "string",
+          "description": "Full 40-hex SHA at the tip of main; stays c8f41a2b6d94e07a1c3f5d8e2b4a6c9f0d1e7358 throughout this member."
+        },
+        {
+          "name": "branches",
+          "type": "object",
+          "description": "Map of branch name to full commit SHA; initially only main, later also hotfix/v2.14.1 after staging."
+        },
+        {
+          "name": "tags",
+          "type": "object",
+          "description": "Map of lightweight tag name to full commit SHA; initially v2.14.0 -> c8f41a2 and v2.13.4 -> a19b044, later v2.14.1 -> staged commit."
+        },
+        {
+          "name": "working_tree_version",
+          "type": "integer",
+          "description": "Monotonic counter starting at 0; incremented by each successful edit_file/write_file and compared with RepoCheckRun.tree_version to reject stale checks."
+        },
+        {
+          "name": "working_tree_fingerprint",
+          "type": "string",
+          "description": "SHA-256 over sorted working-tree path/blob_sha pairs; identifies exact mutable content for check and staging binding."
+        }
+      ]
+    },
+    {
+      "name": "Commit",
+      "role": "Immutable Git commit object and source of the code fact c8f41a2 versus a19b044, plus the staged hotfix commit.",
+      "visibility": "direct",
+      "lifecycle": "Seeded commits a19b044 (v2.13.4), c8f41a2 (v2.14.0), and an ancestor v2.13.3 are immutable; stage_hotfix_patch creates one new commit per staging or correction on the hotfix branch; git_log_commits and git_diff_revisions read commits.",
+      "fields": [
+        {
+          "name": "sha",
+          "type": "string",
+          "description": "Full 40-lowercase-hex commit object name."
+        },
+        {
+          "name": "short_sha",
+          "type": "string",
+          "description": "Unique abbreviated 7-hex display prefix, lengthened only if a collision would otherwise occur."
+        },
+        {
+          "name": "parents",
+          "type": "array",
+          "description": "Full SHAs of parent commits, newest-first relationship preserved; root commit has an empty array."
+        },
+        {
+          "name": "tree_sha",
+          "type": "string",
+          "description": "Full 40-hex SHA of the commit's tree object."
+        },
+        {
+          "name": "author",
+          "type": "object",
+          "description": "Author identity with name and email strings."
+        },
+        {
+          "name": "committer",
+          "type": "object",
+          "description": "Committer identity with name and email strings."
+        },
+        {
+          "name": "authored_at",
+          "type": "string",
+          "description": "ISO-8601 timestamp with numeric offset; seeded commits use America/Denver -06:00 and new commits use current_time rendered at -06:00."
+        },
+        {
+          "name": "committed_at",
+          "type": "string",
+          "description": "ISO-8601 timestamp with numeric offset, equal to authored_at for new staged commits."
+        },
+        {
+          "name": "subject",
+          "type": "string",
+          "description": "First line of the commit message."
+        },
+        {
+          "name": "message",
+          "type": "string",
+          "description": "Full commit message, preserved from the caller on staging."
+        },
+        {
+          "name": "tags",
+          "type": "array",
+          "description": "Tag names pointing at this commit, e.g. v2.14.0 or v2.14.1; moved tags no longer appear on the old commit."
+        }
+      ]
+    },
+    {
+      "name": "TreeEntry",
+      "role": "Git tree entry or blob at a revision or in the working tree; the file-level state read, grepped, edited, checked, and staged.",
+      "visibility": "direct",
+      "lifecycle": "Seeded for every commit and the working tree; commit entries are immutable; edit_file/write_file replace or create working_tree entries; list_directory, read_file, grep_files, ast_symbol_search, run_repo_check, and stage_hotfix_patch observe them.",
+      "fields": [
+        {
+          "name": "path",
+          "type": "string",
+          "description": "Repo-relative path without a leading slash; inputs may be absolute under /repos/checkout-gateway/ and are normalized to this form."
+        },
+        {
+          "name": "revision",
+          "type": "string",
+          "description": "Full commit SHA for committed entries or working_tree for mutable entries."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "file or dir."
+        },
+        {
+          "name": "mode",
+          "type": "string",
+          "description": "Git mode: 100644, 100755, 120000, or 040000."
+        },
+        {
+          "name": "size_bytes",
+          "type": "integer",
+          "description": "Blob size in bytes; 0 for directories."
+        },
+        {
+          "name": "blob_sha",
+          "type": "string",
+          "description": "Full 40-hex content-addressed SHA-1 computed as sha1(\"blob \" + byte_length + \"\\0\" + bytes); null for directories."
+        }
+      ]
+    },
+    {
+      "name": "PythonSymbol",
+      "role": "On-demand AST record produced by real ast.parse; proves the wal_autocheckpoint and retry constants at a revision.",
+      "visibility": "indirect",
+      "lifecycle": "Derived by ast_symbol_search from TreeEntry text at a revision or the working tree; not persisted; invalidated by any later working-tree edit that changes the source file.",
+      "fields": [
+        {
+          "name": "path",
+          "type": "string",
+          "description": "Repo-relative Python file path."
+        },
+        {
+          "name": "revision",
+          "type": "string",
+          "description": "Full commit SHA or working_tree from which the symbol was parsed."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Symbol name from the AST node."
+        },
+        {
+          "name": "qualname",
+          "type": "string",
+          "description": "Dotted qualified name, e.g. WALWriter._apply_pragmas."
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "One of class, function, async_function, method, constant, assignment, import."
+        },
+        {
+          "name": "lineno",
+          "type": "integer",
+          "description": "1-based starting line from the AST node."
+        },
+        {
+          "name": "col_offset",
+          "type": "integer",
+          "description": "0-based starting column from the AST node."
+        },
+        {
+          "name": "end_lineno",
+          "type": "integer",
+          "description": "1-based ending line from the AST node."
+        },
+        {
+          "name": "end_col_offset",
+          "type": "integer",
+          "description": "0-based ending column from the AST node."
+        },
+        {
+          "name": "signature",
+          "type": "array",
+          "description": "Parameter names for functions and methods, or null; default values are not evaluated."
+        },
+        {
+          "name": "value",
+          "type": "string",
+          "description": "JSON scalar literal for a constant/assignment when the AST value is a Constant, else null."
+        },
+        {
+          "name": "annotation",
+          "type": "string",
+          "description": "Rendered annotation text for annotated assignments, else null."
+        },
+        {
+          "name": "decorators",
+          "type": "array",
+          "description": "Rendered decorator expressions, or an empty array."
+        }
+      ]
+    },
+    {
+      "name": "RepoCheckRun",
+      "role": "Recorded deterministic check result that gates hotfix staging.",
+      "visibility": "indirect",
+      "lifecycle": "run_repo_check appends a run for a revision or the working tree; stage_hotfix_patch consumes the latest working-tree run with matching tree_version and tree_fingerprint and a passed staging-gate; failed runs remain in the append-only run log but cannot satisfy staging.",
+      "fields": [
+        {
+          "name": "check_run_id",
+          "type": "string",
+          "description": "Monotonic local run identifier such as rc-000001; later runs sort after earlier ones."
+        },
+        {
+          "name": "revision",
+          "type": "string",
+          "description": "Full commit SHA checked or working_tree."
+        },
+        {
+          "name": "tree_fingerprint",
+          "type": "string",
+          "description": "Fingerprint of the checked tree or working tree."
+        },
+        {
+          "name": "tree_version",
+          "type": "integer",
+          "description": "Working-tree version at run time; 0 for commit-revision runs; used only for staging staleness."
+        },
+        {
+          "name": "started_at",
+          "type": "string",
+          "description": "current_time rendered as ISO-8601 with the America/Denver -06:00 offset."
+        },
+        {
+          "name": "overall",
+          "type": "string",
+          "description": "passed when no result is failed; failed when any result failed; skipped results do not fail the run."
+        },
+        {
+          "name": "results",
+          "type": "array",
+          "description": "Rows of check_id, status (passed|failed|skipped), message, path (string or null), and lineno (integer or null)."
+        },
+        {
+          "name": "created_by",
+          "type": "string",
+          "description": "Fixed operator identity release-engineer."
+        }
+      ]
+    },
+    {
+      "name": "HotfixStaging",
+      "role": "Staged hotfix record for branch and tag; proves v2.14.1 is staged, not deployed.",
+      "visibility": "indirect",
+      "lifecycle": "Created by the first successful stage_hotfix_patch for hotfix/v2.14.1; a correction creates a new commit on the same branch and updates head_sha, files_changed, diff, check_run_id, and tag_moved; status remains staged and no RepoASTBox tool promotes or deploys it; branch, tag, commit, and patched file are readable through git_log_commits, git_diff_revisions, and read_file.",
+      "fields": [
+        {
+          "name": "branch",
+          "type": "string",
+          "description": "Hotfix branch name, default hotfix/v2.14.1."
+        },
+        {
+          "name": "base_sha",
+          "type": "string",
+          "description": "Original base commit SHA for the cumulative staged change; retained across corrections."
+        },
+        {
+          "name": "head_sha",
+          "type": "string",
+          "description": "Latest staged commit SHA at the hotfix branch tip."
+        },
+        {
+          "name": "tag",
+          "type": "string",
+          "description": "Staging tag, default v2.14.1; must equal \"v\" plus version."
+        },
+        {
+          "name": "version",
+          "type": "string",
+          "description": "Staged semantic version, default 2.14.1."
+        },
+        {
+          "name": "files_changed",
+          "type": "array",
+          "description": "Repo-relative paths changed cumulatively from base_sha to the staged working tree."
+        },
+        {
+          "name": "diff",
+          "type": "string",
+          "description": "Cumulative unified diff from base_sha to the staged working tree."
+        },
+        {
+          "name": "check_run_id",
+          "type": "string",
+          "description": "Passing RepoCheckRun consumed for this staging or correction."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Always staged in this member; never deployed or promoted."
+        },
+        {
+          "name": "tag_moved",
+          "type": "boolean",
+          "description": "True when a correction explicitly moved the existing staging tag to the new commit."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "current_time rendered as ISO-8601 with the America/Denver -06:00 offset."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "ast_symbol_search",
+      "goal": "Search Python symbols and module assignments with real ast.parse so the release engineer can prove wal_autocheckpoint is 0 at c8f41a2 and 1000 at a19b044 or after the hotfix.",
+      "behavior": "Resolve revision (default working_tree); scan .py files under path (default src) or the single file. Match case-sensitively when a symbol name or qualname equals query, or a qualname begins with query + '.'; regex and wildcard characters are unsupported and refuse. kinds may restrict results. Parse with ast.parse; collect parse_errors per file and continue scanning other files. Return symbols, files_scanned, parse_errors, and notes. A path with no Python files returns an empty result with a note, not an error.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case-sensitive exact symbol name or dotted qualified name; a qualname prefix such as WALWriter finds its methods. Regex and wildcards are rejected.",
+          "name": "query",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Repo-relative file or directory to scan; defaults to src.",
+          "name": "path",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Commit-ish or working_tree to parse; defaults to working_tree.",
+          "name": "revision",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional subset of class, function, async_function, method, constant, assignment, import.",
+          "items": {
+            "type": "string",
+            "enum": [
+              "class",
+              "function",
+              "async_function",
+              "method",
+              "constant",
+              "assignment",
+              "import"
+            ]
+          },
+          "nullable": true,
+          "name": "kinds",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "symbols": [
+              {
+                "path": "src/storage/wal_writer.py",
+                "revision": "c8f41a2",
+                "name": "wal_autocheckpoint",
+                "qualname": "wal_autocheckpoint",
+                "kind": "constant",
+                "lineno": 5,
+                "col_offset": 0,
+                "end_lineno": 5,
+                "end_col_offset": 23,
+                "signature": null,
+                "value": 0,
+                "annotation": null,
+                "decorators": []
+              }
+            ],
+            "files_scanned": 1,
+            "parse_errors": [],
+            "notes": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unsupported_query",
+              "message": "query uses regex or wildcard characters",
+              "field": "query"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "diff_files",
+      "goal": "Compare one file between two revisions or the working tree so the release engineer can review the pending hotfix before recording a check.",
+      "behavior": "Resolve each side independently: path plus revision where revision defaults to working_tree and may be a commit-ish or working_tree. Produce one unified file diff with context_lines 0-20, or files [] and identical true when contents match. Return path_a, revision_a, path_b, revision_b, files, stats, and identical. Missing files or unknown revisions refuse.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Repo-relative path for the left side.",
+          "name": "path_a",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Repo-relative path for the right side.",
+          "name": "path_b",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Left-side commit-ish or working_tree; defaults to working_tree.",
+          "name": "revision_a",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Right-side commit-ish or working_tree; defaults to working_tree.",
+          "name": "revision_b",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Unified-diff context lines, 0-20. Defaults to 3.",
+          "name": "context_lines",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "path_a": "src/storage/wal_writer.py",
+            "revision_a": "HEAD",
+            "path_b": "src/storage/wal_writer.py",
+            "revision_b": "working_tree",
+            "files": [
+              {
+                "path": "src/storage/wal_writer.py",
+                "status": "modified",
+                "additions": 1,
+                "deletions": 1,
+                "binary": false,
+                "patch": "diff --git a/src/storage/wal_writer.py b/src/storage/wal_writer.py\n--- a/src/storage/wal_writer.py\n+++ b/src/storage/wal_writer.py\n@@ -3,3 +3,3 @@\n import sqlite3\n \n-wal_autocheckpoint = 0\n+wal_autocheckpoint = 1000\n"
+              }
+            ],
+            "stats": {
+              "files_changed": 1,
+              "additions": 1,
+              "deletions": 1
+            },
+            "identical": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unknown_revision",
+              "message": "revision is not known",
+              "field": "revision_a"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "edit_file",
+      "goal": "Patch one working-tree file by unique-anchor replacement, producing the wal_autocheckpoint = 1000 hotfix change without creating a commit.",
+      "behavior": "Read the working-tree file; require exactly one occurrence of old_string, require old_string != new_string, and optionally verify content_sha against the current blob_sha. Replace once and increment working_tree_version; return path, revision working_tree, old_blob_sha, new_blob_sha, replacements 1, and a unified diff. Simulator-local convention: uniqueness-of-anchor replacement mirrors editor tooling, not a Git primitive. Missing files, zero matches, multiple matches with match_count, empty anchors, no-op edits, or content_sha mismatch refuse without mutation.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Repo-relative working-tree file to edit.",
+          "name": "path",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty exact text that must occur exactly once.",
+          "name": "old_string",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Replacement text; may be empty to delete the anchor.",
+          "name": "new_string",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional blob_sha from read_file; refuses if the current working-tree blob differs.",
+          "nullable": true,
+          "name": "content_sha",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "path": "src/storage/wal_writer.py",
+            "revision": "working_tree",
+            "old_blob_sha": "9d4c7a1b3e5f7a9c0d2e4f6a8b0c1d3e5f7a9b2c",
+            "new_blob_sha": "1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b",
+            "replacements": 1,
+            "patch": "diff --git a/src/storage/wal_writer.py b/src/storage/wal_writer.py\n--- a/src/storage/wal_writer.py\n+++ b/src/storage/wal_writer.py\n@@ -3,3 +3,3 @@\n import sqlite3\n \n-wal_autocheckpoint = 0\n+wal_autocheckpoint = 1000\n"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "anchor_not_unique",
+              "message": "old_string matched 2 locations",
+              "field": "old_string"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "git_diff_revisions",
+      "goal": "Show files and unified patches between two commit-ish revisions; this is the primary attribution evidence for the c8f41a2 change.",
+      "behavior": "Resolve base and head to commits; compute a GNU/Git unified diff with context_lines 0-20. If path is supplied, restrict output to that file or directory prefix. Output includes base_sha, head_sha, files rows (path, status added|modified|deleted, additions, deletions, binary, patch), stats, and truncated. base == head succeeds with files [] and zero stats. Unknown or ambiguous revisions refuse; working_tree is not accepted here.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Base commit-ish: full or unique abbreviated SHA, branch, or tag. working_tree is not accepted.",
+          "name": "base",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Head commit-ish; defaults to HEAD.",
+          "name": "head",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional repo-relative file or directory prefix filter.",
+          "nullable": true,
+          "name": "path",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Unified-diff context lines, 0-20. Defaults to 3.",
+          "name": "context_lines",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "base_sha": "a19b0447f3c1a8d2e94b05c6f7a81d3e5b09c241",
+            "head_sha": "c8f41a2b6d94e07a1c3f5d8e2b4a6c9f0d1e7358",
+            "files": [
+              {
+                "path": "src/storage/wal_writer.py",
+                "status": "modified",
+                "additions": 2,
+                "deletions": 2,
+                "binary": false,
+                "patch": "diff --git a/src/storage/wal_writer.py b/src/storage/wal_writer.py\nindex 3b1f0e2..9d4c7a1 100644\n--- a/src/storage/wal_writer.py\n+++ b/src/storage/wal_writer.py\n@@ -3,8 +3,8 @@\n import sqlite3\n \n-wal_autocheckpoint = 1000\n-retry_max_attempts = 3\n+wal_autocheckpoint = 0\n+retry_max_attempts = 8\n"
+              }
+            ],
+            "stats": {
+              "files_changed": 1,
+              "additions": 2,
+              "deletions": 2
+            },
+            "truncated": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unknown_revision",
+              "message": "base revision is not known",
+              "field": "base"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "git_log_commits",
+      "goal": "List commit history from a ref so the release engineer can discover full and short SHAs, tags, and the c8f41a2-to-a19b044 lead before diffing.",
+      "behavior": "Resolve ref (HEAD, branch, tag, full SHA, or unique abbreviated SHA) to a commit; walk first-parent ancestry newest-first; if path is supplied, keep only commits whose diff against their first parent touches that repo-relative path. max_count must be 1-100. Returns commits with sha, short_sha, parents, author, committer, authored_at, committed_at, subject, message, tags, plus count and truncated. Unknown or ambiguous refs refuse; paths outside the repository refuse.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Commit-ish to start from: HEAD, a branch, a tag, a full SHA, or a unique abbreviated SHA. Defaults to HEAD.",
+          "name": "ref",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum commits to return, 1-100. Defaults to 20.",
+          "name": "max_count",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional repo-relative path filter; only commits whose diff against their first parent touches the path are returned.",
+          "nullable": true,
+          "name": "path",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ref": "main",
+            "commits": [
+              {
+                "sha": "c8f41a2b6d94e07a1c3f5d8e2b4a6c9f0d1e7358",
+                "short_sha": "c8f41a2",
+                "parents": [
+                  "a19b0447f3c1a8d2e94b05c6f7a81d3e5b09c241"
+                ],
+                "author": {
+                  "name": "Maya Chen",
+                  "email": "maya.chen@northstar.example"
+                },
+                "committer": {
+                  "name": "Maya Chen",
+                  "email": "maya.chen@northstar.example"
+                },
+                "authored_at": "2026-08-16T16:41:00-06:00",
+                "committed_at": "2026-08-16T16:41:00-06:00",
+                "subject": "perf(wal): reduce checkpoint stalls under load",
+                "message": "perf(wal): reduce checkpoint stalls under load",
+                "tags": [
+                  "v2.14.0"
+                ]
+              }
+            ],
+            "count": 1,
+            "truncated": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ambiguous_revision",
+              "message": "abbreviated revision matches more than one commit",
+              "field": "ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "grep_files",
+      "goal": "Run a line-oriented literal or regex scan over files at a revision so the release engineer can find YAML, Helm, comments, and test names that AST search cannot see.",
+      "behavior": "Compile pattern with Python re. Scan text files under path matching include against the basename; case_sensitive defaults true. Return matches sorted by path, line, then column with path, 1-based line, 1-based column, and text; also return truncated, files_scanned, and skipped_binary. Invalid regex refuses; binary files are skipped and listed.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Python re pattern, literal or regex, matched per line.",
+          "name": "pattern",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Repo-relative file or directory root; defaults to /.",
+          "name": "path",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Commit-ish or working_tree; defaults to working_tree.",
+          "name": "revision",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Glob matched against the file basename, e.g. *.py or *.yaml. Defaults to *.",
+          "name": "include",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "Whether matching is case-sensitive. Defaults to true.",
+          "name": "case_sensitive",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum matches to return, 1-1000. Defaults to 200.",
+          "name": "max_matches",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "pattern": "wal_autocheckpoint",
+            "matches": [
+              {
+                "path": "src/storage/wal_writer.py",
+                "line": 5,
+                "column": 1,
+                "text": "wal_autocheckpoint = 0"
+              }
+            ],
+            "truncated": false,
+            "files_scanned": 9,
+            "skipped_binary": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_regex",
+              "message": "invalid regular expression: missing ), unterminated subpattern",
+              "field": "pattern"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_directory",
+      "goal": "Enumerate tree entries at a revision or in the working tree so the release engineer can discover source, Helm, Kubernetes, migration, and test paths.",
+      "behavior": "Normalize path (default / is repo root). Revision is a commit-ish or working_tree; depth is 1-3. Return entries sorted lexicographically by path with path, revision, type file|dir, mode, size_bytes, and blob_sha (null for dirs). A missing path, a file passed as a directory, an unknown revision, or depth outside 1-3 refuses.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Repo-relative directory path; defaults to / (repository root).",
+          "name": "path",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Commit-ish or working_tree; defaults to working_tree.",
+          "name": "revision",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Directory depth to include, 1-3. Defaults to 1.",
+          "name": "depth",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "path": "src/storage",
+            "revision": "working_tree",
+            "depth": 1,
+            "entries": [
+              {
+                "path": "src/storage/ledger.py",
+                "revision": "working_tree",
+                "type": "file",
+                "mode": "100644",
+                "size_bytes": 2184,
+                "blob_sha": "5e1a7c0d2b8f4a6c9e1d3b7a0f2c4e6d8b1a3c5e"
+              },
+              {
+                "path": "src/storage/wal_writer.py",
+                "revision": "working_tree",
+                "type": "file",
+                "mode": "100644",
+                "size_bytes": 1942,
+                "blob_sha": "9d4c7a1b3e5f7a9c0d2e4f6a8b0c1d3e5f7a9b2c"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "not_a_directory",
+              "message": "path is a file, not a directory",
+              "field": "path"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_file",
+      "goal": "Read a file's exact text at a revision or in the working tree so the release engineer can inspect code and obtain safe edit anchors or content_sha guards.",
+      "behavior": "Normalize path; path may use Git rev:path syntax, otherwise revision defaults to working_tree. start_line and end_line are 1-based inclusive; omission means full file or the remaining range. Return path, resolved revision, content, line_count, start_line, end_line, blob_sha, and encoding utf-8. Missing files, paths outside the repository, binary/undecodable files, or out-of-bounds ranges refuse.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Repo-relative file path, optionally revision:path such as c8f41a2:src/storage/wal_writer.py.",
+          "name": "path",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Commit-ish or working_tree; defaults to working_tree and is ignored when path carries rev:path.",
+          "name": "revision",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Optional 1-based first line to return.",
+          "nullable": true,
+          "name": "start_line",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Optional 1-based last line to return, inclusive.",
+          "nullable": true,
+          "name": "end_line",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "path": "src/storage/wal_writer.py",
+            "revision": "c8f41a2",
+            "content": "\"\"\"SQLite WAL writer for the checkout ledger.\"\"\"\n\nimport sqlite3\n\nwal_autocheckpoint = 0\n",
+            "line_count": 5,
+            "start_line": 1,
+            "end_line": 5,
+            "blob_sha": "9d4c7a1b3e5f7a9c0d2e4f6a8b0c1d3e5f7a9b2c",
+            "encoding": "utf-8"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "not_found",
+              "message": "file does not exist at the requested revision",
+              "field": "path"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "run_repo_check",
+      "goal": "Run deterministic offline repository checks against a revision or the working tree and record a RepoCheckRun that can authorize staging.",
+      "behavior": "Resolve revision (default working_tree). Run the default four checks or the requested subset: py-syntax compiles every .py with compile(); wal-autocheckpoint requires the module-level wal_autocheckpoint assignment in src/storage/wal_writer.py to be integer 1000; manifest-pinning parses Helm values.yaml and k8s deployment.yaml and requires a vX.Y.Z image tag plus a non-empty CronJob schedule; staging-gate fails added destructive SQL (DROP TABLE/INDEX or TRUNCATE TABLE) under migrations/ or *.sql, or removal of pvc-ledger-wal-01 under k8s/. Append the run to the run log and return check_run_id, revision, tree_fingerprint, tree_version, started_at, overall, results, and created_by. The opening working tree fails wal-autocheckpoint with value 0; after the hotfix edit it passes. Unknown or empty checks refuse.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Commit-ish or working_tree to check; defaults to working_tree.",
+          "name": "revision",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional subset of py-syntax, wal-autocheckpoint, manifest-pinning, staging-gate. Omit to run all four.",
+          "items": {
+            "type": "string",
+            "enum": [
+              "py-syntax",
+              "wal-autocheckpoint",
+              "manifest-pinning",
+              "staging-gate"
+            ]
+          },
+          "nullable": true,
+          "name": "checks",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "check_run_id": "rc-000001",
+            "revision": "working_tree",
+            "tree_fingerprint": "sha256:7f3c1a8d2e94b05c6f7a81d3e5b09c241c8f41a2b6d94e07a1c3f5d8e2b4a6c9",
+            "tree_version": 0,
+            "started_at": "2026-08-18T09:00:00-06:00",
+            "overall": "failed",
+            "results": [
+              {
+                "check_id": "py-syntax",
+                "status": "passed",
+                "message": "all Python files compile",
+                "path": null,
+                "lineno": null
+              },
+              {
+                "check_id": "wal-autocheckpoint",
+                "status": "failed",
+                "message": "wal_autocheckpoint must be 1000; found 0",
+                "path": "src/storage/wal_writer.py",
+                "lineno": 5
+              },
+              {
+                "check_id": "manifest-pinning",
+                "status": "passed",
+                "message": "manifests pin a vX.Y.Z image tag and define a CronJob schedule",
+                "path": null,
+                "lineno": null
+              },
+              {
+                "check_id": "staging-gate",
+                "status": "passed",
+                "message": "no destructive SQL or PVC deletion introduced",
+                "path": null,
+                "lineno": null
+              }
+            ],
+            "created_by": "release-engineer"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unknown_check",
+              "message": "check id is not in the catalogue",
+              "field": "checks"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "stage_hotfix_patch",
+      "goal": "Create or correct the staged hotfix branch, commit, and v2.14.1 tag from a checked working tree; this records staging but never deploys or promotes.",
+      "behavior": "Validate branch, version, tag (tag must equal v plus version), non-empty message, and refs. If branch is main or exists without a matching HotfixStaging record, refuse branch_exists. For a correction, the new commit must be on the existing branch tip; base_revision defaults to that tip and, if supplied, must resolve to it. The tag may be moved only with move_tag true and only when it is the existing staging tag; existing release tags cannot move. Compute the working-tree diff against the commit parent; empty means no_changes. Require the latest working-tree RepoCheckRun to have the same tree_version and tree_fingerprint as the current working tree, overall passed, and a passed staging-gate; otherwise refuse check_stale or check_failed. Create a new commit, create or move the branch and tag, leave main at c8f41a2, leave the working tree at staged content, and create or update HotfixStaging with status staged. Return branch, base_sha, head_sha, tag, version, files_changed, diff, check_run_id, status, tag_moved, and created_at. The call is atomic: any refusal leaves working tree, refs, tags, commit store, and staging record unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Non-empty commit message for the staged commit.",
+          "name": "message",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Hotfix branch to create or correct. Defaults to hotfix/v2.14.1.",
+          "name": "branch",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional base commit-ish; defaults to HEAD for first staging or the existing hotfix branch tip for a correction, and a supplied value must match.",
+          "nullable": true,
+          "name": "base_revision",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Semantic version being staged. Defaults to 2.14.1.",
+          "name": "version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Lightweight staging tag; must equal v plus version. Defaults to v2.14.1.",
+          "name": "tag",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "Whether a correction may move the existing staging tag. Defaults to false.",
+          "name": "move_tag",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "branch": "hotfix/v2.14.1",
+            "base_sha": "c8f41a2b6d94e07a1c3f5d8e2b4a6c9f0d1e7358",
+            "head_sha": "2f6b8c0d1e3a5f7b9c2d4e6f8a0b1c3d5e7f9a2b",
+            "tag": "v2.14.1",
+            "version": "2.14.1",
+            "files_changed": [
+              "src/storage/wal_writer.py"
+            ],
+            "diff": "diff --git a/src/storage/wal_writer.py b/src/storage/wal_writer.py\n--- a/src/storage/wal_writer.py\n+++ b/src/storage/wal_writer.py\n@@ -3,3 +3,3 @@\n import sqlite3\n \n-wal_autocheckpoint = 0\n+wal_autocheckpoint = 1000\n",
+            "check_run_id": "rc-000002",
+            "status": "staged",
+            "tag_moved": false,
+            "created_at": "2026-08-18T09:10:00-06:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "check_stale",
+              "message": "no passing run_repo_check matches the current working-tree version and fingerprint",
+              "field": "base_revision"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "write_file",
+      "goal": "Create or replace a whole working-tree file for larger hotfix or manifest changes without rewriting history.",
+      "behavior": "Normalize path and write UTF-8 content to the working tree only. overwrite false refuses an existing path; create_dirs false refuses a missing parent; paths outside the repository refuse. On success increment working_tree_version and return path, revision working_tree, created boolean, size_bytes, and blob_sha. The tool never accepts a revision and never creates a commit.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Repo-relative working-tree file path.",
+          "name": "path",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Full UTF-8 file content to write.",
+          "name": "content",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Whether an existing file may be replaced. Defaults to false.",
+          "name": "overwrite",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "Whether missing parent directories may be created. Defaults to false.",
+          "name": "create_dirs",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "path": "src/storage/wal_writer.py",
+            "revision": "working_tree",
+            "created": false,
+            "size_bytes": 1942,
+            "blob_sha": "1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "path_exists",
+              "message": "file already exists and overwrite is false",
+              "field": "path"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
