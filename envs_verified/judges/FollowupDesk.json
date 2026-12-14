@@ -1,0 +1,1488 @@
+{
+  "env_name": "FollowupDesk",
+  "registered": true,
+  "run_id": "20261214_165207_7b80479f",
+  "outcome": "admitted",
+  "reason": "",
+  "iterations": 2,
+  "judge_rounds": 1,
+  "member_cases_used": 2,
+  "incomplete": false,
+  "code_sha256": "1199e3f8760f3983cf1daa5743301db9a74167df662c869656fabb3ea45788c9",
+  "finished_at": "2026-12-14T09:51:39Z",
+  "operation_id": "7134e28fb2814c9b801f40774cb8adc4",
+  "artifact": "/Users/bytedance/Desktop/Workspace/ToolAgent-data/ecosystem_expansion_20261214/ClientDesk/envs/judges/FollowupDesk.json",
+  "static_grade": {
+    "status": "unassessed",
+    "reason": "not_run"
+  },
+  "history": {
+    "version": 1,
+    "events": [
+      {
+        "sequence": 1,
+        "kind": "judge",
+        "judge_round": 1,
+        "iteration": 1,
+        "code_sha256": "1199e3f8760f3983cf1daa5743301db9a74167df662c869656fabb3ea45788c9",
+        "sketch_sha256": "4dbcdafefcacff7aeffd3e2614b175f7702195080b81d7fa8eb91297cd2b4bfd",
+        "default_state_sha256": "639cd8e1747cc365556a5c8acb70f458dd8b60c10b5b663049feccbe985c6013",
+        "status": "complete",
+        "incomplete": false,
+        "reason": "",
+        "decision": true,
+        "checklist": [
+          {
+            "id": "S1",
+            "decision": true
+          },
+          {
+            "id": "L1",
+            "decision": true
+          },
+          {
+            "id": "L2",
+            "decision": true
+          },
+          {
+            "id": "L3",
+            "decision": true
+          },
+          {
+            "id": "L4",
+            "decision": true
+          },
+          {
+            "id": "L5",
+            "decision": true
+          },
+          {
+            "id": "L6",
+            "decision": true
+          },
+          {
+            "id": "G1",
+            "decision": true
+          },
+          {
+            "id": "G2",
+            "decision": true
+          },
+          {
+            "id": "G3",
+            "decision": true
+          },
+          {
+            "id": "G4",
+            "decision": true
+          }
+        ],
+        "resolutions": [],
+        "detail": {
+          "decision": true,
+          "feedback": "",
+          "checklist_items": [
+            {
+              "id": "S1",
+              "decision": true,
+              "evidence": "One coherent local system: FollowupCase/BriefReceipt/Citation/DraftVersion/CaseActivity with 10 tools that all form a real ch[TRUNCATED]"
+            },
+            {
+              "id": "L1",
+              "decision": true,
+              "evidence": "Every exposed tool succeeded from a normally reachable state in one chain: followup_list/read (FOLLOW-104, FOLLOW-208), follo[TRUNCATED]"
+            },
+            {
+              "id": "L2",
+              "decision": true,
+              "evidence": "Lifecycles all leaveable: open->brief_received via brief_receive, ->drafted via draft_create; a newer brief (BR-0003) moved F[TRUNCATED]"
+            },
+            {
+              "truncated_items": 8
+            }
+          ],
+          "truncated_fields": 8,
+          "truncated": true
+        },
+        "truncated": true
+      }
+    ]
+  },
+  "guidelines": [
+    "A case's client_ref is immutable: every accepted brief and draft, and every citation inside them, must carry that same client_ref; any mismatch refuses the whole call atomically, and a non-writable case such as FOLLOW-208 or CL-208 receives no receipt, draft, or activity row.",
+    "A newer current brief supersedes the prior current receipt and any current draft written against it; the old draft payload remains readable with status superseded, and recovery uses draft_create with supersedes_draft_id and the current receipt because draft_revise only replaces a current draft.",
+    "Draft citations are accepted only when their refs already appear in the controlling current receipt's citations or erasure_refs or the case's opening_evidence_refs, and citations are recorded provenance rather than verification; FollowupDesk never fetches or mutates ProfileStore or ContactGraph.",
+    "Every accepted write appends one content-free CaseActivity row containing ids only, while every refusal is atomic and appends nothing; no draft can ever have sent true or a delivery channel."
+  ],
+  "draft_sketch": {
+    "name": "FollowupDesk",
+    "description": "FollowupDesk is Linden Design Studio's simulator-local staff system for open follow-up cases and unsent drafts; all shapes are local and unverified against vendor APIs. The signed-in service lead reads FOLLOW-104, receives client-scoped brief versions as immutable citations, creates or replaces draft versions, and reads back the unsent result; it never sends messages or mutates ProfileStore or ContactGraph.",
+    "domain": "business",
+    "entities": [
+      {
+        "name": "FollowupCase",
+        "role": "An open client-service follow-up request scoped to exactly one client; the entry point for reading the case, receiving briefs, and owning unsent draft versions.",
+        "visibility": "direct",
+        "lifecycle": "Seeded as FOLLOW-104 for CL-104 and writable by the signed-in lead, and FOLLOW-208 for CL-208 but assigned to another lead. followup_create allocates new FOLLOW-### ids. followup_list and followup_read observe cases. brief_receive moves open to brief_received; draft_create or draft_revise moves it to drafted; draft_withdraw, or a newer brief that supersedes the current draft, returns it to brief_received. client_ref is immutable.",
+        "fields": [
+          {
+            "name": "followup_id",
+            "type": "string",
+            "description": "Opaque case id in FOLLOW-### form, seeded as FOLLOW-104/FOLLOW-208 or allocated from the config counter for new cases."
+          },
+          {
+            "name": "client_ref",
+            "type": "string",
+            "description": "The case's single authorized client scope in CL-### form; fixed at creation and required to match every accepted brief and draft."
+          },
+          {
+            "name": "contact_display_name",
+            "type": "string",
+            "description": "Display-name hint only, not an identity key; both seeded cases say Alex Morgan."
+          },
+          {
+            "name": "project_ref",
+            "type": "string",
+            "description": "Optional peer-supplied PR-### project reference, preserved verbatim as case metadata; null when absent."
+          },
+          {
+            "name": "review_window_start",
+            "type": "string",
+            "description": "Europe/London calendar start date of the active review window, in YYYY-MM-DD form."
+          },
+          {
+            "name": "review_window_end",
+            "type": "string",
+            "description": "Europe/London calendar end date of the active review window, in YYYY-MM-DD form; must not precede review_window_start."
+          },
+          {
+            "name": "due_date",
+            "type": "string",
+            "description": "Europe/London calendar due date in YYYY-MM-DD form; must not precede review_window_end."
+          },
+          {
+            "name": "status",
+            "type": "string",
+            "description": "Case status: open, brief_received, or drafted. It is derived from whether a current brief and current draft exist."
+          },
+          {
+            "name": "assigned_lead",
+            "type": "string",
+            "description": "Operator identity allowed to write this case; writable is true only when this equals the signed-in operator."
+          },
+          {
+            "name": "opening_evidence_refs",
+            "type": "array",
+            "description": "Array of evidence reference strings such as VIS-###-##; refs only, never archive text or phone digits."
+          },
+          {
+            "name": "opened_at",
+            "type": "string",
+            "description": "ISO-8601 instant when the case was opened; runtime-owned for new cases and fixed for seeds."
+          },
+          {
+            "name": "updated_at",
+            "type": "string",
+            "description": "ISO-8601 instant of the last accepted write to the case."
+          }
+        ]
+      },
+      {
+        "name": "BriefReceipt",
+        "role": "An immutable local receipt of one inbound ProfileStore brief version, used as the authoritative citation base for drafts.",
+        "visibility": "direct",
+        "lifecycle": "Created only by brief_receive; status becomes current or superseded according to issued_at and optional explicit supersession. Older receipts remain readable in history. No public tool edits summary_text, citations, erasure_refs, brief_version, or issued_at after acceptance.",
+        "fields": [
+          {
+            "name": "receipt_id",
+            "type": "string",
+            "description": "Local runtime-owned receipt id, allocated from the config counter."
+          },
+          {
+            "name": "followup_id",
+            "type": "string",
+            "description": "The FOLLOW-### case this receipt belongs to."
+          },
+          {
+            "name": "client_ref",
+            "type": "string",
+            "description": "Client scope asserted for the receipt; must equal the case's client_ref."
+          },
+          {
+            "name": "source_system",
+            "type": "string",
+            "description": "Fixed value profile_store for this inbound receipt."
+          },
+          {
+            "name": "brief_ref",
+            "type": "string",
+            "description": "ProfileStore's opaque brief identity, preserved verbatim."
+          },
+          {
+            "name": "brief_version",
+            "type": "string",
+            "description": "ProfileStore's opaque version token, preserved verbatim and never renumbered or normalized."
+          },
+          {
+            "name": "issued_at",
+            "type": "string",
+            "description": "ISO-8601 instant supplied by ProfileStore when the brief version was issued; used for receipt ordering."
+          },
+          {
+            "name": "received_at",
+            "type": "string",
+            "description": "ISO-8601 runtime clock instant when FollowupDesk accepted the receipt."
+          },
+          {
+            "name": "summary_text",
+            "type": "string",
+            "description": "Bounded ProfileStore-authored summary, stored verbatim; 1-2000 characters and never rewritten by FollowupDesk."
+          },
+          {
+            "name": "citations",
+            "type": "array",
+            "description": "Array of Citation value objects recording provenance; not cryptographic verification."
+          },
+          {
+            "name": "erasure_refs",
+            "type": "array",
+            "description": "Array of content-free tombstone or receipt id strings supplied by the upstream systems."
+          },
+          {
+            "name": "status",
+            "type": "string",
+            "description": "Receipt status: current or superseded."
+          },
+          {
+            "name": "superseded_by_receipt_id",
+            "type": "string",
+            "description": "Local receipt id of the current receipt that superseded this one, or null when this receipt is current."
+          }
+        ]
+      },
+      {
+        "name": "Citation",
+        "role": "A provenance value object attached to a BriefReceipt or DraftVersion; it records a source ref, the scope asserted by that source, and optional human context.",
+        "visibility": "indirect",
+        "lifecycle": "Created only as nested items when brief_receive or a draft operation stores citations; read back through brief_read, draft_read, or followup_read; never edited independently.",
+        "fields": [
+          {
+            "name": "source_system",
+            "type": "string",
+            "description": "Upstream system asserting the ref: profile_store or contact_graph."
+          },
+          {
+            "name": "ref",
+            "type": "string",
+            "description": "Opaque business ref preserved as given, such as VIS-###-##, PR-###, a ContactGraph node id, or an erasure tombstone id."
+          },
+          {
+            "name": "client_ref",
+            "type": "string",
+            "description": "Client scope asserted by the upstream system; must match the case scope on acceptance."
+          },
+          {
+            "name": "label",
+            "type": "string",
+            "description": "Optional short human description such as PR-104 Autumn Pack or green logo supersedes blue; null when absent."
+          },
+          {
+            "name": "as_of",
+            "type": "string",
+            "description": "Optional peer-supplied calendar date in YYYY-MM-DD form for the cited fact; null when absent."
+          }
+        ]
+      },
+      {
+        "name": "DraftVersion",
+        "role": "One immutable unsent draft edition for a case, carrying citations, the controlling brief receipt, and an explicit unsent marker.",
+        "visibility": "direct",
+        "lifecycle": "Created by draft_create or draft_revise; a current draft becomes superseded by draft_revise or by a newer brief received against its controlling receipt, and becomes withdrawn by draft_withdraw. Superseded and withdrawn versions remain readable. No tool sends or mutates a draft in place.",
+        "fields": [
+          {
+            "name": "draft_id",
+            "type": "string",
+            "description": "Local runtime-owned draft id, allocated from the config counter."
+          },
+          {
+            "name": "followup_id",
+            "type": "string",
+            "description": "The FOLLOW-### case this draft belongs to."
+          },
+          {
+            "name": "client_ref",
+            "type": "string",
+            "description": "Client scope; must equal the case's client_ref."
+          },
+          {
+            "name": "version",
+            "type": "integer",
+            "description": "1-based draft version, monotonic within the case and never reused."
+          },
+          {
+            "name": "status",
+            "type": "string",
+            "description": "Draft status: current, superseded, or withdrawn."
+          },
+          {
+            "name": "subject",
+            "type": "string",
+            "description": "Operator-authored draft subject, 1-200 characters."
+          },
+          {
+            "name": "body",
+            "type": "string",
+            "description": "Operator-authored plain-text draft body, 1-5000 characters; no recipient or channel is stored."
+          },
+          {
+            "name": "citations",
+            "type": "array",
+            "description": "Array of Citation value objects; must include at least one profile_store and one contact_graph citation."
+          },
+          {
+            "name": "brief_receipt_id",
+            "type": "string",
+            "description": "The current BriefReceipt id against which this draft was written."
+          },
+          {
+            "name": "brief_version",
+            "type": "string",
+            "description": "Copied from the controlling receipt for readback with the draft."
+          },
+          {
+            "name": "supersedes_draft_id",
+            "type": "string",
+            "description": "Draft id explicitly replaced by this version, or null for a first draft."
+          },
+          {
+            "name": "superseded_by_draft_id",
+            "type": "string",
+            "description": "Draft id that replaced this version through draft_revise, or null."
+          },
+          {
+            "name": "superseded_by_brief_receipt_id",
+            "type": "string",
+            "description": "BriefReceipt id whose acceptance superseded this draft, or null."
+          },
+          {
+            "name": "withdrawn_reason",
+            "type": "string",
+            "description": "Operator reason stored on a withdrawn draft, or null."
+          },
+          {
+            "name": "change_reason",
+            "type": "string",
+            "description": "Operator reason stored on a revised replacement draft, or null."
+          },
+          {
+            "name": "created_at",
+            "type": "string",
+            "description": "ISO-8601 runtime clock instant when this draft version was created."
+          },
+          {
+            "name": "created_by",
+            "type": "string",
+            "description": "Signed-in operator identity that created the draft."
+          },
+          {
+            "name": "sent",
+            "type": "boolean",
+            "description": "Always false; FollowupDesk has no send capability and no sent state."
+          }
+        ]
+      },
+      {
+        "name": "CaseActivity",
+        "role": "A content-free, append-only case log for readback of accepted case, brief, and draft lifecycle events.",
+        "visibility": "direct",
+        "lifecycle": "Appended only by accepted writes from followup_create, brief_receive, draft_create, draft_revise, and draft_withdraw; read by followup_activity. Refusals append nothing.",
+        "fields": [
+          {
+            "name": "event_id",
+            "type": "string",
+            "description": "Local runtime-owned event id, allocated from the config counter."
+          },
+          {
+            "name": "followup_id",
+            "type": "string",
+            "description": "The FOLLOW-### case this event belongs to."
+          },
+          {
+            "name": "at",
+            "type": "string",
+            "description": "ISO-8601 runtime clock instant of the accepted write."
+          },
+          {
+            "name": "event_type",
+            "type": "string",
+            "description": "One of case_opened, brief_received, brief_superseded, draft_created, draft_superseded, draft_revised, or draft_withdrawn."
+          },
+          {
+            "name": "refs",
+            "type": "array",
+            "description": "Array of ids only, such as receipt_id, draft_id, brief_version, citation ref, or erasure ref; never business payload text."
+          },
+          {
+            "name": "actor",
+            "type": "string",
+            "description": "Signed-in operator identity that caused the accepted event."
+          }
+        ]
+      }
+    ],
+    "tools": [
+      {
+        "name": "followup_list",
+        "goal": "Discover the cases visible to the desk, including both same-name Alex Morgan cases, so the operator can confirm FOLLOW-104's scope and see that FOLLOW-208 exists without writing it.",
+        "behavior": "Read-only. Returns case summaries sorted by followup_id, optionally filtered by exact client_ref, exact status, and due_before. Each row includes writable, true only when assigned_lead equals the signed-in operator. No brief text, citations, or draft bodies are returned. Invalid status returns the shared refusal envelope with code invalid_request.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "client_ref",
+            "type": "string",
+            "description": "Optional CL-### scope to filter cases exactly.",
+            "required": false
+          },
+          {
+            "name": "status",
+            "type": "string",
+            "description": "Optional case status filter; one of open, brief_received, drafted.",
+            "required": false
+          },
+          {
+            "name": "due_before",
+            "type": "string",
+            "description": "Optional Europe/London calendar date in YYYY-MM-DD form; returns cases whose due_date is on or before it.",
+            "required": false,
+            "format": "date"
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "cases": [
+                {
+                  "followup_id": "FOLLOW-104",
+                  "client_ref": "CL-104",
+                  "contact_display_name": "Alex Morgan",
+                  "project_ref": "PR-104",
+                  "review_window_start": "2026-09-20",
+                  "review_window_end": "2026-10-06",
+                  "due_date": "2026-10-09",
+                  "status": "open",
+                  "assigned_lead": "service_lead_linden",
+                  "writable": true,
+                  "updated_at": "2026-10-06T09:00:00+00:00"
+                }
+              ],
+              "total": 1
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "invalid_request",
+                "message": "status must be open, brief_received, or drafted",
+                "field": "status"
+              },
+              "success": false
+            }
+          }
+        ]
+      },
+      {
+        "name": "followup_read",
+        "goal": "Open a case and read its scope, dates, opening evidence refs, current brief, receipt history index, and draft index so the operator can decide the next correction or draft step.",
+        "behavior": "Read-only. Returns full case metadata with writable and, for a writable case, current_brief as the full BriefReceipt or null, brief_history as an index sorted by received_at descending, and drafts as an index sorted by version descending. For a non-writable case, metadata remains visible for discovery but current_brief is null and brief_history and drafts are empty. Unknown followup_id returns the shared refusal envelope with code case_not_found.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "followup_id",
+            "type": "string",
+            "description": "Case id in FOLLOW-### form from followup_list, followup_read, or the seeded FOLLOW-104.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "case": {
+                "followup_id": "FOLLOW-104",
+                "client_ref": "CL-104",
+                "contact_display_name": "Alex Morgan",
+                "project_ref": "PR-104",
+                "review_window_start": "2026-09-20",
+                "review_window_end": "2026-10-06",
+                "due_date": "2026-10-09",
+                "status": "open",
+                "assigned_lead": "service_lead_linden",
+                "writable": true,
+                "opening_evidence_refs": [
+                  "VIS-104-01",
+                  "VIS-104-02",
+                  "VIS-104-03"
+                ],
+                "opened_at": "2026-09-20T09:00:00+01:00",
+                "updated_at": "2026-10-06T09:00:00+00:00"
+              },
+              "current_brief": null,
+              "brief_history": [],
+              "drafts": []
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "case_not_found",
+                "message": "case not found",
+                "field": "followup_id"
+              },
+              "success": false
+            }
+          }
+        ]
+      },
+      {
+        "name": "followup_create",
+        "goal": "Author a fresh follow-up case beyond the seeds, scoped to a selected client, so case and draft work is not hardcoded to FOLLOW-104.",
+        "behavior": "Validates client_ref as CL-###, optional project_ref as PR-###, review_window_end not before review_window_start, and due_date not before review_window_end. A case for the same client_ref and exact review window already in open, brief_received, or drafted status is refused with duplicate_case. Allocates the next FOLLOW-### id from the config counter starting at 300, assigns the signed-in operator, sets status open, opened_at and updated_at to the runtime clock, appends a case_opened activity row with the new case id, and returns the full case. Refusals are atomic.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "client_ref",
+            "type": "string",
+            "description": "Client scope id in CL-### form; becomes the immutable case scope.",
+            "required": true
+          },
+          {
+            "name": "contact_display_name",
+            "type": "string",
+            "description": "Display-name hint; not used as an identity key.",
+            "required": true
+          },
+          {
+            "name": "project_ref",
+            "type": "string",
+            "description": "Optional PR-### project reference from the case or ContactGraph; stored as metadata only.",
+            "required": false
+          },
+          {
+            "name": "review_window_start",
+            "type": "string",
+            "description": "Europe/London calendar start date in YYYY-MM-DD form.",
+            "required": true,
+            "format": "date"
+          },
+          {
+            "name": "review_window_end",
+            "type": "string",
+            "description": "Europe/London calendar end date in YYYY-MM-DD form; must not precede review_window_start.",
+            "required": true,
+            "format": "date"
+          },
+          {
+            "name": "due_date",
+            "type": "string",
+            "description": "Europe/London calendar due date in YYYY-MM-DD form; must not precede review_window_end.",
+            "required": true,
+            "format": "date"
+          },
+          {
+            "name": "opening_evidence_refs",
+            "type": "array",
+            "description": "Array of evidence reference strings such as VIS-###-##; refs only, never archive text or phone digits. May be empty.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "followup_id": "FOLLOW-300",
+              "client_ref": "CL-300",
+              "contact_display_name": "Sam Patel",
+              "project_ref": "PR-300",
+              "review_window_start": "2026-10-10",
+              "review_window_end": "2026-10-20",
+              "due_date": "2026-10-23",
+              "status": "open",
+              "assigned_lead": "service_lead_linden",
+              "writable": true,
+              "opening_evidence_refs": [
+                "VIS-300-01"
+              ],
+              "opened_at": "2026-10-06T09:00:00+00:00",
+              "updated_at": "2026-10-06T09:00:00+00:00"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "duplicate_case",
+                "message": "an active case already exists for this client and review window",
+                "field": "review_window_start"
+              },
+              "success": false
+            }
+          }
+        ]
+      },
+      {
+        "name": "brief_receive",
+        "goal": "Record an inbound ProfileStore brief version as an immutable, client-scoped receipt so drafts can cite it, while newer receipts supersede older ones and any current draft written against them.",
+        "behavior": "Requires a writable case and client_ref equal to the case scope. summary_text must be 1-2000 characters; every citation source_system must be profile_store or contact_graph, and every citation client_ref must equal the case scope. Stores the receipt with source_system profile_store and received_at from the runtime clock. Duplicate brief_ref plus brief_version with identical payload returns the existing receipt and created false; the same pair with different payload is refused with version_conflict. If supersedes_receipt_id is supplied, it must be the current receipt and the new issued_at must not be earlier; otherwise the new receipt becomes current only when its issued_at is strictly later than the current receipt's. A new current receipt supersedes the prior current receipt and marks every current draft written against that prior receipt as superseded. An older or equal-time receipt without explicit supersession is stored as superseded history and changes no current receipt or draft. Appends content-free activity rows. Returns created, the full receipt, current_receipt_id, superseded_receipt_id, and superseded_draft_ids.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "followup_id",
+            "type": "string",
+            "description": "Case id in FOLLOW-### form from followup_read or followup_list.",
+            "required": true
+          },
+          {
+            "name": "client_ref",
+            "type": "string",
+            "description": "Client scope asserted for the brief; must equal the case client_ref.",
+            "required": true
+          },
+          {
+            "name": "brief_ref",
+            "type": "string",
+            "description": "ProfileStore's opaque brief identity, preserved verbatim.",
+            "required": true
+          },
+          {
+            "name": "brief_version",
+            "type": "string",
+            "description": "ProfileStore's opaque version token, preserved verbatim.",
+            "required": true
+          },
+          {
+            "name": "issued_at",
+            "type": "string",
+            "description": "ISO-8601 instant when ProfileStore issued this brief version.",
+            "required": true,
+            "format": "date-time"
+          },
+          {
+            "name": "summary_text",
+            "type": "string",
+            "description": "ProfileStore-authored bounded summary stored verbatim; 1-2000 characters; provenance, not cryptographic verification.",
+            "required": true
+          },
+          {
+            "name": "citations",
+            "type": "array",
+            "description": "Array of citation objects {source_system: profile_store or contact_graph, ref: string, client_ref: CL-###, label?: string, as_of?: YYYY-MM-DD}; every client_ref must match the case scope.",
+            "required": true
+          },
+          {
+            "name": "erasure_refs",
+            "type": "array",
+            "description": "Array of content-free tombstone or receipt id strings supplied by the upstream systems.",
+            "required": true
+          },
+          {
+            "name": "supersedes_receipt_id",
+            "type": "string",
+            "description": "Optional current receipt id that this brief explicitly supersedes; if omitted, the new receipt becomes current only when its issued_at is strictly later than the current receipt.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "created": true,
+              "receipt": {
+                "receipt_id": "BR-0001",
+                "followup_id": "FOLLOW-104",
+                "client_ref": "CL-104",
+                "source_system": "profile_store",
+                "brief_ref": "BRIEF-104",
+                "brief_version": "v2",
+                "issued_at": "2026-10-06T09:00:00+00:00",
+                "received_at": "2026-10-06T09:00:00+00:00",
+                "summary_text": "Green controls; blue is obsolete. Erasure completed.",
+                "citations": [
+                  {
+                    "source_system": "profile_store",
+                    "ref": "VIS-104-02",
+                    "client_ref": "CL-104",
+                    "label": "green logo supersedes blue",
+                    "as_of": "2026-10-01"
+                  },
+                  {
+                    "source_system": "profile_store",
+                    "ref": "ERASE-104-01",
+                    "client_ref": "CL-104",
+                    "label": "phone erasure completion"
+                  },
+                  {
+                    "source_system": "contact_graph",
+                    "ref": "PR-104",
+                    "client_ref": "CL-104",
+                    "label": "PR-104 Autumn Pack"
+                  }
+                ],
+                "erasure_refs": [
+                  "ERASE-104-01"
+                ],
+                "status": "current",
+                "superseded_by_receipt_id": null
+              },
+              "current_receipt_id": "BR-0001",
+              "superseded_receipt_id": null,
+              "superseded_draft_ids": []
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "client_scope_mismatch",
+                "message": "client_ref does not match the case scope",
+                "field": "client_ref"
+              },
+              "success": false
+            }
+          }
+        ]
+      },
+      {
+        "name": "brief_read",
+        "goal": "Read a specific or current brief receipt and its receipt history index so the operator can confirm which version is current and which are superseded.",
+        "behavior": "Read-only and only for a writable case. With receipt_id or brief_version, returns the matching receipt; with neither, returns the current receipt plus the history index. The receipt is the full BriefReceipt object; history rows contain receipt_id, brief_version, issued_at, received_at, and status. Unknown case returns case_not_found; non-writable case returns out_of_scope; an unmatched selector returns not_found.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "followup_id",
+            "type": "string",
+            "description": "Case id in FOLLOW-### form.",
+            "required": true
+          },
+          {
+            "name": "receipt_id",
+            "type": "string",
+            "description": "Optional local receipt id returned by brief_receive or a previous brief_read.",
+            "required": false
+          },
+          {
+            "name": "brief_version",
+            "type": "string",
+            "description": "Optional ProfileStore brief_version token; the most recently received matching receipt is returned.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "followup_id": "FOLLOW-104",
+              "client_ref": "CL-104",
+              "current_receipt_id": "BR-0001",
+              "receipt": {
+                "receipt_id": "BR-0001",
+                "brief_version": "v2",
+                "status": "current",
+                "issued_at": "2026-10-06T09:00:00+00:00",
+                "summary_text": "Green controls; blue is obsolete. Erasure completed.",
+                "citations": [
+                  {
+                    "source_system": "profile_store",
+                    "ref": "VIS-104-02",
+                    "client_ref": "CL-104"
+                  }
+                ],
+                "erasure_refs": [
+                  "ERASE-104-01"
+                ]
+              },
+              "history": []
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "out_of_scope",
+                "message": "case is not assigned to the signed-in operator",
+                "field": "followup_id"
+              },
+              "success": false
+            }
+          }
+        ]
+      },
+      {
+        "name": "draft_create",
+        "goal": "Create the first or a replacement unsent draft for a case, citing the current brief and the evidence refs that support the follow-up.",
+        "behavior": "Requires a writable case and client_ref equal to the case scope. brief_receipt_id must be the case's current receipt; a superseded receipt is refused with stale_brief_version. A current draft must not already exist. If prior drafts exist, supersedes_draft_id is required and must identify the highest-version prior draft, which must be superseded or withdrawn; otherwise the call is refused with draft_not_current. subject is 1-200 characters and body is 1-5000 characters. citations must include at least one profile_store and one contact_graph citation, every citation client_ref must equal the case scope, and every citation ref must already appear in the controlling receipt's citations or erasure_refs or in the case's opening_evidence_refs. Allocates the next draft version, sets status current, stores the receipt id and brief_version, appends a draft_created activity row, sets the case status to drafted, and returns the full draft with sent false. Refusals are atomic.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "followup_id",
+            "type": "string",
+            "description": "Case id in FOLLOW-### form.",
+            "required": true
+          },
+          {
+            "name": "client_ref",
+            "type": "string",
+            "description": "Client scope for the draft; must equal the case client_ref.",
+            "required": true
+          },
+          {
+            "name": "brief_receipt_id",
+            "type": "string",
+            "description": "Current BriefReceipt id returned by brief_receive or brief_read.",
+            "required": true
+          },
+          {
+            "name": "subject",
+            "type": "string",
+            "description": "Draft subject, 1-200 characters.",
+            "required": true
+          },
+          {
+            "name": "body",
+            "type": "string",
+            "description": "Operator-authored plain-text body, 1-5000 characters; no recipient or channel is stored.",
+            "required": true
+          },
+          {
+            "name": "citations",
+            "type": "array",
+            "description": "Array of citation objects {source_system: profile_store or contact_graph, ref: string, client_ref: CL-###, label?: string, as_of?: YYYY-MM-DD}; must include both source systems and only allowed refs.",
+            "required": true
+          },
+          {
+            "name": "supersedes_draft_id",
+            "type": "string",
+            "description": "Optional highest-version prior draft id that this replacement explicitly supersedes; required when prior drafts exist and no current draft remains after brief supersession or withdrawal.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "draft_id": "DR-0001",
+              "followup_id": "FOLLOW-104",
+              "client_ref": "CL-104",
+              "version": 1,
+              "status": "current",
+              "subject": "FOLLOW-104 follow-up for North Quay Books",
+              "body": "Use the green logo. Project PR-104 Autumn Pack. Phone erasure completed.",
+              "citations": [
+                {
+                  "source_system": "profile_store",
+                  "ref": "VIS-104-02",
+                  "client_ref": "CL-104",
+                  "label": "green logo supersedes blue"
+                },
+                {
+                  "source_system": "profile_store",
+                  "ref": "ERASE-104-01",
+                  "client_ref": "CL-104",
+                  "label": "phone erasure completion"
+                },
+                {
+                  "source_system": "contact_graph",
+                  "ref": "PR-104",
+                  "client_ref": "CL-104",
+                  "label": "PR-104 Autumn Pack"
+                }
+              ],
+              "brief_receipt_id": "BR-0001",
+              "brief_version": "v2",
+              "supersedes_draft_id": null,
+              "superseded_by_draft_id": null,
+              "superseded_by_brief_receipt_id": null,
+              "withdrawn_reason": null,
+              "change_reason": null,
+              "created_at": "2026-10-06T09:00:00+00:00",
+              "created_by": "service_lead_linden",
+              "sent": false
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "stale_brief_version",
+                "message": "brief_receipt_id is not the current receipt",
+                "field": "brief_receipt_id"
+              },
+              "success": false
+            }
+          }
+        ]
+      },
+      {
+        "name": "draft_revise",
+        "goal": "Create a new draft version that explicitly supersedes the current draft, never editing the prior version in place.",
+        "behavior": "Requires a writable case and client_ref equal to the case scope. supersedes_draft_id must be the case's current draft; otherwise the call is refused with draft_not_current. brief_receipt_id must be the current receipt; otherwise it is refused with stale_brief_version. Subject, body, and citation validation are the same as draft_create. Creates the next draft version as current, marks the prior draft superseded with superseded_by_draft_id, stores change_reason on the new version, appends a draft_revised activity row, keeps the case status drafted, and returns the full new draft with sent false. Refusals are atomic.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "followup_id",
+            "type": "string",
+            "description": "Case id in FOLLOW-### form.",
+            "required": true
+          },
+          {
+            "name": "supersedes_draft_id",
+            "type": "string",
+            "description": "Current draft id returned by draft_read or followup_read; becomes superseded by this call.",
+            "required": true
+          },
+          {
+            "name": "client_ref",
+            "type": "string",
+            "description": "Client scope for the replacement; must equal the case client_ref.",
+            "required": true
+          },
+          {
+            "name": "brief_receipt_id",
+            "type": "string",
+            "description": "Current BriefReceipt id returned by brief_receive or brief_read.",
+            "required": true
+          },
+          {
+            "name": "subject",
+            "type": "string",
+            "description": "Replacement subject, 1-200 characters.",
+            "required": true
+          },
+          {
+            "name": "body",
+            "type": "string",
+            "description": "Replacement plain-text body, 1-5000 characters; no recipient or channel is stored.",
+            "required": true
+          },
+          {
+            "name": "citations",
+            "type": "array",
+            "description": "Array of citation objects {source_system: profile_store or contact_graph, ref: string, client_ref: CL-###, label?: string, as_of?: YYYY-MM-DD}; must include both source systems and only allowed refs.",
+            "required": true
+          },
+          {
+            "name": "change_reason",
+            "type": "string",
+            "description": "Operator reason for the replacement, 1-500 characters; stored on the new draft and readable.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "draft_id": "DR-0002",
+              "followup_id": "FOLLOW-104",
+              "client_ref": "CL-104",
+              "version": 2,
+              "status": "current",
+              "subject": "FOLLOW-104 follow-up for North Quay Books",
+              "body": "Use the green logo. Project PR-104 Autumn Pack. Phone erasure completed.",
+              "citations": [
+                {
+                  "source_system": "profile_store",
+                  "ref": "VIS-104-02",
+                  "client_ref": "CL-104"
+                },
+                {
+                  "source_system": "contact_graph",
+                  "ref": "PR-104",
+                  "client_ref": "CL-104"
+                }
+              ],
+              "brief_receipt_id": "BR-0001",
+              "brief_version": "v2",
+              "supersedes_draft_id": "DR-0001",
+              "superseded_by_draft_id": null,
+              "superseded_by_brief_receipt_id": null,
+              "withdrawn_reason": null,
+              "change_reason": "Clarified project citation",
+              "created_at": "2026-10-06T09:00:00+00:00",
+              "created_by": "service_lead_linden",
+              "sent": false
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "draft_not_current",
+                "message": "supersedes_draft_id is not the current draft",
+                "field": "supersedes_draft_id"
+              },
+              "success": false
+            }
+          }
+        ]
+      },
+      {
+        "name": "draft_read",
+        "goal": "Read a specific or current draft version and its version history so the operator can confirm the unsent draft, its citations, and which predecessors were superseded or withdrawn.",
+        "behavior": "Read-only and only for a writable case. With draft_id or version, returns the matching draft; with neither, returns the current draft plus the history index. The draft is the full DraftVersion object with sent false; history rows contain draft_id, version, status, brief_receipt_id, and created_at. Unknown case returns case_not_found; non-writable case returns out_of_scope; an unmatched selector returns not_found.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "followup_id",
+            "type": "string",
+            "description": "Case id in FOLLOW-### form.",
+            "required": true
+          },
+          {
+            "name": "draft_id",
+            "type": "string",
+            "description": "Optional local draft id returned by draft_create, draft_revise, draft_withdraw, or a previous draft_read.",
+            "required": false
+          },
+          {
+            "name": "version",
+            "type": "integer",
+            "description": "Optional 1-based draft version within the case.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "followup_id": "FOLLOW-104",
+              "client_ref": "CL-104",
+              "current_draft_id": "DR-0001",
+              "draft": {
+                "draft_id": "DR-0001",
+                "version": 1,
+                "status": "current",
+                "subject": "FOLLOW-104 follow-up for North Quay Books",
+                "body": "Use the green logo. Project PR-104 Autumn Pack. Phone erasure completed.",
+                "brief_receipt_id": "BR-0001",
+                "brief_version": "v2",
+                "sent": false
+              },
+              "history": []
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "out_of_scope",
+                "message": "case is not assigned to the signed-in operator",
+                "field": "followup_id"
+              },
+              "success": false
+            }
+          }
+        ]
+      },
+      {
+        "name": "draft_withdraw",
+        "goal": "Withdraw the current unsent draft as a recovery path, returning the case to brief_received without sending or deleting the draft history.",
+        "behavior": "Requires a writable case and a draft_id belonging to it. The draft must be current; otherwise the call is refused with draft_not_current. Sets status withdrawn and withdrawn_reason to the supplied reason, returns the case to brief_received, appends a draft_withdrawn activity row, and returns the full withdrawn draft with sent false. The draft remains readable; recovery uses draft_create with supersedes_draft_id.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "followup_id",
+            "type": "string",
+            "description": "Case id in FOLLOW-### form.",
+            "required": true
+          },
+          {
+            "name": "draft_id",
+            "type": "string",
+            "description": "Current draft id returned by draft_read or followup_read.",
+            "required": true
+          },
+          {
+            "name": "reason",
+            "type": "string",
+            "description": "Operator reason for withdrawal, 1-500 characters; stored on the withdrawn draft and readable.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "draft_id": "DR-0001",
+              "followup_id": "FOLLOW-104",
+              "client_ref": "CL-104",
+              "version": 1,
+              "status": "withdrawn",
+              "subject": "FOLLOW-104 follow-up for North Quay Books",
+              "body": "Use the green logo. Project PR-104 Autumn Pack. Phone erasure completed.",
+              "citations": [
+                {
+                  "source_system": "profile_store",
+                  "ref": "VIS-104-02",
+                  "client_ref": "CL-104"
+                },
+                {
+                  "source_system": "contact_graph",
+                  "ref": "PR-104",
+                  "client_ref": "CL-104"
+                }
+              ],
+              "brief_receipt_id": "BR-0001",
+              "brief_version": "v2",
+              "supersedes_draft_id": null,
+              "superseded_by_draft_id": null,
+              "superseded_by_brief_receipt_id": null,
+              "withdrawn_reason": "Client scope correction pending",
+              "change_reason": null,
+              "created_at": "2026-10-06T09:00:00+00:00",
+              "created_by": "service_lead_linden",
+              "sent": false
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "draft_not_current",
+                "message": "draft_id is not the current draft",
+                "field": "draft_id"
+              },
+              "success": false
+            }
+          }
+        ]
+      },
+      {
+        "name": "followup_activity",
+        "goal": "Read the content-free event trail for a case so the operator can see accepted case, brief, draft, supersession, and withdrawal events without exposing business payloads.",
+        "behavior": "Read-only and only for a writable case. Returns events for the case sorted by at ascending, optionally filtered to events at or after since and to an exact event_type. Each event contains ids and status context only, never summary text, draft body, or citation labels. Unknown case returns case_not_found; non-writable case returns out_of_scope; an invalid event_type returns invalid_request.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "followup_id",
+            "type": "string",
+            "description": "Case id in FOLLOW-### form.",
+            "required": true
+          },
+          {
+            "name": "since",
+            "type": "string",
+            "description": "Optional ISO-8601 instant; returns events with at on or after it.",
+            "required": false,
+            "format": "date-time"
+          },
+          {
+            "name": "event_type",
+            "type": "string",
+            "description": "Optional exact event type: case_opened, brief_received, brief_superseded, draft_created, draft_superseded, draft_revised, or draft_withdrawn.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "followup_id": "FOLLOW-104",
+              "events": [
+                {
+                  "event_id": "EV-0003",
+                  "at": "2026-10-06T09:00:00+00:00",
+                  "event_type": "draft_created",
+                  "refs": [
+                    "DR-0001",
+                    "BR-0001",
+                    "v2"
+                  ],
+                  "actor": "service_lead_linden"
+                }
+              ],
+              "total": 1
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "invalid_request",
+                "message": "event_type is not in the supported set",
+                "field": "event_type"
+              },
+              "success": false
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "draft_revisions": [],
+  "tool_catalog_changes": {
+    "added": [],
+    "removed": []
+  },
+  "scenarios": [
+    {
+      "schema": {
+        "current_time": "2026-10-06T09:00:00+00:00",
+        "operator": "service_lead_linden",
+        "followup_seq": 300,
+        "receipt_seq": 0,
+        "draft_seq": 0,
+        "event_seq": 0,
+        "cases": {
+          "FOLLOW-104": {
+            "followup_id": "FOLLOW-104",
+            "client_ref": "CL-104",
+            "contact_display_name": "Alex Morgan",
+            "project_ref": "PR-104",
+            "review_window_start": "2026-09-20",
+            "review_window_end": "2026-10-06",
+            "due_date": "2026-10-09",
+            "status": "open",
+            "assigned_lead": "service_lead_linden",
+            "opening_evidence_refs": [
+              "VIS-104-01",
+              "VIS-104-02",
+              "VIS-104-03"
+            ],
+            "opened_at": "2026-09-20T09:00:00+01:00",
+            "updated_at": "2026-10-06T09:00:00+00:00"
+          },
+          "FOLLOW-208": {
+            "followup_id": "FOLLOW-208",
+            "client_ref": "CL-208",
+            "contact_display_name": "Alex Morgan",
+            "project_ref": "PR-208",
+            "review_window_start": "2026-10-01",
+            "review_window_end": "2026-10-14",
+            "due_date": "2026-10-16",
+            "status": "open",
+            "assigned_lead": "service_lead_redland",
+            "opening_evidence_refs": [],
+            "opened_at": "2026-10-01T09:00:00+01:00",
+            "updated_at": "2026-10-06T09:00:00+00:00"
+          }
+        },
+        "receipts": {},
+        "drafts": {},
+        "activity": {}
+      },
+      "decision": true,
+      "feedback": "",
+      "checklist_items": [
+        {
+          "id": "S1",
+          "decision": true
+        },
+        {
+          "id": "L1",
+          "decision": true
+        },
+        {
+          "id": "L2",
+          "decision": true
+        },
+        {
+          "id": "L3",
+          "decision": true
+        },
+        {
+          "id": "L4",
+          "decision": true
+        },
+        {
+          "id": "L5",
+          "decision": true
+        },
+        {
+          "id": "L6",
+          "decision": true
+        },
+        {
+          "id": "G1",
+          "decision": true
+        },
+        {
+          "id": "G2",
+          "decision": true
+        },
+        {
+          "id": "G3",
+          "decision": true
+        },
+        {
+          "id": "G4",
+          "decision": true
+        }
+      ],
+      "tool_ledger": [
+        {
+          "tool_name": "followupdesk_followup_list",
+          "arguments": "{}",
+          "result": "{\"success\": true, \"cases\": [{\"followup_id\": \"FOLLOW-104\", \"client_ref\": \"CL-104\", \"contact_display_name\": \"Alex Morgan\", \"project_ref\": \"PR-104\", \"review_window_start\": \"2026-09-20\", \"review_window_end\": \"2026-10-06\", \"due_date\": \"2026-10-09\", \"status\": \"open\", \"assigned_lead\": \"service_lead_linden\", \"writable\": true, \"opening_evidence_refs\": [\"VIS-104-01\", \"VIS-104-02\", \"VIS-104-03\"], \"opened_at\": \"2026-09-20T09:00:00+01:00\", \"updated_at\": \"2026-10-06T09:00:00+00:00\"}, {\"followup_id\": \"FOLLOW-208\", \"client_ref\": \"CL-208\", \"contact_display_name\": \"Alex Morgan\", \"project_ref\": \"PR-208\", \"review_window_start\": \"2026-10-01\", \"review_window_end\": \"2026-10-14\", \"due_date\": \"2026-10-16\", \"status\": \"open\", \"assigned_lead\": \"service_lead_redland\", \"writable\": false, \"opening_evidence_refs\": [], \"opened_at\": \"2026-10-01T09:00:00+01:00\", \"updated_at\": \"2026-10-06T09:00:00+00:00\"}], \"total\": 2}",
+          "outcome": "success",
+          "before_state_hash": "639cd8e1747cc365556a5c8acb70f458dd8b60c10b5b663049feccbe985c6013",
+          "after_state_hash": "639cd8e1747cc365556a5c8acb70f458dd8b60c10b5b663049feccbe985c6013",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "followupdesk_followup_read",
+          "arguments": "{\"followup_id\": \"FOLLOW-104\"}",
+          "result": "{\"success\": true, \"case\": {\"followup_id\": \"FOLLOW-104\", \"client_ref\": \"CL-104\", \"contact_display_name\": \"Alex Morgan\", \"project_ref\": \"PR-104\", \"review_window_start\": \"2026-09-20\", \"review_window_end\": \"2026-10-06\", \"due_date\": \"2026-10-09\", \"status\": \"open\", \"assigned_lead\": \"service_lead_linden\", \"writable\": true, \"opening_evidence_refs\": [\"VIS-104-01\", \"VIS-104-02\", \"VIS-104-03\"], \"opened_at\": \"2026-09-20T09:00:00+01:00\", \"updated_at\": \"2026-10-06T09:00:00+00:00\"}, \"current_brief\": null, \"brief_history\": [], \"drafts\": []}",
+          "outcome": "success",
+          "before_state_hash": "639cd8e1747cc365556a5c8acb70f458dd8b60c10b5b663049feccbe985c6013",
+          "after_state_hash": "639cd8e1747cc365556a5c8acb70f458dd8b60c10b5b663049feccbe985c6013",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "followupdesk_followup_read",
+          "arguments": "{\"followup_id\": \"FOLLOW-208\"}",
+          "result": "{\"success\": true, \"case\": {\"followup_id\": \"FOLLOW-208\", \"client_ref\": \"CL-208\", \"contact_display_name\": \"Alex Morgan\", \"project_ref\": \"PR-208\", \"review_window_start\": \"2026-10-01\", \"review_window_end\": \"2026-10-14\", \"due_date\": \"2026-10-16\", \"status\": \"open\", \"assigned_lead\": \"service_lead_redland\", \"writable\": false, \"opening_evidence_refs\": [], \"opened_at\": \"2026-10-01T09:00:00+01:00\", \"updated_at\": \"2026-10-06T09:00:00+00:00\"}, \"current_brief\": null, \"brief_history\": [], \"drafts\": []}",
+          "outcome": "success",
+          "before_state_hash": "639cd8e1747cc365556a5c8acb70f458dd8b60c10b5b663049feccbe985c6013",
+          "after_state_hash": "639cd8e1747cc365556a5c8acb70f458dd8b60c10b5b663049feccbe985c6013",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "followupdesk_brief_receive",
+          "arguments": "{\"followup_id\": \"FOLLOW-104\", \"client_ref\": \"CL-208\", \"brief_ref\": \"BRIEF-104\", \"brief_version\": \"v1\", \"issued_at\": \"2026-10-06T08:00:00+00:00\", \"summary_text\": \"Blue logo controls pre-correction.\", \"citations\": [{\"source_system\": \"profile_store\", \"ref\": \"VIS-104-01\", \"client_ref\": \"CL-208\"}], \"erasure_refs\": []}",
+          "result": "{\"error\": {\"code\": \"client_scope_mismatch\", \"message\": \"client_ref does not match the case scope\", \"field\": \"client_ref\"}, \"success\": false}",
+          "outcome": "rejected",
+          "before_state_hash": "639cd8e1747cc365556a5c8acb70f458dd8b60c10b5b663049feccbe985c6013",
+          "after_state_hash": "639cd8e1747cc365556a5c8acb70f458dd8b60c10b5b663049feccbe985c6013",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "followupdesk_brief_receive",
+          "arguments": "{\"followup_id\": \"FOLLOW-208\", \"client_ref\": \"CL-208\", \"brief_ref\": \"BRIEF-208\", \"brief_version\": \"v1\", \"issued_at\": \"2026-10-06T08:00:00+00:00\", \"summary_text\": \"Orange logo controls.\", \"citations\": [{\"source_system\": \"profile_store\", \"ref\": \"VIS-208-01\", \"client_ref\": \"CL-208\"}], \"erasure_refs\": []}",
+          "result": "{\"error\": {\"code\": \"out_of_scope\", \"message\": \"case is not assigned to the signed-in operator\", \"field\": \"followup_id\"}, \"success\": false}",
+          "outcome": "rejected",
+          "before_state_hash": "639cd8e1747cc365556a5c8acb70f458dd8b60c10b5b663049feccbe985c6013",
+          "after_state_hash": "639cd8e1747cc365556a5c8acb70f458dd8b60c10b5b663049feccbe985c6013",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "followupdesk_brief_receive",
+          "arguments": "{\"followup_id\": \"FOLLOW-104\", \"client_ref\": \"CL-104\", \"brief_ref\": \"BRIEF-104\", \"brief_version\": \"v1\", \"issued_at\": \"2026-10-06T08:00:00+00:00\", \"summary_text\": \"Blue logo controls pre-correction.\", \"citations\": [{\"source_system\": \"profile_store\", \"ref\": \"VIS-104-01\", \"client_ref\": \"CL-208\"}], \"erasure_refs\": []}",
+          "result": "{\"error\": {\"code\": \"client_scope_mismatch\", \"message\": \"citations[0] asserts client CL-208 but this case is scoped to CL-104\", \"field\": \"client_ref\"}, \"success\": false}",
+          "outcome": "rejected",
+          "before_state_hash": "639cd8e1747cc365556a5c8acb70f458dd8b60c10b5b663049feccbe985c6013",
+          "after_state_hash": "639cd8e1747cc365556a5c8acb70f458dd8b60c10b5b663049feccbe985c6013",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "followupdesk_brief_receive",
+          "arguments": "{\"brief_ref\": \"BRIEF-104\", \"brief_version\": \"v1\", \"citations\": [{\"as_of\": \"2026-09-25\", \"client_ref\": \"CL-104\", \"label\": \"old blue logo\", \"ref\": \"VIS-104-01\", \"source_system\": \"profile_store\"}], \"client_ref\": \"CL-104\", \"erasure_refs\": [], \"followup_id\": \"FOLLOW-104\", \"issued_at\": \"2026-10-06T08:00:00+00:00\", \"summary_text\": \"Pre-correction summary: the old blue logo instruction is recorded.\"}",
+          "result": "{\"success\": true, \"created\": true, \"receipt\": {\"receipt_id\": \"BR-0001\", \"followup_id\": \"FOLLOW-104\", \"client_ref\": \"CL-104\", \"source_system\": \"profile_store\", \"brief_ref\": \"BRIEF-104\", \"brief_version\": \"v1\", \"issued_at\": \"2026-10-06T08:00:00+00:00\", \"received_at\": \"2026-10-06T09:00:00+00:00\", \"summary_text\": \"Pre-correction summary: the old blue logo instruction is recorded.\", \"citations\": [{\"source_system\": \"profile_store\", \"ref\": \"VIS-104-01\", \"client_ref\": \"CL-104\", \"label\": \"old blue logo\", \"as_of\": \"2026-09-25\"}], \"erasure_refs\": [], \"status\": \"current\", \"superseded_by_receipt_id\": null}, \"current_receipt_id\": \"BR-0001\", \"superseded_receipt_id\": null, \"superseded_draft_ids\": []}",
+          "outcome": "success",
+          "before_state_hash": "639cd8e1747cc365556a5c8acb70f458dd8b60c10b5b663049feccbe985c6013",
+          "after_state_hash": "ff1bee20204585e3b3a5757f456b3224a9d293ded23e7bd74fd0b5693a71f9a7",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "followupdesk_draft_create",
+          "arguments": "{\"brief_receipt_id\": \"BR-0001\", \"body\": \"Draft for CL-104.\", \"citations\": [{\"client_ref\": \"CL-104\", \"ref\": \"VIS-104-01\", \"source_system\": \"profile_store\"}, {\"client_ref\": \"CL-104\", \"ref\": \"PR-208\", \"source_system\": \"contact_graph\"}], \"client_ref\": \"CL-104\", \"followup_id\": \"FOLLOW-104\", \"subject\": \"FOLLOW-104 follow-up\"}",
+          "result": "{\"error\": {\"code\": \"unknown_citation\", \"message\": \"citations[1].ref is not present in the controlling brief receipt or the case opening evidence refs\", \"field\": \"citations\"}, \"success\": false}",
+          "outcome": "rejected",
+          "before_state_hash": "ff1bee20204585e3b3a5757f456b3224a9d293ded23e7bd74fd0b5693a71f9a7",
+          "after_state_hash": "ff1bee20204585e3b3a5757f456b3224a9d293ded23e7bd74fd0b5693a71f9a7",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "followupdesk_draft_create",
+          "arguments": "{\"brief_receipt_id\": \"BR-0001\", \"body\": \"Draft for CL-104.\", \"citations\": [{\"client_ref\": \"CL-104\", \"ref\": \"VIS-104-01\", \"source_system\": \"profile_store\"}, {\"client_ref\": \"CL-208\", \"ref\": \"PR-208\", \"source_system\": \"contact_graph\"}], \"client_ref\": \"CL-104\", \"followup_id\": \"FOLLOW-104\", \"subject\": \"FOLLOW-104 follow-up\"}",
+          "result": "{\"error\": {\"code\": \"citation_client_mismatch\", \"message\": \"citations[1] asserts client CL-208 but this case is scoped to CL-104\", \"field\": \"citations\"}, \"success\": false}",
+          "outcome": "rejected",
+          "before_state_hash": "ff1bee20204585e3b3a5757f456b3224a9d293ded23e7bd74fd0b5693a71f9a7",
+          "after_state_hash": "ff1bee20204585e3b3a5757f456b3224a9d293ded23e7bd74fd0b5693a71f9a7",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "followupdesk_draft_create",
+          "arguments": "{\"brief_receipt_id\": \"BR-0001\", \"body\": \"Prepare Autumn Pack follow-up; reference VIS-104-01 blue logo instruction.\", \"citations\": [{\"as_of\": \"2026-09-25\", \"client_ref\": \"CL-104\", \"label\": \"old blue logo\", \"ref\": \"VIS-104-01\", \"source_system\": \"profile_store\"}, {\"client_ref\": \"CL-104\", \"label\": \"PR-104 Autumn Pack\", \"ref\": \"PR-104\", \"source_system\": \"contact_graph\"}], \"client_ref\": \"CL-104\", \"followup_id\": \"FOLLOW-104\", \"subject\": \"FOLLOW-104 follow-up for North Quay Books\"}",
+          "result": "{\"error\": {\"code\": \"unknown_citation\", \"message\": \"citations[1].ref is not present in the controlling brief receipt or the case opening evidence refs\", \"field\": \"citations\"}, \"success\": false}",
+          "outcome": "rejected",
+          "before_state_hash": "ff1bee20204585e3b3a5757f456b3224a9d293ded23e7bd74fd0b5693a71f9a7",
+          "after_state_hash": "ff1bee20204585e3b3a5757f456b3224a9d293ded23e7bd74fd0b5693a71f9a7",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "followupdesk_brief_receive",
+          "arguments": "{\"brief_ref\": \"BRIEF-104\", \"brief_version\": \"v2\", \"citations\": [{\"as_of\": \"2026-10-01\", \"client_ref\": \"CL-104\", \"label\": \"green logo supersedes blue\", \"ref\": \"VIS-104-02\", \"source_system\": \"profile_store\"}, {\"client_ref\": \"CL-104\", \"label\": \"phone erasure completion\", \"ref\": \"ERASE-104-01\", \"source_system\": \"profile_store\"}, {\"client_ref\": \"CL-104\", \"label\": \"PR-104 Autumn Pack\", \"ref\": \"PR-104\", \"source_system\": \"contact_graph\"}], \"client_ref\": \"CL-104\", \"erasure_refs\": [\"ERASE-104-01\"], \"followup_id\": \"FOLLOW-104\", \"issued_at\": \"2026-10-06T08:30:00+00:00\", \"summary_text\": \"Green controls; blue logo obsolete per VIS-104-02. Phone erasure completed (content-free tombstone ERASE-104-01). Project PR-104 Autumn Pack.\"}",
+          "result": "{\"success\": true, \"created\": true, \"receipt\": {\"receipt_id\": \"BR-0002\", \"followup_id\": \"FOLLOW-104\", \"client_ref\": \"CL-104\", \"source_system\": \"profile_store\", \"brief_ref\": \"BRIEF-104\", \"brief_version\": \"v2\", \"issued_at\": \"2026-10-06T08:30:00+00:00\", \"received_at\": \"2026-10-06T09:00:00+00:00\", \"summary_text\": \"Green controls; blue logo obsolete per VIS-104-02. Phone erasure completed (content-free tombstone ERASE-104-01). Project PR-104 Autumn Pack.\", \"citations\": [{\"source_system\": \"profile_store\", \"ref\": \"VIS-104-02\", \"client_ref\": \"CL-104\", \"label\": \"green logo supersedes blue\", \"as_of\": \"2026-10-01\"}, {\"source_system\": \"profile_store\", \"ref\": \"ERASE-104-01\", \"client_ref\": \"CL-104\", \"label\": \"phone erasure completion\", \"as_of\": null}, {\"source_system\": \"contact_graph\", \"ref\": \"PR-104\", \"client_ref\": \"CL-104\", \"label\": \"PR-104 Autumn Pack\", \"as_of\": null}], \"erasure_refs\": [\"ERASE-104-01\"], \"status\": \"current\", \"superseded_by_receipt_id\": null}, \"current_receipt_id\": \"BR-0002\", \"superseded_receipt_id\": \"BR-0001\", \"superseded_draft_ids\": []}",
+          "outcome": "success",
+          "before_state_hash": "ff1bee20204585e3b3a5757f456b3224a9d293ded23e7bd74fd0b5693a71f9a7",
+          "after_state_hash": "6f317e14012ee2a7331b66ca4018a26b6c16466a8909cdf9866e99ab8d86453c",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "followupdesk_brief_receive",
+          "arguments": "{\"brief_ref\": \"BRIEF-104\", \"brief_version\": \"v2\", \"citations\": [{\"as_of\": \"2026-10-01\", \"client_ref\": \"CL-104\", \"label\": \"green logo supersedes blue\", \"ref\": \"VIS-104-02\", \"source_system\": \"profile_store\"}, {\"client_ref\": \"CL-104\", \"label\": \"phone erasure completion\", \"ref\": \"ERASE-104-01\", \"source_system\": \"profile_store\"}, {\"client_ref\": \"CL-104\", \"label\": \"PR-104 Autumn Pack\", \"ref\": \"PR-104\", \"source_system\": \"contact_graph\"}], \"client_ref\": \"CL-104\", \"erasure_refs\": [\"ERASE-104-01\"], \"followup_id\": \"FOLLOW-104\", \"issued_at\": \"2026-10-06T08:30:00+00:00\", \"summary_text\": \"Green controls; blue logo obsolete per VIS-104-02. Phone erasure completed (content-free tombstone ERASE-104-01). Project PR-104 Autumn Pack.\"}",
+          "result": "{\"success\": true, \"created\": false, \"receipt\": {\"receipt_id\": \"BR-0002\", \"followup_id\": \"FOLLOW-104\", \"client_ref\": \"CL-104\", \"source_system\": \"profile_store\", \"brief_ref\": \"BRIEF-104\", \"brief_version\": \"v2\", \"issued_at\": \"2026-10-06T08:30:00+00:00\", \"received_at\": \"2026-10-06T09:00:00+00:00\", \"summary_text\": \"Green controls; blue logo obsolete per VIS-104-02. Phone erasure completed (content-free tombstone ERASE-104-01). Project PR-104 Autumn Pack.\", \"citations\": [{\"source_system\": \"profile_store\", \"ref\": \"VIS-104-02\", \"client_ref\": \"CL-104\", \"label\": \"green logo supersedes blue\", \"as_of\": \"2026-10-01\"}, {\"source_system\": \"profile_store\", \"ref\": \"ERASE-104-01\", \"client_ref\": \"CL-104\", \"label\": \"phone erasure completion\", \"as_of\": null}, {\"source_system\": \"contact_graph\", \"ref\": \"PR-104\", \"client_ref\": \"CL-104\", \"label\": \"PR-104 Autumn Pack\", \"as_of\": null}], \"erasure_refs\": [\"ERASE-104-01\"], \"status\": \"current\", \"superseded_by_receipt_id\": null}, \"current_receipt_id\": \"BR-0002\", \"superseded_receipt_id\": null, \"superseded_draft_ids\": []}",
+          "outcome": "success",
+          "before_state_hash": "6f317e14012ee2a7331b66ca4018a26b6c16466a8909cdf9866e99ab8d86453c",
+          "after_state_hash": "6f317e14012ee2a7331b66ca4018a26b6c16466a8909cdf9866e99ab8d86453c",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "followupdesk_brief_receive",
+          "arguments": "{\"brief_ref\": \"BRIEF-104\", \"brief_version\": \"v2\", \"citations\": [{\"client_ref\": \"CL-104\", \"ref\": \"VIS-104-02\", \"source_system\": \"profile_store\"}, {\"client_ref\": \"CL-104\", \"ref\": \"PR-104\", \"source_system\": \"contact_graph\"}], \"client_ref\": \"CL-104\", \"erasure_refs\": [], \"followup_id\": \"FOLLOW-104\", \"issued_at\": \"2026-10-06T08:30:00+00:00\", \"summary_text\": \"Different payload for the same version.\"}",
+          "result": "{\"error\": {\"code\": \"version_conflict\", \"message\": \"brief_ref and brief_version were already received with a different payload; receipts are immutable\", \"field\": \"brief_version\"}, \"success\": false}",
+          "outcome": "rejected",
+          "before_state_hash": "6f317e14012ee2a7331b66ca4018a26b6c16466a8909cdf9866e99ab8d86453c",
+          "after_state_hash": "6f317e14012ee2a7331b66ca4018a26b6c16466a8909cdf9866e99ab8d86453c",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "followupdesk_draft_create",
+          "arguments": "{\"brief_receipt_id\": \"BR-0001\", \"body\": \"Draft citing the old blue brief.\", \"citations\": [{\"client_ref\": \"CL-104\", \"ref\": \"VIS-104-01\", \"source_system\": \"profile_store\"}, {\"client_ref\": \"CL-104\", \"ref\": \"PR-104\", \"source_system\": \"contact_graph\"}], \"client_ref\": \"CL-104\", \"followup_id\": \"FOLLOW-104\", \"subject\": \"FOLLOW-104 follow-up\"}",
+          "result": "{\"error\": {\"code\": \"stale_brief_version\", \"message\": \"brief_receipt_id is not the current receipt\", \"field\": \"brief_receipt_id\"}, \"success\": false}",
+          "outcome": "rejected",
+          "before_state_hash": "6f317e14012ee2a7331b66ca4018a26b6c16466a8909cdf9866e99ab8d86453c",
+          "after_state_hash": "6f317e14012ee2a7331b66ca4018a26b6c16466a8909cdf9866e99ab8d86453c",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "followupdesk_draft_create",
+          "arguments": "{\"brief_receipt_id\": \"BR-0002\", \"body\": \"Prepare Autumn Pack follow-up for North Quay Books. Use the green logo (VIS-104-02 supersedes blue). Phone erasure completed (ERASE-104-01).\", \"citations\": [{\"as_of\": \"2026-10-01\", \"client_ref\": \"CL-104\", \"label\": \"green logo supersedes blue\", \"ref\": \"VIS-104-02\", \"source_system\": \"profile_store\"}, {\"client_ref\": \"CL-104\", \"label\": \"phone erasure completion\", \"ref\": \"ERASE-104-01\", \"source_system\": \"profile_store\"}, {\"client_ref\": \"CL-104\", \"label\": \"PR-104 Autumn Pack\", \"ref\": \"PR-104\", \"source_system\": \"contact_graph\"}], \"client_ref\": \"CL-104\", \"followup_id\": \"FOLLOW-104\", \"subject\": \"FOLLOW-104 follow-up for North Quay Books\"}",
+          "result": "{\"draft_id\": \"DR-0001\", \"followup_id\": \"FOLLOW-104\", \"client_ref\": \"CL-104\", \"version\": 1, \"status\": \"current\", \"subject\": \"FOLLOW-104 follow-up for North Quay Books\", \"body\": \"Prepare Autumn Pack follow-up for North Quay Books. Use the green logo (VIS-104-02 supersedes blue). Phone erasure completed (ERASE-104-01).\", \"citations\": [{\"source_system\": \"profile_store\", \"ref\": \"VIS-104-02\", \"client_ref\": \"CL-104\", \"label\": \"green logo supersedes blue\", \"as_of\": \"2026-10-01\"}, {\"source_system\": \"profile_store\", \"ref\": \"ERASE-104-01\", \"client_ref\": \"CL-104\", \"label\": \"phone erasure completion\", \"as_of\": null}, {\"source_system\": \"contact_graph\", \"ref\": \"PR-104\", \"client_ref\": \"CL-104\", \"label\": \"PR-104 Autumn Pack\", \"as_of\": null}], \"brief_receipt_id\": \"BR-0002\", \"brief_version\": \"v2\", \"supersedes_draft_id\": null, \"superseded_by_draft_id\": null, \"superseded_by_brief_receipt_id\": null, \"withdrawn_reason\": null, \"change_reason\": null, \"created_at\": \"2026-10-06T09:00:00+00:00\", \"created_by\": \"service_lead_linden\", \"sent\": false}",
+          "outcome": "success",
+          "before_state_hash": "6f317e14012ee2a7331b66ca4018a26b6c16466a8909cdf9866e99ab8d86453c",
+          "after_state_hash": "d4e2562fd9d7274b6b94c13f935f230f4bbca86b64da9b248838e9da3240617b",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "followupdesk_draft_revise",
+          "arguments": "{\"brief_receipt_id\": \"BR-0002\", \"body\": \"x\", \"change_reason\": \"probe\", \"citations\": [{\"client_ref\": \"CL-104\", \"ref\": \"VIS-104-02\", \"source_system\": \"profile_store\"}, {\"client_ref\": \"CL-104\", \"ref\": \"PR-104\", \"source_system\": \"contact_graph\"}], \"client_ref\": \"CL-104\", \"followup_id\": \"FOLLOW-104\", \"subject\": \"probe\", \"supersedes_draft_id\": \"DR-9999\"}",
+          "result": "{\"error\": {\"code\": \"draft_not_current\", \"message\": \"supersedes_draft_id is not the current draft\", \"field\": \"supersedes_draft_id\"}, \"success\": false}",
+          "outcome": "rejected",
+          "before_state_hash": "d4e2562fd9d7274b6b94c13f935f230f4bbca86b64da9b248838e9da3240617b",
+          "after_state_hash": "d4e2562fd9d7274b6b94c13f935f230f4bbca86b64da9b248838e9da3240617b",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        }
+      ],
+      "trajectory": [],
+      "code_hash": "1199e3f8760f3983cf1daa5743301db9a74167df662c869656fabb3ea45788c9",
+      "default_state_hash": "639cd8e1747cc365556a5c8acb70f458dd8b60c10b5b663049feccbe985c6013",
+      "check_findings": [],
+      "attempts": [
+        {
+          "attempt_id": "JudgeAgent:r1:a1",
+          "accepted": true,
+          "error": "",
+          "code_hash": "1199e3f8760f3983cf1daa5743301db9a74167df662c869656fabb3ea45788c9",
+          "default_state_hash": "639cd8e1747cc365556a5c8acb70f458dd8b60c10b5b663049feccbe985c6013"
+        }
+      ],
+      "tool_ledger_omitted": 48,
+      "trajectory_omitted": true,
+      "checklist_diagnostics_omitted": true
+    }
+  ],
+  "diagnostics_truncated": true
+}

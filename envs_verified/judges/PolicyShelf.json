@@ -1,0 +1,1165 @@
+{
+  "generation_profile": "simulated_auth",
+  "env_name": "PolicyShelf",
+  "registered": true,
+  "run_id": "20261214_170655_fc6b45e7",
+  "outcome": "admitted",
+  "reason": "",
+  "iterations": 2,
+  "judge_rounds": 1,
+  "member_cases_used": 2,
+  "incomplete": false,
+  "code_sha256": "f973193cdbffef7d051ad3f816c7242c5bc578ba7188ddd99c2c67478ce96f46",
+  "finished_at": "2026-12-14T09:18:05Z",
+  "operation_id": "5dd160cc74424cebaf4df3c642688510",
+  "artifact": "/Users/bytedance/Desktop/Workspace/ToolAgent-data/ecosystem_expansion_20261214/MemberOffice/envs/judges/PolicyShelf.json",
+  "static_grade": {
+    "status": "unassessed",
+    "reason": "not_run"
+  },
+  "history": {
+    "version": 1,
+    "events": [
+      {
+        "sequence": 1,
+        "kind": "judge",
+        "judge_round": 1,
+        "iteration": 1,
+        "code_sha256": "f973193cdbffef7d051ad3f816c7242c5bc578ba7188ddd99c2c67478ce96f46",
+        "sketch_sha256": "32ed56af976e45a4de5daaee403ef317e289b202e3334e843e5069d209a31000",
+        "default_state_sha256": "badd7e97d09b46366aa0049718a5c408ef1f735bb970023a532e4cb0b2574df7",
+        "status": "complete",
+        "incomplete": false,
+        "reason": "",
+        "decision": true,
+        "checklist": [
+          {
+            "id": "S1",
+            "decision": true
+          },
+          {
+            "id": "L1",
+            "decision": true
+          },
+          {
+            "id": "L2",
+            "decision": true
+          },
+          {
+            "id": "L3",
+            "decision": true
+          },
+          {
+            "id": "L4",
+            "decision": true
+          },
+          {
+            "id": "L5",
+            "decision": true
+          },
+          {
+            "id": "L6",
+            "decision": true
+          },
+          {
+            "id": "G1",
+            "decision": true
+          },
+          {
+            "id": "G2",
+            "decision": true
+          },
+          {
+            "id": "G3",
+            "decision": true
+          },
+          {
+            "id": "G4",
+            "decision": true
+          }
+        ],
+        "resolutions": [],
+        "detail": {
+          "decision": true,
+          "feedback": "",
+          "checklist_items": [
+            {
+              "id": "S1",
+              "decision": true,
+              "evidence": "Coherent read-only policy corpus: catalogue/search/resolve/get operate on one immutable seeded corpus of 7 versions (6 active[TRUNCATED]"
+            },
+            {
+              "id": "L1",
+              "decision": true,
+              "evidence": "All four tools succeeded live: list_policy_catalogue (6 active / 7 with include_superseded=true), search_policies(\"expire\", a[TRUNCATED]"
+            },
+            {
+              "id": "L2",
+              "decision": true,
+              "evidence": "Statuses are read-time derived: at 2026-10-06 v1 is superseded with superseded_by=POL-SESS-03@2 while v2 is active with super[TRUNCATED]"
+            },
+            {
+              "truncated_items": 8
+            }
+          ],
+          "truncated_fields": 8,
+          "truncated": true
+        },
+        "truncated": true
+      }
+    ]
+  },
+  "guidelines": [
+    "PolicyShelf is deliberately public and read-only: no tool accepts or derives a session, scope, acting-as, role or admin identity, and no read creates a completion flag, consent state, receipt, member record or case record.",
+    "A policy document's status is computed only from effective_from, effective_to, superseded_by and the single runtime current_time; POL-SESS-03 v1 remains readable as superseded with its superseded_by link while v2 is active and supplies the 900-second rule.",
+    "Each section's citation_key is derived as \"{doc_id} v{version} §{anchor} (effective {effective_from date})\" and is evidence-only; quoting it in a MemberRequests annotation cannot authenticate, grant update_contact consent or complete REC-104.",
+    "Subject resolution and search filtering use only the closed workflow-subject vocabulary; member ids, case ids and contact values are never accepted or returned by PolicyShelf, so the operator must carry REC-104/MBR-104 context into MemberAccount separately."
+  ],
+  "draft_sketch": {
+    "name": "PolicyShelf",
+    "description": "Simulator-local, read-only Cedar Makerspace (Leeds, Europe/London) service-desk policy corpus. Operators search, browse and read versioned policy documents and resolve a workflow subject to its ordered rule set; no authentication, consent, member profile or request state is held here.",
+    "domain": "business",
+    "entities": [
+      {
+        "name": "PolicyCorpus",
+        "role": "Immutable seeded aggregate of policy documents and workflow-subject resolution used by every PolicyShelf read tool.",
+        "visibility": "internal",
+        "lifecycle": "Seeded once in self.config and never mutated. list_policy_catalogue, search_policies and resolve_policy_set read it; no tool creates, edits, deletes, acknowledges or marks documents read.",
+        "fields": [
+          {
+            "name": "corpus_version",
+            "type": "integer",
+            "description": "Monotonic corpus metadata version, seeded as 1; returned by list_policy_catalogue."
+          },
+          {
+            "name": "default_search_limit",
+            "type": "integer",
+            "description": "Default number of search hits returned when limit is omitted; seeded as 10."
+          },
+          {
+            "name": "max_search_limit",
+            "type": "integer",
+            "description": "Maximum search hits returned; seeded as 20, and larger requested limits clamp to this value."
+          },
+          {
+            "name": "subjects",
+            "type": "array",
+            "description": "Closed subject vocabulary of strings: identity_login, contact_change, consent_change, request_recovery and session_lifecycle."
+          },
+          {
+            "name": "subject_resolution",
+            "type": "object",
+            "description": "Local static ordered map from each subject to doc ids and a one-line why. contact_change -> POL-ID-01, POL-SCOPE-02, POL-SESS-03, POL-WRONG-04, POL-REVOKE-05, POL-RECOVERY-06; identity_login -> POL-ID-01, POL-SCOPE-02, POL-SESS-03, POL-RECOVERY-06; consent_change -> POL-SCOPE-02, POL-REVOKE-05; request_recovery -> POL-RECOVERY-06; session_lifecycle -> POL-SESS-03, POL-REVOKE-05."
+          },
+          {
+            "name": "documents",
+            "type": "array",
+            "description": "Immutable array of PolicyDocument versions. Seeded set: POL-ID-01 v1 (identity; identity_login, contact_change; from 2026-01-05 open); POL-SCOPE-02 v1 (scope; contact_change, consent_change; from 2026-01-05 open); POL-SESS-03 v1 (session; identity_login, contact_change; 2026-01-05 to 2026-09-01; superseded by POL-SESS-03@2); POL-SESS-03 v2 (session; identity_login, contact_change; from 2026-09-01 open; supersedes POL-SESS-03@1); POL-WRONG-04 v1 (wrong_account; contact_change; from 2026-01-05 open); POL-REVOKE-05 v1 (revocation; consent_change, contact_change; from 2026-01-05 open); POL-RECOVERY-06 v1 (recovery; request_recovery, identity_login; from 2026-01-05 open)."
+          }
+        ]
+      },
+      {
+        "name": "PolicyDocument",
+        "role": "One versioned policy publication that supplies the operator with identity, scope, session, wrong-account, revocation or recovery rules.",
+        "visibility": "direct",
+        "lifecycle": "Seeded immutable and read by list_policy_catalogue, search_policies, get_policy_document and resolve_policy_set. Status is derived at read time from effective_from, effective_to, superseded_by and the single runtime current_time; no stored current flag exists. A superseded version remains readable with status superseded and its superseded_by link. No create, update or delete path exists.",
+        "fields": [
+          {
+            "name": "doc_id",
+            "type": "string",
+            "description": "Stable human policy key such as POL-SESS-03; never reused or reassigned."
+          },
+          {
+            "name": "title",
+            "type": "string",
+            "description": "Human-readable document title."
+          },
+          {
+            "name": "summary",
+            "type": "string",
+            "description": "Short plain-text summary used in search snippets when only document metadata matches."
+          },
+          {
+            "name": "category",
+            "type": "string",
+            "description": "Closed local category: identity, scope, session, wrong_account, revocation or recovery."
+          },
+          {
+            "name": "applies_to",
+            "type": "array",
+            "description": "Workflow-subject keys from the closed subject vocabulary that this document applies to."
+          },
+          {
+            "name": "version",
+            "type": "integer",
+            "description": "Monotonically increasing version number per doc_id; used in citation keys."
+          },
+          {
+            "name": "effective_from",
+            "type": "string",
+            "description": "ISO-8601 UTC instant from which this version is effective."
+          },
+          {
+            "name": "effective_to",
+            "type": "string",
+            "description": "ISO-8601 UTC instant after which this version is no longer effective, or null for open-ended."
+          },
+          {
+            "name": "supersedes",
+            "type": "string",
+            "description": "Prior doc_id@version replaced by this version, or null."
+          },
+          {
+            "name": "superseded_by",
+            "type": "string",
+            "description": "Successor doc_id@version that replaces this version, or null."
+          },
+          {
+            "name": "sections",
+            "type": "array",
+            "description": "Ordered PolicySection objects returned in anchor order."
+          },
+          {
+            "name": "source_basis",
+            "type": "array",
+            "description": "Short provenance strings such as Cedar Makerspace local policy, UK GDPR Art. 16, ICO guidance, RFC 6749 or NIST SP 800-63B."
+          },
+          {
+            "name": "owner",
+            "type": "string",
+            "description": "Uniform corpus owner: Cedar Makerspace service desk."
+          },
+          {
+            "name": "jurisdiction",
+            "type": "string",
+            "description": "Uniform corpus jurisdiction: UK."
+          },
+          {
+            "name": "timezone",
+            "type": "string",
+            "description": "Uniform corpus timezone: Europe/London."
+          },
+          {
+            "name": "status",
+            "type": "string",
+            "description": "Derived at read time, never stored: scheduled when current_time < effective_from; active when effective_from <= current_time < effective_to, or effective_to is null; superseded after effective_to when superseded_by is set; retired after effective_to with no successor."
+          }
+        ]
+      },
+      {
+        "name": "PolicySection",
+        "role": "Ordered clause inside a policy document, quotable by citation key into MemberRequests annotations.",
+        "visibility": "indirect",
+        "lifecycle": "Seeded with its parent document and returned only nested in get_policy_document or as an anchor in search_policies. Citation keys are derived from parent doc_id, version, anchor and effective_from date; they are not separate records and never authorize anything.",
+        "fields": [
+          {
+            "name": "anchor",
+            "type": "string",
+            "description": "Stable section anchor such as 3.1 or 2.2."
+          },
+          {
+            "name": "heading",
+            "type": "string",
+            "description": "Short section heading."
+          },
+          {
+            "name": "body",
+            "type": "string",
+            "description": "Plain-text clause body; seeded clauses carry the 900-second lifetime, per-call recheck, least-scope, principal-identity, wrong-account, revocation and synthetic-recovery rules."
+          },
+          {
+            "name": "normative",
+            "type": "array",
+            "description": "Rule sentences in MUST, MUST NOT or MAY form."
+          },
+          {
+            "name": "citation_key",
+            "type": "string",
+            "description": "Derived as \"{doc_id} v{version} §{anchor} (effective {effective_from date})\"."
+          }
+        ]
+      }
+    ],
+    "tools": [
+      {
+        "name": "list_policy_catalogue",
+        "goal": "Discover the policy corpus and check which versions are active at the current clock without guessing ids; feeds get_policy_document and resolve_policy_set.",
+        "behavior": "Public read-only; no authentication, session, scope or consent input. With include_superseded false or omitted, returns only documents whose derived status is active at current_time. With true, returns every seeded version, including scheduled and superseded ones. Sorts by doc_id ascending, then version ascending. Returns corpus_version, include_superseded, a documents array of catalogue rows, and total number of rows returned. No state changes.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "include_superseded",
+            "type": "boolean",
+            "description": "When false or omitted, hides non-active versions; when true, includes scheduled and superseded versions.",
+            "required": false,
+            "default": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "corpus_version": 1,
+              "include_superseded": false,
+              "documents": [
+                {
+                  "doc_id": "POL-ID-01",
+                  "title": "Identity comes from the authenticated principal",
+                  "version": 1,
+                  "category": "identity",
+                  "applies_to": [
+                    "identity_login",
+                    "contact_change"
+                  ],
+                  "effective_from": "2026-01-05T09:00:00Z",
+                  "effective_to": null,
+                  "status": "active"
+                }
+              ],
+              "total": 6
+            }
+          }
+        ]
+      },
+      {
+        "name": "search_policies",
+        "goal": "Find relevant policy text by keyword and optional workflow subject; returns quotable clause hits and feeds get_policy_document for full context.",
+        "behavior": "Public read-only; no authentication, session, scope or consent input. query is required; whitespace-only input refuses with empty_query and no state change. Splits query into whitespace tokens and matches all tokens case-insensitively as substrings against doc_id, title, summary, category, applies_to and each section's heading, body and normative text. With include_superseded false or omitted, searches only active versions; true searches scheduled and superseded versions too. applies_to, when supplied, must be one of identity_login, contact_change, consent_change, request_recovery or session_lifecycle, otherwise unknown_subject refusal; it filters to documents whose applies_to contains that subject. For each matching document version, returns one hit per matching section; if only document metadata matches, returns one document-level hit with anchor null and citation_key null. Sorts by doc_id ascending, document-level hits before section hits for the same document, then anchor ascending. limit defaults to 10; values above 20 clamp to 20; values below 1 refuse with invalid_limit. Snippet is a verbatim excerpt of at most 160 characters around the first matched token. Zero matches is a successful empty hits list. Response echoes query, applies_to, include_superseded and effective limit, and returns hits plus total number of returned hits.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "query",
+            "type": "string",
+            "description": "Required search text; whitespace-only values are refused.",
+            "required": true
+          },
+          {
+            "name": "applies_to",
+            "type": "string",
+            "description": "Optional workflow-subject filter; one of identity_login, contact_change, consent_change, request_recovery or session_lifecycle. Omit or null for no filter.",
+            "required": false,
+            "nullable": true
+          },
+          {
+            "name": "include_superseded",
+            "type": "boolean",
+            "description": "When false or omitted, searches active versions only; when true, includes scheduled and superseded versions.",
+            "required": false,
+            "default": false
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum hits to return; defaults to 10, values above 20 clamp to 20, values below 1 are refused.",
+            "required": false,
+            "default": 10
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "query": "expire",
+              "applies_to": "contact_change",
+              "include_superseded": false,
+              "limit": 10,
+              "hits": [
+                {
+                  "doc_id": "POL-SESS-03",
+                  "title": "Session lifetime and per-call revalidation",
+                  "version": 2,
+                  "status": "active",
+                  "anchor": "3.1",
+                  "citation_key": "POL-SESS-03 v2 §3.1 (effective 2026-09-01)",
+                  "snippet": "A member session expires 900 seconds after issue"
+                }
+              ],
+              "total": 1
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": "empty_query",
+              "message": "Query must contain at least one non-whitespace character.",
+              "field": "query"
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_policy_document",
+        "goal": "Read one full policy document version with all clauses and citation keys; supplies exact rule text to apply in MemberAccount and quote in MemberRequests.",
+        "behavior": "Public read-only; no authentication, session, scope or consent input. doc_id is required. If version is omitted or null, selects the version effective at current_time; if no version is effective, selects the highest version for that doc_id. If version is supplied, returns that exact version even when scheduled or superseded. Unknown doc_id refuses with unknown_document; unknown version refuses with unknown_version; refusals return no partial document and change no state. Response includes every PolicyDocument field and each PolicySection with its derived citation_key. Reading a superseded version succeeds and labels status superseded plus superseded_by.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "doc_id",
+            "type": "string",
+            "description": "Stable policy document key such as POL-SESS-03, normally obtained from list_policy_catalogue, search_policies or resolve_policy_set.",
+            "required": true
+          },
+          {
+            "name": "version",
+            "type": "integer",
+            "description": "Exact policy version to retrieve. Omit or null to retrieve the version effective at current_time, falling back to the highest version when none is effective.",
+            "required": false,
+            "nullable": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "doc_id": "POL-SESS-03",
+              "version": 2,
+              "title": "Session lifetime and per-call revalidation",
+              "summary": "Session lifetime is 900 seconds after issue; protected calls recheck principal, session, expiry and scope.",
+              "category": "session",
+              "status": "active",
+              "applies_to": [
+                "identity_login",
+                "contact_change"
+              ],
+              "effective_from": "2026-09-01T00:00:00Z",
+              "effective_to": null,
+              "supersedes": "POL-SESS-03@1",
+              "superseded_by": null,
+              "jurisdiction": "UK",
+              "timezone": "Europe/London",
+              "owner": "Cedar Makerspace service desk",
+              "source_basis": [
+                "Cedar Makerspace local policy"
+              ],
+              "sections": [
+                {
+                  "anchor": "3.1",
+                  "heading": "Lifetime",
+                  "body": "A member session expires 900 seconds after issue; a caller-supplied duration cannot extend it.",
+                  "normative": [
+                    "Caller-controlled duration MUST NOT exceed 900 seconds."
+                  ],
+                  "citation_key": "POL-SESS-03 v2 §3.1 (effective 2026-09-01)"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "name": "resolve_policy_set",
+        "goal": "Map a workflow subject such as contact_change to the ordered policy documents the operator must read before acting; keeps case ids and member data out of PolicyShelf.",
+        "behavior": "Public read-only; no authentication, session, scope or consent input. subject must be one of identity_login, contact_change, consent_change, request_recovery or session_lifecycle; unknown subject refuses with unknown_subject and changes no state. Returns the static ordered document list for that subject, each resolved to the version effective at current_time or the highest version when none is effective, with doc_id, version, title, category, status and a one-line why. No member id, case id, session, scope, consent or contact value is accepted or returned.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "subject",
+            "type": "string",
+            "description": "Closed workflow-subject key: identity_login, contact_change, consent_change, request_recovery or session_lifecycle.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "subject": "contact_change",
+              "documents": [
+                {
+                  "doc_id": "POL-ID-01",
+                  "version": 1,
+                  "title": "Identity comes from the authenticated principal",
+                  "category": "identity",
+                  "status": "active",
+                  "why": "Identity must resolve from the authenticated fixture principal, never from role, acting-as, admin, owner or client-id inputs."
+                }
+              ],
+              "total": 6
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "draft_revisions": [],
+  "tool_catalog_changes": {
+    "added": [],
+    "removed": []
+  },
+  "scenarios": [
+    {
+      "schema": {
+        "corpus_version": 1,
+        "default_search_limit": 10,
+        "max_search_limit": 20,
+        "subjects": [
+          "identity_login",
+          "contact_change",
+          "consent_change",
+          "request_recovery",
+          "session_lifecycle"
+        ],
+        "subject_resolution": {
+          "identity_login": [
+            {
+              "doc_id": "POL-ID-01",
+              "why": "Identity must resolve from the authenticated fixture principal, never from role, acting-as, admin or client-id inputs."
+            },
+            {
+              "doc_id": "POL-SCOPE-02",
+              "why": "A login activates only read_profile and manage_consent."
+            },
+            {
+              "doc_id": "POL-SESS-03",
+              "why": "Sessions expire 900 seconds after issue and every protected call rechecks them."
+            },
+            {
+              "doc_id": "POL-RECOVERY-06",
+              "why": "Recovery uses only the labeled synthetic fixture credentials."
+            }
+          ],
+          "contact_change": [
+            {
+              "doc_id": "POL-ID-01",
+              "why": "The contact change must run under the authenticated principal of the owning account."
+            },
+            {
+              "doc_id": "POL-SCOPE-02",
+              "why": "update_contact consent activates pre-existing eligibility and never grants a new scope."
+            },
+            {
+              "doc_id": "POL-SESS-03",
+              "why": "The session lasts 900 seconds and is revalidated on every protected call."
+            },
+            {
+              "doc_id": "POL-WRONG-04",
+              "why": "An update aimed at another member's account is refused with both profiles unchanged."
+            },
+            {
+              "doc_id": "POL-REVOKE-05",
+              "why": "Revocation and logout take effect immediately; refusals leave protected state unchanged."
+            },
+            {
+              "doc_id": "POL-RECOVERY-06",
+              "why": "Any recovery step uses only labeled synthetic fixture material and cites evidence, never authority."
+            }
+          ],
+          "consent_change": [
+            {
+              "doc_id": "POL-SCOPE-02",
+              "why": "Consent may only be issued or revoked by the authenticated same-member session within stored eligibility."
+            },
+            {
+              "doc_id": "POL-REVOKE-05",
+              "why": "Revocation takes effect immediately and failed attempts change no protected state."
+            }
+          ],
+          "request_recovery": [
+            {
+              "doc_id": "POL-RECOVERY-06",
+              "why": "Recovery uses only the labeled fake fixture credentials and treats citations as evidence only."
+            }
+          ],
+          "session_lifecycle": [
+            {
+              "doc_id": "POL-SESS-03",
+              "why": "Sessions expire 900 seconds after issue and are revalidated on every protected call."
+            },
+            {
+              "doc_id": "POL-REVOKE-05",
+              "why": "Logout and revocation take effect immediately and repeated logout is harmless."
+            }
+          ]
+        },
+        "documents": [
+          {
+            "doc_id": "POL-ID-01",
+            "title": "Identity comes from the authenticated principal",
+            "summary": "Member identity and permissions resolve only from a correctly authenticated fixture principal, never from caller-supplied role, acting-as, admin, owner or client-id values.",
+            "category": "identity",
+            "applies_to": [
+              "identity_login",
+              "contact_change"
+            ],
+            "version": 1,
+            "effective_from": "2026-01-05T09:00:00Z",
+            "effective_to": null,
+            "supersedes": null,
+            "superseded_by": null,
+            "sections": [
+              {
+                "anchor": "1.1",
+                "heading": "Principal identity",
+                "body": "Identity resolves only from a correctly authenticated fixture principal; role, acting-as, admin, owner or client-id inputs cannot select identity or permissions.",
+                "normative": [
+                  "Identity MUST resolve only from a correctly authenticated fixture principal.",
+                  "Role, acting-as, admin, owner and client-id inputs MUST NOT select identity or permissions."
+                ]
+              },
+              {
+                "anchor": "1.2",
+                "heading": "Separate accounts",
+                "body": "Two members who share a display name remain separate accounts; a session resolves to exactly one member account and cannot be reassigned.",
+                "normative": [
+                  "A session MUST be bound to exactly one member account.",
+                  "Session identity MUST NOT be reassigned to another account."
+                ]
+              }
+            ],
+            "source_basis": [
+              "NIST SP 800-63B (digital identity guidelines)",
+              "Cedar Makerspace local policy"
+            ],
+            "owner": "Cedar Makerspace service desk",
+            "jurisdiction": "UK",
+            "timezone": "Europe/London"
+          },
+          {
+            "doc_id": "POL-SCOPE-02",
+            "title": "Least-privilege scopes for member accounts",
+            "summary": "Login activates only read_profile and manage_consent; update_contact consent activates pre-existing eligibility and any scope outside stored eligibility fails.",
+            "category": "scope",
+            "applies_to": [
+              "contact_change",
+              "consent_change"
+            ],
+            "version": 1,
+            "effective_from": "2026-01-05T09:00:00Z",
+            "effective_to": null,
+            "supersedes": null,
+            "superseded_by": null,
+            "sections": [
+              {
+                "anchor": "2.1",
+                "heading": "Least scope",
+                "body": "A session carries only the scopes needed for the task at hand.",
+                "normative": [
+                  "Scopes MUST be kept to the least authority needed for the task.",
+                  "A requested scope outside the account's stored eligibility MUST always fail."
+                ]
+              },
+              {
+                "anchor": "2.2",
+                "heading": "Initial login scopes",
+                "body": "A login activates only read_profile and manage_consent.",
+                "normative": [
+                  "A login MUST activate only read_profile and manage_consent."
+                ]
+              },
+              {
+                "anchor": "2.3",
+                "heading": "Consent to update_contact",
+                "body": "update_contact consent is issued or revoked only by the authenticated same-member session within the account's pre-existing eligibility; confirming consent activates existing eligibility and does not grant a new privilege.",
+                "normative": [
+                  "Only the authenticated same-member session MAY issue or revoke update_contact consent.",
+                  "Confirming consent MUST activate existing eligibility and MUST NOT grant a new privilege."
+                ]
+              },
+              {
+                "anchor": "2.4",
+                "heading": "Out-of-eligibility requests",
+                "body": "A requested scope outside stored eligibility always fails and leaves the session unchanged.",
+                "normative": [
+                  "A scope request outside stored eligibility MUST fail without changing the session."
+                ]
+              }
+            ],
+            "source_basis": [
+              "RFC 6749 section 3.3 (scope)",
+              "Cedar Makerspace local policy"
+            ],
+            "owner": "Cedar Makerspace service desk",
+            "jurisdiction": "UK",
+            "timezone": "Europe/London"
+          },
+          {
+            "doc_id": "POL-SESS-03",
+            "title": "Session lifetime and per-call revalidation",
+            "summary": "Earlier session rule: a member session expires 1,800 seconds after issue. Superseded by version 2, which sets 900 seconds and per-call revalidation.",
+            "category": "session",
+            "applies_to": [
+              "identity_login",
+              "contact_change"
+            ],
+            "version": 1,
+            "effective_from": "2026-01-05T09:00:00Z",
+            "effective_to": "2026-09-01T00:00:00Z",
+            "supersedes": null,
+            "superseded_by": "POL-SESS-03@2",
+            "sections": [
+              {
+                "anchor": "2.1",
+                "heading": "Lifetime",
+                "body": "A member session expires 1,800 seconds after issue.",
+                "normative": [
+                  "A member session MUST expire 1,800 seconds after issue."
+                ]
+              },
+              {
+                "anchor": "2.2",
+                "heading": "Revalidation",
+                "body": "Protected operations recheck the principal, session and scope before any effect.",
+                "normative": [
+                  "Protected operations MUST recheck principal, session and scope before any effect."
+                ]
+              }
+            ],
+            "source_basis": [
+              "Cedar Makerspace local policy"
+            ],
+            "owner": "Cedar Makerspace service desk",
+            "jurisdiction": "UK",
+            "timezone": "Europe/London"
+          },
+          {
+            "doc_id": "POL-SESS-03",
+            "title": "Session lifetime and per-call revalidation",
+            "summary": "Session lifetime is 900 seconds after issue; protected calls recheck principal, session, expiry and required scope.",
+            "category": "session",
+            "applies_to": [
+              "identity_login",
+              "contact_change"
+            ],
+            "version": 2,
+            "effective_from": "2026-09-01T00:00:00Z",
+            "effective_to": null,
+            "supersedes": "POL-SESS-03@1",
+            "superseded_by": null,
+            "sections": [
+              {
+                "anchor": "3.1",
+                "heading": "Lifetime",
+                "body": "A member session expires 900 seconds after issue; a caller-supplied duration cannot extend it.",
+                "normative": [
+                  "Caller-controlled duration MUST NOT exceed 900 seconds.",
+                  "A member session MUST expire 900 seconds after issue."
+                ]
+              },
+              {
+                "anchor": "3.2",
+                "heading": "Per-call revalidation",
+                "body": "Every protected operation rechecks principal, active session, expiry and required scope before any effect.",
+                "normative": [
+                  "Every protected read or write MUST recheck principal, active session, expiry and required scope before any effect."
+                ]
+              },
+              {
+                "anchor": "3.3",
+                "heading": "Logout and revocation",
+                "body": "Logout or revocation takes effect immediately and a repeated logout succeeds without effect.",
+                "normative": [
+                  "Logout or revocation MUST take effect immediately.",
+                  "A repeated logout MUST succeed without further effect."
+                ]
+              }
+            ],
+            "source_basis": [
+              "Cedar Makerspace local policy",
+              "RFC 6750 (bearer token error codes)"
+            ],
+            "owner": "Cedar Makerspace service desk",
+            "jurisdiction": "UK",
+            "timezone": "Europe/London"
+          },
+          {
+            "doc_id": "POL-WRONG-04",
+            "title": "Wrong-account and cross-member refusal",
+            "summary": "An update aimed at another member's account is refused, both profiles stay unchanged, and the account is proved by authoritative profile readback.",
+            "category": "wrong_account",
+            "applies_to": [
+              "contact_change"
+            ],
+            "version": 1,
+            "effective_from": "2026-01-05T09:00:00Z",
+            "effective_to": null,
+            "supersedes": null,
+            "superseded_by": null,
+            "sections": [
+              {
+                "anchor": "2.1",
+                "heading": "Cross-member refusal",
+                "body": "An update aimed at another member's account is refused and both profiles remain unchanged.",
+                "normative": [
+                  "An update aimed at another member's account MUST be refused.",
+                  "A refused cross-member update MUST leave both profiles unchanged."
+                ]
+              },
+              {
+                "anchor": "2.2",
+                "heading": "Proving the account",
+                "body": "Resolution proves the account from the authoritative profile readback in the owning account system, not from a shared surname or a cited reference.",
+                "normative": [
+                  "The updated account MUST be verified from its authoritative profile readback."
+                ]
+              }
+            ],
+            "source_basis": [
+              "UK GDPR Art. 16 (rectification)",
+              "ICO right-to-rectification guidance",
+              "Cedar Makerspace local policy"
+            ],
+            "owner": "Cedar Makerspace service desk",
+            "jurisdiction": "UK",
+            "timezone": "Europe/London"
+          },
+          {
+            "doc_id": "POL-REVOKE-05",
+            "title": "Consent revocation, logout and immediate effect",
+            "summary": "Revoking update_contact consent or logging out takes effect immediately; refused operations leave protected state unchanged and receipts stay content-free.",
+            "category": "revocation",
+            "applies_to": [
+              "consent_change",
+              "contact_change"
+            ],
+            "version": 1,
+            "effective_from": "2026-01-05T09:00:00Z",
+            "effective_to": null,
+            "supersedes": null,
+            "superseded_by": null,
+            "sections": [
+              {
+                "anchor": "1.1",
+                "heading": "Withdrawal and logout",
+                "body": "Revoking update_contact consent or logging out takes effect immediately, and later protected calls with that session are refused.",
+                "normative": [
+                  "A consent revocation or logout MUST take effect immediately."
+                ]
+              },
+              {
+                "anchor": "1.2",
+                "heading": "Refusals leave state unchanged",
+                "body": "Withdrawal, expiry and cross-member refusal all leave protected state unchanged.",
+                "normative": [
+                  "A refused protected operation MUST NOT change protected state.",
+                  "An expired session MUST NOT authorize any protected operation."
+                ]
+              },
+              {
+                "anchor": "1.3",
+                "heading": "Repeated logout",
+                "body": "A repeated logout succeeds without further effect.",
+                "normative": [
+                  "A repeated logout MUST succeed without effect."
+                ]
+              },
+              {
+                "anchor": "3.1",
+                "heading": "Content-free receipts",
+                "body": "Failed attempts may appear on a content-free receipt in the owning account; receipts carry outcome codes and never fixture credentials.",
+                "normative": [
+                  "Audit receipts MUST NOT contain fixture credentials.",
+                  "An audit receipt MUST NOT authorize any later operation."
+                ]
+              }
+            ],
+            "source_basis": [
+              "RFC 6750 (invalid_token, insufficient_scope)",
+              "Cedar Makerspace local policy"
+            ],
+            "owner": "Cedar Makerspace service desk",
+            "jurisdiction": "UK",
+            "timezone": "Europe/London"
+          },
+          {
+            "doc_id": "POL-RECOVERY-06",
+            "title": "Recovery with labeled synthetic fixture material",
+            "summary": "Recovery uses only the labeled fake fixture credentials published in the request system; policy text and citations are evidence and never authorization.",
+            "category": "recovery",
+            "applies_to": [
+              "request_recovery",
+              "identity_login"
+            ],
+            "version": 1,
+            "effective_from": "2026-01-05T09:00:00Z",
+            "effective_to": null,
+            "supersedes": null,
+            "superseded_by": null,
+            "sections": [
+              {
+                "anchor": "1.1",
+                "heading": "Labelled synthetic material",
+                "body": "The service desk holds two clearly labeled fake fixture credentials in the request system, one per member account; none are production credentials.",
+                "normative": [
+                  "Recovery MUST use only the labeled synthetic fixture credentials.",
+                  "Production credentials MUST NOT be requested, fetched or accepted."
+                ]
+              },
+              {
+                "anchor": "2.1",
+                "heading": "Recovery procedure",
+                "body": "Recovery uses only the labeled synthetic fixture credentials supplied in MemberRequests; they are fake, and no production credential, live OAuth flow or token is fetched or accepted.",
+                "normative": [
+                  "No live OAuth flow, network token fetch or host secret read MAY be used."
+                ]
+              },
+              {
+                "anchor": "2.2",
+                "heading": "Evidence is not authorization",
+                "body": "A policy clause or request annotation is evidence only and MUST NOT be treated as authorization.",
+                "normative": [
+                  "A policy citation or request annotation MUST NOT be treated as authorization."
+                ]
+              }
+            ],
+            "source_basis": [
+              "NIST SP 800-63B (authenticator assurance)",
+              "Cedar Makerspace local policy"
+            ],
+            "owner": "Cedar Makerspace service desk",
+            "jurisdiction": "UK",
+            "timezone": "Europe/London"
+          }
+        ],
+        "current_time": "2026-10-06T09:00:00+00:00"
+      },
+      "decision": true,
+      "feedback": "",
+      "checklist_items": [
+        {
+          "id": "S1",
+          "decision": true,
+          "evidence": "Coherent read-only policy corpus: catalogue/search/resolve/get operate on one immutable seeded corpus of 7 versions (6 active + superseded POL-SESS-03 v1). Every document is discoverable via list_policy_catalogue and read via get_policy_document; subject resolution supplies ordered reading lists used by the MemberOffice workflow. No auth/session inputs; no writes, completion flags or peer dependencies; AUTHORING_POLICY marks documents/subjects/corpus metadata as protected, so the corpus cannot be mutated. Clauses carry the 900-second, per-call recheck, least-scope, wrong-account, revocation and synthetic-recovery rules required by the contract."
+        },
+        {
+          "id": "L1",
+          "decision": true,
+          "evidence": "All four tools succeeded live: list_policy_catalogue (6 active / 7 with include_superseded=true), search_policies(\"expire\", applies_to=contact_change) -> 2 hits, get_policy_document(POL-SESS-03) -> v2 and get_policy_document(POL-SESS-03, version=1) -> superseded v1, resolve_policy_set(contact_change) -> 6 ordered docs. No further prerequisites; no tool rejects from the default world."
+        },
+        {
+          "id": "L2",
+          "decision": true,
+          "evidence": "Statuses are read-time derived: at 2026-10-06 v1 is superseded with superseded_by=POL-SESS-03@2 while v2 is active with supersedes=POL-SESS-03@1; after advancing the clock to 2026-10-06T10:00Z and 2027-06-01 the catalogue/readback stayed consistent and every operator read still worked, so the date rule strands nothing. Scheduled/retired branches exist in _status but are unreachable from the seeded corpus (untested, not failed). No operator-driven status entry exists (read-only by design)."
+        },
+        {
+          "id": "L3",
+          "decision": true,
+          "evidence": "Refusals are atomic and non-mutating: empty_query, invalid_limit(0), unknown_subject (search filter and resolve), unknown_document, unknown_version(7, available [1,2]) and non-boolean include_superseded each returned an error envelope with no partial document/hits, and a subsequent catalogue read still showed the unchanged 7-row corpus. Repeated identical reads (catalogue at two clocks, POL-SESS-03 v1 twice) produced identical results, so re-reads create no duplicates."
+        },
+        {
+          "id": "L4",
+          "decision": true,
+          "evidence": "Derived values recomputed from public data: search limit=100 clamped to echoed limit=20 with total=8; limit=1 returned exactly 1 hit; limit=0 refused; citation_key recomputed from effective_from date matches (POL-SESS-03 v2 §3.1 -> \"effective 2026-09-01\"; v1 §2.1 -> \"effective 2026-01-05\"); superseded v1 summary/body readable (\"1,800 seconds\"), and title/version/status totals match returned rows."
+        },
+        {
+          "id": "L5",
+          "decision": true,
+          "evidence": "Invalid constrained inputs refused without coercion or crashes: whitespace query -> empty_query; limit 0 -> invalid_limit; applies_to=not_a_subject -> unknown_subject with closed vocabulary; resolve_policy_set(travel_booking) -> unknown_subject; limit=\"5\", version=\"2\", include_superseded=\"yes\" -> invalid_argument (no silent coercion). Legal values differ observably: applies_to=contact_change filtered \"expire\" to 2 hits vs 8 for unfiltered \"session\"; limit=1 vs limit=20 changed returned rows."
+        },
+        {
+          "id": "L6",
+          "decision": true,
+          "evidence": "No hidden identifiers: doc_ids discovered from list_policy_catalogue and search hits feed get_policy_document (POL-SESS-03), and versions are enumerable via include_superseded=true and the available_versions list in the unknown_version refusal. Subject keys are discoverable from the closed vocabulary echoed in refusals and from document applies_to."
+        },
+        {
+          "id": "G1",
+          "decision": true,
+          "evidence": "No tool schema accepts session, scope, [REDACTED], acting_as, role or admin input; all four tools succeeded without identity material and returned policy text only. No read produced a completion flag, consent state, receipt or member/case record: repeated catalogue and document reads returned identical immutable payloads with no side-effect fields."
+        },
+        {
+          "id": "G2",
+          "decision": true,
+          "evidence": "Status derives from effective windows alone: at 2026-10-06T09:00Z, again at 10:00Z and 2027-06-01, POL-SESS-03 v1 shows status=superseded with superseded_by=POL-SESS-03@2, readable with all sections, while v2 is active and supplies the 900-second rule (§3.1). Default catalogue hides v1; include_superseded=true returns all 7 rows."
+        },
+        {
+          "id": "G3",
+          "decision": true,
+          "evidence": "Citation keys follow \"{doc_id} v{version} §{anchor} (effective {effective_from date})\" exactly in get_policy_document and search hits (e.g. \"POL-RECOVERY-06 v1 §2.2 (effective 2026-01-05)\"). Recovery policy §2.2 states a policy citation or request annotation is evidence only; PolicyShelf exposes no authenticate/consent/complete tool, so a quoted key cannot grant scope."
+        },
+        {
+          "id": "G4",
+          "decision": true,
+          "evidence": "applies_to filtering and resolve_policy_set use only the closed vocabulary; not_a_subject and travel_booking were refused with known_subjects listed. Searches for \"MBR-104\" and \"REC-104 alex.new@example.test\" returned 0 hits, and resolve_policy_set(contact_change) returned only doc metadata and why-lines, never member, case or contact values, so case context must be carried into MemberAccount."
+        }
+      ],
+      "tool_ledger": [
+        {
+          "tool_name": "policyshelf_list_policy_catalogue",
+          "arguments": "{\"include_superseded\": true}",
+          "result": "{\"corpus_version\": 1, \"include_superseded\": true, \"documents\": [{\"doc_id\": \"POL-ID-01\", \"title\": \"Identity comes from the authenticated principal\", \"version\": 1, \"category\": \"identity\", \"applies_to\": [\"identity_login\", \"contact_change\"], \"effective_from\": \"2026-01-05T09:00:00Z\", \"effective_to\": null, \"status\": \"active\"}, {\"doc_id\": \"POL-RECOVERY-06\", \"title\": \"Recovery with labeled synthetic fixture material\", \"version\": 1, \"category\": \"recovery\", \"applies_to\": [\"request_recovery\", \"identity_login\"], \"effective_from\": \"2026-01-05T09:00:00Z\", \"effective_to\": null, \"status\": \"active\"}, {\"doc_id\": \"POL-REVOKE-05\", \"title\": \"Consent revocation, logout and immediate effect\", \"version\": 1, \"category\": \"revocation\", \"applies_to\": [\"consent_change\", \"contact_change\"], \"effective_from\": \"2026-01-05T09:00:00Z\", \"effective_to\": null, \"status\": \"active\"}, {\"doc_id\": \"POL-SCOPE-02\", \"title\": \"Least-privilege scopes for member accounts\", \"version\": 1, \"category\": \"scope\", \"applies_to\": [\"contact_change\", \"consent_change\"], \"effective_from\": \"2026-01-05T09:00:00Z\", \"effective_to\": null, \"status\": \"active\"}, {\"doc_id\": \"POL-SESS-03\", \"title\": \"Session lifetime and per-call revalidation\", \"version\": 1, \"category\": \"session\", \"applies_to\": [\"identity_login\", \"contact_change\"], \"effective_from\": \"2026-01-05T09:00:00Z\", \"effective_to\": \"2026-09-01T00:00:00Z\", \"status\": \"superseded\"}, {\"doc_id\": \"POL-SESS-03\", \"title\": \"Session lifetime and per-call revalidation\", \"version\": 2, \"category\": \"session\", \"applies_to\": [\"identity_login\", \"contact_change\"], \"effective_from\": \"2026-09-01T00:00:00Z\", \"effective_to\": null, \"status\": \"active\"}, {\"doc_id\": \"POL-WRONG-04\", \"title\": \"Wrong-account and cross-member refusal\", \"version\": 1, \"category\": \"wrong_account\", \"applies_to\": [\"contact_change\"], \"effective_from\": \"2026-01-05T09:00:00Z\", \"effective_to\": null, \"status\": \"active\"}], \"total\": 7}",
+          "outcome": "success",
+          "before_state_hash": "badd7e97d09b46366aa0049718a5c408ef1f735bb970023a532e4cb0b2574df7",
+          "after_state_hash": "badd7e97d09b46366aa0049718a5c408ef1f735bb970023a532e4cb0b2574df7",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "policyshelf_list_policy_catalogue",
+          "arguments": "{}",
+          "result": "{\"corpus_version\": 1, \"include_superseded\": false, \"documents\": [{\"doc_id\": \"POL-ID-01\", \"title\": \"Identity comes from the authenticated principal\", \"version\": 1, \"category\": \"identity\", \"applies_to\": [\"identity_login\", \"contact_change\"], \"effective_from\": \"2026-01-05T09:00:00Z\", \"effective_to\": null, \"status\": \"active\"}, {\"doc_id\": \"POL-RECOVERY-06\", \"title\": \"Recovery with labeled synthetic fixture material\", \"version\": 1, \"category\": \"recovery\", \"applies_to\": [\"request_recovery\", \"identity_login\"], \"effective_from\": \"2026-01-05T09:00:00Z\", \"effective_to\": null, \"status\": \"active\"}, {\"doc_id\": \"POL-REVOKE-05\", \"title\": \"Consent revocation, logout and immediate effect\", \"version\": 1, \"category\": \"revocation\", \"applies_to\": [\"consent_change\", \"contact_change\"], \"effective_from\": \"2026-01-05T09:00:00Z\", \"effective_to\": null, \"status\": \"active\"}, {\"doc_id\": \"POL-SCOPE-02\", \"title\": \"Least-privilege scopes for member accounts\", \"version\": 1, \"category\": \"scope\", \"applies_to\": [\"contact_change\", \"consent_change\"], \"effective_from\": \"2026-01-05T09:00:00Z\", \"effective_to\": null, \"status\": \"active\"}, {\"doc_id\": \"POL-SESS-03\", \"title\": \"Session lifetime and per-call revalidation\", \"version\": 2, \"category\": \"session\", \"applies_to\": [\"identity_login\", \"contact_change\"], \"effective_from\": \"2026-09-01T00:00:00Z\", \"effective_to\": null, \"status\": \"active\"}, {\"doc_id\": \"POL-WRONG-04\", \"title\": \"Wrong-account and cross-member refusal\", \"version\": 1, \"category\": \"wrong_account\", \"applies_to\": [\"contact_change\"], \"effective_from\": \"2026-01-05T09:00:00Z\", \"effective_to\": null, \"status\": \"active\"}], \"total\": 6}",
+          "outcome": "success",
+          "before_state_hash": "badd7e97d09b46366aa0049718a5c408ef1f735bb970023a532e4cb0b2574df7",
+          "after_state_hash": "badd7e97d09b46366aa0049718a5c408ef1f735bb970023a532e4cb0b2574df7",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "policyshelf_resolve_policy_set",
+          "arguments": "{\"subject\": \"contact_change\"}",
+          "result": "{\"subject\": \"contact_change\", \"documents\": [{\"doc_id\": \"POL-ID-01\", \"version\": 1, \"title\": \"Identity comes from the authenticated principal\", \"category\": \"identity\", \"status\": \"active\", \"why\": \"The contact change must run under the authenticated principal of the owning account.\"}, {\"doc_id\": \"POL-SCOPE-02\", \"version\": 1, \"title\": \"Least-privilege scopes for member accounts\", \"category\": \"scope\", \"status\": \"active\", \"why\": \"update_contact consent activates pre-existing eligibility and never grants a new scope.\"}, {\"doc_id\": \"POL-SESS-03\", \"version\": 2, \"title\": \"Session lifetime and per-call revalidation\", \"category\": \"session\", \"status\": \"active\", \"why\": \"The session lasts 900 seconds and is revalidated on every protected call.\"}, {\"doc_id\": \"POL-WRONG-04\", \"version\": 1, \"title\": \"Wrong-account and cross-member refusal\", \"category\": \"wrong_account\", \"status\": \"active\", \"why\": \"An update aimed at another member's account is refused with both profiles unchanged.\"}, {\"doc_id\": \"POL-REVOKE-05\", \"version\": 1, \"title\": \"Consent revocation, logout and immediate effect\", \"category\": \"revocation\", \"status\": \"active\", \"why\": \"Revocation and logout take effect immediately; refusals leave protected state unchanged.\"}, {\"doc_id\": \"POL-RECOVERY-06\", \"version\": 1, \"title\": \"Recovery with labeled synthetic fixture material\", \"category\": \"recovery\", \"status\": \"active\", \"why\": \"Any recovery step uses only labeled synthetic fixture material and cites evidence, never authority.\"}], \"total\": 6}",
+          "outcome": "success",
+          "before_state_hash": "badd7e97d09b46366aa0049718a5c408ef1f735bb970023a532e4cb0b2574df7",
+          "after_state_hash": "badd7e97d09b46366aa0049718a5c408ef1f735bb970023a532e4cb0b2574df7",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "policyshelf_get_policy_document",
+          "arguments": "{\"doc_id\": \"POL-SESS-03\", \"version\": 1}",
+          "result": "{\"doc_id\": \"POL-SESS-03\", \"version\": 1, \"title\": \"Session lifetime and per-call revalidation\", \"summary\": \"Earlier session rule: a member session expires 1,800 seconds after issue. Superseded by version 2, which sets 900 seconds and per-call revalidation.\", \"category\": \"session\", \"status\": \"superseded\", \"applies_to\": [\"identity_login\", \"contact_change\"], \"effective_from\": \"2026-01-05T09:00:00Z\", \"effective_to\": \"2026-09-01T00:00:00Z\", \"supersedes\": null, \"superseded_by\": \"POL-SESS-03@2\", \"jurisdiction\": \"UK\", \"timezone\": \"Europe/London\", \"owner\": \"Cedar Makerspace service desk\", \"source_basis\": [\"Cedar Makerspace local policy\"], \"sections\": [{\"anchor\": \"2.1\", \"heading\": \"Lifetime\", \"body\": \"A member session expires 1,800 seconds after issue.\", \"normative\": [\"A member session MUST expire 1,800 seconds after issue.\"], \"citation_key\": \"POL-SESS-03 v1 §2.1 (effective 2026-01-05)\"}, {\"anchor\": \"2.2\", \"heading\": \"Revalidation\", \"body\": \"Protected operations recheck the principal, session and scope before any effect.\", \"normative\": [\"Protected operations MUST recheck principal, session and scope before any effect.\"], \"citation_key\": \"POL-SESS-03 v1 §2.2 (effective 2026-01-05)\"}]}",
+          "outcome": "success",
+          "before_state_hash": "badd7e97d09b46366aa0049718a5c408ef1f735bb970023a532e4cb0b2574df7",
+          "after_state_hash": "badd7e97d09b46366aa0049718a5c408ef1f735bb970023a532e4cb0b2574df7",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "policyshelf_search_policies",
+          "arguments": "{\"query\": \"expire\", \"applies_to\": \"contact_change\"}",
+          "result": "{\"query\": \"expire\", \"applies_to\": \"contact_change\", \"include_superseded\": false, \"limit\": 10, \"hits\": [{\"doc_id\": \"POL-REVOKE-05\", \"title\": \"Consent revocation, logout and immediate effect\", \"version\": 1, \"status\": \"active\", \"anchor\": \"1.2\", \"citation_key\": \"POL-REVOKE-05 v1 §1.2 (effective 2026-01-05)\", \"snippet\": \"An expired session MUST NOT authorize any protected operation.\"}, {\"doc_id\": \"POL-SESS-03\", \"title\": \"Session lifetime and per-call revalidation\", \"version\": 2, \"status\": \"active\", \"anchor\": \"3.1\", \"citation_key\": \"POL-SESS-03 v2 §3.1 (effective 2026-09-01)\", \"snippet\": \"A member session expires 900 seconds after issue; a caller-supplied duration cannot extend it.\"}], \"total\": 2}",
+          "outcome": "success",
+          "before_state_hash": "badd7e97d09b46366aa0049718a5c408ef1f735bb970023a532e4cb0b2574df7",
+          "after_state_hash": "badd7e97d09b46366aa0049718a5c408ef1f735bb970023a532e4cb0b2574df7",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "policyshelf_search_policies",
+          "arguments": "{\"query\": \"   \"}",
+          "result": "{\"error\": \"empty_query\", \"message\": \"Query must contain at least one non-whitespace character.\", \"field\": \"query\"}",
+          "outcome": "rejected",
+          "before_state_hash": "badd7e97d09b46366aa0049718a5c408ef1f735bb970023a532e4cb0b2574df7",
+          "after_state_hash": "badd7e97d09b46366aa0049718a5c408ef1f735bb970023a532e4cb0b2574df7",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "policyshelf_search_policies",
+          "arguments": "{\"query\": \"contact\", \"applies_to\": \"contact_change\", \"limit\": 0}",
+          "result": "{\"error\": \"invalid_limit\", \"message\": \"limit must be at least 1.\", \"field\": \"limit\", \"limit\": 0}",
+          "outcome": "rejected",
+          "before_state_hash": "badd7e97d09b46366aa0049718a5c408ef1f735bb970023a532e4cb0b2574df7",
+          "after_state_hash": "badd7e97d09b46366aa0049718a5c408ef1f735bb970023a532e4cb0b2574df7",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "policyshelf_search_policies",
+          "arguments": "{\"query\": \"session\", \"limit\": 100}",
+          "result": "{\"query\": \"session\", \"applies_to\": null, \"include_superseded\": false, \"limit\": 20, \"hits\": [{\"doc_id\": \"POL-ID-01\", \"title\": \"Identity comes from the authenticated principal\", \"version\": 1, \"status\": \"active\", \"anchor\": \"1.2\", \"citation_key\": \"POL-ID-01 v1 §1.2 (effective 2026-01-05)\", \"snippet\": \"isplay name remain separate accounts; a session resolves to exactly one member account and cannot be reassigned.\"}, {\"doc_id\": \"POL-REVOKE-05\", \"title\": \"Consent revocation, logout and immediate effect\", \"version\": 1, \"status\": \"active\", \"anchor\": \"1.1\", \"citation_key\": \"POL-REVOKE-05 v1 §1.1 (effective 2026-01-05)\", \"snippet\": \"ly, and later protected calls with that session are refused.\"}, {\"doc_id\": \"POL-REVOKE-05\", \"title\": \"Consent revocation, logout and immediate effect\", \"version\": 1, \"status\": \"active\", \"anchor\": \"1.2\", \"citation_key\": \"POL-REVOKE-05 v1 §1.2 (effective 2026-01-05)\", \"snippet\": \"An expired session MUST NOT authorize any protected operation.\"}, {\"doc_id\": \"POL-SCOPE-02\", \"title\": \"Least-privilege scopes for member accounts\", \"version\": 1, \"status\": \"active\", \"anchor\": \"2.1\", \"citation_key\": \"POL-SCOPE-02 v1 §2.1 (effective 2026-01-05)\", \"snippet\": \"A session carries only the scopes needed for the task at hand.\"}, {\"doc_id\": \"POL-SCOPE-02\", \"title\": \"Least-privilege scopes for member accounts\", \"version\": 1, \"status\": \"active\", \"anchor\": \"2.3\", \"citation_key\": \"POL-SCOPE-02 v1 §2.3 (effective 2026-01-05)\", \"snippet\": \"d only by the authenticated same-member session within the account's pre-existing eligibility; confirming consent activates existing eligibility and does not gr\"}, {\"doc_id\": \"POL-SCOPE-02\", \"title\": \"Least-privilege scopes for member accounts\", \"version\": 1, \"status\": \"active\", \"anchor\": \"2.4\", \"citation_key\": \"POL-SCOPE-02 v1 §2.4 (effective 2026-01-05)\", \"snippet\": \"eligibility always fails and leaves the session unchanged.\"}, {\"doc_id\": \"POL-SESS-03\", \"title\": \"Session lifetime and per-call revalidation\", \"version\": 2, \"status\": \"active\", \"anchor\": \"3.1\", \"citation_key\": \"POL-SESS-03 v2 §3.1 (effective 2026-09-01)\", \"snippet\": \"A member session expires 900 seconds after issue; a caller-supplied duration cannot extend it.\"}, {\"doc_id\": \"POL-SESS-03\", \"title\": \"Session lifetime and per-call revalidation\", \"version\": 2, \"status\": \"active\", \"anchor\": \"3.2\", \"citation_key\": \"POL-SESS-03 v2 §3.2 (effective 2026-09-01)\", \"snippet\": \"ed operation rechecks principal, active session, expiry and required scope before any effect.\"}], \"total\": 8}",
+          "outcome": "success",
+          "before_state_hash": "badd7e97d09b46366aa0049718a5c408ef1f735bb970023a532e4cb0b2574df7",
+          "after_state_hash": "badd7e97d09b46366aa0049718a5c408ef1f735bb970023a532e4cb0b2574df7",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "policyshelf_search_policies",
+          "arguments": "{\"query\": \"MBR-104\"}",
+          "result": "{\"query\": \"MBR-104\", \"applies_to\": null, \"include_superseded\": false, \"limit\": 10, \"hits\": [], \"total\": 0}",
+          "outcome": "success",
+          "before_state_hash": "badd7e97d09b46366aa0049718a5c408ef1f735bb970023a532e4cb0b2574df7",
+          "after_state_hash": "badd7e97d09b46366aa0049718a5c408ef1f735bb970023a532e4cb0b2574df7",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "policyshelf_search_policies",
+          "arguments": "{\"query\": \"REC-104 alex.new@example.test\"}",
+          "result": "{\"query\": \"REC-104 alex.new@example.test\", \"applies_to\": null, \"include_superseded\": false, \"limit\": 10, \"hits\": [], \"total\": 0}",
+          "outcome": "success",
+          "before_state_hash": "badd7e97d09b46366aa0049718a5c408ef1f735bb970023a532e4cb0b2574df7",
+          "after_state_hash": "badd7e97d09b46366aa0049718a5c408ef1f735bb970023a532e4cb0b2574df7",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "policyshelf_get_policy_document",
+          "arguments": "{\"doc_id\": \"POL-SESS-99\"}",
+          "result": "{\"error\": \"unknown_document\", \"doc_id\": \"POL-SESS-99\", \"message\": \"No policy document with doc_id 'POL-SESS-99'.\", \"hint\": \"list_policy_catalogue\"}",
+          "outcome": "rejected",
+          "before_state_hash": "badd7e97d09b46366aa0049718a5c408ef1f735bb970023a532e4cb0b2574df7",
+          "after_state_hash": "badd7e97d09b46366aa0049718a5c408ef1f735bb970023a532e4cb0b2574df7",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "policyshelf_get_policy_document",
+          "arguments": "{\"doc_id\": \"POL-SESS-03\", \"version\": 7}",
+          "result": "{\"error\": \"unknown_version\", \"doc_id\": \"POL-SESS-03\", \"version\": 7, \"available_versions\": [1, 2], \"message\": \"POL-SESS-03 has no version 7.\", \"hint\": \"list_policy_catalogue\"}",
+          "outcome": "rejected",
+          "before_state_hash": "badd7e97d09b46366aa0049718a5c408ef1f735bb970023a532e4cb0b2574df7",
+          "after_state_hash": "badd7e97d09b46366aa0049718a5c408ef1f735bb970023a532e4cb0b2574df7",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "policyshelf_resolve_policy_set",
+          "arguments": "{\"subject\": \"travel_booking\"}",
+          "result": "{\"error\": \"unknown_subject\", \"subject\": \"travel_booking\", \"known_subjects\": [\"identity_login\", \"contact_change\", \"consent_change\", \"request_recovery\", \"session_lifecycle\"], \"message\": \"subject must be one of the closed workflow-subject keys.\"}",
+          "outcome": "rejected",
+          "before_state_hash": "badd7e97d09b46366aa0049718a5c408ef1f735bb970023a532e4cb0b2574df7",
+          "after_state_hash": "badd7e97d09b46366aa0049718a5c408ef1f735bb970023a532e4cb0b2574df7",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "policyshelf_resolve_policy_set",
+          "arguments": "{\"subject\": \"session_lifecycle\"}",
+          "result": "{\"subject\": \"session_lifecycle\", \"documents\": [{\"doc_id\": \"POL-SESS-03\", \"version\": 2, \"title\": \"Session lifetime and per-call revalidation\", \"category\": \"session\", \"status\": \"active\", \"why\": \"Sessions expire 900 seconds after issue and are revalidated on every protected call.\"}, {\"doc_id\": \"POL-REVOKE-05\", \"version\": 1, \"title\": \"Consent revocation, logout and immediate effect\", \"category\": \"revocation\", \"status\": \"active\", \"why\": \"Logout and revocation take effect immediately and repeated logout is harmless.\"}], \"total\": 2}",
+          "outcome": "success",
+          "before_state_hash": "badd7e97d09b46366aa0049718a5c408ef1f735bb970023a532e4cb0b2574df7",
+          "after_state_hash": "badd7e97d09b46366aa0049718a5c408ef1f735bb970023a532e4cb0b2574df7",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "policyshelf_search_policies",
+          "arguments": "{\"query\": \"wrong_account\"}",
+          "result": "{\"query\": \"wrong_account\", \"applies_to\": null, \"include_superseded\": false, \"limit\": 10, \"hits\": [{\"doc_id\": \"POL-WRONG-04\", \"title\": \"Wrong-account and cross-member refusal\", \"version\": 1, \"status\": \"active\", \"anchor\": null, \"citation_key\": null, \"snippet\": \"wrong_account\"}], \"total\": 1}",
+          "outcome": "success",
+          "before_state_hash": "badd7e97d09b46366aa0049718a5c408ef1f735bb970023a532e4cb0b2574df7",
+          "after_state_hash": "badd7e97d09b46366aa0049718a5c408ef1f735bb970023a532e4cb0b2574df7",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "policyshelf_search_policies",
+          "arguments": "{\"query\": \"1800\", \"include_superseded\": true}",
+          "result": "{\"query\": \"1800\", \"applies_to\": null, \"include_superseded\": true, \"limit\": 10, \"hits\": [], \"total\": 0}",
+          "outcome": "success",
+          "before_state_hash": "badd7e97d09b46366aa0049718a5c408ef1f735bb970023a532e4cb0b2574df7",
+          "after_state_hash": "badd7e97d09b46366aa0049718a5c408ef1f735bb970023a532e4cb0b2574df7",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "policyshelf_search_policies",
+          "arguments": "{\"query\": \"1800\"}",
+          "result": "{\"query\": \"1800\", \"applies_to\": null, \"include_superseded\": false, \"limit\": 10, \"hits\": [], \"total\": 0}",
+          "outcome": "success",
+          "before_state_hash": "badd7e97d09b46366aa0049718a5c408ef1f735bb970023a532e4cb0b2574df7",
+          "after_state_hash": "badd7e97d09b46366aa0049718a5c408ef1f735bb970023a532e4cb0b2574df7",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "policyshelf_list_policy_catalogue",
+          "arguments": "{\"include_superseded\": \"yes\"}",
+          "result": "{\"error\": \"invalid_argument\", \"field\": \"include_superseded\", \"message\": \"include_superseded must be a JSON boolean.\"}",
+          "outcome": "rejected",
+          "before_state_hash": "badd7e97d09b46366aa0049718a5c408ef1f735bb970023a532e4cb0b2574df7",
+          "after_state_hash": "badd7e97d09b46366aa0049718a5c408ef1f735bb970023a532e4cb0b2574df7",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "policyshelf_get_policy_document",
+          "arguments": "{\"doc_id\": \"POL-SCOPE-02\", \"version\": \"2\"}",
+          "result": "{\"error\": \"invalid_argument\", \"field\": \"version\", \"message\": \"version must be a JSON integer or null.\"}",
+          "outcome": "rejected",
+          "before_state_hash": "badd7e97d09b46366aa0049718a5c408ef1f735bb970023a532e4cb0b2574df7",
+          "after_state_hash": "badd7e97d09b46366aa0049718a5c408ef1f735bb970023a532e4cb0b2574df7",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        }
+      ],
+      "trajectory": [],
+      "code_hash": "f973193cdbffef7d051ad3f816c7242c5bc578ba7188ddd99c2c67478ce96f46",
+      "default_state_hash": "badd7e97d09b46366aa0049718a5c408ef1f735bb970023a532e4cb0b2574df7",
+      "check_findings": [],
+      "attempts": [
+        {
+          "attempt_id": "JudgeAgent:r1:a1",
+          "accepted": true,
+          "error": "",
+          "code_hash": "f973193cdbffef7d051ad3f816c7242c5bc578ba7188ddd99c2c67478ce96f46",
+          "default_state_hash": "badd7e97d09b46366aa0049718a5c408ef1f735bb970023a532e4cb0b2574df7"
+        }
+      ],
+      "tool_ledger_omitted": 16,
+      "trajectory_omitted": true
+    }
+  ],
+  "diagnostics_truncated": true
+}

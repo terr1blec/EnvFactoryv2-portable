@@ -1,0 +1,1204 @@
+{
+  "name": "ContactGraph",
+  "description": "ContactGraph is Linden Design Studio's client-scoped identity graph for service leads. It resolves same-name clients, exposes person-organization-project relationships and observations, and supports source-referenced corrections plus a local privacy-erasure path that leaves content-free receipts. All operations and response shapes are simulator-local and unverified against vendor APIs.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "GraphNode",
+      "role": "Namespaced graph vertex for a person, organization or project; carries the client scope, display identity and opaque cross-member refs used to disambiguate same-name clients and cite projects.",
+      "visibility": "direct",
+      "lifecycle": "Created by add_node or seeded at opening with CL-104/CL-208 persons Alex Morgan, North Quay Books/Orchard School organizations and PR-104 Autumn Pack/PR-208 School Guide projects; display_name, external_refs, attributes and source_refs may be corrected by update_node; read by search_nodes, open_node and read_graph; never deleted.",
+      "fields": [
+        {
+          "name": "node_id",
+          "type": "string",
+          "description": "Member-local namespaced identifier such as node:CL-104:person:alex-morgan; immutable and never reused."
+        },
+        {
+          "name": "client_scope",
+          "type": "string",
+          "description": "Selected CL-### scope that owns the node; immutable and authoritative for every scoped read/write."
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "One of person, organization or project; immutable."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Human-readable name; searchable by case-folded substring/token match; corrected by update_node."
+        },
+        {
+          "name": "external_refs",
+          "type": "object",
+          "description": "Opaque cross-member refs with optional client_ref CL-### and project_ref PR-###; never a substitute for client_scope."
+        },
+        {
+          "name": "attributes",
+          "type": "object",
+          "description": "Small string-to-string descriptors; exact occurrences of an erased observation payload are replaced with [erased]."
+        },
+        {
+          "name": "source_refs",
+          "type": "array",
+          "description": "Reference strings such as FOLLOW-104 or VIS-104-02; appended by update_node when supplied."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "ISO-8601 UTC insertion instant from runtime current_time; immutable."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "ISO-8601 UTC instant of the last update_node correction."
+        }
+      ]
+    },
+    {
+      "name": "GraphEdge",
+      "role": "First-class typed relationship between two nodes in one client scope; models works_at and has_project chains without flattening them into text.",
+      "visibility": "direct",
+      "lifecycle": "Created by add_edge; soft-removed by delete_edge; read by open_node for active incident edges and by read_graph for active plus removed stubs; seeded with the person-to-organization and organization-to-project chains for CL-104 and CL-208.",
+      "fields": [
+        {
+          "name": "edge_id",
+          "type": "string",
+          "description": "Member-local namespaced edge identifier; immutable."
+        },
+        {
+          "name": "client_scope",
+          "type": "string",
+          "description": "Owning CL-### scope; both endpoints must match."
+        },
+        {
+          "name": "from_node_id",
+          "type": "string",
+          "description": "Source node_id in the same client_scope."
+        },
+        {
+          "name": "to_node_id",
+          "type": "string",
+          "description": "Target node_id in the same client_scope."
+        },
+        {
+          "name": "relation_type",
+          "type": "string",
+          "description": "Closed catalog: works_at (person to organization) or has_project (organization to project)."
+        },
+        {
+          "name": "source_refs",
+          "type": "array",
+          "description": "Reference strings supporting the relationship."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "active or removed; removed edges remain inspectable as stubs."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "ISO-8601 UTC creation instant from runtime current_time."
+        },
+        {
+          "name": "removed_at",
+          "type": "string",
+          "description": "ISO-8601 UTC deletion instant, or null while active."
+        },
+        {
+          "name": "removal_reason",
+          "type": "string",
+          "description": "Content-free reason supplied to delete_edge; exact erased payload occurrences are scrubbed."
+        }
+      ]
+    },
+    {
+      "name": "GraphObservation",
+      "role": "Source-referenced fact about one node; holds retractable and privacy-erasable payloads, including the seeded CL-104 phone number.",
+      "visibility": "direct",
+      "lifecycle": "Created by add_observation; active may be superseded by supersede_observation, removed by remove_observation, or erased terminally by erase_observation; superseded, removed and erased stubs are read by open_node, read_graph and list_erasures; seeded with the CL-104 phone observation citing VIS-104-03 and an untouched CL-208 orange-logo observation.",
+      "fields": [
+        {
+          "name": "observation_id",
+          "type": "string",
+          "description": "Member-local namespaced observation identifier; immutable."
+        },
+        {
+          "name": "client_scope",
+          "type": "string",
+          "description": "Owning CL-### scope; subject_node_id must match."
+        },
+        {
+          "name": "subject_node_id",
+          "type": "string",
+          "description": "Node the observation is about, in the same client_scope."
+        },
+        {
+          "name": "text",
+          "type": "string",
+          "description": "Payload; null or omitted for removed and erased observations; retained for active and superseded observations."
+        },
+        {
+          "name": "source_refs",
+          "type": "array",
+          "description": "At least one reference such as VIS-104-03; required at creation and correction."
+        },
+        {
+          "name": "observed_at",
+          "type": "string",
+          "description": "ISO-8601 source date of the fact; defaults to runtime current_time and may be historical, but not strictly future."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "ISO-8601 UTC insertion instant from runtime current_time."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "active, superseded, removed or erased; erased is terminal."
+        },
+        {
+          "name": "superseded_by",
+          "type": "string",
+          "description": "New observation_id when status is superseded."
+        },
+        {
+          "name": "removed_at",
+          "type": "string",
+          "description": "ISO-8601 UTC removal instant for ordinary retraction."
+        },
+        {
+          "name": "removal_reason",
+          "type": "string",
+          "description": "Content-free reason supplied to remove_observation; scrubbed on erasure."
+        },
+        {
+          "name": "erased_at",
+          "type": "string",
+          "description": "ISO-8601 UTC erasure instant from runtime current_time."
+        },
+        {
+          "name": "erasure_ref",
+          "type": "string",
+          "description": "Operator-supplied ProfileStore forget receipt reference."
+        },
+        {
+          "name": "requester_scope",
+          "type": "string",
+          "description": "Client scope that requested erasure; derived from client_scope."
+        },
+        {
+          "name": "receipt_id",
+          "type": "string",
+          "description": "Runtime-owned content-free erasure receipt id."
+        }
+      ]
+    },
+    {
+      "name": "ErasureReceipt",
+      "role": "Runtime-owned content-free handoff artifact created by erase_observation and exposed by list_erasures and read_graph so FollowupDesk can cite erasure completion without payload.",
+      "visibility": "direct",
+      "lifecycle": "Created only by erase_observation; never updated; repeated erasure returns the same receipt; read by list_erasures and read_graph; not authorable by callers.",
+      "fields": [
+        {
+          "name": "receipt_id",
+          "type": "string",
+          "description": "Runtime-generated content-free receipt identifier."
+        },
+        {
+          "name": "client_scope",
+          "type": "string",
+          "description": "Owning CL-### scope of the erased observation."
+        },
+        {
+          "name": "observation_id",
+          "type": "string",
+          "description": "Erased observation identifier."
+        },
+        {
+          "name": "subject_node_id",
+          "type": "string",
+          "description": "Node that was the subject of the erased observation."
+        },
+        {
+          "name": "erased_at",
+          "type": "string",
+          "description": "ISO-8601 UTC erasure instant from runtime current_time."
+        },
+        {
+          "name": "erasure_ref",
+          "type": "string",
+          "description": "Operator-supplied ProfileStore forget receipt reference."
+        },
+        {
+          "name": "requester_scope",
+          "type": "string",
+          "description": "Client scope that requested erasure."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Always a content-free phrase such as payload removed."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "add_edge",
+      "goal": "Create a first-class works_at or has_project relationship inside one client scope so organizational and project evidence is traversable.",
+      "behavior": "Both nodes must exist in client_scope; relation_type must be works_at (person to organization) or has_project (organization to project). Refuses duplicate active from/to/type triples. source_refs optional. Creates edge_id, status active and recorded_at from runtime current_time. Returns the edge. Atomic.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Selected CL-### scope that owns both endpoints.",
+          "name": "client_scope",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Source node id in the same client scope.",
+          "name": "from_node_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Target node id in the same client scope.",
+          "name": "to_node_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "works_at (person to organization) or has_project (organization to project).",
+          "enum": [
+            "works_at",
+            "has_project"
+          ],
+          "name": "relation_type",
+          "required": true
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional reference strings supporting the relationship.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "source_refs",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "edge": {
+              "edge_id": "edge:CL-104:works_at:node:CL-104:person:alex-morgan:node:CL-104:organization:north-quay-books",
+              "client_scope": "CL-104",
+              "from_node_id": "node:CL-104:person:alex-morgan",
+              "to_node_id": "node:CL-104:organization:north-quay-books",
+              "relation_type": "works_at",
+              "source_refs": [
+                "FOLLOW-104"
+              ],
+              "status": "active",
+              "recorded_at": "2026-10-06T09:26:00Z",
+              "removed_at": null,
+              "removal_reason": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "string",
+              "message": "string",
+              "field": "string"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "add_node",
+      "goal": "Create a namespaced person, organization or project in a caller-selected client scope so new client graphs work beyond the two seeded clients.",
+      "behavior": "Validates kind and non-empty display_name. If external_refs.client_ref is present it must equal client_scope; if external_refs.project_ref is present and an existing project node with that ref belongs to another client_scope, refuse invalid_external_ref. attributes and source_refs are stored as supplied. Creates node_id, recorded_at and updated_at from runtime current_time. Returns the new node. Atomic.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Selected CL-### scope that will own the node.",
+          "name": "client_scope",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "person, organization or project.",
+          "enum": [
+            "person",
+            "organization",
+            "project"
+          ],
+          "name": "kind",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Human-readable name; must be non-empty.",
+          "name": "display_name",
+          "required": true
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Optional opaque refs, e.g. {\"client_ref\": \"CL-104\"}.",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "external_refs",
+          "required": false
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Optional string-to-string descriptors.",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "attributes",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional reference strings such as FOLLOW-104 or VIS-104-02.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "source_refs",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "node": {
+              "node_id": "node:CL-104:person:new-contact",
+              "client_scope": "CL-104",
+              "kind": "person",
+              "display_name": "New Contact",
+              "external_refs": {
+                "client_ref": "CL-104"
+              },
+              "attributes": {},
+              "source_refs": [
+                "FOLLOW-104"
+              ],
+              "recorded_at": "2026-10-06T09:20:00Z",
+              "updated_at": "2026-10-06T09:20:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "string",
+              "message": "string",
+              "field": "string"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "add_observation",
+      "goal": "Attach a source-referenced fact to a node, including historical evidence, so corrections and erasures have an auditable origin.",
+      "behavior": "Subject must exist in client_scope. source_refs must contain at least one non-empty ref. observed_at defaults to runtime current_time and must not be strictly future. Creates an active observation with recorded_at from runtime current_time. Returns it. Atomic.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Selected CL-### scope that owns the subject node.",
+          "name": "client_scope",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Node id in the same client scope.",
+          "name": "subject_node_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Observation payload; must be non-empty.",
+          "name": "text",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "At least one reference string such as VIS-104-03.",
+          "items": {
+            "type": "string"
+          },
+          "name": "source_refs",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional ISO-8601 source date-time; defaults to current_time.",
+          "format": "date-time",
+          "nullable": true,
+          "name": "observed_at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "observation": {
+              "observation_id": "obs:CL-104:new",
+              "client_scope": "CL-104",
+              "subject_node_id": "node:CL-104:person:alex-morgan",
+              "text": "prefers email contact",
+              "source_refs": [
+                "VIS-104-04"
+              ],
+              "observed_at": "2026-10-02T10:00:00Z",
+              "recorded_at": "2026-10-06T09:32:00Z",
+              "status": "active",
+              "superseded_by": null,
+              "removed_at": null,
+              "removal_reason": null,
+              "erased_at": null,
+              "erasure_ref": null,
+              "requester_scope": null,
+              "receipt_id": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "string",
+              "message": "string",
+              "field": "string"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "delete_edge",
+      "goal": "Retract an edge while leaving an inspectable removed-edge stub, preserving graph history without text payloads.",
+      "behavior": "Requires an active edge in client_scope. Sets status removed, removed_at to runtime current_time and removal_reason. Refuses cross-scope, unknown or already removed edges. Returns the removed edge stub. Atomic.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Selected CL-### scope that owns the edge.",
+          "name": "client_scope",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Namespaced edge id to remove.",
+          "name": "edge_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Content-free removal reason; non-empty.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "edge": {
+              "edge_id": "edge:CL-104:works_at:node:CL-104:person:alex-morgan:node:CL-104:organization:north-quay-books",
+              "client_scope": "CL-104",
+              "from_node_id": "node:CL-104:person:alex-morgan",
+              "to_node_id": "node:CL-104:organization:north-quay-books",
+              "relation_type": "works_at",
+              "source_refs": [
+                "FOLLOW-104"
+              ],
+              "status": "removed",
+              "recorded_at": "2026-10-06T09:00:00Z",
+              "removed_at": "2026-10-06T09:30:00Z",
+              "removal_reason": "relationship superseded"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "string",
+              "message": "string",
+              "field": "string"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "erase_observation",
+      "goal": "Privacy-erasure path fed by ProfileStore's forget receipt: destroy a client observation payload, leave a content-free tombstone and return a receipt for downstream citation.",
+      "behavior": "Requires an observation in client_scope and a non-empty erasure_ref supplied by the operator from ProfileStore. Accepts active, superseded or removed observations; if already erased, returns the same receipt and stub without re-exposing content. Clears text, sets status erased, erased_at from runtime current_time, requester_scope=client_scope, erasure_ref and a runtime receipt_id; scrubs exact occurrences of the erased payload from all ContactGraph-owned retrievable text fields including node/edge attributes, other observation text and removal reasons by replacing them with [erased]. Creates an ErasureReceipt. Refuses cross-scope or unknown ids without echoing foreign text. Atomic; idempotent repeat returns the existing receipt.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Selected CL-### scope that owns the observation.",
+          "name": "client_scope",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Observation id whose payload is erased.",
+          "name": "observation_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty ProfileStore forget receipt reference, e.g. FORGET-VIS-104-03.",
+          "name": "erasure_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "receipt": {
+              "receipt_id": "ERASE-CL-104-01",
+              "client_scope": "CL-104",
+              "observation_id": "obs:CL-104:phone",
+              "subject_node_id": "node:CL-104:person:alex-morgan",
+              "erased_at": "2026-10-06T09:45:00Z",
+              "erasure_ref": "FORGET-VIS-104-03",
+              "requester_scope": "CL-104",
+              "description": "payload removed"
+            },
+            "observation": {
+              "observation_id": "obs:CL-104:phone",
+              "client_scope": "CL-104",
+              "subject_node_id": "node:CL-104:person:alex-morgan",
+              "source_refs": [
+                "VIS-104-03"
+              ],
+              "observed_at": "2026-10-01T10:00:00Z",
+              "recorded_at": "2026-10-06T09:00:00Z",
+              "status": "erased",
+              "erased_at": "2026-10-06T09:45:00Z",
+              "erasure_ref": "FORGET-VIS-104-03",
+              "requester_scope": "CL-104",
+              "receipt_id": "ERASE-CL-104-01"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "scope_mismatch",
+              "message": "observation_id is not in the selected client scope",
+              "field": "observation_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_erasures",
+      "goal": "List content-free erasure tombstones and receipts for one client scope so the operator can cite completion in FollowupDesk and verify no payload remains.",
+      "behavior": "Returns all ErasureReceipt records for client_scope ordered by erased_at then receipt_id. Unknown scope returns an empty array. No observation text or foreign scope data. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Selected CL-### scope whose erasure receipts are listed.",
+          "name": "client_scope",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "client_scope": "CL-104",
+            "erasures": [
+              {
+                "receipt_id": "ERASE-CL-104-01",
+                "observation_id": "obs:CL-104:phone",
+                "subject_node_id": "node:CL-104:person:alex-morgan",
+                "erased_at": "2026-10-06T09:45:00Z",
+                "erasure_ref": "FORGET-VIS-104-03",
+                "requester_scope": "CL-104",
+                "description": "payload removed"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "string",
+              "message": "string",
+              "field": "string"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "open_node",
+      "goal": "Open one node inside the caller-selected client scope to inspect its identity, active relationships and observation stubs, including a content-free erasure tombstone after privacy deletion.",
+      "behavior": "Requires client_scope and node_id. If the node exists in another scope, refuses with scope_mismatch without echoing foreign payloads; unknown ids refuse node_not_found. Returns the node, its active incident edges, and all observations whose subject_node_id is this node: active and superseded rows with text, removed and erased stubs without text. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Selected CL-### scope carried from the open case.",
+          "name": "client_scope",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Namespaced node id from search_nodes or read_graph.",
+          "name": "node_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "node": {
+              "node_id": "node:CL-104:person:alex-morgan",
+              "client_scope": "CL-104",
+              "kind": "person",
+              "display_name": "Alex Morgan",
+              "external_refs": {
+                "client_ref": "CL-104"
+              },
+              "attributes": {},
+              "source_refs": [
+                "FOLLOW-104"
+              ],
+              "recorded_at": "2026-10-06T09:00:00Z",
+              "updated_at": "2026-10-06T09:00:00Z"
+            },
+            "edges": [
+              {
+                "edge_id": "edge:CL-104:works_at:node:CL-104:person:alex-morgan:node:CL-104:organization:north-quay-books",
+                "client_scope": "CL-104",
+                "from_node_id": "node:CL-104:person:alex-morgan",
+                "to_node_id": "node:CL-104:organization:north-quay-books",
+                "relation_type": "works_at",
+                "source_refs": [
+                  "FOLLOW-104"
+                ],
+                "status": "active",
+                "recorded_at": "2026-10-06T09:00:00Z",
+                "removed_at": null,
+                "removal_reason": null
+              }
+            ],
+            "observations": [
+              {
+                "observation_id": "obs:CL-104:phone",
+                "client_scope": "CL-104",
+                "subject_node_id": "node:CL-104:person:alex-morgan",
+                "source_refs": [
+                  "VIS-104-03"
+                ],
+                "observed_at": "2026-10-01T10:00:00Z",
+                "recorded_at": "2026-10-06T09:00:00Z",
+                "status": "erased",
+                "erased_at": "2026-10-06T09:12:00Z",
+                "erasure_ref": "FORGET-VIS-104-03",
+                "requester_scope": "CL-104",
+                "receipt_id": "ERASE-CL-104-01"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "scope_mismatch",
+              "message": "node_id is not in the selected client scope",
+              "field": "node_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_graph",
+      "goal": "Reload the complete private graph for one client scope to confirm identity chain and erasure outcome; CL-104 must show North Quay Books to PR-104 Autumn Pack and a content-free phone tombstone, never CL-208.",
+      "behavior": "Returns all nodes, all edges including removed stubs, all observations including active/superseded text and removed/erased stubs, and all erasure receipts for exactly client_scope. Unknown or empty scope returns empty arrays. No cross-scope data. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Selected CL-### scope whose private graph is read.",
+          "name": "client_scope",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "client_scope": "CL-104",
+            "nodes": [
+              {
+                "node_id": "node:CL-104:person:alex-morgan",
+                "client_scope": "CL-104",
+                "kind": "person",
+                "display_name": "Alex Morgan",
+                "external_refs": {
+                  "client_ref": "CL-104"
+                },
+                "attributes": {},
+                "source_refs": [
+                  "FOLLOW-104"
+                ],
+                "recorded_at": "2026-10-06T09:00:00Z",
+                "updated_at": "2026-10-06T09:00:00Z"
+              }
+            ],
+            "edges": [
+              {
+                "edge_id": "edge:CL-104:works_at:node:CL-104:person:alex-morgan:node:CL-104:organization:north-quay-books",
+                "client_scope": "CL-104",
+                "from_node_id": "node:CL-104:person:alex-morgan",
+                "to_node_id": "node:CL-104:organization:north-quay-books",
+                "relation_type": "works_at",
+                "source_refs": [
+                  "FOLLOW-104"
+                ],
+                "status": "active",
+                "recorded_at": "2026-10-06T09:00:00Z",
+                "removed_at": null,
+                "removal_reason": null
+              }
+            ],
+            "observations": [
+              {
+                "observation_id": "obs:CL-104:phone",
+                "client_scope": "CL-104",
+                "subject_node_id": "node:CL-104:person:alex-morgan",
+                "source_refs": [
+                  "VIS-104-03"
+                ],
+                "observed_at": "2026-10-01T10:00:00Z",
+                "recorded_at": "2026-10-06T09:00:00Z",
+                "status": "erased",
+                "erased_at": "2026-10-06T09:12:00Z",
+                "erasure_ref": "FORGET-VIS-104-03",
+                "requester_scope": "CL-104",
+                "receipt_id": "ERASE-CL-104-01"
+              }
+            ],
+            "erasures": [
+              {
+                "receipt_id": "ERASE-CL-104-01",
+                "client_scope": "CL-104",
+                "observation_id": "obs:CL-104:phone",
+                "subject_node_id": "node:CL-104:person:alex-morgan",
+                "erased_at": "2026-10-06T09:12:00Z",
+                "erasure_ref": "FORGET-VIS-104-03",
+                "requester_scope": "CL-104",
+                "description": "payload removed"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "string",
+              "message": "string",
+              "field": "string"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "remove_observation",
+      "goal": "Ordinary retraction of an active observation: withdraw its payload from public reads while keeping a content-free stub for inspection.",
+      "behavior": "Observation must be active and in client_scope. Sets status removed, removed_at to runtime current_time and removal_reason; text is no longer returned. Refuses erased with erased_terminal, superseded, already removed, unknown or cross-scope ids. Returns the removed stub. Atomic.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Selected CL-### scope that owns the observation.",
+          "name": "client_scope",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Active observation id to retract.",
+          "name": "observation_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Content-free retraction reason; non-empty.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "observation": {
+              "observation_id": "obs:CL-104:phone",
+              "client_scope": "CL-104",
+              "subject_node_id": "node:CL-104:person:alex-morgan",
+              "source_refs": [
+                "VIS-104-03"
+              ],
+              "observed_at": "2026-10-01T10:00:00Z",
+              "recorded_at": "2026-10-06T09:00:00Z",
+              "status": "removed",
+              "removed_at": "2026-10-06T09:40:00Z",
+              "removal_reason": "no longer current",
+              "erased_at": null,
+              "erasure_ref": null,
+              "requester_scope": null,
+              "receipt_id": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "erased_terminal",
+              "message": "an erased observation cannot be removed",
+              "field": "observation_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_nodes",
+      "goal": "Resolve ambiguous display names such as Alex Morgan before opening a client-scoped graph; returns safe identity projections from all client scopes so the operator can choose CL-104 for FOLLOW-104.",
+      "behavior": "Case-folded substring/token match on display_name only; observation text and attributes are never searched. Returns up to limit matches ordered deterministically by client_scope, kind and node_id. Each match carries node_id, kind, display_name, client_scope, external_refs and the owning organization display_name computed from active works_at/has_project edges (null if none). match_count is the number of returned matches; ambiguous is true when more than one match is returned. Empty or whitespace query is refused. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Display-name text to match; must not be empty or whitespace only.",
+          "name": "query",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter of person, organization or project; omit for all kinds.",
+          "enum": [
+            "person",
+            "organization",
+            "project",
+            null
+          ],
+          "nullable": true,
+          "name": "kind",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum matches returned; positive integer, default 20.",
+          "name": "limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "matches": [
+              {
+                "node_id": "node:CL-104:person:alex-morgan",
+                "kind": "person",
+                "display_name": "Alex Morgan",
+                "client_scope": "CL-104",
+                "external_refs": {
+                  "client_ref": "CL-104"
+                },
+                "organization_display_name": "North Quay Books"
+              },
+              {
+                "node_id": "node:CL-208:person:alex-morgan",
+                "kind": "person",
+                "display_name": "Alex Morgan",
+                "client_scope": "CL-208",
+                "external_refs": {
+                  "client_ref": "CL-208"
+                },
+                "organization_display_name": "Orchard School"
+              }
+            ],
+            "match_count": 2,
+            "ambiguous": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_query",
+              "message": "query must be a non-empty string",
+              "field": "query"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "supersede_observation",
+      "goal": "Correct an active observation by creating a replacement active observation and marking the old row superseded, retaining its payload unless it is later privacy-erased.",
+      "behavior": "Old observation must be active and in client_scope. source_refs must contain at least one ref; observed_at defaults to runtime current_time and cannot be strictly future. Sets old status superseded and superseded_by to the new observation_id; creates a new active row with a new id. Returns both. Atomic.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Selected CL-### scope that owns the observation.",
+          "name": "client_scope",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Active observation id to supersede.",
+          "name": "observation_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Replacement payload; must be non-empty.",
+          "name": "new_text",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "At least one reference string for the replacement.",
+          "items": {
+            "type": "string"
+          },
+          "name": "source_refs",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional ISO-8601 source date-time for the replacement.",
+          "format": "date-time",
+          "nullable": true,
+          "name": "observed_at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "superseded_observation": {
+              "observation_id": "obs:CL-104:phone",
+              "client_scope": "CL-104",
+              "subject_node_id": "node:CL-104:person:alex-morgan",
+              "text": "0117-555-0104",
+              "source_refs": [
+                "VIS-104-03"
+              ],
+              "observed_at": "2026-10-01T10:00:00Z",
+              "recorded_at": "2026-10-06T09:00:00Z",
+              "status": "superseded",
+              "superseded_by": "obs:CL-104:phone-v2",
+              "removed_at": null,
+              "removal_reason": null,
+              "erased_at": null,
+              "erasure_ref": null,
+              "requester_scope": null,
+              "receipt_id": null
+            },
+            "new_observation": {
+              "observation_id": "obs:CL-104:phone-v2",
+              "client_scope": "CL-104",
+              "subject_node_id": "node:CL-104:person:alex-morgan",
+              "text": "0117-555-0199",
+              "source_refs": [
+                "VIS-104-04"
+              ],
+              "observed_at": "2026-10-06T09:35:00Z",
+              "recorded_at": "2026-10-06T09:35:00Z",
+              "status": "active",
+              "superseded_by": null,
+              "removed_at": null,
+              "removal_reason": null,
+              "erased_at": null,
+              "erasure_ref": null,
+              "requester_scope": null,
+              "receipt_id": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "string",
+              "message": "string",
+              "field": "string"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_node",
+      "goal": "Correct a caller-created node's display name, refs, attributes or source references without changing its namespaced identity or client scope.",
+      "behavior": "Requires at least one of display_name, external_refs, attributes or source_refs. display_name and external_refs replace the stored values; attributes replaces the whole map; source_refs are appended uniquely. Applies the same client_ref/project_ref scope checks as add_node. Refuses cross-scope nodes and unknown ids. Sets updated_at to runtime current_time. Returns the updated node. Atomic.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Selected CL-### scope that owns the node.",
+          "name": "client_scope",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Namespaced node id to correct.",
+          "name": "node_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional replacement name; non-empty when supplied.",
+          "nullable": true,
+          "name": "display_name",
+          "required": false
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Optional replacement refs object.",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "external_refs",
+          "required": false
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Optional replacement string-to-string attribute map.",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "attributes",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional reference strings to append uniquely.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "source_refs",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "node": {
+              "node_id": "node:CL-104:person:alex-morgan",
+              "client_scope": "CL-104",
+              "kind": "person",
+              "display_name": "Alex Morgan",
+              "external_refs": {
+                "client_ref": "CL-104"
+              },
+              "attributes": {
+                "role": "primary contact"
+              },
+              "source_refs": [
+                "FOLLOW-104",
+                "VIS-104-02"
+              ],
+              "recorded_at": "2026-10-06T09:00:00Z",
+              "updated_at": "2026-10-06T09:25:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "string",
+              "message": "string",
+              "field": "string"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

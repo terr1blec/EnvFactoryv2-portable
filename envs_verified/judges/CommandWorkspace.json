@@ -1,0 +1,2218 @@
+{
+  "env_name": "CommandWorkspace",
+  "registered": true,
+  "run_id": "20261214_193645_d49efe96",
+  "outcome": "admitted",
+  "reason": "",
+  "iterations": 2,
+  "judge_rounds": 1,
+  "member_cases_used": 0,
+  "incomplete": false,
+  "code_sha256": "799a5bcc9b7830f8cf850cfd085b711e72349984fddcb3b0473232d577e21b09",
+  "finished_at": "2026-12-14T11:44:26Z",
+  "operation_id": "ececd6dd927547919b579944edfd48f3",
+  "artifact": "/Users/bytedance/Desktop/Workspace/ToolAgent-data/ecosystem_expansion_20261214/DataWorkshop/first_release_reauthor/intake-v2/envs/judges/CommandWorkspace.json",
+  "static_grade": {
+    "status": "unassessed",
+    "reason": "not_run"
+  },
+  "history": {
+    "version": 1,
+    "events": [
+      {
+        "sequence": 1,
+        "kind": "first_release_reauthor",
+        "judge_round": 0,
+        "iteration": 0,
+        "code_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "sketch_sha256": "f202ab62c812ec9cccf2baa01c4f5cb4f199be678a4f6312fa2e794506d2a685",
+        "default_state_sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        "reason": "Explicit maintainer opening redesign; not a same-state repair",
+        "parent_sequence": null,
+        "detail": {
+          "reason": "Explicit maintainer opening redesign; not a same-state repair",
+          "input_manifest": "/Users/bytedance/Desktop/Workspace/ToolAgent-data/ecosystem_expansion_20261214/DataWorkshop/first_release_reauthor/intake-v2/input_manifest.json",
+          "inherited_passes": false,
+          "truncated": false
+        },
+        "truncated": false
+      },
+      {
+        "sequence": 2,
+        "kind": "judge",
+        "judge_round": 1,
+        "iteration": 1,
+        "code_sha256": "799a5bcc9b7830f8cf850cfd085b711e72349984fddcb3b0473232d577e21b09",
+        "sketch_sha256": "604149446fde921e3f5fedbe8e16d50eba6bfea40de6b256517101d910959904",
+        "default_state_sha256": "9c8b351dc12b8c713f7df98464945fa07f93c1265c9e883a08a26ab7813e6efb",
+        "status": "complete",
+        "incomplete": false,
+        "reason": "",
+        "decision": true,
+        "checklist": [
+          {
+            "id": "S1",
+            "decision": true
+          },
+          {
+            "id": "L1",
+            "decision": true
+          },
+          {
+            "id": "L2",
+            "decision": true
+          },
+          {
+            "id": "L3",
+            "decision": true
+          },
+          {
+            "id": "L4",
+            "decision": true
+          },
+          {
+            "id": "L5",
+            "decision": true
+          },
+          {
+            "id": "L6",
+            "decision": true
+          },
+          {
+            "id": "G1",
+            "decision": true
+          },
+          {
+            "id": "G2",
+            "decision": true
+          },
+          {
+            "id": "G3",
+            "decision": true
+          },
+          {
+            "id": "G4",
+            "decision": true
+          }
+        ],
+        "resolutions": [],
+        "detail": {
+          "decision": true,
+          "feedback": "",
+          "checklist_items": [
+            {
+              "id": "S1",
+              "decision": true,
+              "evidence": "One coherent offline console: seeded README/sample/config/work plus a clearly-labelled synthetic Halverson intake bundle (shi[TRUNCATED]"
+            },
+            {
+              "id": "L1",
+              "decision": true,
+              "evidence": "Every exposed tool succeeded from a reachable state: list/change/make dir, read/write/edit/copy/move/remove, find/grep/diff, [TRUNCATED]"
+            },
+            {
+              "id": "L2",
+              "decision": true,
+              "evidence": "Lifecycles safe: run survives input removal (RUN-000009 get_run stale=true, current_sha256=null) and stays quotable; exports [TRUNCATED]"
+            },
+            {
+              "truncated_items": 8
+            }
+          ],
+          "truncated_fields": 8,
+          "truncated": true
+        },
+        "truncated": true
+      }
+    ]
+  },
+  "guidelines": [
+    "Every path-taking tool resolves relative paths against cwd, collapses . and .., and stays at or below /workspace; refusals are atomic, cwd always names an existing directory, moving a directory rewrites the cwd prefix when cwd was inside it, and remove_path refuses /workspace, cwd or any ancestor of cwd.",
+    "File content, size_bytes, line_count, sha256 and revision stay consistent across write_file, edit_file, copy_file and move_file; edit_file is a single atomic exact-literal replacement that refuses ambiguous old_text or a nonmatching expected_sha256, while copy starts a new revision and move preserves the file lineage and digest.",
+    "execute_command records an immutable run over file bytes current at run time, keeps per-stage exit statuses while setting exit_status to the last stage, and read/get evidence stays quotable after repair; later edits or removals never alter the run, get_run marks each input stale by comparing stored and current sha256, and recovery is a new execute_command followed by a new export_file.",
+    "ExportRecord is an immutable snapshot: a new export_file of the same path marks the prior active record superseded while its content stays readable, the handoff block carries exactly case_reference, relative_path, content, content_kind, media_type and source_reference, and exporting never changes Workbench until the operator separately calls Workbench.place_file."
+  ],
+  "draft_sketch": {
+    "name": "CommandWorkspace",
+    "description": "An offline virtual file and command console for Bellwether analysts: create, search, edit, copy, move and remove workspace files, run a documented finite text-processing pipeline over current contents, read recorded run evidence, and export immutable text snapshots for the operator to place into Workbench. It executes no host shell, Python, network call or peer-system mutation.",
+    "domain": "code",
+    "entities": [
+      {
+        "name": "VirtualFile",
+        "role": "A text file in the JSON-backed /workspace hierarchy; its stored bytes are the authoritative input to reads, hashes, edits, diffs, pipelines and exports.",
+        "visibility": "direct",
+        "lifecycle": "Seeded at 2026-07-20T14:00:00+00:00 as README.txt, inputs/sample.csv, config/checks.json and work/checks.json; created by write_file, copy_file and move_file; read by list_directory, read_file, find_files, grep_files, diff_files, execute_command and export_file; corrected by write_file(overwrite=true) or edit_file; relabeled by move_file; deleted by remove_path. Copy starts a new file lineage at revision 1; move preserves content, sha256 and revision.",
+        "fields": [
+          {
+            "name": "path",
+            "type": "string",
+            "description": "Absolute normalized path at or below /workspace; case-sensitive, with no symlinks or host filesystem meaning."
+          },
+          {
+            "name": "name",
+            "type": "string",
+            "description": "Final path segment."
+          },
+          {
+            "name": "parent_path",
+            "type": "string",
+            "description": "Absolute normalized path of the containing VirtualDirectory."
+          },
+          {
+            "name": "content",
+            "type": "string",
+            "description": "Exact UTF-8 text without NUL, stored byte-identically with no newline translation; trailing LF is data."
+          },
+          {
+            "name": "media_type",
+            "type": "string",
+            "description": "One of text/plain, text/csv or application/json; defaults to text/plain on create and is preserved on overwrite when omitted."
+          },
+          {
+            "name": "size_bytes",
+            "type": "integer",
+            "description": "UTF-8 byte length of content."
+          },
+          {
+            "name": "line_count",
+            "type": "integer",
+            "description": "Logical line count: LF terminator count when content ends in LF, otherwise terminators plus one for non-empty content, and 0 for empty content; wc -l and read_file use this definition."
+          },
+          {
+            "name": "sha256",
+            "type": "string",
+            "description": "Lowercase 64-character SHA-256 hex digest over the exact UTF-8 bytes; used by edit_file guards, run input manifests and exports."
+          },
+          {
+            "name": "revision",
+            "type": "integer",
+            "description": "Starts at 1 for a new or copied file and increments on write_file overwrite and edit_file; move preserves the revision."
+          },
+          {
+            "name": "origin",
+            "type": "string",
+            "description": "One of seed, write, edit, copy, move; describes how the file arrived at its current path."
+          },
+          {
+            "name": "created_at",
+            "type": "string",
+            "description": "Runtime current_time when the file was first created at this path or copied; move preserves it."
+          },
+          {
+            "name": "updated_at",
+            "type": "string",
+            "description": "Runtime current_time of the last content or path change."
+          }
+        ]
+      },
+      {
+        "name": "VirtualDirectory",
+        "role": "A directory node in the /workspace hierarchy; directory identity is its normalized path and cwd must always name an existing directory.",
+        "visibility": "direct",
+        "lifecycle": "Seeded as /workspace, /workspace/inputs, /workspace/config and /workspace/work; created by make_directory or as a missing write_file parent; moved by move_file with all descendants; removed by remove_path. Its direct-child counts refresh on file and directory mutations.",
+        "fields": [
+          {
+            "name": "path",
+            "type": "string",
+            "description": "Absolute normalized path at or below /workspace."
+          },
+          {
+            "name": "name",
+            "type": "string",
+            "description": "Final path segment; root has name workspace."
+          },
+          {
+            "name": "parent_path",
+            "type": "string",
+            "description": "Absolute parent directory path; null for /workspace."
+          },
+          {
+            "name": "child_file_count",
+            "type": "integer",
+            "description": "Number of direct VirtualFile children currently in this directory."
+          },
+          {
+            "name": "child_directory_count",
+            "type": "integer",
+            "description": "Number of direct VirtualDirectory children currently in this directory."
+          },
+          {
+            "name": "origin",
+            "type": "string",
+            "description": "One of seed, make_directory, write_file, move."
+          },
+          {
+            "name": "created_at",
+            "type": "string",
+            "description": "Runtime current_time when the directory was created; move preserves it."
+          },
+          {
+            "name": "updated_at",
+            "type": "string",
+            "description": "Runtime current_time of the last path or child mutation."
+          }
+        ]
+      },
+      {
+        "name": "ConsoleState",
+        "role": "The single internal console record holding the logical cwd and the counters that allocate run and export references.",
+        "visibility": "internal",
+        "lifecycle": "Initialized with root_path /workspace, cwd /workspace, next_run_number 1 and next_export_number 1. cwd changes only through change_directory or a move_file prefix rewrite; counters advance inside execute_command and export_file. All timestamps come from runtime current_time and all records survive JSON reload.",
+        "fields": [
+          {
+            "name": "root_path",
+            "type": "string",
+            "description": "Fixed /workspace; every path must remain at or below it."
+          },
+          {
+            "name": "cwd",
+            "type": "string",
+            "description": "Absolute normalized existing directory used as the base for relative paths."
+          },
+          {
+            "name": "next_run_number",
+            "type": "integer",
+            "description": "Next integer used to allocate a run_reference such as RUN-000001; runtime-owned."
+          },
+          {
+            "name": "next_export_number",
+            "type": "integer",
+            "description": "Next integer used to allocate an export_reference such as EXP-000001; runtime-owned."
+          },
+          {
+            "name": "updated_at",
+            "type": "string",
+            "description": "Runtime current_time of the last cwd or counter change."
+          }
+        ]
+      },
+      {
+        "name": "CommandRun",
+        "role": "An immutable record of one finite-interpreter execution over file bytes current at run time, with stage evidence, exit status, stdout, stderr, input digests and error summary.",
+        "visibility": "direct",
+        "lifecycle": "Created only by execute_command. Read by list_runs, get_run and read_run_output. Later file edits or removals never alter it: get_run compares stored input digests with current hashes and marks stale inputs. Recovery is a new execute_command, then a new export_file.",
+        "fields": [
+          {
+            "name": "run_reference",
+            "type": "string",
+            "description": "Public identifier RUN-NNNNNN allocated from ConsoleState.next_run_number."
+          },
+          {
+            "name": "run_number",
+            "type": "integer",
+            "description": "Integer part of the run reference, used for newest-first ordering."
+          },
+          {
+            "name": "case_reference",
+            "type": "string",
+            "description": "Opaque BriefDesk case reference supplied by the operator or null; stored but never validated or reissued here."
+          },
+          {
+            "name": "working_directory",
+            "type": "string",
+            "description": "Absolute cwd in which relative operands were resolved."
+          },
+          {
+            "name": "command_line",
+            "type": "string",
+            "description": "Verbatim command_line supplied by the operator."
+          },
+          {
+            "name": "stages",
+            "type": "array",
+            "description": "Ordered parsed stages; each item has index, utility, options array, operands array, exit_status integer and error_summary string or null."
+          },
+          {
+            "name": "stage_count",
+            "type": "integer",
+            "description": "Number of parsed stages; 0 when the command fails parsing before any stage."
+          },
+          {
+            "name": "status",
+            "type": "string",
+            "description": "succeeded when exit_status is 0, otherwise failed; grep no-match is a legitimate failed domain outcome with exit_status 1."
+          },
+          {
+            "name": "exit_status",
+            "type": "integer",
+            "description": "Last stage exit status for a pipeline, or 2 for a parse failure; one of 0, 1, 2, 127."
+          },
+          {
+            "name": "stdout",
+            "type": "string",
+            "description": "Captured prefix of produced stdout, capped at 64 KiB or 5000 lines."
+          },
+          {
+            "name": "stdout_byte_count",
+            "type": "integer",
+            "description": "UTF-8 byte count of the complete produced stdout before capture truncation."
+          },
+          {
+            "name": "stdout_line_count",
+            "type": "integer",
+            "description": "Logical line count of the complete produced stdout before capture truncation."
+          },
+          {
+            "name": "stdout_sha256",
+            "type": "string",
+            "description": "SHA-256 over the complete produced stdout, even when stdout is truncated."
+          },
+          {
+            "name": "stdout_truncated",
+            "type": "boolean",
+            "description": "True when the stdout capture cap was reached."
+          },
+          {
+            "name": "stderr",
+            "type": "string",
+            "description": "Captured prefix of produced stderr, capped at 64 KiB or 5000 lines."
+          },
+          {
+            "name": "stderr_byte_count",
+            "type": "integer",
+            "description": "UTF-8 byte count of the complete produced stderr before capture truncation."
+          },
+          {
+            "name": "stderr_line_count",
+            "type": "integer",
+            "description": "Logical line count of the complete produced stderr before capture truncation."
+          },
+          {
+            "name": "stderr_sha256",
+            "type": "string",
+            "description": "SHA-256 over the complete produced stderr, even when stderr is truncated."
+          },
+          {
+            "name": "stderr_truncated",
+            "type": "boolean",
+            "description": "True when the stderr capture cap was reached."
+          },
+          {
+            "name": "input_files",
+            "type": "array",
+            "description": "One item per file actually read, sorted by path; each item has path, sha256, size_bytes and line_count at run time."
+          },
+          {
+            "name": "error_summary",
+            "type": "string",
+            "description": "Machine-readable summary such as unknown_command, syntax_error, missing_file, bad_option, column_out_of_range or no_selected_lines; null when the last stage exits 0."
+          },
+          {
+            "name": "recorded_at",
+            "type": "string",
+            "description": "Runtime current_time when the run was recorded."
+          }
+        ]
+      },
+      {
+        "name": "ExportRecord",
+        "role": "An immutable frozen text snapshot and the exact handoff argument set the operator may pass to Workbench.place_file.",
+        "visibility": "direct",
+        "lifecycle": "Created only by export_file new-export mode; read by export_file with export_reference, which creates nothing. A newer export of the same normalized path marks the prior active record superseded while preserving its content. Exporting never changes Workbench.",
+        "fields": [
+          {
+            "name": "export_reference",
+            "type": "string",
+            "description": "Public identifier EXP-NNNNNN allocated from ConsoleState.next_export_number; passed as handoff.source_reference."
+          },
+          {
+            "name": "export_number",
+            "type": "integer",
+            "description": "Integer part of the export reference, used for newest-first ordering."
+          },
+          {
+            "name": "path",
+            "type": "string",
+            "description": "Absolute workspace path that was frozen."
+          },
+          {
+            "name": "content",
+            "type": "string",
+            "description": "Exact frozen text of the file at export time; later file edits do not alter it."
+          },
+          {
+            "name": "sha256",
+            "type": "string",
+            "description": "SHA-256 over the frozen UTF-8 text."
+          },
+          {
+            "name": "size_bytes",
+            "type": "integer",
+            "description": "UTF-8 byte length of the frozen text."
+          },
+          {
+            "name": "line_count",
+            "type": "integer",
+            "description": "Logical line count of the frozen text."
+          },
+          {
+            "name": "revision",
+            "type": "integer",
+            "description": "VirtualFile revision that was current when the snapshot was taken."
+          },
+          {
+            "name": "case_reference",
+            "type": "string",
+            "description": "Opaque BriefDesk case reference supplied by the operator and echoed into handoff.case_reference."
+          },
+          {
+            "name": "suggested_relative_path",
+            "type": "string",
+            "description": "Relative receiving path supplied by the operator or derived from the workspace-relative path; echoed into handoff.relative_path."
+          },
+          {
+            "name": "content_kind",
+            "type": "string",
+            "description": "Opaque receiving-system content-kind string supplied by the operator; not interpreted here."
+          },
+          {
+            "name": "media_type",
+            "type": "string",
+            "description": "Opaque receiving-system media-type string supplied by the operator; not interpreted here."
+          },
+          {
+            "name": "status",
+            "type": "string",
+            "description": "active or superseded."
+          },
+          {
+            "name": "superseded_by_export_reference",
+            "type": "string",
+            "description": "Reference of the newer export of the same path, or null while active."
+          },
+          {
+            "name": "created_at",
+            "type": "string",
+            "description": "Runtime current_time when the snapshot was frozen."
+          }
+        ]
+      }
+    ],
+    "tools": [
+      {
+        "name": "list_directory",
+        "goal": "Show the console's cwd or a named directory, providing pwd and the file/directory metadata needed before reads, searches, diffs and runs.",
+        "behavior": "Normalizes path by resolving relative paths against cwd, collapsing . and .., and accepting only /workspace or a descendant. With no path, uses cwd and returns it as pwd. Lists direct children sorted by name code-point order, including kind, origin, revision, timestamps and, for files, size_bytes, line_count, media_type and sha256; directories include child_file_count and child_directory_count. Refuses invalid_path, path_outside_workspace, path_not_found and not_a_directory. Pure read; cwd is unchanged.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "path",
+            "type": "string",
+            "description": "Absolute or cwd-relative directory path; omitted or empty means cwd. Must resolve inside /workspace.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "pwd": "/workspace",
+              "path": "/workspace/config",
+              "entry_count": 1,
+              "entries": [
+                {
+                  "name": "checks.json",
+                  "path": "/workspace/config/checks.json",
+                  "kind": "file",
+                  "origin": "seed",
+                  "size_bytes": 311,
+                  "line_count": 8,
+                  "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+                  "media_type": "application/json",
+                  "revision": 1,
+                  "created_at": "2026-07-20T14:00:00+00:00",
+                  "updated_at": "2026-07-20T14:00:00+00:00"
+                }
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "not_a_directory",
+                "message": "The path is not a directory.",
+                "field": "path"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "change_directory",
+        "goal": "Set the console cwd to an existing directory using normalized in-workspace paths, so later relative paths resolve from that directory.",
+        "behavior": "Resolves path against current cwd, collapsing . and .. and accepting only /workspace or a descendant. Verifies the target exists and is a directory, then sets ConsoleState.cwd and updated_at. Returns previous_cwd and cwd. Refusal leaves cwd completely unchanged. Refuses invalid_path, path_outside_workspace, path_not_found and not_a_directory.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "path",
+            "type": "string",
+            "description": "Directory to become cwd; absolute or relative to current cwd.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "previous_cwd": "/workspace",
+              "cwd": "/workspace/inputs",
+              "updated_at": "2026-07-20T14:00:00+00:00"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "path_not_found",
+                "message": "The directory does not exist.",
+                "field": "path"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "make_directory",
+        "goal": "Create a directory, normally the case-specific directory under /workspace/cases before imported QueryBench rows are written.",
+        "behavior": "Normalizes path inside /workspace. With parents=true, creates missing ancestors; with parents=false, the parent must already exist. If the target already exists as a directory, returns it with created=false and created_paths=[]. If the target or any required ancestor is a file, refuses path_exists. Atomic: a refusal creates nothing. Refuses invalid_path, path_outside_workspace, path_not_found and path_exists.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "path",
+            "type": "string",
+            "description": "Directory path to create; absolute or relative to cwd.",
+            "required": true
+          },
+          {
+            "name": "parents",
+            "type": "boolean",
+            "description": "Create missing ancestors when true; require the immediate parent when false.",
+            "required": false,
+            "default": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "path": "/workspace/cases/CASE-REF-FROM-BRIEFDESK/inputs",
+              "name": "inputs",
+              "parent_path": "/workspace/cases/CASE-REF-FROM-BRIEFDESK",
+              "origin": "make_directory",
+              "created": true,
+              "created_paths": [
+                "/workspace/cases",
+                "/workspace/cases/CASE-REF-FROM-BRIEFDESK",
+                "/workspace/cases/CASE-REF-FROM-BRIEFDESK/inputs"
+              ],
+              "created_at": "2026-07-20T14:00:00+00:00",
+              "updated_at": "2026-07-20T14:00:00+00:00"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "path_exists",
+                "message": "A file blocks creation at this path.",
+                "field": "path"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "read_file",
+        "goal": "Read a text file by line range and return the whole-file digest needed for exact edits, along with file metadata for evidence.",
+        "behavior": "Normalizes path and verifies it names a file. Selects 1-based lines from start_line through max_lines, preserving LF bytes exactly; sha256, size_bytes and line_count always describe the whole file. start_line greater than line_count returns empty content and lines_returned 0. Refuses invalid_path, path_outside_workspace, path_not_found, not_a_file and invalid_line_range when start_line or max_lines is less than 1. Pure read.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "path",
+            "type": "string",
+            "description": "File path to read; absolute or relative to cwd.",
+            "required": true
+          },
+          {
+            "name": "start_line",
+            "type": "integer",
+            "description": "1-based first line to return.",
+            "required": false,
+            "default": 1
+          },
+          {
+            "name": "max_lines",
+            "type": "integer",
+            "description": "Maximum number of lines to return, capped at 20000.",
+            "required": false,
+            "default": 2000
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "path": "/workspace/inputs/sample.csv",
+              "content": "terminal,reason,dwell_minutes,weight_lb,distance_mi\nDUL,WX,42,18000,120\n",
+              "start_line": 1,
+              "end_line": 2,
+              "lines_returned": 2,
+              "line_count": 6,
+              "size_bytes": 153,
+              "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+              "media_type": "text/csv",
+              "revision": 1,
+              "truncated": true,
+              "updated_at": "2026-07-20T14:00:00+00:00"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "not_a_file",
+                "message": "The path names a directory, not a file.",
+                "field": "path"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "write_file",
+        "goal": "Create a text file from operator-supplied imported data or replace an existing file explicitly, returning the stored content digest and line count.",
+        "behavior": "Normalizes path inside /workspace, creates missing parent directories, and stores UTF-8 content without NUL translation. Content must be at most 256 KiB and 20000 logical lines. Without overwrite, an existing file refuses path_exists; overwrite=true replaces content and increments revision. media_type defaults to text/plain on create and, when omitted on overwrite, preserves the existing type. Refuses invalid_path, path_outside_workspace, path_exists, not_a_file, invalid_content, content_too_large and invalid_media_type. Atomic on every refusal.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "path",
+            "type": "string",
+            "description": "File path to create or replace; absolute or relative to cwd.",
+            "required": true
+          },
+          {
+            "name": "content",
+            "type": "string",
+            "description": "Exact UTF-8 text to store; LF is data and NUL is refused.",
+            "required": true
+          },
+          {
+            "name": "media_type",
+            "type": "string",
+            "description": "One of text/plain, text/csv or application/json.",
+            "required": false,
+            "default": "text/plain"
+          },
+          {
+            "name": "overwrite",
+            "type": "boolean",
+            "description": "Replace an existing file when true; refuse an existing file when false.",
+            "required": false,
+            "default": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "path": "/workspace/inputs/preflight.csv",
+              "name": "preflight.csv",
+              "parent_path": "/workspace/inputs",
+              "media_type": "text/csv",
+              "size_bytes": 22,
+              "line_count": 2,
+              "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+              "revision": 1,
+              "origin": "write",
+              "created_at": "2026-07-20T14:00:00+00:00",
+              "updated_at": "2026-07-20T14:00:00+00:00"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "content_too_large",
+                "message": "Content exceeds the documented file limit.",
+                "field": "content"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "edit_file",
+        "goal": "Correct a known file with one exact literal replacement, guarded by uniqueness and optionally by the current file digest.",
+        "behavior": "Normalizes path and verifies a file. old_text must be non-empty and must occur exactly once unless replace_all=true. If expected_sha256 is supplied it must be a 64-character hex digest equal to the current whole-file sha256. Replaces every occurrence when replace_all=true. New content must stay within 256 KiB and 20000 logical lines. Returns occurrences_replaced and the resulting file metadata. Refuses invalid_path, path_outside_workspace, path_not_found, not_a_file, invalid_old_text, old_text_not_found, old_text_not_unique, invalid_digest, digest_mismatch and content_too_large; nothing is written on refusal.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "path",
+            "type": "string",
+            "description": "File to edit; absolute or relative to cwd.",
+            "required": true
+          },
+          {
+            "name": "old_text",
+            "type": "string",
+            "description": "Exact literal text to find; must be unique unless replace_all is true.",
+            "required": true
+          },
+          {
+            "name": "new_text",
+            "type": "string",
+            "description": "Exact literal replacement; empty string deletes the match.",
+            "required": true
+          },
+          {
+            "name": "expected_sha256",
+            "type": "string",
+            "description": "Optional current whole-file digest from read_file; a mismatch refuses without writing.",
+            "required": false
+          },
+          {
+            "name": "replace_all",
+            "type": "boolean",
+            "description": "Replace every occurrence when true instead of requiring uniqueness.",
+            "required": false,
+            "default": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "path": "/workspace/work/checks.json",
+              "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+              "size_bytes": 300,
+              "line_count": 8,
+              "media_type": "application/json",
+              "revision": 2,
+              "origin": "edit",
+              "occurrences_replaced": 1,
+              "created_at": "2026-07-20T14:00:00+00:00",
+              "updated_at": "2026-07-20T14:00:00+00:00"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "old_text_not_unique",
+                "message": "old_text occurs more than once.",
+                "field": "old_text"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "copy_file",
+        "goal": "Copy one text file to a new path while preserving its exact bytes and digest, without altering the source.",
+        "behavior": "Normalizes both paths inside /workspace. The source must be a file; a directory source refuses unsupported_operation. The destination parent must already exist; the source and destination must differ. Destination may not exist unless overwrite=true; overwrite replaces an existing file and increments that destination revision. A new copy preserves content, media_type and sha256 but starts created_at now and revision 1 with origin copy. Refuses invalid_path, path_outside_workspace, path_not_found, not_a_file, path_exists, unsupported_operation and invalid_copy. Atomic on refusal.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "source_path",
+            "type": "string",
+            "description": "Existing file to copy; absolute or relative to cwd.",
+            "required": true
+          },
+          {
+            "name": "destination_path",
+            "type": "string",
+            "description": "Full new file path, not a directory-into form; parent must exist.",
+            "required": true
+          },
+          {
+            "name": "overwrite",
+            "type": "boolean",
+            "description": "Replace an existing destination file when true.",
+            "required": false,
+            "default": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "path": "/workspace/work/preflight.csv",
+              "name": "preflight.csv",
+              "parent_path": "/workspace/work",
+              "media_type": "text/csv",
+              "size_bytes": 22,
+              "line_count": 2,
+              "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+              "revision": 1,
+              "origin": "copy",
+              "created_at": "2026-07-20T14:00:00+00:00",
+              "updated_at": "2026-07-20T14:00:00+00:00"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "unsupported_operation",
+                "message": "copy_file accepts files only.",
+                "field": "source_path"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "move_file",
+        "goal": "Move a file or directory to a full new path, preserving descendant bytes and digests and keeping cwd valid.",
+        "behavior": "Normalizes source and destination inside /workspace. The destination parent must already exist and the destination must not exist. A source cannot be /workspace, cannot equal the destination, and a directory cannot move into its own descendant. Moving a directory rewrites every descendant path while preserving content, sha256 and revision; every moved item gets origin move and updated_at now. If cwd is the source or inside it, cwd is rewritten to the new prefix. Refuses invalid_path, path_outside_workspace, path_not_found, path_exists, invalid_move and path_protected. Atomic on refusal.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "source_path",
+            "type": "string",
+            "description": "Existing file or directory to move; absolute or relative to cwd.",
+            "required": true
+          },
+          {
+            "name": "destination_path",
+            "type": "string",
+            "description": "Full new path; parent must exist and destination must not exist.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "source_path": "/workspace/inputs/preflight.csv",
+              "path": "/workspace/work/preflight.csv",
+              "kind": "file",
+              "moved_file_count": 1,
+              "moved_directory_count": 0,
+              "cwd": "/workspace",
+              "cwd_changed": false,
+              "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+              "revision": 1,
+              "origin": "move",
+              "updated_at": "2026-07-20T14:00:00+00:00"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "invalid_move",
+                "message": "A directory cannot move into its own descendant.",
+                "field": "destination_path"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "remove_path",
+        "goal": "Remove a file or directory subtree without ever leaving cwd pointing at a deleted directory or deleting the workspace root.",
+        "behavior": "Normalizes path inside /workspace. Always refuses /workspace with path_protected and refuses cwd or any ancestor of cwd with cwd_protected. A non-empty directory requires recursive=true, otherwise refuses directory_not_empty. Recursive removal deletes the whole subtree atomically and returns counts. Existing CommandRun and ExportRecord references remain readable; runs that read removed files become stale in get_run. Refuses invalid_path, path_outside_workspace, path_not_found, directory_not_empty, cwd_protected and path_protected.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "path",
+            "type": "string",
+            "description": "File or directory to remove; absolute or relative to cwd.",
+            "required": true
+          },
+          {
+            "name": "recursive",
+            "type": "boolean",
+            "description": "Remove a non-empty directory and its whole subtree when true.",
+            "required": false,
+            "default": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "path": "/workspace/work/preflight.csv",
+              "kind": "file",
+              "removed": true,
+              "removed_file_count": 1,
+              "removed_directory_count": 0,
+              "cwd": "/workspace"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "cwd_protected",
+                "message": "The current directory or an ancestor cannot be removed.",
+                "field": "path"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "find_files",
+        "goal": "Discover files and directories by path glob, returning stable ordered metadata for searches and exports.",
+        "behavior": "Searches descendants of path, which must be an existing directory and defaults to cwd. pattern is relative to that root; * and ? do not cross /, ** crosses segments, and [abc] classes are supported, with no other metacharacters. kind filters file, directory or any. Results are sorted by absolute path, capped at max_results, with match_count and truncated. Does not include the search root itself. Refuses invalid_path, path_outside_workspace, path_not_found, not_a_directory, invalid_pattern and invalid_limit. Pure read.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "pattern",
+            "type": "string",
+            "description": "Relative glob such as **/*.csv; absolute patterns and .. segments are invalid.",
+            "required": true
+          },
+          {
+            "name": "path",
+            "type": "string",
+            "description": "Directory to search; omitted or empty means cwd.",
+            "required": false
+          },
+          {
+            "name": "kind",
+            "type": "string",
+            "description": "One of file, directory or any.",
+            "required": false,
+            "default": "any"
+          },
+          {
+            "name": "max_results",
+            "type": "integer",
+            "description": "Maximum returned hits, 1 to 200.",
+            "required": false,
+            "default": 200
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "root": "/workspace",
+              "pattern": "**/*.csv",
+              "hits": [
+                {
+                  "path": "/workspace/inputs/sample.csv",
+                  "kind": "file",
+                  "size_bytes": 153,
+                  "line_count": 6,
+                  "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+                }
+              ],
+              "match_count": 1,
+              "returned_count": 1,
+              "truncated": false
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "invalid_pattern",
+                "message": "The glob pattern is not valid.",
+                "field": "pattern"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "grep_files",
+        "goal": "Search current file contents for a literal text pattern and return path, line number, matched text and file digest for preflight evidence.",
+        "behavior": "Searches recursively when path is a directory or searches one file when path is a file; path defaults to cwd. pattern is a literal substring, matched against each logical line. include optionally filters file basenames by glob. ignore_case and invert alter selection. Results are sorted by path then line number, capped at max_results, with total match_count, returned_count, files_searched and truncated. No match is a successful call with match_count 0. Refuses invalid_path, path_outside_workspace, path_not_found, invalid_pattern and invalid_limit. Pure read.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "pattern",
+            "type": "string",
+            "description": "Literal substring to search for; empty matches every line.",
+            "required": true
+          },
+          {
+            "name": "path",
+            "type": "string",
+            "description": "File or directory to search; omitted or empty means cwd.",
+            "required": false
+          },
+          {
+            "name": "ignore_case",
+            "type": "boolean",
+            "description": "Use case-insensitive matching when true.",
+            "required": false,
+            "default": false
+          },
+          {
+            "name": "invert",
+            "type": "boolean",
+            "description": "Select nonmatching lines when true.",
+            "required": false,
+            "default": false
+          },
+          {
+            "name": "include",
+            "type": "string",
+            "description": "Optional basename glob filter such as *.csv.",
+            "required": false
+          },
+          {
+            "name": "max_results",
+            "type": "integer",
+            "description": "Maximum returned matches, 1 to 200.",
+            "required": false,
+            "default": 200
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "root": "/workspace/config",
+              "pattern": "CLQ",
+              "matches": [
+                {
+                  "path": "/workspace/config/checks.json",
+                  "line_number": 2,
+                  "line_text": "  \"expected_terminals\": [\"DUL\", \"SUP\", \"CLQ\"],",
+                  "file_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+                }
+              ],
+              "match_count": 1,
+              "returned_count": 1,
+              "files_searched": 1,
+              "truncated": false
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "path_not_found",
+                "message": "The search path does not exist.",
+                "field": "path"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "diff_files",
+        "goal": "Compare two current files with deterministic unified-style output so an outdated rule can be repaired against the intended rule.",
+        "behavior": "Normalizes both paths and verifies both name files. Produces a unified-style diff with --- and +++ headers without timestamps, @@ hunks and context lines, preserving file order. status is identical or different; exit_status is 0 for identical and 1 for different; added_count and removed_count report changed lines. Both whole-file sha256 values are returned. context_lines must be 0 to 20. Refuses invalid_path, path_outside_workspace, path_not_found, not_a_file and invalid_line_range. Pure read.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "left_path",
+            "type": "string",
+            "description": "First file to compare.",
+            "required": true
+          },
+          {
+            "name": "right_path",
+            "type": "string",
+            "description": "Second file to compare.",
+            "required": true
+          },
+          {
+            "name": "context_lines",
+            "type": "integer",
+            "description": "Unchanged context lines around each hunk, 0 to 20.",
+            "required": false,
+            "default": 3
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "left_path": "/workspace/work/checks.json",
+              "right_path": "/workspace/config/checks.json",
+              "status": "different",
+              "exit_status": 1,
+              "left_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+              "right_sha256": "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789",
+              "added_count": 3,
+              "removed_count": 3,
+              "diff": "--- /workspace/work/checks.json\n+++ /workspace/config/checks.json\n@@ -1,5 +1,5 @@\n-  \"expected_terminals\": [\"DUL\", \"SUP\"],\n-  \"allow_blank_reason\": false,\n-  \"dwell_reporting_unit\": \"minutes\",\n+  \"expected_terminals\": [\"DUL\", \"SUP\", \"CLQ\"],\n+  \"allow_blank_reason\": true,\n+  \"dwell_reporting_unit\": \"hours\",\n"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "not_a_file",
+                "message": "A diff operand is not a file.",
+                "field": "left_path"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "execute_command",
+        "goal": "Run one documented finite text-processing pipeline over current workspace files, recording stdout, stderr, exit status, stage evidence and input digests for preflight.",
+        "behavior": "Parses one pipeline of 1 to 4 stages separated by |. Stages are cat, grep, wc, head, tail, sort, uniq and cut. Whitespace separates tokens; double quotes group spaces; escapes inside quotes are only \" and \\. Options and values are separate tokens, with no combined short flags. Redirection, ;, &&, ||, $, backticks, command substitution, glob expansion, subshells, arithmetic, Python, shell, rm, cd and multiple pipelines are not available. Each stage reads the previous stage's stdout or empty input. Missing file, bad option, syntax error or a text/csv cut -f out-of-range column makes that stage exit 2; an unknown utility exits 127; grep with no selected lines exits 1. A failed stage emits its stderr and empty stdout; later stages still run; pipeline exit_status is the last stage's status. Records immutable CommandRun with stages, per-stage exit codes, current input digests, captured stdout/stderr with full-stream counts and digests, and error_summary. Tool-level refusals (empty command_line, command over 4096 characters, more than 4 stages, or any operand path outside /workspace) record no run. Domain negatives are successful calls returning the failed run record. No host shell, Python, process, import, network or peer mutation.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "command_line",
+            "type": "string",
+            "description": "One documented pipeline, for example cut -d , -f 1,3 inputs/sample.csv | sort -t , -k 2 -n.",
+            "required": true
+          },
+          {
+            "name": "case_reference",
+            "type": "string",
+            "description": "Optional opaque BriefDesk case reference to stamp onto the run; never validated or reissued here.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "run_reference": "RUN-000001",
+              "run_number": 1,
+              "case_reference": "CASE-REF-FROM-BRIEFDESK",
+              "working_directory": "/workspace",
+              "command_line": "cut -d , -f 1,3 inputs/sample.csv | sort -t , -k 2 -n",
+              "stages": [
+                {
+                  "index": 1,
+                  "utility": "cut",
+                  "options": [
+                    "-d",
+                    ",",
+                    "-f",
+                    "1,3"
+                  ],
+                  "operands": [
+                    "inputs/sample.csv"
+                  ],
+                  "exit_status": 0,
+                  "error_summary": null
+                },
+                {
+                  "index": 2,
+                  "utility": "sort",
+                  "options": [
+                    "-t",
+                    ",",
+                    "-k",
+                    "2",
+                    "-n"
+                  ],
+                  "operands": [],
+                  "exit_status": 0,
+                  "error_summary": null
+                }
+              ],
+              "stage_count": 2,
+              "status": "succeeded",
+              "exit_status": 0,
+              "stdout": "terminal,dwell_minutes\nCLQ,27\nDUL,35\nDUL,42\nSUP,58\nSUP,61\n",
+              "stdout_byte_count": 58,
+              "stdout_line_count": 6,
+              "stdout_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+              "stdout_truncated": false,
+              "stderr": "",
+              "stderr_byte_count": 0,
+              "stderr_line_count": 0,
+              "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "stderr_truncated": false,
+              "input_files": [
+                {
+                  "path": "/workspace/inputs/sample.csv",
+                  "sha256": "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789",
+                  "size_bytes": 153,
+                  "line_count": 6
+                }
+              ],
+              "error_summary": null,
+              "recorded_at": "2026-07-20T14:00:00+00:00"
+            }
+          },
+          {
+            "label": "domain_negative",
+            "writes": true,
+            "return": {
+              "run_reference": "RUN-000002",
+              "run_number": 2,
+              "case_reference": "CASE-REF-FROM-BRIEFDESK",
+              "working_directory": "/workspace",
+              "command_line": "python inputs/sample.csv",
+              "stages": [
+                {
+                  "index": 1,
+                  "utility": "python",
+                  "options": [],
+                  "operands": [
+                    "inputs/sample.csv"
+                  ],
+                  "exit_status": 127,
+                  "error_summary": "unknown_command"
+                }
+              ],
+              "stage_count": 1,
+              "status": "failed",
+              "exit_status": 127,
+              "stdout": "",
+              "stdout_byte_count": 0,
+              "stdout_line_count": 0,
+              "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "stdout_truncated": false,
+              "stderr": "stage 1: unsupported command 'python'; see get_command_reference\n",
+              "stderr_byte_count": 62,
+              "stderr_line_count": 1,
+              "stderr_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+              "stderr_truncated": false,
+              "input_files": [],
+              "error_summary": "unknown_command",
+              "recorded_at": "2026-07-20T14:00:00+00:00"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "path_outside_workspace",
+                "message": "An operand resolves outside /workspace; no run was recorded.",
+                "field": "command_line"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "list_runs",
+        "goal": "Discover recorded runs newest-first with optional case, working-directory and status filters for preflight review.",
+        "behavior": "Returns audit summaries sorted by run_number descending. case_reference filters exactly. working_directory is normalized inside /workspace and need not still exist. status filters succeeded or failed. limit is 1 to 100 and offset is non-negative. Each row has run_reference, run_number, case_reference, working_directory, command_line, status, exit_status, stage_count, input_file_count and recorded_at. Returns total, limit, offset and has_more. Refuses invalid_path, path_outside_workspace, invalid_limit and invalid_status. Pure read.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "case_reference",
+            "type": "string",
+            "description": "Optional exact BriefDesk case reference filter.",
+            "required": false
+          },
+          {
+            "name": "working_directory",
+            "type": "string",
+            "description": "Optional absolute or cwd-relative working-directory filter.",
+            "required": false
+          },
+          {
+            "name": "status",
+            "type": "string",
+            "description": "Optional one of succeeded or failed.",
+            "required": false
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Page size from 1 to 100.",
+            "required": false,
+            "default": 20
+          },
+          {
+            "name": "offset",
+            "type": "integer",
+            "description": "Zero-based row offset.",
+            "required": false,
+            "default": 0
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "runs": [
+                {
+                  "run_reference": "RUN-000001",
+                  "run_number": 1,
+                  "case_reference": "CASE-REF-FROM-BRIEFDESK",
+                  "working_directory": "/workspace",
+                  "command_line": "cut -d , -f 1,3 inputs/sample.csv | sort -t , -k 2 -n",
+                  "status": "succeeded",
+                  "exit_status": 0,
+                  "stage_count": 2,
+                  "input_file_count": 1,
+                  "recorded_at": "2026-07-20T14:00:00+00:00"
+                }
+              ],
+              "total": 1,
+              "limit": 20,
+              "offset": 0,
+              "has_more": false
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "invalid_limit",
+                "message": "limit is outside the accepted range.",
+                "field": "limit"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_run",
+        "goal": "Read a run's full immutable evidence record and compare every input file's stored digest with its current digest to expose stale preflight evidence.",
+        "behavior": "Normalizes and looks up run_reference. Returns run metadata, parsed stages with per-stage exit status and error_summary, status, exit_status, stdout/stderr counts, digests and truncation flags, error_summary, recorded_at, and input_files with path, sha256, size_bytes, line_count, current_sha256 and stale. current_sha256 is null and stale true when the file is missing or changed. Does not return stdout/stderr bodies; use read_run_output. Refuses run_not_found. Pure read.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "run_reference",
+            "type": "string",
+            "description": "Run identifier from execute_command or list_runs.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "run_reference": "RUN-000001",
+              "run_number": 1,
+              "case_reference": "CASE-REF-FROM-BRIEFDESK",
+              "working_directory": "/workspace",
+              "command_line": "cut -d , -f 1,3 inputs/sample.csv | sort -t , -k 2 -n",
+              "stages": [
+                {
+                  "index": 1,
+                  "utility": "cut",
+                  "options": [
+                    "-d",
+                    ",",
+                    "-f",
+                    "1,3"
+                  ],
+                  "operands": [
+                    "inputs/sample.csv"
+                  ],
+                  "exit_status": 0,
+                  "error_summary": null
+                },
+                {
+                  "index": 2,
+                  "utility": "sort",
+                  "options": [
+                    "-t",
+                    ",",
+                    "-k",
+                    "2",
+                    "-n"
+                  ],
+                  "operands": [],
+                  "exit_status": 0,
+                  "error_summary": null
+                }
+              ],
+              "stage_count": 2,
+              "status": "succeeded",
+              "exit_status": 0,
+              "stdout_byte_count": 58,
+              "stdout_line_count": 6,
+              "stdout_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+              "stdout_truncated": false,
+              "stderr_byte_count": 0,
+              "stderr_line_count": 0,
+              "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "stderr_truncated": false,
+              "input_files": [
+                {
+                  "path": "/workspace/inputs/sample.csv",
+                  "sha256": "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789",
+                  "size_bytes": 153,
+                  "line_count": 6,
+                  "current_sha256": "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789",
+                  "stale": false
+                }
+              ],
+              "stale_input_count": 0,
+              "error_summary": null,
+              "recorded_at": "2026-07-20T14:00:00+00:00"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "run_not_found",
+                "message": "No run has that reference.",
+                "field": "run_reference"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "read_run_output",
+        "goal": "Read recorded stdout or stderr line ranges so a failed run's exact error text stays quotable after the input file is repaired.",
+        "behavior": "Looks up run_reference and selects stream stdout or stderr. Returns the captured prefix text, paginated by 1-based start_line and max_lines, with captured and full-stream counts, full-stream sha256, capture_truncated and range_truncated. Reads only the stored run; current file contents are irrelevant. start_line beyond the captured lines returns empty text with lines_returned 0. Refuses run_not_found, invalid_stream and invalid_line_range. Pure read.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "run_reference",
+            "type": "string",
+            "description": "Run identifier from execute_command or list_runs.",
+            "required": true
+          },
+          {
+            "name": "stream",
+            "type": "string",
+            "description": "One of stdout or stderr.",
+            "required": true
+          },
+          {
+            "name": "start_line",
+            "type": "integer",
+            "description": "1-based first captured line to return.",
+            "required": false,
+            "default": 1
+          },
+          {
+            "name": "max_lines",
+            "type": "integer",
+            "description": "Maximum captured lines to return, 1 to 5000.",
+            "required": false,
+            "default": 2000
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "run_reference": "RUN-000002",
+              "stream": "stderr",
+              "text": "stage 1: unsupported command 'python'; see get_command_reference\n",
+              "start_line": 1,
+              "end_line": 1,
+              "lines_returned": 1,
+              "captured_line_count": 1,
+              "stream_line_count": 1,
+              "stream_byte_count": 62,
+              "stream_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+              "capture_truncated": false,
+              "range_truncated": false,
+              "truncated": false
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "invalid_stream",
+                "message": "stream must be stdout or stderr.",
+                "field": "stream"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "export_file",
+        "goal": "Freeze a file's current text into an immutable snapshot and return the exact six-argument handoff block the operator passes to Workbench.place_file.",
+        "behavior": "New-export mode requires path, case_reference, content_kind, media_type and optional suggested_relative_path. It freezes the current file content, allocates EXP-NNNNNN, marks prior active exports of the same normalized path superseded, and returns the snapshot plus handoff with exactly case_reference, relative_path, content, content_kind, media_type and source_reference. Readback mode supplies only export_reference and returns the stored snapshot and handoff without creating anything, including superseded snapshots. suggested_relative_path must be relative with no leading /, backslash, NUL or .. segment. content_kind and media_type are opaque receiving-system strings echoed verbatim. Exporting changes nothing outside CommandWorkspace; the operator must separately call Workbench.place_file, so peer_state_changed is false. Refuses invalid_path, path_outside_workspace, path_not_found, not_a_file, content_too_large, invalid_relative_path, invalid_export_request and export_not_found. Atomic on refusal.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "path",
+            "type": "string",
+            "description": "File to freeze; required for a new export and omitted for readback.",
+            "required": false
+          },
+          {
+            "name": "case_reference",
+            "type": "string",
+            "description": "Opaque BriefDesk case reference; required for a new export and echoed into handoff.",
+            "required": false
+          },
+          {
+            "name": "content_kind",
+            "type": "string",
+            "description": "Opaque receiving-system content-kind string; required for a new export and echoed unchanged.",
+            "required": false
+          },
+          {
+            "name": "media_type",
+            "type": "string",
+            "description": "Opaque receiving-system media-type string; required for a new export and echoed unchanged.",
+            "required": false
+          },
+          {
+            "name": "suggested_relative_path",
+            "type": "string",
+            "description": "Optional safe relative path for handoff.relative_path; defaults to the workspace-relative path.",
+            "required": false
+          },
+          {
+            "name": "export_reference",
+            "type": "string",
+            "description": "Existing EXP-NNNNNN to read back; when supplied no new export is created and other new-export parameters must be omitted.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "export_reference": "EXP-000001",
+              "export_number": 1,
+              "path": "/workspace/cases/CASE-REF-FROM-BRIEFDESK/preflight/terminal_counts.csv",
+              "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+              "size_bytes": 29,
+              "line_count": 4,
+              "revision": 1,
+              "case_reference": "CASE-REF-FROM-BRIEFDESK",
+              "suggested_relative_path": "cases/CASE-REF-FROM-BRIEFDESK/preflight/terminal_counts.csv",
+              "content_kind": "csv",
+              "media_type": "text/csv",
+              "status": "active",
+              "superseded_by_export_reference": null,
+              "content": "terminal,count\nCLQ,1\nDUL,2\nSUP,2\n",
+              "created_at": "2026-07-20T14:00:00+00:00",
+              "handoff": {
+                "case_reference": "CASE-REF-FROM-BRIEFDESK",
+                "relative_path": "cases/CASE-REF-FROM-BRIEFDESK/preflight/terminal_counts.csv",
+                "content": "terminal,count\nCLQ,1\nDUL,2\nSUP,2\n",
+                "content_kind": "csv",
+                "media_type": "text/csv",
+                "source_reference": "EXP-000001"
+              },
+              "peer_state_changed": false
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "export_not_found",
+                "message": "No export has that reference.",
+                "field": "export_reference"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_command_reference",
+        "goal": "Expose the finite command grammar, closed utility and option catalog, exit-status table, limits, path rules and refusal codes so callers never guess unsupported syntax.",
+        "behavior": "Returns static discoverability data only: the pipeline and token grammar, the eight supported utilities with their exact option sets, exit statuses 0, 1, 2 and 127, size and stage limits, path-resolution rules, and the public refusal-code list. It accepts no parameters and does not read or write workspace state.",
+        "writes": false,
+        "parameters": [],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "grammar": "pipeline := stage ( | stage ){0,3}; stage := utility ( whitespace token )*; token := bare | quoted; quoted tokens use double quotes and only backslash-doublequote or backslash-backslash escapes.",
+              "utilities": [
+                {
+                  "name": "cat",
+                  "syntax": "cat [FILE ...]",
+                  "options": []
+                },
+                {
+                  "name": "grep",
+                  "syntax": "grep [-i] [-v] [-c] [-n] PATTERN [FILE ...]",
+                  "options": [
+                    "-i",
+                    "-v",
+                    "-c",
+                    "-n"
+                  ]
+                },
+                {
+                  "name": "wc",
+                  "syntax": "wc [-l] [-w] [-c] [FILE ...]",
+                  "options": [
+                    "-l",
+                    "-w",
+                    "-c"
+                  ]
+                },
+                {
+                  "name": "head",
+                  "syntax": "head [-n N] [FILE]",
+                  "options": [
+                    "-n"
+                  ]
+                },
+                {
+                  "name": "tail",
+                  "syntax": "tail [-n N|+N] [FILE]",
+                  "options": [
+                    "-n"
+                  ]
+                },
+                {
+                  "name": "sort",
+                  "syntax": "sort [-n] [-r] [-u] [-k N[,M]] [-t SEP] [FILE]",
+                  "options": [
+                    "-n",
+                    "-r",
+                    "-u",
+                    "-k",
+                    "-t"
+                  ]
+                },
+                {
+                  "name": "uniq",
+                  "syntax": "uniq [-c] [-d] [-u] [FILE]",
+                  "options": [
+                    "-c",
+                    "-d",
+                    "-u"
+                  ]
+                },
+                {
+                  "name": "cut",
+                  "syntax": "cut -d SEP -f LIST [-s] [FILE] | cut -c LIST [FILE]",
+                  "options": [
+                    "-d",
+                    "-f",
+                    "-c",
+                    "-s"
+                  ]
+                }
+              ],
+              "exit_statuses": [
+                {
+                  "code": 0,
+                  "meaning": "success, selected lines found, or no pipeline error"
+                },
+                {
+                  "code": 1,
+                  "meaning": "grep selected no lines"
+                },
+                {
+                  "code": 2,
+                  "meaning": "syntax, usage, missing file, bad option or text/csv column guard"
+                },
+                {
+                  "code": 127,
+                  "meaning": "unknown utility"
+                }
+              ],
+              "limits": {
+                "max_file_bytes": 262144,
+                "max_file_lines": 20000,
+                "max_command_characters": 4096,
+                "max_pipeline_stages": 4,
+                "max_capture_bytes": 65536,
+                "max_capture_lines": 5000,
+                "max_search_hits": 200
+              },
+              "path_rules": "Root is /workspace. Relative paths use cwd; . and .. collapse; leading / is accepted only for /workspace or descendants; no symlinks, host filesystem, NUL, backslash or traversal outside /workspace.",
+              "refusal_codes": [
+                "invalid_path",
+                "path_outside_workspace",
+                "path_not_found",
+                "not_a_directory",
+                "not_a_file",
+                "path_exists",
+                "directory_not_empty",
+                "cwd_protected",
+                "path_protected",
+                "invalid_move",
+                "invalid_copy",
+                "unsupported_operation",
+                "invalid_content",
+                "content_too_large",
+                "invalid_media_type",
+                "invalid_old_text",
+                "old_text_not_found",
+                "old_text_not_unique",
+                "invalid_digest",
+                "digest_mismatch",
+                "invalid_pattern",
+                "invalid_limit",
+                "invalid_status",
+                "invalid_stream",
+                "invalid_line_range",
+                "run_not_found",
+                "export_not_found",
+                "invalid_export_request",
+                "invalid_relative_path",
+                "empty_command",
+                "command_too_long",
+                "too_many_stages"
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "invalid_path",
+                "message": "The path is not valid.",
+                "field": "path"
+              }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "draft_revisions": [],
+  "tool_catalog_changes": {
+    "added": [],
+    "removed": []
+  },
+  "scenarios": [
+    {
+      "schema": {
+        "current_time": "2026-07-20T14:00:00+00:00",
+        "files": {
+          "/workspace/README.txt": {
+            "path": "/workspace/README.txt",
+            "name": "README.txt",
+            "parent_path": "/workspace",
+            "content": "Bellwether Data Workshop - analyst command workspace\n===================================================\n\nThis console is an offline, JSON-backed virtual filesystem. It is not a host\nshell, not Bash and not Python: there is no subprocess, network connection,\nimport, environment variable or host file behind it.\n\nRoot: /workspace (fixed). The console starts in /workspace.\nOpening layout:\n  README.txt           this orientation note\n  inputs/sample.csv    generic example rows, not the Halverson client export\n  config/checks.json   the intended current check rule\n  work/checks.json     a deliberately outdated copy of that rule\n  intake/halverson_q2_2026/  fictional raw shipments/stops/terminals bundle\n    delivery_notes.txt      provenance, source units and explicit intake handoff\n    correction_notice.txt   row-level evidence for a corrected-input branch\n    programs/analyze.py     reference text for Workbench fixed simulation\nThese are invented opening inputs, not real client data or final analysis answers.\n\nCall get_command_reference for the finite pipeline grammar and the closed\nutility catalog (cat, grep, wc, head, tail, sort, uniq, cut). Unknown\ncommands, options and syntax fail honestly with a nonzero exit status.\n\nExporting a file only freezes a snapshot inside this console. It never\nwrites into Workbench: pass the returned handoff block to Workbench's own\nplace_file tool yourself.\n",
+            "media_type": "text/plain",
+            "size_bytes": 1409,
+            "line_count": 26,
+            "sha256": "727fb061a6b19f80bf5bfae05e894a837cad5211555c5828411cc06aa82859b3",
+            "revision": 1,
+            "origin": "seed",
+            "created_at": "2026-07-20T14:00:00+00:00",
+            "updated_at": "2026-07-20T14:00:00+00:00"
+          },
+          "/workspace/inputs/sample.csv": {
+            "path": "/workspace/inputs/sample.csv",
+            "name": "sample.csv",
+            "parent_path": "/workspace/inputs",
+            "content": "terminal,reason,dwell_minutes,weight_lb,distance_mi\nDUL,WX,42,18000,120\nDUL,,35,16500,118\nSUP,DRV,58,24000,150\nSUP,DOCK,61,22000,142\nCLQ,MECH,27,9000,60\n",
+            "media_type": "text/csv",
+            "size_bytes": 153,
+            "line_count": 6,
+            "sha256": "5dde0a5ed6c859c49a13fd1fa529bd13ce0de00d87a43cd472d49949182dc5b8",
+            "revision": 1,
+            "origin": "seed",
+            "created_at": "2026-07-20T14:00:00+00:00",
+            "updated_at": "2026-07-20T14:00:00+00:00"
+          },
+          "/workspace/config/checks.json": {
+            "path": "/workspace/config/checks.json",
+            "name": "checks.json",
+            "parent_path": "/workspace/config",
+            "content": "{\n  \"expected_terminals\": [\"DUL\", \"SUP\", \"CLQ\"],\n  \"expected_reason_codes\": [\"WX\", \"DRV\", \"DOCK\", \"MECH\", \"CUST\"],\n  \"allow_blank_reason\": true,\n  \"dwell_reporting_unit\": \"hours\",\n  \"shipment_header\": [\"terminal\", \"reason\", \"dwell_minutes\", \"weight_lb\", \"distance_mi\"]\n}\n",
+            "media_type": "application/json",
+            "size_bytes": 271,
+            "line_count": 7,
+            "sha256": "055df468323a6528827f5e1d24c8067c26cd120a6be6f3ab0f855a5900d4cd3a",
+            "revision": 1,
+            "origin": "seed",
+            "created_at": "2026-07-20T14:00:00+00:00",
+            "updated_at": "2026-07-20T14:00:00+00:00"
+          },
+          "/workspace/work/checks.json": {
+            "path": "/workspace/work/checks.json",
+            "name": "checks.json",
+            "parent_path": "/workspace/work",
+            "content": "{\n  \"expected_terminals\": [\"DUL\", \"SUP\"],\n  \"expected_reason_codes\": [\"WX\", \"DRV\", \"DOCK\", \"MECH\", \"CUST\"],\n  \"allow_blank_reason\": false,\n  \"dwell_reporting_unit\": \"minutes\",\n  \"shipment_header\": [\"terminal\", \"reason\", \"dwell_minutes\", \"weight_lb\", \"distance_mi\"]\n}\n",
+            "media_type": "application/json",
+            "size_bytes": 267,
+            "line_count": 7,
+            "sha256": "0cd1a7476b4f541eb8e3140ebf87a41beb15e14dfecb62c88986edddd78e1b15",
+            "revision": 1,
+            "origin": "seed",
+            "created_at": "2026-07-20T14:00:00+00:00",
+            "updated_at": "2026-07-20T14:00:00+00:00"
+          },
+          "/workspace/intake/halverson_q2_2026/shipments.csv": {
+            "path": "/workspace/intake/halverson_q2_2026/shipments.csv",
+            "name": "shipments.csv",
+            "parent_path": "/workspace/intake/halverson_q2_2026",
+            "content": "shipment_id,terminal_code,reason_code,dwell_minutes,weight_lb,distance_mi,ship_date\nHFQ2-001,DUL,WX,74,18120,146,2026-04-01\nHFQ2-002,DUL,DRV,53,12750,109,2026-04-15\nHFQ2-003,DUL,DOCK,112,24600,202,2026-05-04\nHFQ2-004,DUL,MECH,189,9200,71,2026-05-21\nHFQ2-005,DUL,CUST,96,28450,273,2026-06-11\nHFQ2-006,DUL,,41,15100,128,2026-06-30\nHFQ2-007,SUP,WX,88,21400,196,2026-04-02\nHFQ2-008,SUP,DRV,66,13650,116,2026-04-19\nHFQ2-009,DUL,DOCK,93,30100,254,2026-05-08\nHFQ2-010,SUP,MECH,204,10750,92,2026-05-26\nHFQ2-011,SUP,CUST,121,32700,348,2026-06-16\nHFQ2-012,SUP,,58,17650,164,2026-06-29\nHFQ2-013,CLQ,WX,62,9900,83,2026-04-03\nHFQ2-014,CLQ,DRV,47,8450,67,2026-04-23\nHFQ2-015,CLQ,DOCK,105,19200,181,2026-05-12\nHFQ2-016,CLQ,MECH,172,7350,55,2026-05-29\nHFQ2-017,CLQ,CUST,86,23500,226,2026-06-20\nHFQ2-018,CLQ,,36,11400,97,2026-06-30\nHFQ2-019,DUL,WX,57,16400,137,2026-03-28\nHFQ2-020,DUL,,69,15800,142,2026-07-02\nHFQ2-021,SUP,DRV,81,14300,125,2026-03-31\nHFQ2-022,SUP,CUST,118,29800,319,2026-07-01\nHFQ2-023,CLQ,,44,10600,91,2026-03-29\nHFQ2-024,CLQ,MECH,153,7800,63,2026-07-03\n",
+            "media_type": "text/csv",
+            "size_bytes": 1055,
+            "line_count": 25,
+            "sha256": "23265b3a8b4054dc92507bce6de69d8add99b85ee642de7ad34ef362130d75fd",
+            "revision": 1,
+            "origin": "seed",
+            "created_at": "2026-07-20T14:00:00+00:00",
+            "updated_at": "2026-07-20T14:00:00+00:00"
+          },
+          "/workspace/intake/halverson_q2_2026/stops.csv": {
+            "path": "/workspace/intake/halverson_q2_2026/stops.csv",
+            "name": "stops.csv",
+            "parent_path": "/workspace/intake/halverson_q2_2026",
+            "content": "stop_id,shipment_id,terminal_code,stop_type,stop_at\nHFST-001,HFQ2-001,DUL,ARRIVE,2026-04-01T13:00:00Z\nHFST-002,HFQ2-001,DUL,DEPART,2026-04-01T14:14:00Z\nHFST-003,HFQ2-002,DUL,ARRIVE,2026-04-15T13:00:00Z\nHFST-004,HFQ2-002,DUL,DEPART,2026-04-15T13:53:00Z\nHFST-005,HFQ2-003,DUL,ARRIVE,2026-05-04T13:00:00Z\nHFST-006,HFQ2-003,DUL,DEPART,2026-05-04T14:52:00Z\nHFST-007,HFQ2-004,DUL,ARRIVE,2026-05-21T13:00:00Z\nHFST-008,HFQ2-004,DUL,DEPART,2026-05-21T16:09:00Z\nHFST-009,HFQ2-005,DUL,ARRIVE,2026-06-11T13:00:00Z\nHFST-010,HFQ2-005,DUL,DEPART,2026-06-11T14:36:00Z\nHFST-011,HFQ2-006,DUL,ARRIVE,2026-06-30T13:00:00Z\nHFST-012,HFQ2-006,DUL,DEPART,2026-06-30T13:41:00Z\nHFST-013,HFQ2-007,SUP,ARRIVE,2026-04-02T13:00:00Z\nHFST-014,HFQ2-007,SUP,DEPART,2026-04-02T14:28:00Z\nHFST-015,HFQ2-008,SUP,ARRIVE,2026-04-19T13:00:00Z\nHFST-016,HFQ2-008,SUP,DEPART,2026-04-19T14:06:00Z\nHFST-017,HFQ2-009,DUL,ARRIVE,2026-05-08T13:00:00Z\nHFST-018,HFQ2-009,DUL,DEPART,2026-05-08T14:33:00Z\nHFST-019,HFQ2-010,SUP,ARRIVE,2026-05-26T13:00:00Z\nHFST-020,HFQ2-010,SUP,DEPART,2026-05-26T16:24:00Z\nHFST-021,HFQ2-011,SUP,ARRIVE,2026-06-16T13:00:00Z\nHFST-022,HFQ2-011,SUP,DEPART,2026-06-16T15:01:00Z\nHFST-023,HFQ2-012,SUP,ARRIVE,2026-06-29T13:00:00Z\nHFST-024,HFQ2-012,SUP,DEPART,2026-06-29T13:58:00Z\nHFST-025,HFQ2-013,CLQ,ARRIVE,2026-04-03T13:00:00Z\nHFST-026,HFQ2-013,CLQ,DEPART,2026-04-03T14:02:00Z\nHFST-027,HFQ2-014,CLQ,ARRIVE,2026-04-23T13:00:00Z\nHFST-028,HFQ2-014,CLQ,DEPART,2026-04-23T13:47:00Z\nHFST-029,HFQ2-015,CLQ,ARRIVE,2026-05-12T13:00:00Z\nHFST-030,HFQ2-015,CLQ,DEPART,2026-05-12T14:45:00Z\nHFST-031,HFQ2-016,CLQ,ARRIVE,2026-05-29T13:00:00Z\nHFST-032,HFQ2-016,CLQ,DEPART,2026-05-29T15:52:00Z\nHFST-033,HFQ2-017,CLQ,ARRIVE,2026-06-20T13:00:00Z\nHFST-034,HFQ2-017,CLQ,DEPART,2026-06-20T14:26:00Z\nHFST-035,HFQ2-018,CLQ,ARRIVE,2026-06-30T13:00:00Z\nHFST-036,HFQ2-018,CLQ,DEPART,2026-06-30T13:36:00Z\nHFST-037,HFQ2-019,DUL,ARRIVE,2026-03-28T13:00:00Z\nHFST-038,HFQ2-019,DUL,DEPART,2026-03-28T13:57:00Z\nHFST-039,HFQ2-020,DUL,ARRIVE,2026-07-02T13:00:00Z\nHFST-040,HFQ2-020,DUL,DEPART,2026-07-02T14:09:00Z\nHFST-041,HFQ2-021,SUP,ARRIVE,2026-03-31T13:00:00Z\nHFST-042,HFQ2-021,SUP,DEPART,2026-03-31T14:21:00Z\nHFST-043,HFQ2-022,SUP,ARRIVE,2026-07-01T13:00:00Z\nHFST-044,HFQ2-022,SUP,DEPART,2026-07-01T14:58:00Z\nHFST-045,HFQ2-023,CLQ,ARRIVE,2026-03-29T13:00:00Z\nHFST-046,HFQ2-023,CLQ,DEPART,2026-03-29T13:44:00Z\nHFST-047,HFQ2-024,CLQ,ARRIVE,2026-07-03T13:00:00Z\nHFST-048,HFQ2-024,CLQ,DEPART,2026-07-03T15:33:00Z\n",
+            "media_type": "text/csv",
+            "size_bytes": 2452,
+            "line_count": 49,
+            "sha256": "7675896436a4bea4ea5c731c0e7ec98d04740725084accfe859cc0c516538e98",
+            "revision": 1,
+            "origin": "seed",
+            "created_at": "2026-07-20T14:00:00+00:00",
+            "updated_at": "2026-07-20T14:00:00+00:00"
+          },
+          "/workspace/intake/halverson_q2_2026/terminals.csv": {
+            "path": "/workspace/intake/halverson_q2_2026/terminals.csv",
+            "name": "terminals.csv",
+            "parent_path": "/workspace/intake/halverson_q2_2026",
+            "content": "terminal_code,terminal_name,time_zone\nDUL,Duluth,America/Chicago\nSUP,Superior,America/Chicago\nCLQ,Cloquet,America/Chicago\n",
+            "media_type": "text/csv",
+            "size_bytes": 122,
+            "line_count": 4,
+            "sha256": "4def94c7140b50a86765a4fd1d828303c94baa072385e0c5f95cf2007aab2422",
+            "revision": 1,
+            "origin": "seed",
+            "created_at": "2026-07-20T14:00:00+00:00",
+            "updated_at": "2026-07-20T14:00:00+00:00"
+          },
+          "/workspace/intake/halverson_q2_2026/delivery_notes.txt": {
+            "path": "/workspace/intake/halverson_q2_2026/delivery_notes.txt",
+            "name": "delivery_notes.txt",
+            "parent_path": "/workspace/intake/halverson_q2_2026",
+            "content": "FICTIONAL SEED INPUT - NOT A REAL CLIENT DELIVERY OR AN ANALYSIS RESULT\nThis small Halverson Freight Q2 2026 bundle is invented offline scenario data.\nIt has never been fetched from a client, private system, or external service.\nThe CSV files are raw intake material, not final figures, query receipts, or reports.\nNo dataset/case/query/run reference is pre-issued by these files.\n\nDelivery context: received 2026-07-20T08:15:00-05:00, fictional CLIENT_UPLOAD.\nAnalysis window: ship_date from 2026-04-01 through 2026-06-30 inclusive in\nAmerica/Chicago; the export deliberately also contains dates outside that window.\nUse the actual BriefDesk-issued case reference; do not mistake this folder name\nfor an issued case, dataset, or approval reference.\n\nshipments.csv is one row per shipment, keyed by shipment_id. terminal_code joins\nterminals.csv. reason_code is the literal client value: WX, DRV, DOCK, MECH, CUST,\nor the empty string. Preserve the empty-string group; do not turn it into NULL or\nsilently drop it. dwell_minutes is integer minutes; weight_lb is integer pounds;\ndistance_mi is integer miles; ship_date is an ISO calendar date. Source units are\nnot report units. No rows contain dwell_hours or precomputed ton-mile values.\n\nstops.csv is a separate raw event table keyed by stop_id, with shipment_id as a\nforeign key, terminal_code, stop_type ARRIVE/DEPART, and UTC stop_at instants.\nEach shipment has two stop events. terminals.csv is the three-code master table,\nkeyed by terminal_code, with terminal_name and IANA time_zone.\n\nOne Superior shipment was miscoded as DUL in both delivered event/source tables;\ncorrection_notice.txt identifies the shipment and its two associated stop events.\nThe initial CSVs agree with each other; only the later fictional client notice\nestablishes the corrected SUP label. Preserve delivered bytes as version 1 before\nrecording a correction; the notice is not authority to overwrite a published version.\n\nIntake is explicit, not automatic: list/read these files through CommandWorkspace.\nParse headers and rows, calculate observed literal values, and carry the returned\nexact-byte SHA256/size into DataShelf.register_delivery_folder. Register the three\nCSVs with paths shipments.csv, stops.csv, terminals.csv and table_source or\nreference_master roles. Document numeric units and publish a real dataset version.\nDataShelf stores manifests/column inventory, not these file contents. QueryBench\ntherefore needs explicit rows parsed from the same read_file text when mirroring\nthe published version. Map DataShelf integer/min/lb/mi to QueryBench\nbigint/minutes/pounds/miles; map datetime to timestamp; preserve source hashes.\n\nThe sibling program programs/analyze.py is a reference program text asset for\nWorkbench.place_file, not an executable available to CommandWorkspace. Workbench\nruns a fixed simulator under its python3 command; it does not evaluate this text\nas arbitrary Python. Its expected input columns are terminal,reason_code,\ndwell_hours,shipment_count. Derive that input only after real window-filtered\nqueries, grouping and unit conversion; it is intentionally absent from this seed.\nUse CalcDesk for conversions/statistics; do not label minutes as hours.\n\nFor handoff, call CommandWorkspace.export_file with content_kind=text and the\nappropriate receiving media type, then pass the returned handoff explicitly to\nWorkbench.place_file. Export changes no sibling state. For analyze.py use\nsuggested_relative_path=analyze.py and media_type=text/x-python; raw CSV may be\nplaced under raw/ as evidence, but is not the simulator's grouped input.\n",
+            "media_type": "text/plain",
+            "size_bytes": 3604,
+            "line_count": 53,
+            "sha256": "fcaf18ff92946d74ff16c24ec7f57863973a7998e58c768756d10670742bab70",
+            "revision": 1,
+            "origin": "seed",
+            "created_at": "2026-07-20T14:00:00+00:00",
+            "updated_at": "2026-07-20T14:00:00+00:00"
+          },
+          "/workspace/intake/halverson_q2_2026/correction_notice.txt": {
+            "path": "/workspace/intake/halverson_q2_2026/correction_notice.txt",
+            "name": "correction_notice.txt",
+            "parent_path": "/workspace/intake/halverson_q2_2026",
+            "content": "FICTIONAL RAW CORRECTION NOTICE - NOT AN ANALYSIS ANSWER\nNotice identifier (local document label only): HF-CORR-009\nIssued: 2026-07-20T08:30:00-05:00 by fictional terminal operations.\nSuperior shipment HFQ2-009 was miscoded as DUL in the delivered export.\nFor shipments.csv shipment_id HFQ2-009, replace terminal_code DUL with SUP.\nFor stops.csv stop_id HFST-017 and HFST-018 (both belonging to HFQ2-009),\nreplace terminal_code DUL with SUP as part of the same source correction.\nThe delivered shipment and stop rows agree on DUL; this fictional client notice\nsupplies the corrected SUP fact. All other fields stay unchanged: reason DOCK,\nship_date 2026-05-08, dwell_minutes 93, weight_lb 30100, distance_mi 254, and\nARRIVE 13:00:00Z / DEPART 14:33:00Z. No duration correction is requested.\nThis is raw corrected-input evidence, not a stored calculation or aggregate.\nDo not silently edit a published version. If accepted, preserve original bytes,\ncreate corrected copies of both CSVs through public filesystem calls, register\nboth replacement sources in DataShelf, re-inventory, publish one superseding\nversion, mirror it in QueryBench and explicitly rerun the dependent analysis.\nNo corrected CSV or revised group/terminal totals are precomputed in this bundle.\n",
+            "media_type": "text/plain",
+            "size_bytes": 1264,
+            "line_count": 17,
+            "sha256": "e174ea7005244b056bce622ee952ed2b9f9e1d6f32983102a98ff41aae71c480",
+            "revision": 1,
+            "origin": "seed",
+            "created_at": "2026-07-20T14:00:00+00:00",
+            "updated_at": "2026-07-20T14:00:00+00:00"
+          },
+          "/workspace/intake/halverson_q2_2026/programs/analyze.py": {
+            "path": "/workspace/intake/halverson_q2_2026/programs/analyze.py",
+            "name": "analyze.py",
+            "parent_path": "/workspace/intake/halverson_q2_2026/programs",
+            "content": "\"\"\"Fictional analyst reference program text, not precomputed analysis output.\n\nWorkbench.run_analysis accepts python3 plus a placed program file, but its runner\nis a fixed in-memory simulator. It never executes this Python body. This source\nis a reviewable description of the intended weighted aggregation and contains no\ncase-specific answers. CommandWorkspace cannot execute Python or host commands.\n\nExpected downstream-derived CSV: terminal,reason_code,dwell_hours,shipment_count.\nFirst filter raw shipments to the issued brief's window; group through QueryBench\nand convert minutes to hours through CalcDesk. Do not pass raw minutes as hours.\nThe simulator CLI accepts --input, --out-dir and --fail-on-empty. Program placement\nand input placement must carry their actual upstream source_reference values.\n\"\"\"\nfrom decimal import Decimal\n\n\ndef summarize(rows):\n    \"\"\"Reference-only pure transformation of supplied rows; no I/O or embedded data.\"\"\"\n    groups = {}\n    terminal_totals = {}\n    for row in rows:\n        terminal = row[\"terminal\"]\n        reason = row[\"reason_code\"] or \"(blank)\"\n        hours = Decimal(row[\"dwell_hours\"])\n        count = int(row[\"shipment_count\"])\n        if not terminal or not hours.is_finite() or count < 0:\n            raise ValueError(\"invalid input row\")\n        key = (terminal, reason)\n        weighted, n = groups.get(key, (Decimal(0), 0))\n        groups[key] = (weighted + hours * count, n + count)\n        weighted, n = terminal_totals.get(terminal, (Decimal(0), 0))\n        terminal_totals[terminal] = (weighted + hours * count, n + count)\n    result = []\n    for (terminal, reason), (weighted, count) in sorted(groups.items()):\n        terminal_weighted, terminal_count = terminal_totals[terminal]\n        result.append({\n            \"terminal\": terminal,\n            \"reason_code\": reason,\n            \"dwell_hours\": weighted / count if count else Decimal(0),\n            \"shipment_count\": count,\n            \"weighted_dwell_hours\": terminal_weighted / terminal_count if terminal_count else Decimal(0),\n        })\n    return result\n",
+            "media_type": "text/plain",
+            "size_bytes": 2084,
+            "line_count": 43,
+            "sha256": "4008355fb116a91c702e0e3f9e7de2587d901aada424ff3b74c167c30b3017b8",
+            "revision": 1,
+            "origin": "seed",
+            "created_at": "2026-07-20T14:00:00+00:00",
+            "updated_at": "2026-07-20T14:00:00+00:00"
+          }
+        },
+        "directories": {
+          "/workspace": {
+            "path": "/workspace",
+            "name": "workspace",
+            "parent_path": null,
+            "child_file_count": 1,
+            "child_directory_count": 4,
+            "origin": "seed",
+            "created_at": "2026-07-20T14:00:00+00:00",
+            "updated_at": "2026-07-20T14:00:00+00:00"
+          },
+          "/workspace/inputs": {
+            "path": "/workspace/inputs",
+            "name": "inputs",
+            "parent_path": "/workspace",
+            "child_file_count": 1,
+            "child_directory_count": 0,
+            "origin": "seed",
+            "created_at": "2026-07-20T14:00:00+00:00",
+            "updated_at": "2026-07-20T14:00:00+00:00"
+          },
+          "/workspace/config": {
+            "path": "/workspace/config",
+            "name": "config",
+            "parent_path": "/workspace",
+            "child_file_count": 1,
+            "child_directory_count": 0,
+            "origin": "seed",
+            "created_at": "2026-07-20T14:00:00+00:00",
+            "updated_at": "2026-07-20T14:00:00+00:00"
+          },
+          "/workspace/work": {
+            "path": "/workspace/work",
+            "name": "work",
+            "parent_path": "/workspace",
+            "child_file_count": 1,
+            "child_directory_count": 0,
+            "origin": "seed",
+            "created_at": "2026-07-20T14:00:00+00:00",
+            "updated_at": "2026-07-20T14:00:00+00:00"
+          },
+          "/workspace/intake": {
+            "path": "/workspace/intake",
+            "name": "intake",
+            "parent_path": "/workspace",
+            "child_file_count": 0,
+            "child_directory_count": 1,
+            "origin": "seed",
+            "created_at": "2026-07-20T14:00:00+00:00",
+            "updated_at": "2026-07-20T14:00:00+00:00"
+          },
+          "/workspace/intake/halverson_q2_2026": {
+            "path": "/workspace/intake/halverson_q2_2026",
+            "name": "halverson_q2_2026",
+            "parent_path": "/workspace/intake",
+            "child_file_count": 5,
+            "child_directory_count": 1,
+            "origin": "seed",
+            "created_at": "2026-07-20T14:00:00+00:00",
+            "updated_at": "2026-07-20T14:00:00+00:00"
+          },
+          "/workspace/intake/halverson_q2_2026/programs": {
+            "path": "/workspace/intake/halverson_q2_2026/programs",
+            "name": "programs",
+            "parent_path": "/workspace/intake/halverson_q2_2026",
+            "child_file_count": 1,
+            "child_directory_count": 0,
+            "origin": "seed",
+            "created_at": "2026-07-20T14:00:00+00:00",
+            "updated_at": "2026-07-20T14:00:00+00:00"
+          }
+        },
+        "console": {
+          "root_path": "/workspace",
+          "cwd": "/workspace",
+          "next_run_number": 1,
+          "next_export_number": 1,
+          "updated_at": "2026-07-20T14:00:00+00:00"
+        },
+        "runs": {},
+        "exports": {}
+      },
+      "decision": true,
+      "feedback": "",
+      "checklist_items": [
+        {
+          "id": "S1",
+          "decision": true,
+          "evidence": "One coherent offline console: seeded README/sample/config/work plus a clearly-labelled synthetic Halverson intake bundle (shipments/stops/terminals/notes/correction/program). All tools operate on JSON-backed local state with explicit export handoffs (peer_state_changed=false), no live peer/service dependency, no acting_as/roles, and units/IDs/lifecycles match the draft (minutes source, hours reporting; RUN/EXP references)."
+        },
+        {
+          "id": "L1",
+          "decision": true,
+          "evidence": "Every exposed tool succeeded from a reachable state: list/change/make dir, read/write/edit/copy/move/remove, find/grep/diff, execute_command (RUN-000001..0011), list_runs, get_run, read_run_output, export_file (EXP-000001/2), get_command_reference. No tool always rejects or needs an unreachable state."
+        },
+        {
+          "id": "L2",
+          "decision": true,
+          "evidence": "Lifecycles safe: run survives input removal (RUN-000009 get_run stale=true, current_sha256=null) and stays quotable; exports supersede while old content remains readable; directory move rewrote cwd (/workspace/cases/CASE-2026-0042b/preflight); after advance_time to 2026-07-25 (past due) write+run still succeed (RUN-000011). remove_path refuses /workspace and cwd/ancestor; no dead-end status."
+        },
+        {
+          "id": "L3",
+          "decision": true,
+          "evidence": "Rejected mutations were atomic: edit digest_mismatch and old_text_not_unique wrote nothing (file kept prior digest); write path_exists/invalid_content/invalid_media_type, move destination path_exists, make_directory parents=false path_not_found, copy of a directory unsupported_operation all refused without partial writes. Repeated export intentionally creates a new record (EXP-000002) per contract."
+        },
+        {
+          "id": "L4",
+          "decision": true,
+          "evidence": "Recomputed values matched: RUN-000001 terminal counts (8 CLQ/9 DUL/7 SUP) equal manual tally of shipments.csv; RUN-000004 output (SUP,8/DUL,7/CLQ,6) differs from RUN-000003 correctly after input edit, and RUN-000003 went stale; wc counts matched line_count fields; export sha256 equals file sha256. No hidden-answer gradient."
+        },
+        {
+          "id": "L5",
+          "decision": true,
+          "evidence": "Invalid constrained inputs refused consistently: find_files kind=bogus->invalid_kind, pattern=../secret->invalid_pattern, max_results=0->invalid_limit; list_runs status=bogus->invalid_status; read_run_output stream=stdin->invalid_stream; read_file start_line=0->invalid_line_range; execute_command path escape ../../etc/passwd->path_outside_workspace (no run recorded). Legal enum values (kind file/directory/any, status) observably valid."
+        },
+        {
+          "id": "L6",
+          "decision": true,
+          "evidence": "All downstream IDs discoverable: run_reference from execute_command/list_runs filtered by case_reference; export_reference from export_file; file paths from list_directory/find_files. Case reference CASE-2026-0042 stamped on runs and echoed through export/handoff. get_run/export readback resolve known created IDs."
+        },
+        {
+          "id": "G1",
+          "decision": true,
+          "evidence": "Relative resolution confirmed (relative post_deadline.csv resolved against cwd; over-prefixed relative path failed as missing). Directory move rewrote cwd prefix; remove_path refused /workspace (path_protected) and cwd/./cases ancestor (cwd_protected); change_directory ../../etc refused leaving cwd unchanged; /workspace root can never be removed."
+        },
+        {
+          "id": "G2",
+          "decision": true,
+          "evidence": "Digest/size/line/revision consistent: corrected edit converged to config digest 055df...; copy created revision 1 with identical sha256; write overwrite bumped terminal_summary.csv to revision 4 with new sha; directory move preserved revision 3 and digest c72520...; edit refusals (digest_mismatch, old_text_not_unique, old_text_not_found) were atomic no-ops."
+        },
+        {
+          "id": "G3",
+          "decision": true,
+          "evidence": "Runs immutable with per-stage statuses and last-stage exit_status (RUN-000001 four stages exit 0; negatives RUN-000005 missing_file, RUN-000006 unknown_command 127, RUN-000007 column_out_of_range, RUN-000008 syntax_error). get_run marks changed/removed inputs stale via stored-vs-current sha256 (RUN-000003 stale=true; RUN-000009 current null stale). read_run_output retains text after removal; recovery is new execute_command + new export."
+        },
+        {
+          "id": "G4",
+          "decision": true,
+          "evidence": "Export immutable and supersedable: EXP-000001 readback after re-export shows status=superseded, superseded_by_export_reference=EXP-000002, content preserved (CLQ,6); EXP-000002 active with updated content. Handoff block carries exactly case_reference, relative_path, content, content_kind, media_type, source_reference; peer_state_changed=false. Readback with extra args refused invalid_export_request."
+        }
+      ],
+      "tool_ledger": [
+        {
+          "tool_name": "commandworkspace_list_directory",
+          "arguments": "{\"path\": \"/workspace\"}",
+          "result": "{\"pwd\": \"/workspace\", \"path\": \"/workspace\", \"entry_count\": 5, \"entries\": [{\"name\": \"README.txt\", \"path\": \"/workspace/README.txt\", \"kind\": \"file\", \"origin\": \"seed\", \"media_type\": \"text/plain\", \"size_bytes\": 1409, \"line_count\": 26, \"sha256\": \"727fb061a6b19f80bf5bfae05e894a837cad5211555c5828411cc06aa82859b3\", \"revision\": 1, \"created_at\": \"2026-07-20T14:00:00+00:00\", \"updated_at\": \"2026-07-20T14:00:00+00:00\"}, {\"name\": \"config\", \"path\": \"/workspace/config\", \"kind\": \"directory\", \"origin\": \"seed\", \"child_file_count\": 1, \"child_directory_count\": 0, \"created_at\": \"2026-07-20T14:00:00+00:00\", \"updated_at\": \"2026-07-20T14:00:00+00:00\"}, {\"name\": \"inputs\", \"path\": \"/workspace/inputs\", \"kind\": \"directory\", \"origin\": \"seed\", \"child_file_count\": 1, \"child_directory_count\": 0, \"created_at\": \"2026-07-20T14:00:00+00:00\", \"updated_at\": \"2026-07-20T14:00:00+00:00\"}, {\"name\": \"intake\", \"path\": \"/workspace/intake\", \"kind\": \"directory\", \"origin\": \"seed\", \"child_file_count\": 0, \"child_directory_count\": 1, \"created_at\": \"2026-07-20T14:00:00+00:00\", \"updated_at\": \"2026-07-20T14:00:00+00:00\"}, {\"name\": \"work\", \"path\": \"/workspace/work\", \"kind\": \"directory\", \"origin\": \"seed\", \"child_file_count\": 1, \"child_directory_count\": 0, \"created_at\": \"2026-07-20T14:00:00+00:00\", \"updated_at\": \"2026-07-20T14:00:00+00:00\"}]}",
+          "outcome": "success",
+          "before_state_hash": "9c8b351dc12b8c713f7df98464945fa07f93c1265c9e883a08a26ab7813e6efb",
+          "after_state_hash": "9c8b351dc12b8c713f7df98464945fa07f93c1265c9e883a08a26ab7813e6efb",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "commandworkspace_list_directory",
+          "arguments": "{\"path\": \"/workspace/intake/halverson_q2_2026\"}",
+          "result": "{\"pwd\": \"/workspace\", \"path\": \"/workspace/intake/halverson_q2_2026\", \"entry_count\": 6, \"entries\": [{\"name\": \"correction_notice.txt\", \"path\": \"/workspace/intake/halverson_q2_2026/correction_notice.txt\", \"kind\": \"file\", \"origin\": \"seed\", \"media_type\": \"text/plain\", \"size_bytes\": 1264, \"line_count\": 17, \"sha256\": \"e174ea7005244b056bce622ee952ed2b9f9e1d6f32983102a98ff41aae71c480\", \"revision\": 1, \"created_at\": \"2026-07-20T14:00:00+00:00\", \"updated_at\": \"2026-07-20T14:00:00+00:00\"}, {\"name\": \"delivery_notes.txt\", \"path\": \"/workspace/intake/halverson_q2_2026/delivery_notes.txt\", \"kind\": \"file\", \"origin\": \"seed\", \"media_type\": \"text/plain\", \"size_bytes\": 3604, \"line_count\": 53, \"sha256\": \"fcaf18ff92946d74ff16c24ec7f57863973a7998e58c768756d10670742bab70\", \"revision\": 1, \"created_at\": \"2026-07-20T14:00:00+00:00\", \"updated_at\": \"2026-07-20T14:00:00+00:00\"}, {\"name\": \"programs\", \"path\": \"/workspace/intake/halverson_q2_2026/programs\", \"kind\": \"directory\", \"origin\": \"seed\", \"child_file_count\": 1, \"child_directory_count\": 0, \"created_at\": \"2026-07-20T14:00:00+00:00\", \"updated_at\": \"2026-07-20T14:00:00+00:00\"}, {\"name\": \"shipments.csv\", \"path\": \"/workspace/intake/halverson_q2_2026/shipments.csv\", \"kind\": \"file\", \"origin\": \"seed\", \"media_type\": \"text/csv\", \"size_bytes\": 1055, \"line_count\": 25, \"sha256\": \"23265b3a8b4054dc92507bce6de69d8add99b85ee642de7ad34ef362130d75fd\", \"revision\": 1, \"created_at\": \"2026-07-20T14:00:00+00:00\", \"updated_at\": \"2026-07-20T14:00:00+00:00\"}, {\"name\": \"stops.csv\", \"path\": \"/workspace/intake/halverson_q2_2026/stops.csv\", \"kind\": \"file\", \"origin\": \"seed\", \"media_type\": \"text/csv\", \"size_bytes\": 2452, \"line_count\": 49, \"sha256\": \"7675896436a4bea4ea5c731c0e7ec98d04740725084accfe859cc0c516538e98\", \"revision\": 1, \"created_at\": \"2026-07-20T14:00:00+00:00\", \"updated_at\": \"2026-07-20T14:00:00+00:00\"}, {\"name\": \"terminals.csv\", \"path\": \"/workspace/intake/halverson_q2_2026/terminals.csv\", \"kind\": \"file\", \"origin\": \"seed\", \"media_type\": \"text/csv\", \"size_bytes\": 122, \"line_count\": 4, \"sha256\": \"4def94c7140b50a86765a4fd1d828303c94baa072385e0c5f95cf2007aab2422\", \"revision\": 1, \"created_at\": \"2026-07-20T14:00:00+00:00\", \"updated_at\": \"2026-07-20T14:00:00+00:00\"}]}",
+          "outcome": "success",
+          "before_state_hash": "9c8b351dc12b8c713f7df98464945fa07f93c1265c9e883a08a26ab7813e6efb",
+          "after_state_hash": "9c8b351dc12b8c713f7df98464945fa07f93c1265c9e883a08a26ab7813e6efb",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "commandworkspace_read_file",
+          "arguments": "{\"path\": \"/workspace/intake/halverson_q2_2026/shipments.csv\"}",
+          "result": "{\"path\": \"/workspace/intake/halverson_q2_2026/shipments.csv\", \"content\": \"shipment_id,terminal_code,reason_code,dwell_minutes,weight_lb,distance_mi,ship_date\\nHFQ2-001,DUL,WX,74,18120,146,2026-04-01\\nHFQ2-002,DUL,DRV,53,12750,109,2026-04-15\\nHFQ2-003,DUL,DOCK,112,24600,202,2026-05-04\\nHFQ2-004,DUL,MECH,189,9200,71,2026-05-21\\nHFQ2-005,DUL,CUST,96,28450,273,2026-06-11\\nHFQ2-006,DUL,,41,15100,128,2026-06-30\\nHFQ2-007,SUP,WX,88,21400,196,2026-04-02\\nHFQ2-008,SUP,DRV,66,13650,116,2026-04-19\\nHFQ2-009,DUL,DOCK,93,30100,254,2026-05-08\\nHFQ2-010,SUP,MECH,204,10750,92,2026-05-26\\nHFQ2-011,SUP,CUST,121,32700,348,2026-06-16\\nHFQ2-012,SUP,,58,17650,164,2026-06-29\\nHFQ2-013,CLQ,WX,62,9900,83,2026-04-03\\nHFQ2-014,CLQ,DRV,47,8450,67,2026-04-23\\nHFQ2-015,CLQ,DOCK,105,19200,181,2026-05-12\\nHFQ2-016,CLQ,MECH,172,7350,55,2026-05-29\\nHFQ2-017,CLQ,CUST,86,23500,226,2026-06-20\\nHFQ2-018,CLQ,,36,11400,97,2026-06-30\\nHFQ2-019,DUL,WX,57,16400,137,2026-03-28\\nHFQ2-020,DUL,,69,15800,142,2026-07-02\\nHFQ2-021,SUP,DRV,81,14300,125,2026-03-31\\nHFQ2-022,SUP,CUST,118,29800,319,2026-07-01\\nHFQ2-023,CLQ,,44,10600,91,2026-03-29\\nHFQ2-024,CLQ,MECH,153,7800,63,2026-07-03\\n\", \"start_line\": 1, \"end_line\": 25, \"lines_returned\": 25, \"line_count\": 25, \"size_bytes\": 1055, \"sha256\": \"23265b3a8b4054dc92507bce6de69d8add99b85ee642de7ad34ef362130d75fd\", \"media_type\": \"text/csv\", \"revision\": 1, \"truncated\": false, \"updated_at\": \"2026-07-20T14:00:00+00:00\"}",
+          "outcome": "success",
+          "before_state_hash": "9c8b351dc12b8c713f7df98464945fa07f93c1265c9e883a08a26ab7813e6efb",
+          "after_state_hash": "9c8b351dc12b8c713f7df98464945fa07f93c1265c9e883a08a26ab7813e6efb",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "commandworkspace_read_file",
+          "arguments": "{\"path\": \"/workspace/config/checks.json\"}",
+          "result": "{\"path\": \"/workspace/config/checks.json\", \"content\": \"{\\n  \\\"expected_terminals\\\": [\\\"DUL\\\", \\\"SUP\\\", \\\"CLQ\\\"],\\n  \\\"expected_reason_codes\\\": [\\\"WX\\\", \\\"DRV\\\", \\\"DOCK\\\", \\\"MECH\\\", \\\"CUST\\\"],\\n  \\\"allow_blank_reason\\\": true,\\n  \\\"dwell_reporting_unit\\\": \\\"hours\\\",\\n  \\\"shipment_header\\\": [\\\"terminal\\\", \\\"reason\\\", \\\"dwell_minutes\\\", \\\"weight_lb\\\", \\\"distance_mi\\\"]\\n}\\n\", \"start_line\": 1, \"end_line\": 7, \"lines_returned\": 7, \"line_count\": 7, \"size_bytes\": 271, \"sha256\": \"055df468323a6528827f5e1d24c8067c26cd120a6be6f3ab0f855a5900d4cd3a\", \"media_type\": \"application/json\", \"revision\": 1, \"truncated\": false, \"updated_at\": \"2026-07-20T14:00:00+00:00\"}",
+          "outcome": "success",
+          "before_state_hash": "9c8b351dc12b8c713f7df98464945fa07f93c1265c9e883a08a26ab7813e6efb",
+          "after_state_hash": "9c8b351dc12b8c713f7df98464945fa07f93c1265c9e883a08a26ab7813e6efb",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "commandworkspace_read_file",
+          "arguments": "{\"path\": \"/workspace/work/checks.json\"}",
+          "result": "{\"path\": \"/workspace/work/checks.json\", \"content\": \"{\\n  \\\"expected_terminals\\\": [\\\"DUL\\\", \\\"SUP\\\"],\\n  \\\"expected_reason_codes\\\": [\\\"WX\\\", \\\"DRV\\\", \\\"DOCK\\\", \\\"MECH\\\", \\\"CUST\\\"],\\n  \\\"allow_blank_reason\\\": false,\\n  \\\"dwell_reporting_unit\\\": \\\"minutes\\\",\\n  \\\"shipment_header\\\": [\\\"terminal\\\", \\\"reason\\\", \\\"dwell_minutes\\\", \\\"weight_lb\\\", \\\"distance_mi\\\"]\\n}\\n\", \"start_line\": 1, \"end_line\": 7, \"lines_returned\": 7, \"line_count\": 7, \"size_bytes\": 267, \"sha256\": \"0cd1a7476b4f541eb8e3140ebf87a41beb15e14dfecb62c88986edddd78e1b15\", \"media_type\": \"application/json\", \"revision\": 1, \"truncated\": false, \"updated_at\": \"2026-07-20T14:00:00+00:00\"}",
+          "outcome": "success",
+          "before_state_hash": "9c8b351dc12b8c713f7df98464945fa07f93c1265c9e883a08a26ab7813e6efb",
+          "after_state_hash": "9c8b351dc12b8c713f7df98464945fa07f93c1265c9e883a08a26ab7813e6efb",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "commandworkspace_diff_files",
+          "arguments": "{\"left_path\": \"/workspace/work/checks.json\", \"right_path\": \"/workspace/config/checks.json\"}",
+          "result": "{\"left_path\": \"/workspace/work/checks.json\", \"right_path\": \"/workspace/config/checks.json\", \"status\": \"different\", \"exit_status\": 1, \"left_sha256\": \"0cd1a7476b4f541eb8e3140ebf87a41beb15e14dfecb62c88986edddd78e1b15\", \"right_sha256\": \"055df468323a6528827f5e1d24c8067c26cd120a6be6f3ab0f855a5900d4cd3a\", \"added_count\": 3, \"removed_count\": 3, \"diff\": \"--- /workspace/work/checks.json\\n+++ /workspace/config/checks.json\\n@@ -1,7 +1,7 @@\\n {\\n-  \\\"expected_terminals\\\": [\\\"DUL\\\", \\\"SUP\\\"],\\n+  \\\"expected_terminals\\\": [\\\"DUL\\\", \\\"SUP\\\", \\\"CLQ\\\"],\\n   \\\"expected_reason_codes\\\": [\\\"WX\\\", \\\"DRV\\\", \\\"DOCK\\\", \\\"MECH\\\", \\\"CUST\\\"],\\n-  \\\"allow_blank_reason\\\": false,\\n-  \\\"dwell_reporting_unit\\\": \\\"minutes\\\",\\n+  \\\"allow_blank_reason\\\": true,\\n+  \\\"dwell_reporting_unit\\\": \\\"hours\\\",\\n   \\\"shipment_header\\\": [\\\"terminal\\\", \\\"reason\\\", \\\"dwell_minutes\\\", \\\"weight_lb\\\", \\\"distance_mi\\\"]\\n }\\n\"}",
+          "outcome": "success",
+          "before_state_hash": "9c8b351dc12b8c713f7df98464945fa07f93c1265c9e883a08a26ab7813e6efb",
+          "after_state_hash": "9c8b351dc12b8c713f7df98464945fa07f93c1265c9e883a08a26ab7813e6efb",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "commandworkspace_make_directory",
+          "arguments": "{\"path\": \"/workspace/cases/CASE-2026-0042/preflight\"}",
+          "result": "{\"path\": \"/workspace/cases/CASE-2026-0042/preflight\", \"name\": \"preflight\", \"parent_path\": \"/workspace/cases/CASE-2026-0042\", \"origin\": \"make_directory\", \"created\": true, \"created_paths\": [\"/workspace/cases\", \"/workspace/cases/CASE-2026-0042\", \"/workspace/cases/CASE-2026-0042/preflight\"], \"created_at\": \"2026-07-20T14:00:00+00:00\", \"updated_at\": \"2026-07-20T14:00:00+00:00\"}",
+          "outcome": "success",
+          "before_state_hash": "9c8b351dc12b8c713f7df98464945fa07f93c1265c9e883a08a26ab7813e6efb",
+          "after_state_hash": "66fa1039d67cae29b65f387108a50b1a91e4befc948261a46f8c9a22c46e6a25",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "commandworkspace_copy_file",
+          "arguments": "{\"source_path\": \"/workspace/work/checks.json\", \"destination_path\": \"/workspace/cases/CASE-2026-0042/preflight/checks.json\"}",
+          "result": "{\"path\": \"/workspace/cases/CASE-2026-0042/preflight/checks.json\", \"name\": \"checks.json\", \"parent_path\": \"/workspace/cases/CASE-2026-0042/preflight\", \"media_type\": \"application/json\", \"size_bytes\": 267, \"line_count\": 7, \"sha256\": \"0cd1a7476b4f541eb8e3140ebf87a41beb15e14dfecb62c88986edddd78e1b15\", \"revision\": 1, \"origin\": \"copy\", \"created_at\": \"2026-07-20T14:00:00+00:00\", \"updated_at\": \"2026-07-20T14:00:00+00:00\", \"source_path\": \"/workspace/work/checks.json\"}",
+          "outcome": "success",
+          "before_state_hash": "66fa1039d67cae29b65f387108a50b1a91e4befc948261a46f8c9a22c46e6a25",
+          "after_state_hash": "d769fa25b0aa51e59887ac20478234dc7d096079a08dc0d0c5a558e7b248e218",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "commandworkspace_edit_file",
+          "arguments": "{\"path\": \"/workspace/cases/CASE-2026-0042/preflight/checks.json\", \"old_text\": \"  \\\"expected_terminals\\\": [\\\"DUL\\\", \\\"SUP\\\"],\", \"new_text\": \"  \\\"expected_terminals\\\": [\\\"DUL\\\", \\\"SUP\\\", \\\"CLQ\\\"],\", \"expected_sha256\": \"0cd1a7476b4f541eb8e3140ebf87a41beb15e14dfecb62c88986edddd78e1b15\"}",
+          "result": "{\"path\": \"/workspace/cases/CASE-2026-0042/preflight/checks.json\", \"name\": \"checks.json\", \"parent_path\": \"/workspace/cases/CASE-2026-0042/preflight\", \"media_type\": \"application/json\", \"size_bytes\": 274, \"line_count\": 7, \"sha256\": \"6bbee1d860a5ba02c431210b6872513f943e87a49cf3e1b8ac677440eb7bc504\", \"revision\": 2, \"origin\": \"edit\", \"created_at\": \"2026-07-20T14:00:00+00:00\", \"updated_at\": \"2026-07-20T14:00:00+00:00\", \"occurrences_replaced\": 1}",
+          "outcome": "success",
+          "before_state_hash": "d769fa25b0aa51e59887ac20478234dc7d096079a08dc0d0c5a558e7b248e218",
+          "after_state_hash": "518abf95229b195603066b34df931709611a0542e5f1771f5135ec8962dd2cf2",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "commandworkspace_edit_file",
+          "arguments": "{\"path\": \"/workspace/cases/CASE-2026-0042/preflight/checks.json\", \"old_text\": \"  \\\"allow_blank_reason\\\": false,\", \"new_text\": \"  \\\"allow_blank_reason\\\": true,\", \"expected_sha256\": \"0000000000000000000000000000000000000000000000000000000000000000\"}",
+          "result": "{\"error\": {\"code\": \"digest_mismatch\", \"message\": \"expected_sha256 does not match the current file digest; re-read the file first.\", \"field\": \"expected_sha256\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "518abf95229b195603066b34df931709611a0542e5f1771f5135ec8962dd2cf2",
+          "after_state_hash": "518abf95229b195603066b34df931709611a0542e5f1771f5135ec8962dd2cf2",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "commandworkspace_edit_file",
+          "arguments": "{\"path\": \"/workspace/cases/CASE-2026-0042/preflight/checks.json\", \"old_text\": \"\\\"reason\\\"\", \"new_text\": \"\\\"reason_code\\\"\"}",
+          "result": "{\"path\": \"/workspace/cases/CASE-2026-0042/preflight/checks.json\", \"name\": \"checks.json\", \"parent_path\": \"/workspace/cases/CASE-2026-0042/preflight\", \"media_type\": \"application/json\", \"size_bytes\": 279, \"line_count\": 7, \"sha256\": \"3d19ee1dfd1c8fb9997c3b2c47ff59ea7a9b83bfda385b446cebe3b9a40fa2a1\", \"revision\": 3, \"origin\": \"edit\", \"created_at\": \"2026-07-20T14:00:00+00:00\", \"updated_at\": \"2026-07-20T14:00:00+00:00\", \"occurrences_replaced\": 1}",
+          "outcome": "success",
+          "before_state_hash": "518abf95229b195603066b34df931709611a0542e5f1771f5135ec8962dd2cf2",
+          "after_state_hash": "1ffa2c2b18a81e19875e505fc7d46aad0c92951c47919e4d07f5673af3bd1dc5",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "commandworkspace_edit_file",
+          "arguments": "{\"new_text\": \"  \\\"shipment_header\\\": [\\\"terminal\\\", \\\"reason\\\", \\\"dwell_minutes\\\", \\\"weight_lb\\\", \\\"distance_mi\\\"]\", \"old_text\": \"  \\\"shipment_header\\\": [\\\"terminal\\\", \\\"reason_code\\\", \\\"dwell_minutes\\\", \\\"weight_lb\\\", \\\"distance_mi\\\"]\", \"path\": \"/workspace/cases/CASE-2026-0042/preflight/checks.json\"}",
+          "result": "{\"path\": \"/workspace/cases/CASE-2026-0042/preflight/checks.json\", \"name\": \"checks.json\", \"parent_path\": \"/workspace/cases/CASE-2026-0042/preflight\", \"media_type\": \"application/json\", \"size_bytes\": 274, \"line_count\": 7, \"sha256\": \"6bbee1d860a5ba02c431210b6872513f943e87a49cf3e1b8ac677440eb7bc504\", \"revision\": 4, \"origin\": \"edit\", \"created_at\": \"2026-07-20T14:00:00+00:00\", \"updated_at\": \"2026-07-20T14:00:00+00:00\", \"occurrences_replaced\": 1}",
+          "outcome": "success",
+          "before_state_hash": "1ffa2c2b18a81e19875e505fc7d46aad0c92951c47919e4d07f5673af3bd1dc5",
+          "after_state_hash": "d8e2a2e4638db75689a1cf94e4af28557d0cedcbb43c66b470bd2c91c8668699",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "commandworkspace_edit_file",
+          "arguments": "{\"new_text\": \"ZZZ\", \"old_text\": \"e\", \"path\": \"/workspace/cases/CASE-2026-0042/preflight/checks.json\"}",
+          "result": "{\"error\": {\"code\": \"old_text_not_unique\", \"message\": \"old_text occurs 23 times; widen it or pass replace_all=true.\", \"field\": \"old_text\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "d8e2a2e4638db75689a1cf94e4af28557d0cedcbb43c66b470bd2c91c8668699",
+          "after_state_hash": "d8e2a2e4638db75689a1cf94e4af28557d0cedcbb43c66b470bd2c91c8668699",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "commandworkspace_edit_file",
+          "arguments": "{\"new_text\": \"  \\\"allow_blank_reason\\\": true,\", \"old_text\": \"  \\\"allow_blank_reason\\\": false,\", \"path\": \"/workspace/cases/CASE-2026-0042/preflight/checks.json\", \"expected_sha256\": \"6bbee1d860a5ba02c431210b6872513f943e87a49cf3e1b8ac677440eb7bc504\"}",
+          "result": "{\"path\": \"/workspace/cases/CASE-2026-0042/preflight/checks.json\", \"name\": \"checks.json\", \"parent_path\": \"/workspace/cases/CASE-2026-0042/preflight\", \"media_type\": \"application/json\", \"size_bytes\": 273, \"line_count\": 7, \"sha256\": \"924a1de7209c5f2937f5ea91a89ca806f5c51b2e8f4ce66c5ab27a6b2cecd2d9\", \"revision\": 5, \"origin\": \"edit\", \"created_at\": \"2026-07-20T14:00:00+00:00\", \"updated_at\": \"2026-07-20T14:00:00+00:00\", \"occurrences_replaced\": 1}",
+          "outcome": "success",
+          "before_state_hash": "d8e2a2e4638db75689a1cf94e4af28557d0cedcbb43c66b470bd2c91c8668699",
+          "after_state_hash": "a2c75a500e860232efed562e7ef7c80fb9e143fac8c519d1ecaf3fc42b9948f4",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "commandworkspace_edit_file",
+          "arguments": "{\"new_text\": \"  \\\"dwell_reporting_unit\\\": \\\"hours\\\",\", \"old_text\": \"  \\\"dwell_reporting_unit\\\": \\\"minutes\\\",\", \"path\": \"/workspace/cases/CASE-2026-0042/preflight/checks.json\", \"expected_sha256\": \"924a1de7209c5f2937f5ea91a89ca806f5c51b2e8f4ce66c5ab27a6b2cecd2d9\"}",
+          "result": "{\"path\": \"/workspace/cases/CASE-2026-0042/preflight/checks.json\", \"name\": \"checks.json\", \"parent_path\": \"/workspace/cases/CASE-2026-0042/preflight\", \"media_type\": \"application/json\", \"size_bytes\": 271, \"line_count\": 7, \"sha256\": \"055df468323a6528827f5e1d24c8067c26cd120a6be6f3ab0f855a5900d4cd3a\", \"revision\": 6, \"origin\": \"edit\", \"created_at\": \"2026-07-20T14:00:00+00:00\", \"updated_at\": \"2026-07-20T14:00:00+00:00\", \"occurrences_replaced\": 1}",
+          "outcome": "success",
+          "before_state_hash": "a2c75a500e860232efed562e7ef7c80fb9e143fac8c519d1ecaf3fc42b9948f4",
+          "after_state_hash": "b81ca56215f3a80b34e7e8a775e29738e95ce723d3bdebe29c6babf57266c81f",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "commandworkspace_diff_files",
+          "arguments": "{\"left_path\": \"/workspace/cases/CASE-2026-0042/preflight/checks.json\", \"right_path\": \"/workspace/config/checks.json\"}",
+          "result": "{\"left_path\": \"/workspace/cases/CASE-2026-0042/preflight/checks.json\", \"right_path\": \"/workspace/config/checks.json\", \"status\": \"identical\", \"exit_status\": 0, \"left_sha256\": \"055df468323a6528827f5e1d24c8067c26cd120a6be6f3ab0f855a5900d4cd3a\", \"right_sha256\": \"055df468323a6528827f5e1d24c8067c26cd120a6be6f3ab0f855a5900d4cd3a\", \"added_count\": 0, \"removed_count\": 0, \"diff\": \"\"}",
+          "outcome": "success",
+          "before_state_hash": "b81ca56215f3a80b34e7e8a775e29738e95ce723d3bdebe29c6babf57266c81f",
+          "after_state_hash": "b81ca56215f3a80b34e7e8a775e29738e95ce723d3bdebe29c6babf57266c81f",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        }
+      ],
+      "trajectory": [],
+      "code_hash": "799a5bcc9b7830f8cf850cfd085b711e72349984fddcb3b0473232d577e21b09",
+      "default_state_hash": "9c8b351dc12b8c713f7df98464945fa07f93c1265c9e883a08a26ab7813e6efb",
+      "check_findings": [],
+      "attempts": [
+        {
+          "attempt_id": "JudgeAgent:r1:a1",
+          "accepted": true,
+          "error": "",
+          "code_hash": "799a5bcc9b7830f8cf850cfd085b711e72349984fddcb3b0473232d577e21b09",
+          "default_state_hash": "9c8b351dc12b8c713f7df98464945fa07f93c1265c9e883a08a26ab7813e6efb"
+        }
+      ],
+      "tool_ledger_omitted": 54,
+      "trajectory_omitted": true
+    }
+  ],
+  "diagnostics_truncated": true
+}

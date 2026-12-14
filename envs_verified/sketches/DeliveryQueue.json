@@ -1,0 +1,1469 @@
+{
+  "name": "DeliveryQueue",
+  "description": "An offline client-notice delivery queue for Ridgeline Project Office's correspondence coordinator: discover engagement-scoped recipient routes and consent, schedule or cancel a follow-up notice transcribed from current task readback, dispatch against local route outcomes, retry a deferred attempt, and read authoritative delivery receipts.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Recipient",
+      "role": "Engagement-scoped delivery target and local route readiness used by notice scheduling and dispatches.",
+      "visibility": "direct",
+      "lifecycle": "Seeded local directory; list_recipients reads it, schedule_notice references it by recipient_id, and dispatch_due and retry_notice consume its engagement_code, contact_state and route_profile. Opening rows: RCP-MP-001 R. Sandoval MP-2026 r.sandoval@tamarack-utilities.example transient_then_reachable; RCP-MP-002 L. Nakamura MP-2026 l.nakamura@tamarack-utilities.example reachable but all_contact opted_out; RCP-MP-003 D. Patel MP-2026 d.patel@tamarack-utilities.example permanently_bounced; RCP-FC-001 R. Sandoval FC-2026 r.sandoval@fossilcreek-hoa.example reachable. Display names repeat across engagements and are never routing keys.",
+      "fields": [
+        {
+          "name": "recipient_id",
+          "type": "string",
+          "description": "Stable local id such as RCP-MP-001, returned by list_recipients and required by schedule_notice and get_consent."
+        },
+        {
+          "name": "engagement_code",
+          "type": "string",
+          "description": "Engagement code such as MP-2026 or FC-2026 that scopes the route; schedule_notice must match it."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Human display name; may repeat across engagements and is not a routing key."
+        },
+        {
+          "name": "email_address",
+          "type": "string",
+          "description": "Delivery address copied into the notice snapshot and receipts."
+        },
+        {
+          "name": "organization",
+          "type": "string",
+          "description": "Client organization shown for disambiguation."
+        },
+        {
+          "name": "audience_code",
+          "type": "string",
+          "description": "CLIENT_APPROVER or CLIENT_FINANCE; schedule_notice must match it."
+        },
+        {
+          "name": "contact_state",
+          "type": "string",
+          "description": "active or inactive; inactive recipients cannot be scheduled."
+        },
+        {
+          "name": "route_profile",
+          "type": "string",
+          "description": "Seeded transport behavior: transient_then_reachable, reachable, or permanently_bounced; dispatch derives route state from it."
+        }
+      ]
+    },
+    {
+      "name": "RouteConsent",
+      "role": "Append-only consent and opt-out evidence per recipient and scope that gates scheduling and every delivery attempt.",
+      "visibility": "direct",
+      "lifecycle": "Seeded appended records; record_consent appends new records, list_recipients summarizes effective consent, get_consent reads the history, schedule_notice checks initial eligibility, and dispatch_due and retry_notice re-evaluate at attempt time. Opening records: RCP-MP-001 transactional_notice granted; RCP-MP-002 all_contact opted_out; RCP-MP-003 transactional_notice granted; RCP-FC-001 transactional_notice granted. Latest same-scope record governs, so a later all_contact granted record clears an earlier all_contact opt-out; records are never edited or deleted.",
+      "fields": [
+        {
+          "name": "consent_id",
+          "type": "string",
+          "description": "Stable append-only record id such as CNS-0001."
+        },
+        {
+          "name": "recipient_id",
+          "type": "string",
+          "description": "Recipient whose consent is recorded."
+        },
+        {
+          "name": "scope",
+          "type": "string",
+          "description": "transactional_notice or all_contact."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "granted or opted_out."
+        },
+        {
+          "name": "evidence_reference",
+          "type": "string",
+          "description": "Short citation of the client instruction or source record; local evidence, not an authorization proof."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "UTC instant when the record was appended."
+        },
+        {
+          "name": "effective_at",
+          "type": "string",
+          "description": "UTC instant from which this record takes effect; set equal to recorded_at for records created by this queue."
+        }
+      ]
+    },
+    {
+      "name": "NoticeIntent",
+      "role": "Locally authored queued client notice, its source transcription, current delivery status and delivery references.",
+      "visibility": "direct",
+      "lifecycle": "Created only by schedule_notice as scheduled with zero attempts; edit_notice may change content and source transcription before the first attempt and assigns a new body_revision and business_key; cancel_notice may cancel only before the first attempt; dispatch_due and retry_notice transition scheduled or deferred notices to deferred, delivered, bounced or blocked_opt_out and append attempts and receipts. No notice or receipt exists at opening. Cancelled and terminal notices remain readable. Source fields are operator transcriptions from TaskBoard and related public readback, not authorization.",
+      "fields": [
+        {
+          "name": "notice_id",
+          "type": "string",
+          "description": "Stable local notice id such as NTC-0001."
+        },
+        {
+          "name": "business_key",
+          "type": "string",
+          "description": "Derived identity engagement_code:source_task_key:recipient_id:r{body_revision}, for example MP-2026:MP-148:RCP-MP-001:r1."
+        },
+        {
+          "name": "engagement_code",
+          "type": "string",
+          "description": "Engagement scoped to the notice and matching the recipient engagement."
+        },
+        {
+          "name": "recipient_id",
+          "type": "string",
+          "description": "Recipient selected from list_recipients."
+        },
+        {
+          "name": "recipient_address",
+          "type": "string",
+          "description": "Address snapshot copied from the recipient at scheduling; later directory data cannot silently reroute it."
+        },
+        {
+          "name": "audience_code",
+          "type": "string",
+          "description": "CLIENT_APPROVER or CLIENT_FINANCE; must match the recipient audience."
+        },
+        {
+          "name": "subject",
+          "type": "string",
+          "description": "Notice subject, non-empty."
+        },
+        {
+          "name": "body_text",
+          "type": "string",
+          "description": "Plain-text notice body, non-empty."
+        },
+        {
+          "name": "body_revision",
+          "type": "integer",
+          "description": "Content revision for the engagement, source task and recipient stream; first notice starts at 1 and edit_notice or a new distinct notice takes the next integer."
+        },
+        {
+          "name": "due_at",
+          "type": "string",
+          "description": "RFC3339 UTC instant at which dispatch becomes eligible; dispatch requires due_at <= current_time."
+        },
+        {
+          "name": "source_task_key",
+          "type": "string",
+          "description": "TaskBoard task key transcribed from public readback, such as MP-148."
+        },
+        {
+          "name": "source_due_date",
+          "type": "string",
+          "description": "Business date YYYY-MM-DD transcribed from the task readback, such as 2026-07-31; not an instant."
+        },
+        {
+          "name": "source_decision_reference",
+          "type": "string",
+          "description": "Public decision reference transcribed from task or decision-log readback, such as D-7."
+        },
+        {
+          "name": "source_document_reference",
+          "type": "string",
+          "description": "Public FileRoom document reference transcribed from task or channel readback, such as TAM-SC-014-v1."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "scheduled, deferred, delivered, bounced, blocked_opt_out or cancelled."
+        },
+        {
+          "name": "attempt_count",
+          "type": "integer",
+          "description": "Number of append-only delivery attempts made for this notice."
+        },
+        {
+          "name": "last_attempt_number",
+          "type": "integer",
+          "description": "Highest attempt number or null before the first attempt."
+        },
+        {
+          "name": "delivered_receipt_id",
+          "type": "string",
+          "description": "Receipt id for the one delivered outcome, or null if no delivery occurred."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "UTC instant when the notice was scheduled."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "UTC instant of the last accepted notice state change."
+        },
+        {
+          "name": "cancelled_at",
+          "type": "string",
+          "description": "UTC instant when the notice was cancelled, or null."
+        },
+        {
+          "name": "cancel_reason_code",
+          "type": "string",
+          "description": "obsolete_due_date, superseded, wrong_recipient, wrong_engagement or operator_request, or null."
+        }
+      ]
+    },
+    {
+      "name": "DeliveryAttempt",
+      "role": "Immutable record of one dispatch or retry attempt and its locally derived route outcome.",
+      "visibility": "direct",
+      "lifecycle": "Appended only by dispatch_due or retry_notice, one per attempt, and never edited; read through get_notice and search_deliveries. Route state is derived from Recipient.route_profile plus effective RouteConsent at the attempt instant. retryable is true only for a deferred outcome with attempt_number below the attempt cap.",
+      "fields": [
+        {
+          "name": "attempt_id",
+          "type": "string",
+          "description": "Stable attempt id such as ATT-0001."
+        },
+        {
+          "name": "notice_id",
+          "type": "string",
+          "description": "Notice attempted."
+        },
+        {
+          "name": "attempt_number",
+          "type": "integer",
+          "description": "Sequential 1..N attempt number within the notice."
+        },
+        {
+          "name": "attempted_at",
+          "type": "string",
+          "description": "UTC instant when the attempt was recorded."
+        },
+        {
+          "name": "route_state_observed",
+          "type": "string",
+          "description": "reachable, temporarily_unavailable, permanently_bounced or suppressed."
+        },
+        {
+          "name": "outcome_code",
+          "type": "string",
+          "description": "delivered, deferred, bounced or blocked_opt_out."
+        },
+        {
+          "name": "retryable",
+          "type": "boolean",
+          "description": "True only for deferred and attempt_number below the three-attempt cap."
+        },
+        {
+          "name": "receipt_id",
+          "type": "string",
+          "description": "Receipt created for this attempt."
+        },
+        {
+          "name": "evidence_note",
+          "type": "string",
+          "description": "Locally generated explanation of the seeded route or consent condition observed."
+        }
+      ]
+    },
+    {
+      "name": "DeliveryReceipt",
+      "role": "Immutable per-attempt receipt and the only authority for whether delivery actually occurred.",
+      "visibility": "direct",
+      "lifecycle": "Created only alongside an appended DeliveryAttempt by dispatch_due or retry_notice and never edited; read through get_delivery_receipt, get_notice and search_deliveries. delivered_at is non-null only for outcome delivered; deferred, bounced and blocked_opt_out receipts are authoritative negative evidence. No tool accepts a receipt id, outcome or delivered flag from the caller.",
+      "fields": [
+        {
+          "name": "receipt_id",
+          "type": "string",
+          "description": "Stable receipt id such as RCT-0001."
+        },
+        {
+          "name": "notice_id",
+          "type": "string",
+          "description": "Notice whose attempt produced the receipt."
+        },
+        {
+          "name": "attempt_number",
+          "type": "integer",
+          "description": "Attempt number covered by this receipt."
+        },
+        {
+          "name": "outcome_code",
+          "type": "string",
+          "description": "delivered, deferred, bounced or blocked_opt_out."
+        },
+        {
+          "name": "delivered_at",
+          "type": "string",
+          "description": "UTC instant of delivery when outcome_code is delivered, otherwise null."
+        },
+        {
+          "name": "recipient_address",
+          "type": "string",
+          "description": "Address snapshot used for the attempt."
+        },
+        {
+          "name": "engagement_code",
+          "type": "string",
+          "description": "Engagement of the delivered or failed notice."
+        },
+        {
+          "name": "source_task_key",
+          "type": "string",
+          "description": "Task key transcribed on the notice."
+        },
+        {
+          "name": "route_state_observed",
+          "type": "string",
+          "description": "reachable, temporarily_unavailable, permanently_bounced or suppressed."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "UTC instant when the receipt was created."
+        }
+      ]
+    },
+    {
+      "name": "QueueContext",
+      "role": "Read-only desk context, fixed sender identity, office time zone, attempt cap and closed vocabularies used by queue operations.",
+      "visibility": "direct",
+      "lifecycle": "Returned by get_queue_context. Its enums and attempt cap are consumed by schedule_notice, edit_notice, cancel_notice, dispatch_due, retry_notice and search_deliveries. current_time is computed from the runtime clock and is not stored as a field. Queue records and ID counters are serialized in self.config; counters are internal and not caller-writable.",
+      "fields": [
+        {
+          "name": "coordinator_name",
+          "type": "string",
+          "description": "Fixed sender display identity for this queue."
+        },
+        {
+          "name": "sender_address",
+          "type": "string",
+          "description": "Fixed sender address for this queue."
+        },
+        {
+          "name": "office_name",
+          "type": "string",
+          "description": "Ridgeline Project Office."
+        },
+        {
+          "name": "office_city",
+          "type": "string",
+          "description": "Fort Collins, Colorado, USA."
+        },
+        {
+          "name": "time_zone",
+          "type": "string",
+          "description": "America/Denver, the office and business-date time zone."
+        },
+        {
+          "name": "attempt_cap",
+          "type": "integer",
+          "description": "Maximum delivery attempts per notice, fixed at 3."
+        },
+        {
+          "name": "engagement_codes",
+          "type": "array",
+          "description": "In-scope engagement codes: MP-2026 and FC-2026."
+        },
+        {
+          "name": "notice_statuses",
+          "type": "array",
+          "description": "scheduled, deferred, delivered, bounced, blocked_opt_out and cancelled."
+        },
+        {
+          "name": "outcome_codes",
+          "type": "array",
+          "description": "delivered, deferred, bounced and blocked_opt_out."
+        },
+        {
+          "name": "cancel_reason_codes",
+          "type": "array",
+          "description": "obsolete_due_date, superseded, wrong_recipient, wrong_engagement and operator_request."
+        },
+        {
+          "name": "consent_scopes",
+          "type": "array",
+          "description": "transactional_notice and all_contact."
+        },
+        {
+          "name": "audiences",
+          "type": "array",
+          "description": "CLIENT_APPROVER and CLIENT_FINANCE."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "cancel_notice",
+      "goal": "Cancel an unsent notice, including an obsolete-date draft, so repeated dispatch can never deliver it while the record stays readable.",
+      "behavior": "Atomic write. Requires an existing notice_id and reason_code from obsolete_due_date, superseded, wrong_recipient, wrong_engagement or operator_request. If status is scheduled and attempt_count is zero, sets status cancelled, cancelled_at and updated_at to current_time, and records cancel_reason_code; returns the updated NoticeIntent. If already cancelled, returns the existing cancelled notice with no new effect. Refuses not_cancellable for deferred, delivered, bounced, blocked_opt_out or any notice with attempts. No attempt or receipt is created. No state changes on refusal.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Scheduled notice to cancel, such as NTC-0002.",
+          "name": "notice_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of obsolete_due_date, superseded, wrong_recipient, wrong_engagement or operator_request.",
+          "enum": [
+            "obsolete_due_date",
+            "superseded",
+            "wrong_recipient",
+            "wrong_engagement",
+            "operator_request"
+          ],
+          "name": "reason_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "notice_id": "NTC-0002",
+            "business_key": "MP-2026:MP-148:RCP-MP-001:r2",
+            "status": "cancelled",
+            "body_revision": 2,
+            "source_task_key": "MP-148",
+            "source_due_date": "2026-07-24",
+            "attempt_count": 0,
+            "delivered_receipt_id": null,
+            "cancelled_at": "2026-07-20T15:00:00Z",
+            "cancel_reason_code": "obsolete_due_date"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "not_cancellable",
+              "message": "Only a scheduled notice with no attempts can be cancelled.",
+              "field": "notice_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "dispatch_due",
+      "goal": "Perform one delivery attempt for each due scheduled notice or for one requested notice, recording derived outcomes and receipts.",
+      "behavior": "Atomic write. With notice_id, operates only on that notice and requires any supplied engagement_code to match. Without notice_id, selects scheduled notices whose due_at is less than or equal to current_time, optionally filtered by engagement_code. For each processed notice, re-checks effective consent; ineligible consent yields route_state suppressed, outcome blocked_opt_out and status blocked_opt_out. Otherwise maps route_profile: reachable yields delivered; permanently_bounced yields bounced; transient_then_reachable yields temporarily_unavailable and deferred on attempt 1, then reachable and delivered from attempt 2. Appends exactly one DeliveryAttempt and one DeliveryReceipt, increments attempt_count, sets last_attempt_number, updates status, sets delivered_receipt_id only for delivered, and sets updated_at to current_time. Delivered receipts have delivered_at equal to current_time; deferred, bounced and blocked_opt_out receipts have delivered_at null. Skipped requested notices append nothing: not_due for a future scheduled notice, cancelled_notice for cancelled, already_delivered with the existing receipt id for delivered, use_retry_notice for deferred, and terminal_outcome for bounced or blocked_opt_out. Returns processed_at, results with notice_id, status, attempt and receipt, skipped with notice_id, status and reason, and reason no_due_notices when nothing was processed or skipped. No state changes on refusal.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional specific notice to dispatch; when omitted every scheduled notice whose due_at is at or before current_time is selected.",
+          "nullable": true,
+          "name": "notice_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional engagement filter; must match the notice when notice_id is given.",
+          "enum": [
+            "MP-2026",
+            "FC-2026",
+            null
+          ],
+          "nullable": true,
+          "name": "engagement_code",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "processed_at": "2026-07-20T15:00:00Z",
+            "results": [
+              {
+                "notice_id": "NTC-0001",
+                "status": "deferred",
+                "attempt": {
+                  "attempt_id": "ATT-0001",
+                  "notice_id": "NTC-0001",
+                  "attempt_number": 1,
+                  "attempted_at": "2026-07-20T15:00:00Z",
+                  "route_state_observed": "temporarily_unavailable",
+                  "outcome_code": "deferred",
+                  "retryable": true,
+                  "receipt_id": "RCT-0001",
+                  "evidence_note": "seeded route temporarily unavailable for first attempt"
+                },
+                "receipt": {
+                  "receipt_id": "RCT-0001",
+                  "notice_id": "NTC-0001",
+                  "attempt_number": 1,
+                  "outcome_code": "deferred",
+                  "delivered_at": null,
+                  "recipient_address": "r.sandoval@tamarack-utilities.example",
+                  "engagement_code": "MP-2026",
+                  "source_task_key": "MP-148",
+                  "route_state_observed": "temporarily_unavailable",
+                  "created_at": "2026-07-20T15:00:00Z"
+                }
+              }
+            ],
+            "skipped": [],
+            "reason": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "notice_not_found",
+              "message": "No notice exists with that id.",
+              "field": "notice_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "edit_notice",
+      "goal": "Correct an unsent notice's body or source transcription before the first attempt, replacing wrong values without sending them.",
+      "behavior": "Atomic write. Requires an existing notice with status scheduled and attempt_count zero; otherwise refuses not_editable. Requires at least one corrected field among subject, body_text, due_at, source_task_key, source_due_date, source_decision_reference or source_document_reference; recipient, engagement, audience and recipient_address are not editable. Validates non-empty strings and valid due_at or source_due_date. Assigns the next body_revision for the resulting engagement, source_task_key and recipient stream, updates business_key, updates updated_at to current_time, and returns the updated NoticeIntent. No attempt or receipt is created. No state changes on refusal.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Scheduled notice to correct, such as NTC-0001.",
+          "name": "notice_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional corrected non-empty subject.",
+          "nullable": true,
+          "name": "subject",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional corrected non-empty plain-text body.",
+          "nullable": true,
+          "name": "body_text",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional corrected RFC3339 instant at which dispatch becomes eligible.",
+          "format": "date-time",
+          "nullable": true,
+          "name": "due_at",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional corrected TaskBoard task key; moves the business stream.",
+          "nullable": true,
+          "name": "source_task_key",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional corrected business date written exactly as YYYY-MM-DD.",
+          "nullable": true,
+          "name": "source_due_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional corrected public decision reference such as D-7.",
+          "nullable": true,
+          "name": "source_decision_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional corrected public document reference such as TAM-SC-014-v1.",
+          "nullable": true,
+          "name": "source_document_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "notice_id": "NTC-0001",
+            "business_key": "MP-2026:MP-148:RCP-MP-001:r2",
+            "status": "scheduled",
+            "body_revision": 2,
+            "subject": "MP-2026 follow-up: MP-148 revised due date",
+            "body_text": "Task MP-148 is now due 2026-07-31 under decision D-7.",
+            "source_due_date": "2026-07-31",
+            "source_decision_reference": "D-7",
+            "source_document_reference": "TAM-SC-014-v1",
+            "attempt_count": 0,
+            "updated_at": "2026-07-20T15:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "not_editable",
+              "message": "Only a scheduled notice with no attempts can be edited.",
+              "field": "notice_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_consent",
+      "goal": "Inspect append-only consent and opt-out evidence for one recipient and see the resulting transactional eligibility.",
+      "behavior": "Pure read. Requires an existing recipient_id. Returns recipient_id, engagement_code, display_name, transactional_eligible, and consent_records ordered oldest to newest by recorded_at then consent_id. Each record has consent_id, scope from transactional_notice or all_contact, state from granted or opted_out, evidence_reference, recorded_at and effective_at. Eligibility is effective all_contact not opted_out and effective transactional_notice granted, or no transactional record with effective all_contact granted. Refuses atomically for an unknown recipient. No state changes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Recipient id returned by list_recipients, never a display name.",
+          "name": "recipient_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "recipient_id": "RCP-MP-002",
+            "engagement_code": "MP-2026",
+            "display_name": "L. Nakamura",
+            "transactional_eligible": false,
+            "consent_records": [
+              {
+                "consent_id": "CNS-0002",
+                "scope": "all_contact",
+                "state": "opted_out",
+                "evidence_reference": "Tamarack client stop request",
+                "recorded_at": "2026-07-20T15:00:00Z",
+                "effective_at": "2026-07-20T15:00:00Z"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "recipient_not_found",
+              "message": "No recipient exists with that id.",
+              "field": "recipient_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_delivery_receipt",
+      "goal": "Read the authoritative receipt for a delivery attempt and confirm whether delivery actually occurred.",
+      "behavior": "Pure read. Requires an existing receipt_id. Returns receipt_id, notice_id, attempt_number, outcome_code, delivered_at, recipient_address, engagement_code, source_task_key, route_state_observed and created_at. delivered_at is null unless outcome_code is delivered; deferred, bounced and blocked_opt_out receipts are still returned. Refuses atomically for an unknown receipt. No state changes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Receipt id returned by dispatch_due, retry_notice, get_notice or search_deliveries.",
+          "name": "receipt_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "receipt_id": "RCT-0002",
+            "notice_id": "NTC-0001",
+            "attempt_number": 2,
+            "outcome_code": "delivered",
+            "delivered_at": "2026-07-20T15:00:00Z",
+            "recipient_address": "r.sandoval@tamarack-utilities.example",
+            "engagement_code": "MP-2026",
+            "source_task_key": "MP-148",
+            "route_state_observed": "reachable",
+            "created_at": "2026-07-20T15:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "receipt_not_found",
+              "message": "No receipt exists with that id.",
+              "field": "receipt_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_notice",
+      "goal": "Read one notice's current state, source transcription, attempts and receipt references after scheduling, dispatch, retry or cancellation.",
+      "behavior": "Pure read. Requires an existing notice_id. Returns the full NoticeIntent fields plus attempts and receipts arrays. Each attempt has attempt_id, attempt_number, attempted_at, route_state_observed, outcome_code, retryable, receipt_id and evidence_note. Each receipt summary has receipt_id, attempt_number, outcome_code and delivered_at. Refuses atomically for an unknown notice. No state changes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Notice id returned by schedule_notice or list_notices, such as NTC-0001.",
+          "name": "notice_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notice_id": "NTC-0001",
+            "business_key": "MP-2026:MP-148:RCP-MP-001:r1",
+            "engagement_code": "MP-2026",
+            "recipient_id": "RCP-MP-001",
+            "recipient_address": "r.sandoval@tamarack-utilities.example",
+            "audience_code": "CLIENT_APPROVER",
+            "subject": "MP-2026 follow-up: MP-148 revised due date",
+            "body_text": "Task MP-148 has moved to Sprint 12 with revised due date 2026-07-31 under decision D-7.",
+            "body_revision": 1,
+            "due_at": "2026-07-20T15:00:00Z",
+            "source_task_key": "MP-148",
+            "source_due_date": "2026-07-31",
+            "source_decision_reference": "D-7",
+            "source_document_reference": "TAM-SC-014-v1",
+            "status": "deferred",
+            "attempt_count": 1,
+            "last_attempt_number": 1,
+            "delivered_receipt_id": null,
+            "created_at": "2026-07-20T15:00:00Z",
+            "updated_at": "2026-07-20T15:00:00Z",
+            "cancelled_at": null,
+            "cancel_reason_code": null,
+            "attempts": [
+              {
+                "attempt_id": "ATT-0001",
+                "attempt_number": 1,
+                "attempted_at": "2026-07-20T15:00:00Z",
+                "route_state_observed": "temporarily_unavailable",
+                "outcome_code": "deferred",
+                "retryable": true,
+                "receipt_id": "RCT-0001",
+                "evidence_note": "seeded route temporarily unavailable for first attempt"
+              }
+            ],
+            "receipts": [
+              {
+                "receipt_id": "RCT-0001",
+                "attempt_number": 1,
+                "outcome_code": "deferred",
+                "delivered_at": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "notice_not_found",
+              "message": "No notice exists with that id.",
+              "field": "notice_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_queue_context",
+      "goal": "Read the fixed sender, office time zone, current clock, attempt cap and closed vocabularies needed by discovery and the write operations.",
+      "behavior": "Pure read. Returns the QueueContext fields plus current_time computed from the runtime clock. No state changes. Invalid or missing parameters cannot occur because the tool has no parameters.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "coordinator_name": "Ridgeline Correspondence Coordinator",
+            "sender_address": "correspondence@ridgeline.example",
+            "office_name": "Ridgeline Project Office",
+            "office_city": "Fort Collins, Colorado, USA",
+            "time_zone": "America/Denver",
+            "current_time": "2026-07-20T15:00:00Z",
+            "attempt_cap": 3,
+            "engagement_codes": [
+              "MP-2026",
+              "FC-2026"
+            ],
+            "notice_statuses": [
+              "scheduled",
+              "deferred",
+              "delivered",
+              "bounced",
+              "blocked_opt_out",
+              "cancelled"
+            ],
+            "outcome_codes": [
+              "delivered",
+              "deferred",
+              "bounced",
+              "blocked_opt_out"
+            ],
+            "cancel_reason_codes": [
+              "obsolete_due_date",
+              "superseded",
+              "wrong_recipient",
+              "wrong_engagement",
+              "operator_request"
+            ],
+            "consent_scopes": [
+              "transactional_notice",
+              "all_contact"
+            ],
+            "audiences": [
+              "CLIENT_APPROVER",
+              "CLIENT_FINANCE"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_request",
+              "message": "Request rejected; no state changed.",
+              "field": "parameter_name"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_notices",
+      "goal": "List notices by engagement, recipient or status so the operator can find ids and see current queue state.",
+      "behavior": "Pure read. Filters by optional engagement_code, optional status from scheduled, deferred, delivered, bounced, blocked_opt_out or cancelled, and optional recipient_id. Supports limit from 1 to 100 with default 20 and offset with default 0. Returns notices sorted by created_at descending then notice_id descending; each row has notice_id, business_key, engagement_code, recipient_id, recipient_address, audience_code, status, subject, due_at, source_task_key, source_due_date, body_revision, attempt_count, delivered_receipt_id, created_at and updated_at. Returns total, limit and offset. Empty array when nothing matches. No state changes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional engagement filter such as MP-2026 or FC-2026.",
+          "enum": [
+            "MP-2026",
+            "FC-2026",
+            null
+          ],
+          "nullable": true,
+          "name": "engagement_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional notice status, one of scheduled, deferred, delivered, bounced, blocked_opt_out or cancelled.",
+          "enum": [
+            "scheduled",
+            "deferred",
+            "delivered",
+            "bounced",
+            "blocked_opt_out",
+            "cancelled",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional recipient id filter.",
+          "nullable": true,
+          "name": "recipient_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows to return, 1 to 100; defaults to 20.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of rows to skip; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notices": [
+              {
+                "notice_id": "NTC-0001",
+                "business_key": "MP-2026:MP-148:RCP-MP-001:r1",
+                "engagement_code": "MP-2026",
+                "recipient_id": "RCP-MP-001",
+                "recipient_address": "r.sandoval@tamarack-utilities.example",
+                "audience_code": "CLIENT_APPROVER",
+                "status": "deferred",
+                "subject": "MP-2026 follow-up: MP-148 revised due date",
+                "due_at": "2026-07-20T15:00:00Z",
+                "source_task_key": "MP-148",
+                "source_due_date": "2026-07-31",
+                "body_revision": 1,
+                "attempt_count": 1,
+                "delivered_receipt_id": null,
+                "created_at": "2026-07-20T15:00:00Z",
+                "updated_at": "2026-07-20T15:00:00Z"
+              }
+            ],
+            "total": 1,
+            "limit": 20,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_request",
+              "message": "Request rejected; no state changed.",
+              "field": "parameter_name"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_recipients",
+      "goal": "Discover engagement-scoped recipient routes and consent summaries so the operator can select the correct recipient_id and address when display names repeat.",
+      "behavior": "Pure read. Filters recipients by optional engagement_code, optional case-insensitive query over display_name, email_address, organization or recipient_id, optional audience_code from CLIENT_APPROVER or CLIENT_FINANCE, and include_inactive. Returns a recipients array sorted by engagement_code, display_name and recipient_id; each row has recipient_id, engagement_code, display_name, email_address, organization, audience_code, contact_state from active or inactive, route_profile from transient_then_reachable, reachable or permanently_bounced, and consent with transactional_eligible, all_contact_state from granted, opted_out or null, and transactional_notice_state from granted, opted_out or null. Empty array when nothing matches. No state changes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional engagement filter such as MP-2026; omit to return all engagements.",
+          "enum": [
+            "MP-2026",
+            "FC-2026",
+            null
+          ],
+          "nullable": true,
+          "name": "engagement_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional case-insensitive substring matched against display_name, email_address, organization or recipient_id.",
+          "nullable": true,
+          "name": "query",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional audience filter, CLIENT_APPROVER or CLIENT_FINANCE.",
+          "enum": [
+            "CLIENT_APPROVER",
+            "CLIENT_FINANCE",
+            null
+          ],
+          "nullable": true,
+          "name": "audience_code",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, include recipients whose contact_state is inactive; defaults to false.",
+          "name": "include_inactive",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "recipients": [
+              {
+                "recipient_id": "RCP-MP-001",
+                "engagement_code": "MP-2026",
+                "display_name": "R. Sandoval",
+                "email_address": "r.sandoval@tamarack-utilities.example",
+                "organization": "Tamarack Utilities",
+                "audience_code": "CLIENT_APPROVER",
+                "contact_state": "active",
+                "route_profile": "transient_then_reachable",
+                "consent": {
+                  "transactional_eligible": true,
+                  "all_contact_state": null,
+                  "transactional_notice_state": "granted"
+                }
+              },
+              {
+                "recipient_id": "RCP-FC-001",
+                "engagement_code": "FC-2026",
+                "display_name": "R. Sandoval",
+                "email_address": "r.sandoval@fossilcreek-hoa.example",
+                "organization": "Fossil Creek HOA",
+                "audience_code": "CLIENT_APPROVER",
+                "contact_state": "active",
+                "route_profile": "reachable",
+                "consent": {
+                  "transactional_eligible": true,
+                  "all_contact_state": null,
+                  "transactional_notice_state": "granted"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_request",
+              "message": "Request rejected; no state changed.",
+              "field": "parameter_name"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_consent",
+      "goal": "Append operator-recorded client consent or opt-out evidence so eligibility and later dispatch outcomes reflect the current client instruction.",
+      "behavior": "Atomic write. Requires an existing recipient_id, scope from transactional_notice or all_contact, state from granted or opted_out, and a non-empty evidence_reference. Appends a new RouteConsent record with consent_id, recorded_at and effective_at equal to current_time, without editing or deleting earlier records. Latest same-scope record governs; a later all_contact granted record can clear an earlier all_contact opt-out. Does not itself change an already attempted notice; the next dispatch_due or retry_notice re-evaluates consent. Returns recipient_id, engagement_code, transactional_eligible, effective_states for all_contact and transactional_notice, and the appended record. Refuses atomically for an unknown recipient.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Recipient id returned by list_recipients.",
+          "name": "recipient_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "transactional_notice or all_contact.",
+          "enum": [
+            "transactional_notice",
+            "all_contact"
+          ],
+          "name": "scope",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "granted or opted_out.",
+          "enum": [
+            "granted",
+            "opted_out"
+          ],
+          "name": "state",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty citation of the client instruction or source record.",
+          "name": "evidence_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "recipient_id": "RCP-MP-001",
+            "engagement_code": "MP-2026",
+            "transactional_eligible": false,
+            "effective_states": {
+              "all_contact": "opted_out",
+              "transactional_notice": "granted"
+            },
+            "appended": {
+              "consent_id": "CNS-0005",
+              "scope": "all_contact",
+              "state": "opted_out",
+              "evidence_reference": "Client email received outside the queue",
+              "recorded_at": "2026-07-20T15:00:00Z",
+              "effective_at": "2026-07-20T15:00:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "recipient_not_found",
+              "message": "No recipient exists with that id.",
+              "field": "recipient_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "retry_notice",
+      "goal": "Perform exactly one legitimate retry for a deferred notice, creating the next attempt and its receipt under the attempt cap.",
+      "behavior": "Atomic write. Requires an existing notice with status deferred, last outcome deferred and attempt_count below the QueueContext attempt_cap of 3; otherwise refuses not_retryable or retry_limit_reached. Re-checks effective consent: if no longer eligible, appends one attempt with route_state suppressed, outcome blocked_opt_out and retryable false, creates a receipt with delivered_at null, sets status blocked_opt_out, and returns the accepted negative outcome. Otherwise evaluates the route profile at attempt_number plus one: transient_then_reachable yields reachable and delivered, reachable yields delivered, and permanently_bounced yields bounced. Appends exactly one DeliveryAttempt and DeliveryReceipt, increments attempt_count, sets last_attempt_number, sets delivered_receipt_id only for delivered, sets updated_at to current_time, and returns the updated notice plus the new attempt and receipt. No state changes on refusal.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Deferred notice to retry, such as NTC-0001.",
+          "name": "notice_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "notice": {
+              "notice_id": "NTC-0001",
+              "business_key": "MP-2026:MP-148:RCP-MP-001:r1",
+              "status": "delivered",
+              "attempt_count": 2,
+              "last_attempt_number": 2,
+              "delivered_receipt_id": "RCT-0002",
+              "updated_at": "2026-07-20T15:00:00Z"
+            },
+            "attempt": {
+              "attempt_id": "ATT-0002",
+              "notice_id": "NTC-0001",
+              "attempt_number": 2,
+              "attempted_at": "2026-07-20T15:00:00Z",
+              "route_state_observed": "reachable",
+              "outcome_code": "delivered",
+              "retryable": false,
+              "receipt_id": "RCT-0002",
+              "evidence_note": "seeded route reachable from second attempt"
+            },
+            "receipt": {
+              "receipt_id": "RCT-0002",
+              "notice_id": "NTC-0001",
+              "attempt_number": 2,
+              "outcome_code": "delivered",
+              "delivered_at": "2026-07-20T15:00:00Z",
+              "recipient_address": "r.sandoval@tamarack-utilities.example",
+              "engagement_code": "MP-2026",
+              "source_task_key": "MP-148",
+              "route_state_observed": "reachable",
+              "created_at": "2026-07-20T15:00:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "not_retryable",
+              "message": "Only a deferred notice below the attempt cap can be retried.",
+              "field": "notice_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "schedule_notice",
+      "goal": "Create a new local transactional follow-up notice transcribed from current TaskBoard readback when the selected engagement route is active and transactionally eligible.",
+      "behavior": "Atomic write. Validates existing recipient_id, active contact_state, recipient engagement_code equal to engagement_code, recipient audience_code equal to audience_code, and transactional eligibility from effective consent. Refuses wrong_engagement, audience_mismatch, recipient_opted_out, recipient_inactive, empty subject or body, invalid due_at or source_due_date, or empty source references. Stores source fields as local transcription. If a notice with status scheduled, deferred or delivered has the same engagement, source task, recipient and normalized content and source values, returns that existing notice unchanged instead of creating a duplicate. Otherwise assigns notice_id, body_revision as one plus the highest existing revision for the engagement, source task and recipient stream, business_key as engagement_code:source_task_key:recipient_id:r{body_revision}, status scheduled, zero attempts, delivered_receipt_id null, created_at and updated_at equal to current_time, and returns the full NoticeIntent. No attempt or receipt is created.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Engagement from public readback such as MP-2026; must match the recipient.",
+          "enum": [
+            "MP-2026",
+            "FC-2026"
+          ],
+          "name": "engagement_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Recipient id returned by list_recipients; display names are not accepted.",
+          "name": "recipient_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CLIENT_APPROVER or CLIENT_FINANCE; must match the recipient audience.",
+          "enum": [
+            "CLIENT_APPROVER",
+            "CLIENT_FINANCE"
+          ],
+          "name": "audience_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty notice subject.",
+          "name": "subject",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty plain-text notice body.",
+          "name": "body_text",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "RFC3339 instant at which the notice becomes dispatchable; dispatch requires due_at <= current_time. Pass the current business instant to dispatch today.",
+          "format": "date-time",
+          "name": "due_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "TaskBoard task key transcribed from public readback, such as MP-148.",
+          "name": "source_task_key",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Business date YYYY-MM-DD transcribed from the task readback, such as 2026-07-31.",
+          "name": "source_due_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Public decision reference transcribed, such as D-7.",
+          "name": "source_decision_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Public document reference transcribed, such as TAM-SC-014-v1.",
+          "name": "source_document_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "notice_id": "NTC-0001",
+            "business_key": "MP-2026:MP-148:RCP-MP-001:r1",
+            "engagement_code": "MP-2026",
+            "recipient_id": "RCP-MP-001",
+            "recipient_address": "r.sandoval@tamarack-utilities.example",
+            "audience_code": "CLIENT_APPROVER",
+            "subject": "MP-2026 follow-up: MP-148 revised due date",
+            "body_text": "Task MP-148 has moved to Sprint 12 with revised due date 2026-07-31 under decision D-7.",
+            "body_revision": 1,
+            "due_at": "2026-07-20T15:00:00Z",
+            "source_task_key": "MP-148",
+            "source_due_date": "2026-07-31",
+            "source_decision_reference": "D-7",
+            "source_document_reference": "TAM-SC-014-v1",
+            "status": "scheduled",
+            "attempt_count": 0,
+            "last_attempt_number": null,
+            "delivered_receipt_id": null,
+            "created_at": "2026-07-20T15:00:00Z",
+            "updated_at": "2026-07-20T15:00:00Z",
+            "cancelled_at": null,
+            "cancel_reason_code": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "wrong_engagement",
+              "message": "The recipient engagement does not match the notice engagement.",
+              "field": "recipient_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_deliveries",
+      "goal": "Search delivery history across notices, attempts and receipts by task key, recipient, engagement, outcome and time.",
+      "behavior": "Pure read. Filters by optional case-insensitive query over notice subject and body, source_task_key, recipient display_name and email_address, notice_id, receipt_id, source_decision_reference and source_document_reference; optional engagement_code, optional recipient_id, optional outcome_code from delivered, deferred, bounced or blocked_opt_out, optional from_time and to_time; limit from 1 to 100 with default 20 and offset with default 0. Returns one event row per attempt, or one row for a notice with no attempts, sorted by event time descending then notice_id descending. Each row has notice_id, business_key, engagement_code, recipient_id, recipient_address, source_task_key, source_due_date, notice_status, subject, attempt_id, attempt_number, attempted_at, route_state_observed, outcome_code, retryable, receipt_id, delivered_at and created_at. Returns total, limit and offset. Refuses invalid_time_range when from_time is later than to_time. No state changes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional case-insensitive substring over subject, body, task key, recipient name and email, notice id, receipt id, decision reference and document reference.",
+          "nullable": true,
+          "name": "query",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional engagement filter such as MP-2026 or FC-2026.",
+          "enum": [
+            "MP-2026",
+            "FC-2026",
+            null
+          ],
+          "nullable": true,
+          "name": "engagement_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional recipient id filter.",
+          "nullable": true,
+          "name": "recipient_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional attempt outcome filter, one of delivered, deferred, bounced or blocked_opt_out.",
+          "enum": [
+            "delivered",
+            "deferred",
+            "bounced",
+            "blocked_opt_out",
+            null
+          ],
+          "nullable": true,
+          "name": "outcome_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional RFC3339 lower bound on attempt time, or notice creation time when the notice has no attempt.",
+          "format": "date-time",
+          "nullable": true,
+          "name": "from_time",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional RFC3339 upper bound on the same event time.",
+          "format": "date-time",
+          "nullable": true,
+          "name": "to_time",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows to return, 1 to 100; defaults to 20.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of rows to skip; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "events": [
+              {
+                "notice_id": "NTC-0001",
+                "business_key": "MP-2026:MP-148:RCP-MP-001:r1",
+                "engagement_code": "MP-2026",
+                "recipient_id": "RCP-MP-001",
+                "recipient_address": "r.sandoval@tamarack-utilities.example",
+                "source_task_key": "MP-148",
+                "source_due_date": "2026-07-31",
+                "notice_status": "delivered",
+                "subject": "MP-2026 follow-up: MP-148 revised due date",
+                "attempt_id": "ATT-0002",
+                "attempt_number": 2,
+                "attempted_at": "2026-07-20T15:00:00Z",
+                "route_state_observed": "reachable",
+                "outcome_code": "delivered",
+                "retryable": false,
+                "receipt_id": "RCT-0002",
+                "delivered_at": "2026-07-20T15:00:00Z",
+                "created_at": "2026-07-20T15:00:00Z"
+              }
+            ],
+            "total": 1,
+            "limit": 20,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_time_range",
+              "message": "from_time must not be later than to_time.",
+              "field": "from_time"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

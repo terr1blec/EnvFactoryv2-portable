@@ -1,0 +1,1687 @@
+{
+  "name": "CommandWorkspace",
+  "description": "An offline virtual file and command console for Bellwether analysts: create, search, edit, copy, move and remove workspace files, run a documented finite text-processing pipeline over current contents, read recorded run evidence, and export immutable text snapshots for the operator to place into Workbench. It executes no host shell, Python, network call or peer-system mutation.",
+  "domain": "code",
+  "entities": [
+    {
+      "name": "VirtualFile",
+      "role": "A text file in the JSON-backed /workspace hierarchy; its stored bytes are the authoritative input to reads, hashes, edits, diffs, pipelines and exports.",
+      "visibility": "direct",
+      "lifecycle": "Seeded at 2026-07-20T14:00:00+00:00 as README.txt, inputs/sample.csv, config/checks.json and work/checks.json; created by write_file, copy_file and move_file; read by list_directory, read_file, find_files, grep_files, diff_files, execute_command and export_file; corrected by write_file(overwrite=true) or edit_file; relabeled by move_file; deleted by remove_path. Copy starts a new file lineage at revision 1; move preserves content, sha256 and revision.",
+      "fields": [
+        {
+          "name": "path",
+          "type": "string",
+          "description": "Absolute normalized path at or below /workspace; case-sensitive, with no symlinks or host filesystem meaning."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Final path segment."
+        },
+        {
+          "name": "parent_path",
+          "type": "string",
+          "description": "Absolute normalized path of the containing VirtualDirectory."
+        },
+        {
+          "name": "content",
+          "type": "string",
+          "description": "Exact UTF-8 text without NUL, stored byte-identically with no newline translation; trailing LF is data."
+        },
+        {
+          "name": "media_type",
+          "type": "string",
+          "description": "One of text/plain, text/csv or application/json; defaults to text/plain on create and is preserved on overwrite when omitted."
+        },
+        {
+          "name": "size_bytes",
+          "type": "integer",
+          "description": "UTF-8 byte length of content."
+        },
+        {
+          "name": "line_count",
+          "type": "integer",
+          "description": "Logical line count: LF terminator count when content ends in LF, otherwise terminators plus one for non-empty content, and 0 for empty content; wc -l and read_file use this definition."
+        },
+        {
+          "name": "sha256",
+          "type": "string",
+          "description": "Lowercase 64-character SHA-256 hex digest over the exact UTF-8 bytes; used by edit_file guards, run input manifests and exports."
+        },
+        {
+          "name": "revision",
+          "type": "integer",
+          "description": "Starts at 1 for a new or copied file and increments on write_file overwrite and edit_file; move preserves the revision."
+        },
+        {
+          "name": "origin",
+          "type": "string",
+          "description": "One of seed, write, edit, copy, move; describes how the file arrived at its current path."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Runtime current_time when the file was first created at this path or copied; move preserves it."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Runtime current_time of the last content or path change."
+        }
+      ]
+    },
+    {
+      "name": "VirtualDirectory",
+      "role": "A directory node in the /workspace hierarchy; directory identity is its normalized path and cwd must always name an existing directory.",
+      "visibility": "direct",
+      "lifecycle": "Seeded as /workspace, /workspace/inputs, /workspace/config and /workspace/work; created by make_directory or as a missing write_file parent; moved by move_file with all descendants; removed by remove_path. Its direct-child counts refresh on file and directory mutations.",
+      "fields": [
+        {
+          "name": "path",
+          "type": "string",
+          "description": "Absolute normalized path at or below /workspace."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Final path segment; root has name workspace."
+        },
+        {
+          "name": "parent_path",
+          "type": "string",
+          "description": "Absolute parent directory path; null for /workspace."
+        },
+        {
+          "name": "child_file_count",
+          "type": "integer",
+          "description": "Number of direct VirtualFile children currently in this directory."
+        },
+        {
+          "name": "child_directory_count",
+          "type": "integer",
+          "description": "Number of direct VirtualDirectory children currently in this directory."
+        },
+        {
+          "name": "origin",
+          "type": "string",
+          "description": "One of seed, make_directory, write_file, move."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Runtime current_time when the directory was created; move preserves it."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Runtime current_time of the last path or child mutation."
+        }
+      ]
+    },
+    {
+      "name": "ConsoleState",
+      "role": "The single internal console record holding the logical cwd and the counters that allocate run and export references.",
+      "visibility": "internal",
+      "lifecycle": "Initialized with root_path /workspace, cwd /workspace, next_run_number 1 and next_export_number 1. cwd changes only through change_directory or a move_file prefix rewrite; counters advance inside execute_command and export_file. All timestamps come from runtime current_time and all records survive JSON reload.",
+      "fields": [
+        {
+          "name": "root_path",
+          "type": "string",
+          "description": "Fixed /workspace; every path must remain at or below it."
+        },
+        {
+          "name": "cwd",
+          "type": "string",
+          "description": "Absolute normalized existing directory used as the base for relative paths."
+        },
+        {
+          "name": "next_run_number",
+          "type": "integer",
+          "description": "Next integer used to allocate a run_reference such as RUN-000001; runtime-owned."
+        },
+        {
+          "name": "next_export_number",
+          "type": "integer",
+          "description": "Next integer used to allocate an export_reference such as EXP-000001; runtime-owned."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Runtime current_time of the last cwd or counter change."
+        }
+      ]
+    },
+    {
+      "name": "CommandRun",
+      "role": "An immutable record of one finite-interpreter execution over file bytes current at run time, with stage evidence, exit status, stdout, stderr, input digests and error summary.",
+      "visibility": "direct",
+      "lifecycle": "Created only by execute_command. Read by list_runs, get_run and read_run_output. Later file edits or removals never alter it: get_run compares stored input digests with current hashes and marks stale inputs. Recovery is a new execute_command, then a new export_file.",
+      "fields": [
+        {
+          "name": "run_reference",
+          "type": "string",
+          "description": "Public identifier RUN-NNNNNN allocated from ConsoleState.next_run_number."
+        },
+        {
+          "name": "run_number",
+          "type": "integer",
+          "description": "Integer part of the run reference, used for newest-first ordering."
+        },
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "Opaque BriefDesk case reference supplied by the operator or null; stored but never validated or reissued here."
+        },
+        {
+          "name": "working_directory",
+          "type": "string",
+          "description": "Absolute cwd in which relative operands were resolved."
+        },
+        {
+          "name": "command_line",
+          "type": "string",
+          "description": "Verbatim command_line supplied by the operator."
+        },
+        {
+          "name": "stages",
+          "type": "array",
+          "description": "Ordered parsed stages; each item has index, utility, options array, operands array, exit_status integer and error_summary string or null."
+        },
+        {
+          "name": "stage_count",
+          "type": "integer",
+          "description": "Number of parsed stages; 0 when the command fails parsing before any stage."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "succeeded when exit_status is 0, otherwise failed; grep no-match is a legitimate failed domain outcome with exit_status 1."
+        },
+        {
+          "name": "exit_status",
+          "type": "integer",
+          "description": "Last stage exit status for a pipeline, or 2 for a parse failure; one of 0, 1, 2, 127."
+        },
+        {
+          "name": "stdout",
+          "type": "string",
+          "description": "Captured prefix of produced stdout, capped at 64 KiB or 5000 lines."
+        },
+        {
+          "name": "stdout_byte_count",
+          "type": "integer",
+          "description": "UTF-8 byte count of the complete produced stdout before capture truncation."
+        },
+        {
+          "name": "stdout_line_count",
+          "type": "integer",
+          "description": "Logical line count of the complete produced stdout before capture truncation."
+        },
+        {
+          "name": "stdout_sha256",
+          "type": "string",
+          "description": "SHA-256 over the complete produced stdout, even when stdout is truncated."
+        },
+        {
+          "name": "stdout_truncated",
+          "type": "boolean",
+          "description": "True when the stdout capture cap was reached."
+        },
+        {
+          "name": "stderr",
+          "type": "string",
+          "description": "Captured prefix of produced stderr, capped at 64 KiB or 5000 lines."
+        },
+        {
+          "name": "stderr_byte_count",
+          "type": "integer",
+          "description": "UTF-8 byte count of the complete produced stderr before capture truncation."
+        },
+        {
+          "name": "stderr_line_count",
+          "type": "integer",
+          "description": "Logical line count of the complete produced stderr before capture truncation."
+        },
+        {
+          "name": "stderr_sha256",
+          "type": "string",
+          "description": "SHA-256 over the complete produced stderr, even when stderr is truncated."
+        },
+        {
+          "name": "stderr_truncated",
+          "type": "boolean",
+          "description": "True when the stderr capture cap was reached."
+        },
+        {
+          "name": "input_files",
+          "type": "array",
+          "description": "One item per file actually read, sorted by path; each item has path, sha256, size_bytes and line_count at run time."
+        },
+        {
+          "name": "error_summary",
+          "type": "string",
+          "description": "Machine-readable summary such as unknown_command, syntax_error, missing_file, bad_option, column_out_of_range or no_selected_lines; null when the last stage exits 0."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Runtime current_time when the run was recorded."
+        }
+      ]
+    },
+    {
+      "name": "ExportRecord",
+      "role": "An immutable frozen text snapshot and the exact handoff argument set the operator may pass to Workbench.place_file.",
+      "visibility": "direct",
+      "lifecycle": "Created only by export_file new-export mode; read by export_file with export_reference, which creates nothing. A newer export of the same normalized path marks the prior active record superseded while preserving its content. Exporting never changes Workbench.",
+      "fields": [
+        {
+          "name": "export_reference",
+          "type": "string",
+          "description": "Public identifier EXP-NNNNNN allocated from ConsoleState.next_export_number; passed as handoff.source_reference."
+        },
+        {
+          "name": "export_number",
+          "type": "integer",
+          "description": "Integer part of the export reference, used for newest-first ordering."
+        },
+        {
+          "name": "path",
+          "type": "string",
+          "description": "Absolute workspace path that was frozen."
+        },
+        {
+          "name": "content",
+          "type": "string",
+          "description": "Exact frozen text of the file at export time; later file edits do not alter it."
+        },
+        {
+          "name": "sha256",
+          "type": "string",
+          "description": "SHA-256 over the frozen UTF-8 text."
+        },
+        {
+          "name": "size_bytes",
+          "type": "integer",
+          "description": "UTF-8 byte length of the frozen text."
+        },
+        {
+          "name": "line_count",
+          "type": "integer",
+          "description": "Logical line count of the frozen text."
+        },
+        {
+          "name": "revision",
+          "type": "integer",
+          "description": "VirtualFile revision that was current when the snapshot was taken."
+        },
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "Opaque BriefDesk case reference supplied by the operator and echoed into handoff.case_reference."
+        },
+        {
+          "name": "suggested_relative_path",
+          "type": "string",
+          "description": "Relative receiving path supplied by the operator or derived from the workspace-relative path; echoed into handoff.relative_path."
+        },
+        {
+          "name": "content_kind",
+          "type": "string",
+          "description": "Opaque receiving-system content-kind string supplied by the operator; not interpreted here."
+        },
+        {
+          "name": "media_type",
+          "type": "string",
+          "description": "Opaque receiving-system media-type string supplied by the operator; not interpreted here."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "active or superseded."
+        },
+        {
+          "name": "superseded_by_export_reference",
+          "type": "string",
+          "description": "Reference of the newer export of the same path, or null while active."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Runtime current_time when the snapshot was frozen."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "change_directory",
+      "goal": "Set the console cwd to an existing directory using normalized in-workspace paths, so later relative paths resolve from that directory.",
+      "behavior": "Resolves path against current cwd, collapsing . and .. and accepting only /workspace or a descendant. Verifies the target exists and is a directory, then sets ConsoleState.cwd and updated_at. Returns previous_cwd and cwd. Refusal leaves cwd completely unchanged. Refuses invalid_path, path_outside_workspace, path_not_found and not_a_directory.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Absolute directory path, or a path relative to the current directory. \".\" and \"..\" collapse; the result must stay at or below /workspace.",
+          "name": "path",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "previous_cwd": "/workspace",
+            "cwd": "/workspace/inputs",
+            "updated_at": "2026-07-20T14:00:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "path_not_found",
+              "message": "The directory does not exist.",
+              "field": "path"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "copy_file",
+      "goal": "Copy one text file to a new path while preserving its exact bytes and digest, without altering the source.",
+      "behavior": "Normalizes both paths inside /workspace. The source must be a file; a directory source refuses unsupported_operation. The destination parent must already exist; the source and destination must differ. Destination may not exist unless overwrite=true; overwrite replaces an existing file and increments that destination revision. A new copy preserves content, media_type and sha256 but starts created_at now and revision 1 with origin copy. Refuses invalid_path, path_outside_workspace, path_not_found, not_a_file, path_exists, unsupported_operation and invalid_copy. Atomic on refusal.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Existing file to copy, absolute or relative to the current directory.",
+          "name": "source_path",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Full new file path, not a directory-into form; the destination parent must already exist.",
+          "name": "destination_path",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "When true an existing destination file is replaced and its revision increments; when false (default) an existing destination is refused.",
+          "name": "overwrite",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "path": "/workspace/work/preflight.csv",
+            "name": "preflight.csv",
+            "parent_path": "/workspace/work",
+            "media_type": "text/csv",
+            "size_bytes": 22,
+            "line_count": 2,
+            "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            "revision": 1,
+            "origin": "copy",
+            "created_at": "2026-07-20T14:00:00+00:00",
+            "updated_at": "2026-07-20T14:00:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unsupported_operation",
+              "message": "copy_file accepts files only.",
+              "field": "source_path"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "diff_files",
+      "goal": "Compare two current files with deterministic unified-style output so an outdated rule can be repaired against the intended rule.",
+      "behavior": "Normalizes both paths and verifies both name files. Produces a unified-style diff with --- and +++ headers without timestamps, @@ hunks and context lines, preserving file order. status is identical or different; exit_status is 0 for identical and 1 for different; added_count and removed_count report changed lines. Both whole-file sha256 values are returned. context_lines must be 0 to 20. Refuses invalid_path, path_outside_workspace, path_not_found, not_a_file and invalid_line_range. Pure read.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "First file to compare, absolute or relative to the current directory.",
+          "name": "left_path",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Second file to compare, absolute or relative to the current directory.",
+          "name": "right_path",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Unchanged context lines around each hunk, 0 to 20; defaults to 3.",
+          "name": "context_lines",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "left_path": "/workspace/work/checks.json",
+            "right_path": "/workspace/config/checks.json",
+            "status": "different",
+            "exit_status": 1,
+            "left_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            "right_sha256": "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789",
+            "added_count": 3,
+            "removed_count": 3,
+            "diff": "--- /workspace/work/checks.json\n+++ /workspace/config/checks.json\n@@ -1,5 +1,5 @@\n-  \"expected_terminals\": [\"DUL\", \"SUP\"],\n-  \"allow_blank_reason\": false,\n-  \"dwell_reporting_unit\": \"minutes\",\n+  \"expected_terminals\": [\"DUL\", \"SUP\", \"CLQ\"],\n+  \"allow_blank_reason\": true,\n+  \"dwell_reporting_unit\": \"hours\",\n"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "not_a_file",
+              "message": "A diff operand is not a file.",
+              "field": "left_path"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "edit_file",
+      "goal": "Correct a known file with one exact literal replacement, guarded by uniqueness and optionally by the current file digest.",
+      "behavior": "Normalizes path and verifies a file. old_text must be non-empty and must occur exactly once unless replace_all=true. If expected_sha256 is supplied it must be a 64-character hex digest equal to the current whole-file sha256. Replaces every occurrence when replace_all=true. New content must stay within 256 KiB and 20000 logical lines. Returns occurrences_replaced and the resulting file metadata. Refuses invalid_path, path_outside_workspace, path_not_found, not_a_file, invalid_old_text, old_text_not_found, old_text_not_unique, invalid_digest, digest_mismatch and content_too_large; nothing is written on refusal.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "File path, absolute or relative to the current directory.",
+          "name": "path",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact literal text to find; it must be non-empty and must occur exactly once unless replace_all is true.",
+          "name": "old_text",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact literal replacement; an empty string deletes the match.",
+          "name": "new_text",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional 64-character digest from read_file; when supplied and it does not equal the current whole-file digest the call refuses.",
+          "nullable": true,
+          "name": "expected_sha256",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true every occurrence is replaced instead of requiring uniqueness.",
+          "name": "replace_all",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "path": "/workspace/work/checks.json",
+            "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            "size_bytes": 300,
+            "line_count": 8,
+            "media_type": "application/json",
+            "revision": 2,
+            "origin": "edit",
+            "occurrences_replaced": 1,
+            "created_at": "2026-07-20T14:00:00+00:00",
+            "updated_at": "2026-07-20T14:00:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "old_text_not_unique",
+              "message": "old_text occurs more than once.",
+              "field": "old_text"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "execute_command",
+      "goal": "Run one documented finite text-processing pipeline over current workspace files, recording stdout, stderr, exit status, stage evidence and input digests for preflight.",
+      "behavior": "Parses one pipeline of 1 to 4 stages separated by |. Stages are cat, grep, wc, head, tail, sort, uniq and cut. Whitespace separates tokens; double quotes group spaces; escapes inside quotes are only \" and \\. Options and values are separate tokens, with no combined short flags. Redirection, ;, &&, ||, $, backticks, command substitution, glob expansion, subshells, arithmetic, Python, shell, rm, cd and multiple pipelines are not available. Each stage reads the previous stage's stdout or empty input. Missing file, bad option, syntax error or a text/csv cut -f out-of-range column makes that stage exit 2; an unknown utility exits 127; grep with no selected lines exits 1. A failed stage emits its stderr and empty stdout; later stages still run; pipeline exit_status is the last stage's status. Records immutable CommandRun with stages, per-stage exit codes, current input digests, captured stdout/stderr with full-stream counts and digests, and error_summary. Tool-level refusals (empty command_line, command over 4096 characters, more than 4 stages, or any operand path outside /workspace) record no run. Domain negatives are successful calls returning the failed run record. No host shell, Python, process, import, network or peer mutation.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "One pipeline of at most four stages separated by \"|\", for example \"cut -d , -f 1,3 inputs/sample.csv | sort -t , -k 2 -n\". Utilities are cat, grep, wc, head, tail, sort, uniq and cut, with the exact options listed by get_command_reference; whitespace separates tokens and double quotes group spaces. Redirection, ;, &&, $, backticks, glob expansion, Python or shell are not available. File operands resolve against the current directory.",
+          "name": "command_line",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional opaque BriefDesk case reference stamped onto the run; it is stored verbatim and never validated or reissued here.",
+          "nullable": true,
+          "name": "case_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "run_reference": "RUN-000001",
+            "run_number": 1,
+            "case_reference": "CASE-REF-FROM-BRIEFDESK",
+            "working_directory": "/workspace",
+            "command_line": "cut -d , -f 1,3 inputs/sample.csv | sort -t , -k 2 -n",
+            "stages": [
+              {
+                "index": 1,
+                "utility": "cut",
+                "options": [
+                  "-d",
+                  ",",
+                  "-f",
+                  "1,3"
+                ],
+                "operands": [
+                  "inputs/sample.csv"
+                ],
+                "exit_status": 0,
+                "error_summary": null
+              },
+              {
+                "index": 2,
+                "utility": "sort",
+                "options": [
+                  "-t",
+                  ",",
+                  "-k",
+                  "2",
+                  "-n"
+                ],
+                "operands": [],
+                "exit_status": 0,
+                "error_summary": null
+              }
+            ],
+            "stage_count": 2,
+            "status": "succeeded",
+            "exit_status": 0,
+            "stdout": "terminal,dwell_minutes\nCLQ,27\nDUL,35\nDUL,42\nSUP,58\nSUP,61\n",
+            "stdout_byte_count": 58,
+            "stdout_line_count": 6,
+            "stdout_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            "stdout_truncated": false,
+            "stderr": "",
+            "stderr_byte_count": 0,
+            "stderr_line_count": 0,
+            "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "stderr_truncated": false,
+            "input_files": [
+              {
+                "path": "/workspace/inputs/sample.csv",
+                "sha256": "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789",
+                "size_bytes": 153,
+                "line_count": 6
+              }
+            ],
+            "error_summary": null,
+            "recorded_at": "2026-07-20T14:00:00+00:00"
+          }
+        },
+        {
+          "label": "domain_negative",
+          "writes": true,
+          "return": {
+            "run_reference": "RUN-000002",
+            "run_number": 2,
+            "case_reference": "CASE-REF-FROM-BRIEFDESK",
+            "working_directory": "/workspace",
+            "command_line": "python inputs/sample.csv",
+            "stages": [
+              {
+                "index": 1,
+                "utility": "python",
+                "options": [],
+                "operands": [
+                  "inputs/sample.csv"
+                ],
+                "exit_status": 127,
+                "error_summary": "unknown_command"
+              }
+            ],
+            "stage_count": 1,
+            "status": "failed",
+            "exit_status": 127,
+            "stdout": "",
+            "stdout_byte_count": 0,
+            "stdout_line_count": 0,
+            "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "stdout_truncated": false,
+            "stderr": "stage 1: unsupported command 'python'; see get_command_reference\n",
+            "stderr_byte_count": 62,
+            "stderr_line_count": 1,
+            "stderr_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            "stderr_truncated": false,
+            "input_files": [],
+            "error_summary": "unknown_command",
+            "recorded_at": "2026-07-20T14:00:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "path_outside_workspace",
+              "message": "An operand resolves outside /workspace; no run was recorded.",
+              "field": "command_line"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_file",
+      "goal": "Freeze a file's current text into an immutable snapshot and return the exact six-argument handoff block the operator passes to Workbench.place_file.",
+      "behavior": "New-export mode requires path, case_reference, content_kind, media_type and optional suggested_relative_path. It freezes the current file content, allocates EXP-NNNNNN, marks prior active exports of the same normalized path superseded, and returns the snapshot plus handoff with exactly case_reference, relative_path, content, content_kind, media_type and source_reference. Readback mode supplies only export_reference and returns the stored snapshot and handoff without creating anything, including superseded snapshots. suggested_relative_path must be relative with no leading /, backslash, NUL or .. segment. content_kind and media_type are opaque receiving-system strings echoed verbatim. Exporting changes nothing outside CommandWorkspace; the operator must separately call Workbench.place_file, so peer_state_changed is false. Refuses invalid_path, path_outside_workspace, path_not_found, not_a_file, content_too_large, invalid_relative_path, invalid_export_request and export_not_found. Atomic on refusal.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "File to freeze, absolute or relative to the current directory; required for a new export and omitted when reading an existing export back.",
+          "nullable": true,
+          "name": "path",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opaque BriefDesk case reference, stored verbatim and echoed into handoff.case_reference; required for a new export.",
+          "nullable": true,
+          "name": "case_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opaque receiving-system content-kind string, echoed unchanged; required for a new export.",
+          "nullable": true,
+          "name": "content_kind",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opaque receiving-system media-type string, echoed unchanged; required for a new export.",
+          "nullable": true,
+          "name": "media_type",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional safe relative path for handoff.relative_path; it defaults to the file's path relative to /workspace.",
+          "nullable": true,
+          "name": "suggested_relative_path",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Existing EXP-NNNNNN to read back; when supplied nothing is created and the other new-export arguments must be omitted.",
+          "nullable": true,
+          "name": "export_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "export_reference": "EXP-000001",
+            "export_number": 1,
+            "path": "/workspace/cases/CASE-REF-FROM-BRIEFDESK/preflight/terminal_counts.csv",
+            "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            "size_bytes": 29,
+            "line_count": 4,
+            "revision": 1,
+            "case_reference": "CASE-REF-FROM-BRIEFDESK",
+            "suggested_relative_path": "cases/CASE-REF-FROM-BRIEFDESK/preflight/terminal_counts.csv",
+            "content_kind": "csv",
+            "media_type": "text/csv",
+            "status": "active",
+            "superseded_by_export_reference": null,
+            "content": "terminal,count\nCLQ,1\nDUL,2\nSUP,2\n",
+            "created_at": "2026-07-20T14:00:00+00:00",
+            "handoff": {
+              "case_reference": "CASE-REF-FROM-BRIEFDESK",
+              "relative_path": "cases/CASE-REF-FROM-BRIEFDESK/preflight/terminal_counts.csv",
+              "content": "terminal,count\nCLQ,1\nDUL,2\nSUP,2\n",
+              "content_kind": "csv",
+              "media_type": "text/csv",
+              "source_reference": "EXP-000001"
+            },
+            "peer_state_changed": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "export_not_found",
+              "message": "No export has that reference.",
+              "field": "export_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "find_files",
+      "goal": "Discover files and directories by path glob, returning stable ordered metadata for searches and exports.",
+      "behavior": "Searches descendants of path, which must be an existing directory and defaults to cwd. pattern is relative to that root; * and ? do not cross /, ** crosses segments, and [abc] classes are supported, with no other metacharacters. kind filters file, directory or any. Results are sorted by absolute path, capped at max_results, with match_count and truncated. Does not include the search root itself. Refuses invalid_path, path_outside_workspace, path_not_found, not_a_directory, invalid_pattern and invalid_limit. Pure read.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Relative glob such as \"**/*.csv\". \"*\" and \"?\" do not cross \"/\", \"**\" does, and \"[abc]\" classes are supported; absolute patterns and \"..\" are refused.",
+          "name": "pattern",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Directory to search, absolute or relative to the current directory; omit it to search the current directory.",
+          "nullable": true,
+          "name": "path",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "One of file, directory or any; defaults to any.",
+          "enum": [
+            "file",
+            "directory",
+            "any"
+          ],
+          "name": "kind",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum returned hits, 1 to 200; defaults to 200.",
+          "name": "max_results",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "root": "/workspace",
+            "pattern": "**/*.csv",
+            "hits": [
+              {
+                "path": "/workspace/inputs/sample.csv",
+                "kind": "file",
+                "size_bytes": 153,
+                "line_count": 6,
+                "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+              }
+            ],
+            "match_count": 1,
+            "returned_count": 1,
+            "truncated": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_pattern",
+              "message": "The glob pattern is not valid.",
+              "field": "pattern"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_command_reference",
+      "goal": "Expose the finite command grammar, closed utility and option catalog, exit-status table, limits, path rules and refusal codes so callers never guess unsupported syntax.",
+      "behavior": "Returns static discoverability data only: the pipeline and token grammar, the eight supported utilities with their exact option sets, exit statuses 0, 1, 2 and 127, size and stage limits, path-resolution rules, and the public refusal-code list. It accepts no parameters and does not read or write workspace state.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "grammar": "pipeline := stage ( | stage ){0,3}; stage := utility ( whitespace token )*; token := bare | quoted; quoted tokens use double quotes and only backslash-doublequote or backslash-backslash escapes.",
+            "utilities": [
+              {
+                "name": "cat",
+                "syntax": "cat [FILE ...]",
+                "options": []
+              },
+              {
+                "name": "grep",
+                "syntax": "grep [-i] [-v] [-c] [-n] PATTERN [FILE ...]",
+                "options": [
+                  "-i",
+                  "-v",
+                  "-c",
+                  "-n"
+                ]
+              },
+              {
+                "name": "wc",
+                "syntax": "wc [-l] [-w] [-c] [FILE ...]",
+                "options": [
+                  "-l",
+                  "-w",
+                  "-c"
+                ]
+              },
+              {
+                "name": "head",
+                "syntax": "head [-n N] [FILE]",
+                "options": [
+                  "-n"
+                ]
+              },
+              {
+                "name": "tail",
+                "syntax": "tail [-n N|+N] [FILE]",
+                "options": [
+                  "-n"
+                ]
+              },
+              {
+                "name": "sort",
+                "syntax": "sort [-n] [-r] [-u] [-k N[,M]] [-t SEP] [FILE]",
+                "options": [
+                  "-n",
+                  "-r",
+                  "-u",
+                  "-k",
+                  "-t"
+                ]
+              },
+              {
+                "name": "uniq",
+                "syntax": "uniq [-c] [-d] [-u] [FILE]",
+                "options": [
+                  "-c",
+                  "-d",
+                  "-u"
+                ]
+              },
+              {
+                "name": "cut",
+                "syntax": "cut -d SEP -f LIST [-s] [FILE] | cut -c LIST [FILE]",
+                "options": [
+                  "-d",
+                  "-f",
+                  "-c",
+                  "-s"
+                ]
+              }
+            ],
+            "exit_statuses": [
+              {
+                "code": 0,
+                "meaning": "success, selected lines found, or no pipeline error"
+              },
+              {
+                "code": 1,
+                "meaning": "grep selected no lines"
+              },
+              {
+                "code": 2,
+                "meaning": "syntax, usage, missing file, bad option or text/csv column guard"
+              },
+              {
+                "code": 127,
+                "meaning": "unknown utility"
+              }
+            ],
+            "limits": {
+              "max_file_bytes": 262144,
+              "max_file_lines": 20000,
+              "max_command_characters": 4096,
+              "max_pipeline_stages": 4,
+              "max_capture_bytes": 65536,
+              "max_capture_lines": 5000,
+              "max_search_hits": 200
+            },
+            "path_rules": "Root is /workspace. Relative paths use cwd; . and .. collapse; leading / is accepted only for /workspace or descendants; no symlinks, host filesystem, NUL, backslash or traversal outside /workspace.",
+            "refusal_codes": [
+              "invalid_path",
+              "path_outside_workspace",
+              "path_not_found",
+              "not_a_directory",
+              "not_a_file",
+              "path_exists",
+              "directory_not_empty",
+              "cwd_protected",
+              "path_protected",
+              "invalid_move",
+              "invalid_copy",
+              "unsupported_operation",
+              "invalid_content",
+              "content_too_large",
+              "invalid_media_type",
+              "invalid_old_text",
+              "old_text_not_found",
+              "old_text_not_unique",
+              "invalid_digest",
+              "digest_mismatch",
+              "invalid_pattern",
+              "invalid_limit",
+              "invalid_status",
+              "invalid_stream",
+              "invalid_line_range",
+              "run_not_found",
+              "export_not_found",
+              "invalid_export_request",
+              "invalid_relative_path",
+              "empty_command",
+              "command_too_long",
+              "too_many_stages"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_path",
+              "message": "The path is not valid.",
+              "field": "path"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_run",
+      "goal": "Read a run's full immutable evidence record and compare every input file's stored digest with its current digest to expose stale preflight evidence.",
+      "behavior": "Normalizes and looks up run_reference. Returns run metadata, parsed stages with per-stage exit status and error_summary, status, exit_status, stdout/stderr counts, digests and truncation flags, error_summary, recorded_at, and input_files with path, sha256, size_bytes, line_count, current_sha256 and stale. current_sha256 is null and stale true when the file is missing or changed. Does not return stdout/stderr bodies; use read_run_output. Refuses run_not_found. Pure read.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Run identifier such as RUN-000001 from execute_command or list_runs.",
+          "name": "run_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "run_reference": "RUN-000001",
+            "run_number": 1,
+            "case_reference": "CASE-REF-FROM-BRIEFDESK",
+            "working_directory": "/workspace",
+            "command_line": "cut -d , -f 1,3 inputs/sample.csv | sort -t , -k 2 -n",
+            "stages": [
+              {
+                "index": 1,
+                "utility": "cut",
+                "options": [
+                  "-d",
+                  ",",
+                  "-f",
+                  "1,3"
+                ],
+                "operands": [
+                  "inputs/sample.csv"
+                ],
+                "exit_status": 0,
+                "error_summary": null
+              },
+              {
+                "index": 2,
+                "utility": "sort",
+                "options": [
+                  "-t",
+                  ",",
+                  "-k",
+                  "2",
+                  "-n"
+                ],
+                "operands": [],
+                "exit_status": 0,
+                "error_summary": null
+              }
+            ],
+            "stage_count": 2,
+            "status": "succeeded",
+            "exit_status": 0,
+            "stdout_byte_count": 58,
+            "stdout_line_count": 6,
+            "stdout_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            "stdout_truncated": false,
+            "stderr_byte_count": 0,
+            "stderr_line_count": 0,
+            "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "stderr_truncated": false,
+            "input_files": [
+              {
+                "path": "/workspace/inputs/sample.csv",
+                "sha256": "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789",
+                "size_bytes": 153,
+                "line_count": 6,
+                "current_sha256": "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789",
+                "stale": false
+              }
+            ],
+            "stale_input_count": 0,
+            "error_summary": null,
+            "recorded_at": "2026-07-20T14:00:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "run_not_found",
+              "message": "No run has that reference.",
+              "field": "run_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "grep_files",
+      "goal": "Search current file contents for a literal text pattern and return path, line number, matched text and file digest for preflight evidence.",
+      "behavior": "Searches recursively when path is a directory or searches one file when path is a file; path defaults to cwd. pattern is a literal substring, matched against each logical line. include optionally filters file basenames by glob. ignore_case and invert alter selection. Results are sorted by path then line number, capped at max_results, with total match_count, returned_count, files_searched and truncated. No match is a successful call with match_count 0. Refuses invalid_path, path_outside_workspace, path_not_found, invalid_pattern and invalid_limit. Pure read.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Literal substring matched against each logical line; an empty string matches every line.",
+          "name": "pattern",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Directory to search recursively, or a single file; omit it to search the current directory.",
+          "nullable": true,
+          "name": "path",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "Match case-insensitively when true; defaults to false.",
+          "name": "ignore_case",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "Select non-matching lines when true; defaults to false.",
+          "name": "invert",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional basename glob such as \"*.csv\" restricting which files are read.",
+          "nullable": true,
+          "name": "include",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum returned matches, 1 to 200; defaults to 200.",
+          "name": "max_results",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "root": "/workspace/config",
+            "pattern": "CLQ",
+            "matches": [
+              {
+                "path": "/workspace/config/checks.json",
+                "line_number": 2,
+                "line_text": "  \"expected_terminals\": [\"DUL\", \"SUP\", \"CLQ\"],",
+                "file_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+              }
+            ],
+            "match_count": 1,
+            "returned_count": 1,
+            "files_searched": 1,
+            "truncated": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "path_not_found",
+              "message": "The search path does not exist.",
+              "field": "path"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_directory",
+      "goal": "Show the console's cwd or a named directory, providing pwd and the file/directory metadata needed before reads, searches, diffs and runs.",
+      "behavior": "Normalizes path by resolving relative paths against cwd, collapsing . and .., and accepting only /workspace or a descendant. With no path, uses cwd and returns it as pwd. Lists direct children sorted by name code-point order, including kind, origin, revision, timestamps and, for files, size_bytes, line_count, media_type and sha256; directories include child_file_count and child_directory_count. Refuses invalid_path, path_outside_workspace, path_not_found and not_a_directory. Pure read; cwd is unchanged.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Absolute path, or a path relative to the current directory. Omit it (or send an empty string) to list the current directory; the result then also answers \"where am I\".",
+          "nullable": true,
+          "name": "path",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "pwd": "/workspace",
+            "path": "/workspace/config",
+            "entry_count": 1,
+            "entries": [
+              {
+                "name": "checks.json",
+                "path": "/workspace/config/checks.json",
+                "kind": "file",
+                "origin": "seed",
+                "size_bytes": 311,
+                "line_count": 8,
+                "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+                "media_type": "application/json",
+                "revision": 1,
+                "created_at": "2026-07-20T14:00:00+00:00",
+                "updated_at": "2026-07-20T14:00:00+00:00"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "not_a_directory",
+              "message": "The path is not a directory.",
+              "field": "path"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_runs",
+      "goal": "Discover recorded runs newest-first with optional case, working-directory and status filters for preflight review.",
+      "behavior": "Returns audit summaries sorted by run_number descending. case_reference filters exactly. working_directory is normalized inside /workspace and need not still exist. status filters succeeded or failed. limit is 1 to 100 and offset is non-negative. Each row has run_reference, run_number, case_reference, working_directory, command_line, status, exit_status, stage_count, input_file_count and recorded_at. Returns total, limit, offset and has_more. Refuses invalid_path, path_outside_workspace, invalid_limit and invalid_status. Pure read.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact BriefDesk case reference filter.",
+          "nullable": true,
+          "name": "case_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional working-directory filter, absolute or relative to the current directory; it need not still exist.",
+          "nullable": true,
+          "name": "working_directory",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter, either \"succeeded\" or \"failed\".",
+          "enum": [
+            "succeeded",
+            "failed",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size from 1 to 100; defaults to 20.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Zero-based row offset into the filtered, newest-first list; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "runs": [
+              {
+                "run_reference": "RUN-000001",
+                "run_number": 1,
+                "case_reference": "CASE-REF-FROM-BRIEFDESK",
+                "working_directory": "/workspace",
+                "command_line": "cut -d , -f 1,3 inputs/sample.csv | sort -t , -k 2 -n",
+                "status": "succeeded",
+                "exit_status": 0,
+                "stage_count": 2,
+                "input_file_count": 1,
+                "recorded_at": "2026-07-20T14:00:00+00:00"
+              }
+            ],
+            "total": 1,
+            "limit": 20,
+            "offset": 0,
+            "has_more": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_limit",
+              "message": "limit is outside the accepted range.",
+              "field": "limit"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "make_directory",
+      "goal": "Create a directory, normally the case-specific directory under /workspace/cases before imported QueryBench rows are written.",
+      "behavior": "Normalizes path inside /workspace. With parents=true, creates missing ancestors; with parents=false, the parent must already exist. If the target already exists as a directory, returns it with created=false and created_paths=[]. If the target or any required ancestor is a file, refuses path_exists. Atomic: a refusal creates nothing. Refuses invalid_path, path_outside_workspace, path_not_found and path_exists.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Directory path to create, absolute or relative to the current directory.",
+          "name": "path",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "When true (default) missing ancestors are created like mkdir -p; when false the immediate parent must already exist.",
+          "name": "parents",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "path": "/workspace/cases/CASE-REF-FROM-BRIEFDESK/inputs",
+            "name": "inputs",
+            "parent_path": "/workspace/cases/CASE-REF-FROM-BRIEFDESK",
+            "origin": "make_directory",
+            "created": true,
+            "created_paths": [
+              "/workspace/cases",
+              "/workspace/cases/CASE-REF-FROM-BRIEFDESK",
+              "/workspace/cases/CASE-REF-FROM-BRIEFDESK/inputs"
+            ],
+            "created_at": "2026-07-20T14:00:00+00:00",
+            "updated_at": "2026-07-20T14:00:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "path_exists",
+              "message": "A file blocks creation at this path.",
+              "field": "path"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "move_file",
+      "goal": "Move a file or directory to a full new path, preserving descendant bytes and digests and keeping cwd valid.",
+      "behavior": "Normalizes source and destination inside /workspace. The destination parent must already exist and the destination must not exist. A source cannot be /workspace, cannot equal the destination, and a directory cannot move into its own descendant. Moving a directory rewrites every descendant path while preserving content, sha256 and revision; every moved item gets origin move and updated_at now. If cwd is the source or inside it, cwd is rewritten to the new prefix. Refuses invalid_path, path_outside_workspace, path_not_found, path_exists, invalid_move and path_protected. Atomic on refusal.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Existing file or directory to move, absolute or relative to the current directory.",
+          "name": "source_path",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Full new path; the destination parent must already exist and the destination itself must not exist.",
+          "name": "destination_path",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "source_path": "/workspace/inputs/preflight.csv",
+            "path": "/workspace/work/preflight.csv",
+            "kind": "file",
+            "moved_file_count": 1,
+            "moved_directory_count": 0,
+            "cwd": "/workspace",
+            "cwd_changed": false,
+            "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            "revision": 1,
+            "origin": "move",
+            "updated_at": "2026-07-20T14:00:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_move",
+              "message": "A directory cannot move into its own descendant.",
+              "field": "destination_path"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_file",
+      "goal": "Read a text file by line range and return the whole-file digest needed for exact edits, along with file metadata for evidence.",
+      "behavior": "Normalizes path and verifies it names a file. Selects 1-based lines from start_line through max_lines, preserving LF bytes exactly; sha256, size_bytes and line_count always describe the whole file. start_line greater than line_count returns empty content and lines_returned 0. Refuses invalid_path, path_outside_workspace, path_not_found, not_a_file and invalid_line_range when start_line or max_lines is less than 1. Pure read.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "File path, absolute or relative to the current directory.",
+          "name": "path",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "1-based first line to return; defaults to 1.",
+          "name": "start_line",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum lines to return, capped at 20000; defaults to 2000.",
+          "name": "max_lines",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "path": "/workspace/inputs/sample.csv",
+            "content": "terminal,reason,dwell_minutes,weight_lb,distance_mi\nDUL,WX,42,18000,120\n",
+            "start_line": 1,
+            "end_line": 2,
+            "lines_returned": 2,
+            "line_count": 6,
+            "size_bytes": 153,
+            "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            "media_type": "text/csv",
+            "revision": 1,
+            "truncated": true,
+            "updated_at": "2026-07-20T14:00:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "not_a_file",
+              "message": "The path names a directory, not a file.",
+              "field": "path"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_run_output",
+      "goal": "Read recorded stdout or stderr line ranges so a failed run's exact error text stays quotable after the input file is repaired.",
+      "behavior": "Looks up run_reference and selects stream stdout or stderr. Returns the captured prefix text, paginated by 1-based start_line and max_lines, with captured and full-stream counts, full-stream sha256, capture_truncated and range_truncated. Reads only the stored run; current file contents are irrelevant. start_line beyond the captured lines returns empty text with lines_returned 0. Refuses run_not_found, invalid_stream and invalid_line_range. Pure read.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Run identifier such as RUN-000001 from execute_command or list_runs.",
+          "name": "run_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Either \"stdout\" or \"stderr\".",
+          "enum": [
+            "stdout",
+            "stderr"
+          ],
+          "name": "stream",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "1-based first captured line to return; defaults to 1.",
+          "name": "start_line",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum captured lines to return, 1 to 5000; defaults to 2000.",
+          "name": "max_lines",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "run_reference": "RUN-000002",
+            "stream": "stderr",
+            "text": "stage 1: unsupported command 'python'; see get_command_reference\n",
+            "start_line": 1,
+            "end_line": 1,
+            "lines_returned": 1,
+            "captured_line_count": 1,
+            "stream_line_count": 1,
+            "stream_byte_count": 62,
+            "stream_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            "capture_truncated": false,
+            "range_truncated": false,
+            "truncated": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_stream",
+              "message": "stream must be stdout or stderr.",
+              "field": "stream"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "remove_path",
+      "goal": "Remove a file or directory subtree without ever leaving cwd pointing at a deleted directory or deleting the workspace root.",
+      "behavior": "Normalizes path inside /workspace. Always refuses /workspace with path_protected and refuses cwd or any ancestor of cwd with cwd_protected. A non-empty directory requires recursive=true, otherwise refuses directory_not_empty. Recursive removal deletes the whole subtree atomically and returns counts. Existing CommandRun and ExportRecord references remain readable; runs that read removed files become stale in get_run. Refuses invalid_path, path_outside_workspace, path_not_found, directory_not_empty, cwd_protected and path_protected.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "File or directory to remove, absolute or relative to the current directory.",
+          "name": "path",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "When true a non-empty directory and its whole subtree are removed; when false (default) a non-empty directory is refused.",
+          "name": "recursive",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "path": "/workspace/work/preflight.csv",
+            "kind": "file",
+            "removed": true,
+            "removed_file_count": 1,
+            "removed_directory_count": 0,
+            "cwd": "/workspace"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "cwd_protected",
+              "message": "The current directory or an ancestor cannot be removed.",
+              "field": "path"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "write_file",
+      "goal": "Create a text file from operator-supplied imported data or replace an existing file explicitly, returning the stored content digest and line count.",
+      "behavior": "Normalizes path inside /workspace, creates missing parent directories, and stores UTF-8 content without NUL translation. Content must be at most 256 KiB and 20000 logical lines. Without overwrite, an existing file refuses path_exists; overwrite=true replaces content and increments revision. media_type defaults to text/plain on create and, when omitted on overwrite, preserves the existing type. Refuses invalid_path, path_outside_workspace, path_exists, not_a_file, invalid_content, content_too_large and invalid_media_type. Atomic on every refusal.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "File path, absolute or relative to the current directory; missing parent directories are created.",
+          "name": "path",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact UTF-8 text to store. LF is data, NUL is refused, and the limits are 256 KiB and 20000 lines.",
+          "name": "content",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "One of text/plain, text/csv or application/json. Omit it to store text/plain when creating and to keep the existing type when overwriting.",
+          "nullable": true,
+          "name": "media_type",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When false (default) an existing file is refused; when true the content is replaced and the revision increments.",
+          "name": "overwrite",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "path": "/workspace/inputs/preflight.csv",
+            "name": "preflight.csv",
+            "parent_path": "/workspace/inputs",
+            "media_type": "text/csv",
+            "size_bytes": 22,
+            "line_count": 2,
+            "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            "revision": 1,
+            "origin": "write",
+            "created_at": "2026-07-20T14:00:00+00:00",
+            "updated_at": "2026-07-20T14:00:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "content_too_large",
+              "message": "Content exceeds the documented file limit.",
+              "field": "content"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

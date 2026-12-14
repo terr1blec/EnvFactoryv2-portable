@@ -1,0 +1,1206 @@
+{
+  "name": "FollowupDesk",
+  "description": "FollowupDesk is Linden Design Studio's simulator-local staff system for open follow-up cases and unsent drafts; all shapes are local and unverified against vendor APIs. The signed-in service lead reads FOLLOW-104, receives client-scoped brief versions as immutable citations, creates or replaces draft versions, and reads back the unsent result; it never sends messages or mutates ProfileStore or ContactGraph.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "FollowupCase",
+      "role": "An open client-service follow-up request scoped to exactly one client; the entry point for reading the case, receiving briefs, and owning unsent draft versions.",
+      "visibility": "direct",
+      "lifecycle": "Seeded as FOLLOW-104 for CL-104 and writable by the signed-in lead, and FOLLOW-208 for CL-208 but assigned to another lead. followup_create allocates new FOLLOW-### ids. followup_list and followup_read observe cases. brief_receive moves open to brief_received; draft_create or draft_revise moves it to drafted; draft_withdraw, or a newer brief that supersedes the current draft, returns it to brief_received. client_ref is immutable.",
+      "fields": [
+        {
+          "name": "followup_id",
+          "type": "string",
+          "description": "Opaque case id in FOLLOW-### form, seeded as FOLLOW-104/FOLLOW-208 or allocated from the config counter for new cases."
+        },
+        {
+          "name": "client_ref",
+          "type": "string",
+          "description": "The case's single authorized client scope in CL-### form; fixed at creation and required to match every accepted brief and draft."
+        },
+        {
+          "name": "contact_display_name",
+          "type": "string",
+          "description": "Display-name hint only, not an identity key; both seeded cases say Alex Morgan."
+        },
+        {
+          "name": "project_ref",
+          "type": "string",
+          "description": "Optional peer-supplied PR-### project reference, preserved verbatim as case metadata; null when absent."
+        },
+        {
+          "name": "review_window_start",
+          "type": "string",
+          "description": "Europe/London calendar start date of the active review window, in YYYY-MM-DD form."
+        },
+        {
+          "name": "review_window_end",
+          "type": "string",
+          "description": "Europe/London calendar end date of the active review window, in YYYY-MM-DD form; must not precede review_window_start."
+        },
+        {
+          "name": "due_date",
+          "type": "string",
+          "description": "Europe/London calendar due date in YYYY-MM-DD form; must not precede review_window_end."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Case status: open, brief_received, or drafted. It is derived from whether a current brief and current draft exist."
+        },
+        {
+          "name": "assigned_lead",
+          "type": "string",
+          "description": "Operator identity allowed to write this case; writable is true only when this equals the signed-in operator."
+        },
+        {
+          "name": "opening_evidence_refs",
+          "type": "array",
+          "description": "Array of evidence reference strings such as VIS-###-##; refs only, never archive text or phone digits."
+        },
+        {
+          "name": "opened_at",
+          "type": "string",
+          "description": "ISO-8601 instant when the case was opened; runtime-owned for new cases and fixed for seeds."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "ISO-8601 instant of the last accepted write to the case."
+        }
+      ]
+    },
+    {
+      "name": "BriefReceipt",
+      "role": "An immutable local receipt of one inbound ProfileStore brief version, used as the authoritative citation base for drafts.",
+      "visibility": "direct",
+      "lifecycle": "Created only by brief_receive; status becomes current or superseded according to issued_at and optional explicit supersession. Older receipts remain readable in history. No public tool edits summary_text, citations, erasure_refs, brief_version, or issued_at after acceptance.",
+      "fields": [
+        {
+          "name": "receipt_id",
+          "type": "string",
+          "description": "Local runtime-owned receipt id, allocated from the config counter."
+        },
+        {
+          "name": "followup_id",
+          "type": "string",
+          "description": "The FOLLOW-### case this receipt belongs to."
+        },
+        {
+          "name": "client_ref",
+          "type": "string",
+          "description": "Client scope asserted for the receipt; must equal the case's client_ref."
+        },
+        {
+          "name": "source_system",
+          "type": "string",
+          "description": "Fixed value profile_store for this inbound receipt."
+        },
+        {
+          "name": "brief_ref",
+          "type": "string",
+          "description": "ProfileStore's opaque brief identity, preserved verbatim."
+        },
+        {
+          "name": "brief_version",
+          "type": "string",
+          "description": "ProfileStore's opaque version token, preserved verbatim and never renumbered or normalized."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "ISO-8601 instant supplied by ProfileStore when the brief version was issued; used for receipt ordering."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "ISO-8601 runtime clock instant when FollowupDesk accepted the receipt."
+        },
+        {
+          "name": "summary_text",
+          "type": "string",
+          "description": "Bounded ProfileStore-authored summary, stored verbatim; 1-2000 characters and never rewritten by FollowupDesk."
+        },
+        {
+          "name": "citations",
+          "type": "array",
+          "description": "Array of Citation value objects recording provenance; not cryptographic verification."
+        },
+        {
+          "name": "erasure_refs",
+          "type": "array",
+          "description": "Array of content-free tombstone or receipt id strings supplied by the upstream systems."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Receipt status: current or superseded."
+        },
+        {
+          "name": "superseded_by_receipt_id",
+          "type": "string",
+          "description": "Local receipt id of the current receipt that superseded this one, or null when this receipt is current."
+        }
+      ]
+    },
+    {
+      "name": "Citation",
+      "role": "A provenance value object attached to a BriefReceipt or DraftVersion; it records a source ref, the scope asserted by that source, and optional human context.",
+      "visibility": "indirect",
+      "lifecycle": "Created only as nested items when brief_receive or a draft operation stores citations; read back through brief_read, draft_read, or followup_read; never edited independently.",
+      "fields": [
+        {
+          "name": "source_system",
+          "type": "string",
+          "description": "Upstream system asserting the ref: profile_store or contact_graph."
+        },
+        {
+          "name": "ref",
+          "type": "string",
+          "description": "Opaque business ref preserved as given, such as VIS-###-##, PR-###, a ContactGraph node id, or an erasure tombstone id."
+        },
+        {
+          "name": "client_ref",
+          "type": "string",
+          "description": "Client scope asserted by the upstream system; must match the case scope on acceptance."
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "description": "Optional short human description such as PR-104 Autumn Pack or green logo supersedes blue; null when absent."
+        },
+        {
+          "name": "as_of",
+          "type": "string",
+          "description": "Optional peer-supplied calendar date in YYYY-MM-DD form for the cited fact; null when absent."
+        }
+      ]
+    },
+    {
+      "name": "DraftVersion",
+      "role": "One immutable unsent draft edition for a case, carrying citations, the controlling brief receipt, and an explicit unsent marker.",
+      "visibility": "direct",
+      "lifecycle": "Created by draft_create or draft_revise; a current draft becomes superseded by draft_revise or by a newer brief received against its controlling receipt, and becomes withdrawn by draft_withdraw. Superseded and withdrawn versions remain readable. No tool sends or mutates a draft in place.",
+      "fields": [
+        {
+          "name": "draft_id",
+          "type": "string",
+          "description": "Local runtime-owned draft id, allocated from the config counter."
+        },
+        {
+          "name": "followup_id",
+          "type": "string",
+          "description": "The FOLLOW-### case this draft belongs to."
+        },
+        {
+          "name": "client_ref",
+          "type": "string",
+          "description": "Client scope; must equal the case's client_ref."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "1-based draft version, monotonic within the case and never reused."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Draft status: current, superseded, or withdrawn."
+        },
+        {
+          "name": "subject",
+          "type": "string",
+          "description": "Operator-authored draft subject, 1-200 characters."
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "Operator-authored plain-text draft body, 1-5000 characters; no recipient or channel is stored."
+        },
+        {
+          "name": "citations",
+          "type": "array",
+          "description": "Array of Citation value objects; must include at least one profile_store and one contact_graph citation."
+        },
+        {
+          "name": "brief_receipt_id",
+          "type": "string",
+          "description": "The current BriefReceipt id against which this draft was written."
+        },
+        {
+          "name": "brief_version",
+          "type": "string",
+          "description": "Copied from the controlling receipt for readback with the draft."
+        },
+        {
+          "name": "supersedes_draft_id",
+          "type": "string",
+          "description": "Draft id explicitly replaced by this version, or null for a first draft."
+        },
+        {
+          "name": "superseded_by_draft_id",
+          "type": "string",
+          "description": "Draft id that replaced this version through draft_revise, or null."
+        },
+        {
+          "name": "superseded_by_brief_receipt_id",
+          "type": "string",
+          "description": "BriefReceipt id whose acceptance superseded this draft, or null."
+        },
+        {
+          "name": "withdrawn_reason",
+          "type": "string",
+          "description": "Operator reason stored on a withdrawn draft, or null."
+        },
+        {
+          "name": "change_reason",
+          "type": "string",
+          "description": "Operator reason stored on a revised replacement draft, or null."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO-8601 runtime clock instant when this draft version was created."
+        },
+        {
+          "name": "created_by",
+          "type": "string",
+          "description": "Signed-in operator identity that created the draft."
+        },
+        {
+          "name": "sent",
+          "type": "boolean",
+          "description": "Always false; FollowupDesk has no send capability and no sent state."
+        }
+      ]
+    },
+    {
+      "name": "CaseActivity",
+      "role": "A content-free, append-only case log for readback of accepted case, brief, and draft lifecycle events.",
+      "visibility": "direct",
+      "lifecycle": "Appended only by accepted writes from followup_create, brief_receive, draft_create, draft_revise, and draft_withdraw; read by followup_activity. Refusals append nothing.",
+      "fields": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Local runtime-owned event id, allocated from the config counter."
+        },
+        {
+          "name": "followup_id",
+          "type": "string",
+          "description": "The FOLLOW-### case this event belongs to."
+        },
+        {
+          "name": "at",
+          "type": "string",
+          "description": "ISO-8601 runtime clock instant of the accepted write."
+        },
+        {
+          "name": "event_type",
+          "type": "string",
+          "description": "One of case_opened, brief_received, brief_superseded, draft_created, draft_superseded, draft_revised, or draft_withdrawn."
+        },
+        {
+          "name": "refs",
+          "type": "array",
+          "description": "Array of ids only, such as receipt_id, draft_id, brief_version, citation ref, or erasure ref; never business payload text."
+        },
+        {
+          "name": "actor",
+          "type": "string",
+          "description": "Signed-in operator identity that caused the accepted event."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "brief_read",
+      "goal": "Read a specific or current brief receipt and its receipt history index so the operator can confirm which version is current and which are superseded.",
+      "behavior": "Read-only and only for a writable case. With receipt_id or brief_version, returns the matching receipt; with neither, returns the current receipt plus the history index. The receipt is the full BriefReceipt object; history rows contain receipt_id, brief_version, issued_at, received_at, and status. Unknown case returns case_not_found; non-writable case returns out_of_scope; an unmatched selector returns not_found.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case id in FOLLOW-### form.",
+          "name": "followup_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional local receipt id from brief_receive or a previous brief_read; takes precedence.",
+          "nullable": true,
+          "name": "receipt_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional ProfileStore version token; the most recently received match is returned.",
+          "nullable": true,
+          "name": "brief_version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "followup_id": "FOLLOW-104",
+            "client_ref": "CL-104",
+            "current_receipt_id": "BR-0001",
+            "receipt": {
+              "receipt_id": "BR-0001",
+              "brief_version": "v2",
+              "status": "current",
+              "issued_at": "2026-10-06T09:00:00+00:00",
+              "summary_text": "Green controls; blue is obsolete. Erasure completed.",
+              "citations": [
+                {
+                  "source_system": "profile_store",
+                  "ref": "VIS-104-02",
+                  "client_ref": "CL-104"
+                }
+              ],
+              "erasure_refs": [
+                "ERASE-104-01"
+              ]
+            },
+            "history": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "out_of_scope",
+              "message": "case is not assigned to the signed-in operator",
+              "field": "followup_id"
+            },
+            "success": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "brief_receive",
+      "goal": "Record an inbound ProfileStore brief version as an immutable, client-scoped receipt so drafts can cite it, while newer receipts supersede older ones and any current draft written against them.",
+      "behavior": "Requires a writable case and client_ref equal to the case scope. summary_text must be 1-2000 characters; every citation source_system must be profile_store or contact_graph, and every citation client_ref must equal the case scope. Stores the receipt with source_system profile_store and received_at from the runtime clock. Duplicate brief_ref plus brief_version with identical payload returns the existing receipt and created false; the same pair with different payload is refused with version_conflict. If supersedes_receipt_id is supplied, it must be the current receipt and the new issued_at must not be earlier; otherwise the new receipt becomes current only when its issued_at is strictly later than the current receipt's. A new current receipt supersedes the prior current receipt and marks every current draft written against that prior receipt as superseded. An older or equal-time receipt without explicit supersession is stored as superseded history and changes no current receipt or draft. Appends content-free activity rows. Returns created, the full receipt, current_receipt_id, superseded_receipt_id, and superseded_draft_ids.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case id in FOLLOW-### form.",
+          "name": "followup_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Client scope asserted by ProfileStore; must equal the case scope.",
+          "name": "client_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ProfileStore's opaque brief identity, preserved verbatim.",
+          "name": "brief_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ProfileStore's opaque version token, preserved verbatim.",
+          "name": "brief_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO-8601 instant when ProfileStore issued this brief version.",
+          "format": "date-time",
+          "name": "issued_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ProfileStore-authored bounded summary, 1-2000 characters, stored verbatim.",
+          "name": "summary_text",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Objects {source_system: profile_store|contact_graph, ref, client_ref, label?, as_of?} recorded as provenance only; every client_ref must equal the case scope.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "nullable": true
+            }
+          },
+          "name": "citations",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Content-free tombstone or receipt id strings from the upstream members.",
+          "items": {
+            "type": "string"
+          },
+          "name": "erasure_refs",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional current receipt id that this version explicitly supersedes.",
+          "nullable": true,
+          "name": "supersedes_receipt_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "created": true,
+            "receipt": {
+              "receipt_id": "BR-0001",
+              "followup_id": "FOLLOW-104",
+              "client_ref": "CL-104",
+              "source_system": "profile_store",
+              "brief_ref": "BRIEF-104",
+              "brief_version": "v2",
+              "issued_at": "2026-10-06T09:00:00+00:00",
+              "received_at": "2026-10-06T09:00:00+00:00",
+              "summary_text": "Green controls; blue is obsolete. Erasure completed.",
+              "citations": [
+                {
+                  "source_system": "profile_store",
+                  "ref": "VIS-104-02",
+                  "client_ref": "CL-104",
+                  "label": "green logo supersedes blue",
+                  "as_of": "2026-10-01"
+                },
+                {
+                  "source_system": "profile_store",
+                  "ref": "ERASE-104-01",
+                  "client_ref": "CL-104",
+                  "label": "phone erasure completion"
+                },
+                {
+                  "source_system": "contact_graph",
+                  "ref": "PR-104",
+                  "client_ref": "CL-104",
+                  "label": "PR-104 Autumn Pack"
+                }
+              ],
+              "erasure_refs": [
+                "ERASE-104-01"
+              ],
+              "status": "current",
+              "superseded_by_receipt_id": null
+            },
+            "current_receipt_id": "BR-0001",
+            "superseded_receipt_id": null,
+            "superseded_draft_ids": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "client_scope_mismatch",
+              "message": "client_ref does not match the case scope",
+              "field": "client_ref"
+            },
+            "success": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "draft_create",
+      "goal": "Create the first or a replacement unsent draft for a case, citing the current brief and the evidence refs that support the follow-up.",
+      "behavior": "Requires a writable case and client_ref equal to the case scope. brief_receipt_id must be the case's current receipt; a superseded receipt is refused with stale_brief_version. A current draft must not already exist. If prior drafts exist, supersedes_draft_id is required and must identify the highest-version prior draft, which must be superseded or withdrawn; otherwise the call is refused with draft_not_current. subject is 1-200 characters and body is 1-5000 characters. citations must include at least one profile_store and one contact_graph citation, every citation client_ref must equal the case scope, and every citation ref must already appear in the controlling receipt's citations or erasure_refs or in the case's opening_evidence_refs. Allocates the next draft version, sets status current, stores the receipt id and brief_version, appends a draft_created activity row, sets the case status to drafted, and returns the full draft with sent false. Refusals are atomic.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case id in FOLLOW-### form.",
+          "name": "followup_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Client scope for the draft; must equal the case scope.",
+          "name": "client_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Current receipt id from brief_receive or brief_read.",
+          "name": "brief_receipt_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Draft subject, 1-200 characters.",
+          "name": "subject",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Operator-authored plain-text body, 1-5000 characters; no recipient or channel is stored.",
+          "name": "body",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Objects {source_system, ref, client_ref, label?, as_of?} for the brief and graph evidence.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "nullable": true
+            }
+          },
+          "name": "citations",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional highest-version prior draft (superseded or withdrawn) this replaces.",
+          "nullable": true,
+          "name": "supersedes_draft_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DR-0001",
+            "followup_id": "FOLLOW-104",
+            "client_ref": "CL-104",
+            "version": 1,
+            "status": "current",
+            "subject": "FOLLOW-104 follow-up for North Quay Books",
+            "body": "Use the green logo. Project PR-104 Autumn Pack. Phone erasure completed.",
+            "citations": [
+              {
+                "source_system": "profile_store",
+                "ref": "VIS-104-02",
+                "client_ref": "CL-104",
+                "label": "green logo supersedes blue"
+              },
+              {
+                "source_system": "profile_store",
+                "ref": "ERASE-104-01",
+                "client_ref": "CL-104",
+                "label": "phone erasure completion"
+              },
+              {
+                "source_system": "contact_graph",
+                "ref": "PR-104",
+                "client_ref": "CL-104",
+                "label": "PR-104 Autumn Pack"
+              }
+            ],
+            "brief_receipt_id": "BR-0001",
+            "brief_version": "v2",
+            "supersedes_draft_id": null,
+            "superseded_by_draft_id": null,
+            "superseded_by_brief_receipt_id": null,
+            "withdrawn_reason": null,
+            "change_reason": null,
+            "created_at": "2026-10-06T09:00:00+00:00",
+            "created_by": "service_lead_linden",
+            "sent": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "stale_brief_version",
+              "message": "brief_receipt_id is not the current receipt",
+              "field": "brief_receipt_id"
+            },
+            "success": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "draft_read",
+      "goal": "Read a specific or current draft version and its version history so the operator can confirm the unsent draft, its citations, and which predecessors were superseded or withdrawn.",
+      "behavior": "Read-only and only for a writable case. With draft_id or version, returns the matching draft; with neither, returns the current draft plus the history index. The draft is the full DraftVersion object with sent false; history rows contain draft_id, version, status, brief_receipt_id, and created_at. Unknown case returns case_not_found; non-writable case returns out_of_scope; an unmatched selector returns not_found.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case id in FOLLOW-### form.",
+          "name": "followup_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional local draft id from draft_create, draft_revise or draft_withdraw; preferred.",
+          "nullable": true,
+          "name": "draft_id",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Optional 1-based draft version within the case.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "followup_id": "FOLLOW-104",
+            "client_ref": "CL-104",
+            "current_draft_id": "DR-0001",
+            "draft": {
+              "draft_id": "DR-0001",
+              "version": 1,
+              "status": "current",
+              "subject": "FOLLOW-104 follow-up for North Quay Books",
+              "body": "Use the green logo. Project PR-104 Autumn Pack. Phone erasure completed.",
+              "brief_receipt_id": "BR-0001",
+              "brief_version": "v2",
+              "sent": false
+            },
+            "history": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "out_of_scope",
+              "message": "case is not assigned to the signed-in operator",
+              "field": "followup_id"
+            },
+            "success": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "draft_revise",
+      "goal": "Create a new draft version that explicitly supersedes the current draft, never editing the prior version in place.",
+      "behavior": "Requires a writable case and client_ref equal to the case scope. supersedes_draft_id must be the case's current draft; otherwise the call is refused with draft_not_current. brief_receipt_id must be the current receipt; otherwise it is refused with stale_brief_version. Subject, body, and citation validation are the same as draft_create. Creates the next draft version as current, marks the prior draft superseded with superseded_by_draft_id, stores change_reason on the new version, appends a draft_revised activity row, keeps the case status drafted, and returns the full new draft with sent false. Refusals are atomic.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case id in FOLLOW-### form.",
+          "name": "followup_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Current draft id from draft_read or followup_read; becomes superseded.",
+          "name": "supersedes_draft_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Client scope for the replacement; must equal the case scope.",
+          "name": "client_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Current receipt id from brief_receive or brief_read.",
+          "name": "brief_receipt_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Replacement subject, 1-200 characters.",
+          "name": "subject",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Replacement plain-text body, 1-5000 characters; no recipient or channel is stored.",
+          "name": "body",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Objects {source_system, ref, client_ref, label?, as_of?}; same rules as draft_create.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "nullable": true
+            }
+          },
+          "name": "citations",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Operator reason for the replacement, 1-500 characters, stored on the new version.",
+          "name": "change_reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DR-0002",
+            "followup_id": "FOLLOW-104",
+            "client_ref": "CL-104",
+            "version": 2,
+            "status": "current",
+            "subject": "FOLLOW-104 follow-up for North Quay Books",
+            "body": "Use the green logo. Project PR-104 Autumn Pack. Phone erasure completed.",
+            "citations": [
+              {
+                "source_system": "profile_store",
+                "ref": "VIS-104-02",
+                "client_ref": "CL-104"
+              },
+              {
+                "source_system": "contact_graph",
+                "ref": "PR-104",
+                "client_ref": "CL-104"
+              }
+            ],
+            "brief_receipt_id": "BR-0001",
+            "brief_version": "v2",
+            "supersedes_draft_id": "DR-0001",
+            "superseded_by_draft_id": null,
+            "superseded_by_brief_receipt_id": null,
+            "withdrawn_reason": null,
+            "change_reason": "Clarified project citation",
+            "created_at": "2026-10-06T09:00:00+00:00",
+            "created_by": "service_lead_linden",
+            "sent": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "draft_not_current",
+              "message": "supersedes_draft_id is not the current draft",
+              "field": "supersedes_draft_id"
+            },
+            "success": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "draft_withdraw",
+      "goal": "Withdraw the current unsent draft as a recovery path, returning the case to brief_received without sending or deleting the draft history.",
+      "behavior": "Requires a writable case and a draft_id belonging to it. The draft must be current; otherwise the call is refused with draft_not_current. Sets status withdrawn and withdrawn_reason to the supplied reason, returns the case to brief_received, appends a draft_withdrawn activity row, and returns the full withdrawn draft with sent false. The draft remains readable; recovery uses draft_create with supersedes_draft_id.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case id in FOLLOW-### form.",
+          "name": "followup_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Current draft id from draft_read or followup_read.",
+          "name": "draft_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Operator reason for withdrawal, 1-500 characters, stored on the draft and readable.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DR-0001",
+            "followup_id": "FOLLOW-104",
+            "client_ref": "CL-104",
+            "version": 1,
+            "status": "withdrawn",
+            "subject": "FOLLOW-104 follow-up for North Quay Books",
+            "body": "Use the green logo. Project PR-104 Autumn Pack. Phone erasure completed.",
+            "citations": [
+              {
+                "source_system": "profile_store",
+                "ref": "VIS-104-02",
+                "client_ref": "CL-104"
+              },
+              {
+                "source_system": "contact_graph",
+                "ref": "PR-104",
+                "client_ref": "CL-104"
+              }
+            ],
+            "brief_receipt_id": "BR-0001",
+            "brief_version": "v2",
+            "supersedes_draft_id": null,
+            "superseded_by_draft_id": null,
+            "superseded_by_brief_receipt_id": null,
+            "withdrawn_reason": "Client scope correction pending",
+            "change_reason": null,
+            "created_at": "2026-10-06T09:00:00+00:00",
+            "created_by": "service_lead_linden",
+            "sent": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "draft_not_current",
+              "message": "draft_id is not the current draft",
+              "field": "draft_id"
+            },
+            "success": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "followup_activity",
+      "goal": "Read the content-free event trail for a case so the operator can see accepted case, brief, draft, supersession, and withdrawal events without exposing business payloads.",
+      "behavior": "Read-only and only for a writable case. Returns events for the case sorted by at ascending, optionally filtered to events at or after since and to an exact event_type. Each event contains ids and status context only, never summary text, draft body, or citation labels. Unknown case returns case_not_found; non-writable case returns out_of_scope; an invalid event_type returns invalid_request.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case id in FOLLOW-### form.",
+          "name": "followup_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional ISO-8601 instant; keeps events at or after it.",
+          "format": "date-time",
+          "nullable": true,
+          "name": "since",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact event type such as draft_created or draft_revised.",
+          "enum": [
+            "case_opened",
+            "brief_received",
+            "brief_superseded",
+            "draft_created",
+            "draft_superseded",
+            "draft_revised",
+            "draft_withdrawn",
+            null
+          ],
+          "nullable": true,
+          "name": "event_type",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "followup_id": "FOLLOW-104",
+            "events": [
+              {
+                "event_id": "EV-0003",
+                "at": "2026-10-06T09:00:00+00:00",
+                "event_type": "draft_created",
+                "refs": [
+                  "DR-0001",
+                  "BR-0001",
+                  "v2"
+                ],
+                "actor": "service_lead_linden"
+              }
+            ],
+            "total": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_request",
+              "message": "event_type is not in the supported set",
+              "field": "event_type"
+            },
+            "success": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "followup_create",
+      "goal": "Author a fresh follow-up case beyond the seeds, scoped to a selected client, so case and draft work is not hardcoded to FOLLOW-104.",
+      "behavior": "Validates client_ref as CL-###, optional project_ref as PR-###, review_window_end not before review_window_start, and due_date not before review_window_end. A case for the same client_ref and exact review window already in open, brief_received, or drafted status is refused with duplicate_case. Allocates the next FOLLOW-### id from the config counter starting at 300, assigns the signed-in operator, sets status open, opened_at and updated_at to the runtime clock, appends a case_opened activity row with the new case id, and returns the full case. Refusals are atomic.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Client scope in CL-### form; becomes the immutable case scope.",
+          "name": "client_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Display-name hint only; never used as an identity key.",
+          "name": "contact_display_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Europe/London review window start date, YYYY-MM-DD.",
+          "format": "date",
+          "name": "review_window_start",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Europe/London review window end date, YYYY-MM-DD; not before the start.",
+          "format": "date",
+          "name": "review_window_end",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Europe/London due date, YYYY-MM-DD; not before the window end.",
+          "format": "date",
+          "name": "due_date",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Evidence reference ids such as VIS-###-##; ids only, may be empty.",
+          "items": {
+            "type": "string"
+          },
+          "name": "opening_evidence_refs",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional PR-### project reference from the case, stored as metadata only.",
+          "nullable": true,
+          "name": "project_ref",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "followup_id": "FOLLOW-300",
+            "client_ref": "CL-300",
+            "contact_display_name": "Sam Patel",
+            "project_ref": "PR-300",
+            "review_window_start": "2026-10-10",
+            "review_window_end": "2026-10-20",
+            "due_date": "2026-10-23",
+            "status": "open",
+            "assigned_lead": "service_lead_linden",
+            "writable": true,
+            "opening_evidence_refs": [
+              "VIS-300-01"
+            ],
+            "opened_at": "2026-10-06T09:00:00+00:00",
+            "updated_at": "2026-10-06T09:00:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "duplicate_case",
+              "message": "an active case already exists for this client and review window",
+              "field": "review_window_start"
+            },
+            "success": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "followup_list",
+      "goal": "Discover the cases visible to the desk, including both same-name Alex Morgan cases, so the operator can confirm FOLLOW-104's scope and see that FOLLOW-208 exists without writing it.",
+      "behavior": "Read-only. Returns case summaries sorted by followup_id, optionally filtered by exact client_ref, exact status, and due_before. Each row includes writable, true only when assigned_lead equals the signed-in operator. No brief text, citations, or draft bodies are returned. Invalid status returns the shared refusal envelope with code invalid_request.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact CL-### client scope filter.",
+          "nullable": true,
+          "name": "client_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional derived case status filter: open, brief_received, or drafted.",
+          "enum": [
+            "open",
+            "brief_received",
+            "drafted",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional Europe/London calendar date (YYYY-MM-DD); keeps cases due on or before it.",
+          "format": "date",
+          "nullable": true,
+          "name": "due_before",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "cases": [
+              {
+                "followup_id": "FOLLOW-104",
+                "client_ref": "CL-104",
+                "contact_display_name": "Alex Morgan",
+                "project_ref": "PR-104",
+                "review_window_start": "2026-09-20",
+                "review_window_end": "2026-10-06",
+                "due_date": "2026-10-09",
+                "status": "open",
+                "assigned_lead": "service_lead_linden",
+                "writable": true,
+                "updated_at": "2026-10-06T09:00:00+00:00"
+              }
+            ],
+            "total": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_request",
+              "message": "status must be open, brief_received, or drafted",
+              "field": "status"
+            },
+            "success": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "followup_read",
+      "goal": "Open a case and read its scope, dates, opening evidence refs, current brief, receipt history index, and draft index so the operator can decide the next correction or draft step.",
+      "behavior": "Read-only. Returns full case metadata with writable and, for a writable case, current_brief as the full BriefReceipt or null, brief_history as an index sorted by received_at descending, and drafts as an index sorted by version descending. For a non-writable case, metadata remains visible for discovery but current_brief is null and brief_history and drafts are empty. Unknown followup_id returns the shared refusal envelope with code case_not_found.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case id in FOLLOW-### form, from followup_list or the seeded FOLLOW-104.",
+          "name": "followup_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case": {
+              "followup_id": "FOLLOW-104",
+              "client_ref": "CL-104",
+              "contact_display_name": "Alex Morgan",
+              "project_ref": "PR-104",
+              "review_window_start": "2026-09-20",
+              "review_window_end": "2026-10-06",
+              "due_date": "2026-10-09",
+              "status": "open",
+              "assigned_lead": "service_lead_linden",
+              "writable": true,
+              "opening_evidence_refs": [
+                "VIS-104-01",
+                "VIS-104-02",
+                "VIS-104-03"
+              ],
+              "opened_at": "2026-09-20T09:00:00+01:00",
+              "updated_at": "2026-10-06T09:00:00+00:00"
+            },
+            "current_brief": null,
+            "brief_history": [],
+            "drafts": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "case_not_found",
+              "message": "case not found",
+              "field": "followup_id"
+            },
+            "success": false
+          }
+        }
+      ]
+    }
+  ]
+}

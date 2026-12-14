@@ -1,0 +1,384 @@
+{
+  "name": "PolicyShelf",
+  "description": "Simulator-local, read-only Cedar Makerspace (Leeds, Europe/London) service-desk policy corpus. Operators search, browse and read versioned policy documents and resolve a workflow subject to its ordered rule set; no authentication, consent, member profile or request state is held here.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "PolicyCorpus",
+      "role": "Immutable seeded aggregate of policy documents and workflow-subject resolution used by every PolicyShelf read tool.",
+      "visibility": "internal",
+      "lifecycle": "Seeded once in self.config and never mutated. list_policy_catalogue, search_policies and resolve_policy_set read it; no tool creates, edits, deletes, acknowledges or marks documents read.",
+      "fields": [
+        {
+          "name": "corpus_version",
+          "type": "integer",
+          "description": "Monotonic corpus metadata version, seeded as 1; returned by list_policy_catalogue."
+        },
+        {
+          "name": "default_search_limit",
+          "type": "integer",
+          "description": "Default number of search hits returned when limit is omitted; seeded as 10."
+        },
+        {
+          "name": "max_search_limit",
+          "type": "integer",
+          "description": "Maximum search hits returned; seeded as 20, and larger requested limits clamp to this value."
+        },
+        {
+          "name": "subjects",
+          "type": "array",
+          "description": "Closed subject vocabulary of strings: identity_login, contact_change, consent_change, request_recovery and session_lifecycle."
+        },
+        {
+          "name": "subject_resolution",
+          "type": "object",
+          "description": "Local static ordered map from each subject to doc ids and a one-line why. contact_change -> POL-ID-01, POL-SCOPE-02, POL-SESS-03, POL-WRONG-04, POL-REVOKE-05, POL-RECOVERY-06; identity_login -> POL-ID-01, POL-SCOPE-02, POL-SESS-03, POL-RECOVERY-06; consent_change -> POL-SCOPE-02, POL-REVOKE-05; request_recovery -> POL-RECOVERY-06; session_lifecycle -> POL-SESS-03, POL-REVOKE-05."
+        },
+        {
+          "name": "documents",
+          "type": "array",
+          "description": "Immutable array of PolicyDocument versions. Seeded set: POL-ID-01 v1 (identity; identity_login, contact_change; from 2026-01-05 open); POL-SCOPE-02 v1 (scope; contact_change, consent_change; from 2026-01-05 open); POL-SESS-03 v1 (session; identity_login, contact_change; 2026-01-05 to 2026-09-01; superseded by POL-SESS-03@2); POL-SESS-03 v2 (session; identity_login, contact_change; from 2026-09-01 open; supersedes POL-SESS-03@1); POL-WRONG-04 v1 (wrong_account; contact_change; from 2026-01-05 open); POL-REVOKE-05 v1 (revocation; consent_change, contact_change; from 2026-01-05 open); POL-RECOVERY-06 v1 (recovery; request_recovery, identity_login; from 2026-01-05 open)."
+        }
+      ]
+    },
+    {
+      "name": "PolicyDocument",
+      "role": "One versioned policy publication that supplies the operator with identity, scope, session, wrong-account, revocation or recovery rules.",
+      "visibility": "direct",
+      "lifecycle": "Seeded immutable and read by list_policy_catalogue, search_policies, get_policy_document and resolve_policy_set. Status is derived at read time from effective_from, effective_to, superseded_by and the single runtime current_time; no stored current flag exists. A superseded version remains readable with status superseded and its superseded_by link. No create, update or delete path exists.",
+      "fields": [
+        {
+          "name": "doc_id",
+          "type": "string",
+          "description": "Stable human policy key such as POL-SESS-03; never reused or reassigned."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Human-readable document title."
+        },
+        {
+          "name": "summary",
+          "type": "string",
+          "description": "Short plain-text summary used in search snippets when only document metadata matches."
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "Closed local category: identity, scope, session, wrong_account, revocation or recovery."
+        },
+        {
+          "name": "applies_to",
+          "type": "array",
+          "description": "Workflow-subject keys from the closed subject vocabulary that this document applies to."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Monotonically increasing version number per doc_id; used in citation keys."
+        },
+        {
+          "name": "effective_from",
+          "type": "string",
+          "description": "ISO-8601 UTC instant from which this version is effective."
+        },
+        {
+          "name": "effective_to",
+          "type": "string",
+          "description": "ISO-8601 UTC instant after which this version is no longer effective, or null for open-ended."
+        },
+        {
+          "name": "supersedes",
+          "type": "string",
+          "description": "Prior doc_id@version replaced by this version, or null."
+        },
+        {
+          "name": "superseded_by",
+          "type": "string",
+          "description": "Successor doc_id@version that replaces this version, or null."
+        },
+        {
+          "name": "sections",
+          "type": "array",
+          "description": "Ordered PolicySection objects returned in anchor order."
+        },
+        {
+          "name": "source_basis",
+          "type": "array",
+          "description": "Short provenance strings such as Cedar Makerspace local policy, UK GDPR Art. 16, ICO guidance, RFC 6749 or NIST SP 800-63B."
+        },
+        {
+          "name": "owner",
+          "type": "string",
+          "description": "Uniform corpus owner: Cedar Makerspace service desk."
+        },
+        {
+          "name": "jurisdiction",
+          "type": "string",
+          "description": "Uniform corpus jurisdiction: UK."
+        },
+        {
+          "name": "timezone",
+          "type": "string",
+          "description": "Uniform corpus timezone: Europe/London."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Derived at read time, never stored: scheduled when current_time < effective_from; active when effective_from <= current_time < effective_to, or effective_to is null; superseded after effective_to when superseded_by is set; retired after effective_to with no successor."
+        }
+      ]
+    },
+    {
+      "name": "PolicySection",
+      "role": "Ordered clause inside a policy document, quotable by citation key into MemberRequests annotations.",
+      "visibility": "indirect",
+      "lifecycle": "Seeded with its parent document and returned only nested in get_policy_document or as an anchor in search_policies. Citation keys are derived from parent doc_id, version, anchor and effective_from date; they are not separate records and never authorize anything.",
+      "fields": [
+        {
+          "name": "anchor",
+          "type": "string",
+          "description": "Stable section anchor such as 3.1 or 2.2."
+        },
+        {
+          "name": "heading",
+          "type": "string",
+          "description": "Short section heading."
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "Plain-text clause body; seeded clauses carry the 900-second lifetime, per-call recheck, least-scope, principal-identity, wrong-account, revocation and synthetic-recovery rules."
+        },
+        {
+          "name": "normative",
+          "type": "array",
+          "description": "Rule sentences in MUST, MUST NOT or MAY form."
+        },
+        {
+          "name": "citation_key",
+          "type": "string",
+          "description": "Derived as \"{doc_id} v{version} §{anchor} (effective {effective_from date})\"."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_policy_document",
+      "goal": "Read one full policy document version with all clauses and citation keys; supplies exact rule text to apply in MemberAccount and quote in MemberRequests.",
+      "behavior": "Public read-only; no authentication, session, scope or consent input. doc_id is required. If version is omitted or null, selects the version effective at current_time; if no version is effective, selects the highest version for that doc_id. If version is supplied, returns that exact version even when scheduled or superseded. Unknown doc_id refuses with unknown_document; unknown version refuses with unknown_version; refusals return no partial document and change no state. Response includes every PolicyDocument field and each PolicySection with its derived citation_key. Reading a superseded version succeeds and labels status superseded plus superseded_by.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Stable policy key such as POL-SESS-03, normally obtained from list_policy_catalogue, search_policies or resolve_policy_set.",
+          "name": "doc_id",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Exact version to retrieve. Omit or pass null for the version effective at the current clock, falling back to the highest version when none is effective.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "doc_id": "POL-SESS-03",
+            "version": 2,
+            "title": "Session lifetime and per-call revalidation",
+            "summary": "Session lifetime is 900 seconds after issue; protected calls recheck principal, session, expiry and scope.",
+            "category": "session",
+            "status": "active",
+            "applies_to": [
+              "identity_login",
+              "contact_change"
+            ],
+            "effective_from": "2026-09-01T00:00:00Z",
+            "effective_to": null,
+            "supersedes": "POL-SESS-03@1",
+            "superseded_by": null,
+            "jurisdiction": "UK",
+            "timezone": "Europe/London",
+            "owner": "Cedar Makerspace service desk",
+            "source_basis": [
+              "Cedar Makerspace local policy"
+            ],
+            "sections": [
+              {
+                "anchor": "3.1",
+                "heading": "Lifetime",
+                "body": "A member session expires 900 seconds after issue; a caller-supplied duration cannot extend it.",
+                "normative": [
+                  "Caller-controlled duration MUST NOT exceed 900 seconds."
+                ],
+                "citation_key": "POL-SESS-03 v2 §3.1 (effective 2026-09-01)"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_policy_catalogue",
+      "goal": "Discover the policy corpus and check which versions are active at the current clock without guessing ids; feeds get_policy_document and resolve_policy_set.",
+      "behavior": "Public read-only; no authentication, session, scope or consent input. With include_superseded false or omitted, returns only documents whose derived status is active at current_time. With true, returns every seeded version, including scheduled and superseded ones. Sorts by doc_id ascending, then version ascending. Returns corpus_version, include_superseded, a documents array of catalogue rows, and total number of rows returned. No state changes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "boolean",
+          "description": "When False (default) only versions active at the current clock are listed; when True every version is listed, including scheduled, superseded and retired ones.",
+          "name": "include_superseded",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "corpus_version": 1,
+            "include_superseded": false,
+            "documents": [
+              {
+                "doc_id": "POL-ID-01",
+                "title": "Identity comes from the authenticated principal",
+                "version": 1,
+                "category": "identity",
+                "applies_to": [
+                  "identity_login",
+                  "contact_change"
+                ],
+                "effective_from": "2026-01-05T09:00:00Z",
+                "effective_to": null,
+                "status": "active"
+              }
+            ],
+            "total": 6
+          }
+        }
+      ]
+    },
+    {
+      "name": "resolve_policy_set",
+      "goal": "Map a workflow subject such as contact_change to the ordered policy documents the operator must read before acting; keeps case ids and member data out of PolicyShelf.",
+      "behavior": "Public read-only; no authentication, session, scope or consent input. subject must be one of identity_login, contact_change, consent_change, request_recovery or session_lifecycle; unknown subject refuses with unknown_subject and changes no state. Returns the static ordered document list for that subject, each resolved to the version effective at current_time or the highest version when none is effective, with doc_id, version, title, category, status and a one-line why. No member id, case id, session, scope, consent or contact value is accepted or returned.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Closed workflow-subject key: identity_login, contact_change, consent_change, request_recovery or session_lifecycle.",
+          "enum": [
+            "identity_login",
+            "contact_change",
+            "consent_change",
+            "request_recovery",
+            "session_lifecycle"
+          ],
+          "name": "subject",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "subject": "contact_change",
+            "documents": [
+              {
+                "doc_id": "POL-ID-01",
+                "version": 1,
+                "title": "Identity comes from the authenticated principal",
+                "category": "identity",
+                "status": "active",
+                "why": "Identity must resolve from the authenticated fixture principal, never from role, acting-as, admin, owner or client-id inputs."
+              }
+            ],
+            "total": 6
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_policies",
+      "goal": "Find relevant policy text by keyword and optional workflow subject; returns quotable clause hits and feeds get_policy_document for full context.",
+      "behavior": "Public read-only; no authentication, session, scope or consent input. query is required; whitespace-only input refuses with empty_query and no state change. Splits query into whitespace tokens and matches all tokens case-insensitively as substrings against doc_id, title, summary, category, applies_to and each section's heading, body and normative text. With include_superseded false or omitted, searches only active versions; true searches scheduled and superseded versions too. applies_to, when supplied, must be one of identity_login, contact_change, consent_change, request_recovery or session_lifecycle, otherwise unknown_subject refusal; it filters to documents whose applies_to contains that subject. For each matching document version, returns one hit per matching section; if only document metadata matches, returns one document-level hit with anchor null and citation_key null. Sorts by doc_id ascending, document-level hits before section hits for the same document, then anchor ascending. limit defaults to 10; values above 20 clamp to 20; values below 1 refuse with invalid_limit. Snippet is a verbatim excerpt of at most 160 characters around the first matched token. Zero matches is a successful empty hits list. Response echoes query, applies_to, include_superseded and effective limit, and returns hits plus total number of returned hits.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Required search text; whitespace-only values are refused.",
+          "name": "query",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional workflow-subject filter, one of identity_login, contact_change, consent_change, request_recovery or session_lifecycle; omit or null for no filter.",
+          "enum": [
+            "identity_login",
+            "contact_change",
+            "consent_change",
+            "request_recovery",
+            "session_lifecycle",
+            null
+          ],
+          "nullable": true,
+          "name": "applies_to",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When False (default) only versions active at the current clock are searched; when True scheduled, superseded and retired versions are included.",
+          "name": "include_superseded",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum hits to return; defaults to 10, values above 20 clamp to 20, and values below 1 are refused.",
+          "name": "limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "query": "expire",
+            "applies_to": "contact_change",
+            "include_superseded": false,
+            "limit": 10,
+            "hits": [
+              {
+                "doc_id": "POL-SESS-03",
+                "title": "Session lifetime and per-call revalidation",
+                "version": 2,
+                "status": "active",
+                "anchor": "3.1",
+                "citation_key": "POL-SESS-03 v2 §3.1 (effective 2026-09-01)",
+                "snippet": "A member session expires 900 seconds after issue"
+              }
+            ],
+            "total": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "empty_query",
+            "message": "Query must contain at least one non-whitespace character.",
+            "field": "query"
+          }
+        }
+      ]
+    }
+  ]
+}

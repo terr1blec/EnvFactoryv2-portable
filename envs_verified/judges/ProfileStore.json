@@ -1,0 +1,1812 @@
+{
+  "env_name": "ProfileStore",
+  "registered": true,
+  "run_id": "20261214_165207_7b80479f",
+  "outcome": "admitted",
+  "reason": "",
+  "iterations": 2,
+  "judge_rounds": 1,
+  "member_cases_used": 2,
+  "incomplete": false,
+  "code_sha256": "131547746f3232316a1b11ba4488070768124b307fcb96c76a5ebf390c1dae04",
+  "finished_at": "2026-12-14T09:33:51Z",
+  "operation_id": "55459aa9acfa4a0fbcf32a8110163f0a",
+  "artifact": "/Users/bytedance/Desktop/Workspace/ToolAgent-data/ecosystem_expansion_20261214/ClientDesk/envs/judges/ProfileStore.json",
+  "static_grade": {
+    "status": "unassessed",
+    "reason": "not_run"
+  },
+  "history": {
+    "version": 1,
+    "events": [
+      {
+        "sequence": 1,
+        "kind": "judge",
+        "judge_round": 1,
+        "iteration": 1,
+        "code_sha256": "74a7e696a2c8356c2e503a4c1a66690af868c8705107585d8f0ff1626ca80d07",
+        "sketch_sha256": "bc0939516d4dc52e34af848d37ab0a4e27919600296815031a4360fd7fd73a5c",
+        "default_state_sha256": "945bd30af01321886d94a7a53cce4f6e458728d81286af35f9373bd1c2665077",
+        "status": "complete",
+        "incomplete": false,
+        "reason": "",
+        "decision": true,
+        "checklist": [
+          {
+            "id": "S1",
+            "decision": true
+          },
+          {
+            "id": "L1",
+            "decision": true
+          },
+          {
+            "id": "L2",
+            "decision": true
+          },
+          {
+            "id": "L3",
+            "decision": true
+          },
+          {
+            "id": "L4",
+            "decision": true
+          },
+          {
+            "id": "L5",
+            "decision": true
+          },
+          {
+            "id": "L6",
+            "decision": true
+          },
+          {
+            "id": "G1",
+            "decision": true
+          },
+          {
+            "id": "G2",
+            "decision": true
+          },
+          {
+            "id": "G3",
+            "decision": true
+          },
+          {
+            "id": "G4",
+            "decision": true
+          }
+        ],
+        "resolutions": [],
+        "detail": {
+          "decision": true,
+          "feedback": "",
+          "checklist_items": [
+            {
+              "id": "S1",
+              "decision": true,
+              "evidence": "ProfileStore is a self-contained 16-tool memory desk over 7 entities (ClientScope, CoreMemoryEntry, ArchivalNote, ClientSumma[TRUNCATED]"
+            },
+            {
+              "id": "L1",
+              "decision": true,
+              "evidence": "All 16 tools returned success at least once: list_client_scopes, core_memory_list/get/write/replace, client_memory_forget, er[TRUNCATED]"
+            },
+            {
+              "id": "L2",
+              "decision": true,
+              "evidence": "Non-terminal states all have exits: current→needs_review via erasure and back via client_summary_replace (v3→v4/5, current); [TRUNCATED]"
+            },
+            {
+              "truncated_items": 8
+            }
+          ],
+          "truncated_fields": 8,
+          "truncated": true
+        },
+        "truncated": true
+      }
+    ]
+  },
+  "guidelines": [
+    "Every ProfileStore record, version, receipt and memory event is partitioned by the client_id named on the call; a ref with a different embedded client suffix is refused as cross_client_ref, a CL-104 call never reads or changes CL-208, and list_client_scopes is the only cross-client read.",
+    "Core-memory corrections stay on the same key: core_memory_replace requires the current expected_version and an available same-client VIS-... or matching OP-... source_ref, bumps value_version once, and checks the full resulting active value length against core_capacity_chars; an erased key is content-free and cannot be revived by core_memory_write or core_memory_replace.",
+    "client_memory_forget is a one-way privacy sweep over the named client's then-existing free-text copies: matching core values become erased with value null, archive texts and tags are nulled or removed and the note becomes erased, a matching summary is redacted to a marker with a bumped version and needs_review, and every brief version is scrubbed; only the ER-... receipt, target ids and timestamps remain, and a repeat call returns the original receipt as no_op. Ordinary archival_memory_void is different: it retains the payload and only removes the note from default lexical search.",
+    "Summary and brief version numbers are per-client monotonic and never reused; client_summary_replace must include every prior tombstone_ref, client_brief_export snapshots the current summary and supersedes the prior current brief while older versions stay readable as superseded, and an identical export reuses the current brief as no_op."
+  ],
+  "draft_sketch": {
+    "name": "ProfileStore",
+    "description": "ProfileStore is Linden Design Studio's client-scoped memory desk for studio service leads. It manages finite-capacity core-memory keys, dated archive notes with deterministic lexical search, a versioned bounded summary and brief exports, and client-requested privacy erasure that leaves content-free tombstones.",
+    "domain": "business",
+    "entities": [
+      {
+        "name": "ClientScope",
+        "role": "Selectable client partition and capacity settings for client-scoped memory; identity and organization are informational here and are not resolved by display name.",
+        "visibility": "direct",
+        "lifecycle": "Seeded at opening for CL-104 (Alex Morgan, North Quay Books) and CL-208 (Alex Morgan, Orchard School) with core_capacity_chars 2000, summary_max_chars 800 and created_at 2026-09-01T08:00:00+00:00. The runtime clock starts at 2026-10-06T09:00:00+00:00, 10:00 Europe/London. Read by list_client_scopes and profile_store_state; never created or modified by a public tool.",
+        "fields": [
+          {
+            "name": "client_id",
+            "type": "string",
+            "description": "Immutable primary key matching CL-\\d{3}; every scoped tool requires it."
+          },
+          {
+            "name": "client_label",
+            "type": "string",
+            "description": "Display name, deliberately non-unique: both CL-104 and CL-208 read Alex Morgan."
+          },
+          {
+            "name": "organization_label",
+            "type": "string",
+            "description": "Informational organization label, e.g. North Quay Books or Orchard School."
+          },
+          {
+            "name": "core_capacity_chars",
+            "type": "integer",
+            "description": "Hard per-client budget on the total characters of active core-memory values; default 2000."
+          },
+          {
+            "name": "summary_max_chars",
+            "type": "integer",
+            "description": "Maximum character length of the current bounded summary; default 800."
+          },
+          {
+            "name": "created_at",
+            "type": "string",
+            "description": "Opening creation timestamp in UTC ISO 8601 with +00:00 offset."
+          }
+        ]
+      },
+      {
+        "name": "CoreMemoryEntry",
+        "role": "Current working memory for one client under arbitrary operator-chosen string keys, with finite capacity and explicit correction and erasure states.",
+        "visibility": "direct",
+        "lifecycle": "Opening: CL-104 logo.primary = blue at value_version 1 with source_ref OP-104-01; CL-208 logo.primary = orange at value_version 1 with source_ref OP-208-01. Created or upserted by core_memory_write, corrected by core_memory_replace, read by core_memory_list and core_memory_get, and converted to a content-free erased entry by client_memory_forget; erased entries cannot be revived by write or replace.",
+        "fields": [
+          {
+            "name": "client_id",
+            "type": "string",
+            "description": "Owning client scope."
+          },
+          {
+            "name": "key",
+            "type": "string",
+            "description": "1-64 chars matching [a-z0-9._-]+ after case-folding; unique within client."
+          },
+          {
+            "name": "value",
+            "type": "string",
+            "nullable": true,
+            "description": "Current value up to 600 chars; null when status is erased."
+          },
+          {
+            "name": "value_version",
+            "type": "integer",
+            "description": "Starts at 1; increments by 1 on every accepted write or replace; unchanged by erasure."
+          },
+          {
+            "name": "source_ref",
+            "type": "string",
+            "description": "Available same-client VIS-... archive note or matching OP-<client suffix>-<nn> operator-note ref."
+          },
+          {
+            "name": "status",
+            "type": "string",
+            "description": "active or erased."
+          },
+          {
+            "name": "tombstone_ref",
+            "type": "string",
+            "nullable": true,
+            "description": "ER-... receipt for an erased entry; null while active."
+          },
+          {
+            "name": "updated_at",
+            "type": "string",
+            "description": "UTC timestamp of last accepted write, replace or erasure."
+          }
+        ]
+      },
+      {
+        "name": "ArchivalNote",
+        "role": "Dated, sourced evidence for one client; immutable by content, with ordinary void and privacy-erased terminal states.",
+        "visibility": "direct",
+        "lifecycle": "Opening for CL-104: VIS-104-01 text 'use the old blue logo' occurred_on 2026-09-22; VIS-104-02 text 'use the green logo; the blue logo is obsolete' occurred_on 2026-10-02; VIS-104-03 text 'please forget the old direct phone 0117-555-0104' occurred_on 2026-10-05; all source client email and status available. CL-208 has no required archive notes. Inserted by archival_memory_insert, searched by archival_memory_search, read by archival_memory_read, withdrawn by archival_memory_void, and scrubbed to text null by client_memory_forget; a corrected replacement must use a new archival_id.",
+        "fields": [
+          {
+            "name": "archival_id",
+            "type": "string",
+            "description": "VIS-\\d{3}-\\d{2} unique within client; preserved business evidence id."
+          },
+          {
+            "name": "client_id",
+            "type": "string",
+            "description": "Owning client scope."
+          },
+          {
+            "name": "text",
+            "type": "string",
+            "nullable": true,
+            "description": "Note text up to 4000 chars; null when erased."
+          },
+          {
+            "name": "occurred_on",
+            "type": "string",
+            "description": "Europe/London business date YYYY-MM-DD, not future relative to current_time."
+          },
+          {
+            "name": "captured_at",
+            "type": "string",
+            "description": "UTC timestamp when this store captured the note."
+          },
+          {
+            "name": "source",
+            "type": "string",
+            "description": "Short source label, e.g. client email or call note."
+          },
+          {
+            "name": "tags",
+            "type": "array",
+            "description": "Lowercase alphanumeric tokens; payload-bearing tags are removed by erasure."
+          },
+          {
+            "name": "status",
+            "type": "string",
+            "description": "available, void or erased."
+          },
+          {
+            "name": "void_reason",
+            "type": "string",
+            "nullable": true,
+            "description": "Ordinary withdrawal reason; payload retained until privacy erasure."
+          },
+          {
+            "name": "tombstone_ref",
+            "type": "string",
+            "nullable": true,
+            "description": "ER-... receipt when erased."
+          },
+          {
+            "name": "erased_at",
+            "type": "string",
+            "nullable": true,
+            "description": "UTC timestamp of privacy erasure."
+          }
+        ]
+      },
+      {
+        "name": "ClientSummary",
+        "role": "One replaceable bounded narrative per client, versioned and source-cited, used as the snapshot for client briefs.",
+        "visibility": "direct",
+        "lifecycle": "Opening: CL-104 has version 1 text 'Blue logo controls (VIS-104-01)' with source_refs [VIS-104-01], no tombstone_refs and status current; CL-208 has no summary. Created or replaced by client_summary_replace, read by client_summary_read, snapshotted by client_brief_export, and marked needs_review with a bumped version if client_memory_forget redacts its text.",
+        "fields": [
+          {
+            "name": "client_id",
+            "type": "string",
+            "description": "Owning client scope."
+          },
+          {
+            "name": "text",
+            "type": "string",
+            "description": "Bounded summary text up to summary_max_chars; may contain [erased ER-...] after a redacting erasure."
+          },
+          {
+            "name": "version",
+            "type": "integer",
+            "description": "Starts at 1 and increments by 1 on each accepted replace or redacting erasure; never reused."
+          },
+          {
+            "name": "source_refs",
+            "type": "array",
+            "description": "Available VIS-... evidence refs for this client."
+          },
+          {
+            "name": "tombstone_refs",
+            "type": "array",
+            "description": "ER-... receipts retained cumulatively; a replacement must include every prior tombstone_ref."
+          },
+          {
+            "name": "status",
+            "type": "string",
+            "description": "current or needs_review."
+          },
+          {
+            "name": "updated_at",
+            "type": "string",
+            "description": "UTC timestamp of last accepted replace or redaction."
+          }
+        ]
+      },
+      {
+        "name": "ClientBrief",
+        "role": "Immutable client-scoped export snapshot carried by the operator to the follow-up workflow; citations are references, not cryptographic verification.",
+        "visibility": "direct",
+        "lifecycle": "Opening: no briefs for either client. Issued by client_brief_export from the current summary, superseded by a later export, read by client_brief_read, and scrubbed in every version by client_memory_forget; older versions remain readable with status superseded.",
+        "fields": [
+          {
+            "name": "brief_id",
+            "type": "string",
+            "description": "BR-<client suffix>-<two-digit brief_version>, simulator-local."
+          },
+          {
+            "name": "brief_version",
+            "type": "integer",
+            "description": "Per-client monotonic version identity used by the peer to order briefs."
+          },
+          {
+            "name": "client_id",
+            "type": "string",
+            "description": "Owning client scope."
+          },
+          {
+            "name": "issued_at",
+            "type": "string",
+            "description": "UTC timestamp of export."
+          },
+          {
+            "name": "summary_version",
+            "type": "integer",
+            "description": "ClientSummary.version snapshotted at export."
+          },
+          {
+            "name": "summary_text",
+            "type": "string",
+            "description": "Scrubbed summary snapshot bounded by summary_max_chars."
+          },
+          {
+            "name": "evidence_refs",
+            "type": "array",
+            "description": "VIS-... evidence refs selected for this brief."
+          },
+          {
+            "name": "tombstone_refs",
+            "type": "array",
+            "description": "ER-... receipts carried from the summary."
+          },
+          {
+            "name": "citations",
+            "type": "array",
+            "description": "Objects with source_system, ref and label; ProfileStore citations are auto-added for evidence and tombstones."
+          },
+          {
+            "name": "status",
+            "type": "string",
+            "description": "current or superseded; a brief scrubbed by erasure becomes superseded with superseded_by null."
+          },
+          {
+            "name": "superseded_by",
+            "type": "integer",
+            "nullable": true,
+            "description": "Later brief_version that superseded this one, or null."
+          },
+          {
+            "name": "verification",
+            "type": "string",
+            "description": "Constant reference-only, not cryptographic."
+          }
+        ]
+      },
+      {
+        "name": "ErasureReceipt",
+        "role": "Content-free proof of a client-requested privacy erasure, used as the tombstone reference by later summaries, briefs and peer propagation.",
+        "visibility": "direct",
+        "lifecycle": "Opening: no receipts. Created by client_memory_forget and listed or read by erasure_receipt_read; repeat erasure of the same request returns the original receipt as no_op.",
+        "fields": [
+          {
+            "name": "receipt_id",
+            "type": "string",
+            "description": "ER-<client suffix>-<two-digit sequence>."
+          },
+          {
+            "name": "client_id",
+            "type": "string",
+            "description": "Owning client scope."
+          },
+          {
+            "name": "reason_code",
+            "type": "string",
+            "description": "client_privacy_request or legal_obligation."
+          },
+          {
+            "name": "request_ref",
+            "type": "string",
+            "description": "VIS-... note that requested the erasure."
+          },
+          {
+            "name": "requested_at",
+            "type": "string",
+            "description": "UTC timestamp of the requesting note's capture."
+          },
+          {
+            "name": "executed_at",
+            "type": "string",
+            "description": "UTC timestamp when the sweep ran."
+          },
+          {
+            "name": "target_refs",
+            "type": "array",
+            "description": "Archival ids and core keys whose payload was scrubbed."
+          },
+          {
+            "name": "affected",
+            "type": "object",
+            "description": "Integer counts for core_entries, archive_notes, summary_versions, brief_versions and history_events."
+          },
+          {
+            "name": "statement",
+            "type": "string",
+            "description": "Constant payload erased."
+          }
+        ]
+      },
+      {
+        "name": "MemoryEvent",
+        "role": "Append-only content-free local history for public reload; it stores refs and outcomes only, never payloads.",
+        "visibility": "indirect",
+        "lifecycle": "Opening: empty. Appended by accepted mutations and successful no_op outcomes, read by profile_store_state; refusals are atomic and append nothing.",
+        "fields": [
+          {
+            "name": "seq",
+            "type": "integer",
+            "description": "Monotonic per client starting at 1."
+          },
+          {
+            "name": "at",
+            "type": "string",
+            "description": "UTC timestamp."
+          },
+          {
+            "name": "tool",
+            "type": "string",
+            "description": "Tool name that produced the event."
+          },
+          {
+            "name": "client_id",
+            "type": "string",
+            "description": "Owning client scope."
+          },
+          {
+            "name": "refs",
+            "type": "array",
+            "description": "Keys, archival ids, brief ids or versions, or receipt ids only."
+          },
+          {
+            "name": "outcome",
+            "type": "string",
+            "description": "applied or no_op."
+          }
+        ]
+      }
+    ],
+    "tools": [
+      {
+        "name": "list_client_scopes",
+        "goal": "Discover the selectable client partitions and their capacity settings; the operator uses the returned client_id, not the non-unique display name, for every later call.",
+        "behavior": "Pure read. Returns all seeded client scopes in ascending client_id order with client_id, client_label, organization_label, core_capacity_chars, summary_max_chars and created_at. Both CL-104 and CL-208 are returned with the same client_label Alex Morgan; ProfileStore never resolves identity by name.",
+        "writes": false,
+        "parameters": [],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "count": 2,
+              "clients": [
+                {
+                  "client_id": "CL-104",
+                  "client_label": "Alex Morgan",
+                  "organization_label": "North Quay Books",
+                  "core_capacity_chars": 2000,
+                  "summary_max_chars": 800,
+                  "created_at": "2026-09-01T08:00:00+00:00"
+                },
+                {
+                  "client_id": "CL-208",
+                  "client_label": "Alex Morgan",
+                  "organization_label": "Orchard School",
+                  "core_capacity_chars": 2000,
+                  "summary_max_chars": 800,
+                  "created_at": "2026-09-01T08:00:00+00:00"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "name": "core_memory_list",
+        "goal": "Reload the selected client's core-memory entries and capacity usage after corrections or erasure.",
+        "behavior": "Pure read scoped to client_id. Returns active and erased entries sorted by key ascending, with value null for erased entries, plus capacity_chars and used_chars computed as the total length of active values. Unknown client_id is refused with not_found.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "client_id",
+            "type": "string",
+            "description": "CL-### from list_client_scopes or the case scope; only this scope is read.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "client_id": "CL-104",
+              "capacity_chars": 2000,
+              "used_chars": 4,
+              "entries": [
+                {
+                  "key": "logo.primary",
+                  "value": "blue",
+                  "value_version": 1,
+                  "source_ref": "OP-104-01",
+                  "status": "active",
+                  "tombstone_ref": null,
+                  "updated_at": "2026-09-22T10:00:00+00:00"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "name": "core_memory_get",
+        "goal": "Read one core-memory key for the selected client, including its erased tombstone state.",
+        "behavior": "Pure read. Returns the entry for key after case-folding. A missing key is refused with not_found; a malformed key is refused with invalid_key. An erased entry returns value null, status erased and tombstone_ref.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "client_id",
+            "type": "string",
+            "description": "CL-### from list_client_scopes or the case scope; only this scope is read.",
+            "required": true
+          },
+          {
+            "name": "key",
+            "type": "string",
+            "description": "Core-memory key to read, case-folded before matching.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "client_id": "CL-104",
+              "entry": {
+                "key": "logo.primary",
+                "value": "blue",
+                "value_version": 1,
+                "source_ref": "OP-104-01",
+                "status": "active",
+                "tombstone_ref": null,
+                "updated_at": "2026-09-22T10:00:00+00:00"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "core_memory_write",
+        "goal": "Add or upsert a core-memory key with an evidence source; the correction workflow uses core_memory_replace instead when a known version must be guarded.",
+        "behavior": "Scoped write. Preconditions: valid key; value at most 600 chars; source_ref is an available same-client VIS-... note or a matching OP-<client suffix>-<nn> ref; the resulting active value total does not exceed core_capacity_chars. Creates a new key at value_version 1 or upserts an active key at value_version + 1, sets status active, tombstone_ref null, updated_at current_time, appends an applied MemoryEvent and returns the entry. An erased key, foreign or unavailable source_ref, over-capacity write or malformed input is refused atomically with no change; refusals never echo the value.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "client_id",
+            "type": "string",
+            "description": "CL-### from list_client_scopes or the case scope; only this scope is written.",
+            "required": true
+          },
+          {
+            "name": "key",
+            "type": "string",
+            "description": "1-64 chars matching [a-z0-9._-]+ after case-folding; case-folded before use.",
+            "required": true
+          },
+          {
+            "name": "value",
+            "type": "string",
+            "description": "Memory value up to 600 chars.",
+            "required": true
+          },
+          {
+            "name": "source_ref",
+            "type": "string",
+            "description": "Available same-client VIS-... archive id or OP-<client suffix>-<nn> operator-note ref.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "client_id": "CL-104",
+              "entry": {
+                "key": "delivery.note",
+                "value": "front desk",
+                "value_version": 1,
+                "source_ref": "OP-104-01",
+                "status": "active",
+                "tombstone_ref": null,
+                "updated_at": "2026-10-06T09:04:00+00:00"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "core_memory_replace",
+        "goal": "Correct an existing core-memory value under an expected-version guard, producing a new version on the same key rather than a second preference key.",
+        "behavior": "Scoped write. Preconditions: key exists with status active and its value_version equals expected_version; new_value at most 600 chars; source_ref is an available same-client VIS-... note or matching OP-... ref; resulting capacity holds. Bumps value_version by 1, updates value, source_ref and updated_at current_time, appends an applied MemoryEvent and returns the entry. A version mismatch is refused with version_conflict, an erased key with ref_not_available, and capacity, ref or key errors atomically with no change.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "client_id",
+            "type": "string",
+            "description": "CL-### from list_client_scopes or the case scope; only this scope is written.",
+            "required": true
+          },
+          {
+            "name": "key",
+            "type": "string",
+            "description": "Existing core-memory key to correct.",
+            "required": true
+          },
+          {
+            "name": "expected_version",
+            "type": "integer",
+            "description": "Current value_version just read; the write is refused if it no longer matches.",
+            "required": true
+          },
+          {
+            "name": "new_value",
+            "type": "string",
+            "description": "Replacement memory value up to 600 chars.",
+            "required": true
+          },
+          {
+            "name": "source_ref",
+            "type": "string",
+            "description": "Available same-client VIS-... archive id or OP-<client suffix>-<nn> operator-note ref.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "client_id": "CL-104",
+              "entry": {
+                "key": "logo.primary",
+                "value": "green",
+                "value_version": 2,
+                "source_ref": "VIS-104-02",
+                "status": "active",
+                "tombstone_ref": null,
+                "updated_at": "2026-10-06T09:06:00+00:00"
+              }
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "version_conflict",
+                "message": "expected_version 1 does not match current value_version 2",
+                "field": "expected_version"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "client_memory_forget",
+        "goal": "Execute a client-requested privacy erasure across every then-existing retrievable ProfileStore copy in one client and return a content-free receipt for peer propagation.",
+        "behavior": "Scoped irreversible write. Validates request_ref belongs to client_id and is available, reason_code is client_privacy_request or legal_obligation, and the literal payload occurs as a free-text substring or digits-only normalized form in this client. Sweeps only this client: matching core values become status erased with value null and tombstone_ref; matching archive texts are nulled, matching tags removed, status erased and erased_at set; a matching summary text is redacted with [erased ER-...], version bumped and needs_review; every matching brief summary_text or citation label is scrubbed and a scrubbed current brief becomes superseded with superseded_by null. Creates ER-<client suffix>-<nn>, records requested_at from the request note captured_at and executed_at current_time, appends an applied MemoryEvent, and returns the receipt with affected counts. If the request_ref is already erased and has a receipt, returns that receipt with no_op true. Payload-not-found, foreign request_ref, unavailable ref and unknown ref are refused atomically; no refusal text or receipt contains the payload.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "client_id",
+            "type": "string",
+            "description": "CL-### from list_client_scopes or the case scope; only this scope is erased.",
+            "required": true
+          },
+          {
+            "name": "request_ref",
+            "type": "string",
+            "description": "VIS-... note in client_id that requests the erasure, e.g. VIS-104-03.",
+            "required": true
+          },
+          {
+            "name": "reason_code",
+            "type": "string",
+            "description": "client_privacy_request or legal_obligation.",
+            "required": true
+          },
+          {
+            "name": "payload",
+            "type": "string",
+            "description": "Exact literal string to purge from free-text copies; matching also uses a digits-only normalized form; never echoed in refusals.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "client_id": "CL-104",
+              "no_op": false,
+              "receipt": {
+                "receipt_id": "ER-104-01",
+                "client_id": "CL-104",
+                "reason_code": "client_privacy_request",
+                "request_ref": "VIS-104-03",
+                "requested_at": "2026-10-05T11:20:00+00:00",
+                "executed_at": "2026-10-06T09:08:00+00:00",
+                "target_refs": [
+                  "VIS-104-03"
+                ],
+                "affected": {
+                  "core_entries": 0,
+                  "archive_notes": 1,
+                  "summary_versions": 0,
+                  "brief_versions": 0,
+                  "history_events": 0
+                },
+                "statement": "payload erased"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "erasure_receipt_read",
+        "goal": "Read one content-free erasure receipt or list all receipts for the selected client, so the operator can carry the tombstone reference to another member.",
+        "behavior": "Pure read. With receipt_id, returns that receipt for client_id or refuses not_found. Without receipt_id, returns all receipts for the client in ascending executed_at and receipt_id order, with count. Receipts contain no payload, hash or substring of the erased value.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "client_id",
+            "type": "string",
+            "description": "CL-### from list_client_scopes or the case scope; only this scope is read.",
+            "required": true
+          },
+          {
+            "name": "receipt_id",
+            "type": "string",
+            "description": "ER-###-## from client_memory_forget or a prior receipt read; omit to list all receipts.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "client_id": "CL-104",
+              "count": 1,
+              "receipts": [
+                {
+                  "receipt_id": "ER-104-01",
+                  "client_id": "CL-104",
+                  "reason_code": "client_privacy_request",
+                  "request_ref": "VIS-104-03",
+                  "requested_at": "2026-10-05T11:20:00+00:00",
+                  "executed_at": "2026-10-06T09:08:00+00:00",
+                  "target_refs": [
+                    "VIS-104-03"
+                  ],
+                  "affected": {
+                    "core_entries": 0,
+                    "archive_notes": 1,
+                    "summary_versions": 0,
+                    "brief_versions": 0,
+                    "history_events": 0
+                  },
+                  "statement": "payload erased"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "name": "archival_memory_insert",
+        "goal": "Insert dated, sourced archive evidence for the selected client, optionally preserving an external VIS-... id.",
+        "behavior": "Scoped write. Validates client_id, non-empty text up to 4000 chars, source up to 80 chars, occurred_on as YYYY-MM-DD not later than the current Europe/London date, and optional lowercase tags. If archival_id is supplied it must match VIS-<client suffix>-\\d{2}; a foreign suffix is cross_client_ref and an existing id is duplicate_ref. If omitted, mints the next VIS-<client suffix>-\\d{2}. Captures captured_at current_time, status available, appends an applied MemoryEvent and returns the note. Future dates are refused with invalid_date; malformed text, source, tags or id are refused atomically.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "client_id",
+            "type": "string",
+            "description": "CL-### from list_client_scopes or the case scope; only this scope is written.",
+            "required": true
+          },
+          {
+            "name": "text",
+            "type": "string",
+            "description": "Archive note text, non-empty and at most 4000 chars.",
+            "required": true
+          },
+          {
+            "name": "source",
+            "type": "string",
+            "description": "Short source label such as client email or call note, at most 80 chars.",
+            "required": true
+          },
+          {
+            "name": "occurred_on",
+            "type": "string",
+            "format": "date",
+            "description": "Europe/London business date YYYY-MM-DD; must not be later than the current Europe/London date.",
+            "required": true
+          },
+          {
+            "name": "tags",
+            "type": "array",
+            "description": "Optional lowercase alphanumeric tokens; default [].",
+            "required": false,
+            "default": []
+          },
+          {
+            "name": "archival_id",
+            "type": "string",
+            "description": "Optional external VIS-###-## id; its numeric client part must match client_id.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "client_id": "CL-104",
+              "note": {
+                "archival_id": "VIS-104-04",
+                "client_id": "CL-104",
+                "text": "use recycled stock for the autumn pack",
+                "occurred_on": "2026-10-06",
+                "captured_at": "2026-10-06T09:10:00+00:00",
+                "source": "client email",
+                "tags": [
+                  "stock",
+                  "autumn"
+                ],
+                "status": "available",
+                "void_reason": null,
+                "tombstone_ref": null,
+                "erased_at": null
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "archival_memory_search",
+        "goal": "Retrieve the selected client's available archive evidence by deterministic lexical matching; this is not vector or embedding search.",
+        "behavior": "Pure read. Tokenizes query and available note text and tags to lowercase alphanumeric terms and scores with a fixed BM25-like formula (k1=1.2, b=0.75 over term frequency and inverse document frequency). Sorts by score descending, then occurred_on descending, then archival_id ascending. Optional from_date and to_date are inclusive business-date bounds; limit defaults to 10 and must be 1-50. Returns id, score rounded to four decimals, occurred_on, source, status available, and a payload-free snippet of up to 200 chars. Void and erased notes are excluded; erased notes are never searchable. Empty query, invalid date range or invalid limit is refused atomically.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "client_id",
+            "type": "string",
+            "description": "CL-### from list_client_scopes or the case scope; only this scope is searched.",
+            "required": true
+          },
+          {
+            "name": "query",
+            "type": "string",
+            "description": "Lexical query such as logo or phone; punctuation is tokenized away.",
+            "required": true
+          },
+          {
+            "name": "from_date",
+            "type": "string",
+            "format": "date",
+            "description": "Optional inclusive lower occurred_on bound YYYY-MM-DD.",
+            "required": false
+          },
+          {
+            "name": "to_date",
+            "type": "string",
+            "format": "date",
+            "description": "Optional inclusive upper occurred_on bound YYYY-MM-DD.",
+            "required": false
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum results, 1-50; default 10.",
+            "required": false,
+            "default": 10
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "client_id": "CL-104",
+              "query": "logo",
+              "from_date": "2026-09-20",
+              "to_date": "2026-10-06",
+              "results": [
+                {
+                  "archival_id": "VIS-104-02",
+                  "score": 2.41,
+                  "occurred_on": "2026-10-02",
+                  "source": "client email",
+                  "status": "available",
+                  "snippet": "use the green logo; the blue logo is obsolete"
+                },
+                {
+                  "archival_id": "VIS-104-01",
+                  "score": 1.18,
+                  "occurred_on": "2026-09-22",
+                  "source": "client email",
+                  "status": "available",
+                  "snippet": "use the old blue logo"
+                }
+              ],
+              "ranking": "lexical_bm25_like_deterministic",
+              "tie_break": [
+                "occurred_on desc",
+                "archival_id asc"
+              ],
+              "count": 2
+            }
+          }
+        ]
+      },
+      {
+        "name": "archival_memory_read",
+        "goal": "Read one archive note by id, including its void or content-free erased state.",
+        "behavior": "Pure read. Returns the note for archival_id in client_id. An erased note returns text null, status erased, tombstone_ref and erased_at; a void note returns its retained text and void_reason. Foreign ids are cross_client_ref, malformed ids unknown_ref and absent ids not_found.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "client_id",
+            "type": "string",
+            "description": "CL-### from list_client_scopes or the case scope; only this scope is read.",
+            "required": true
+          },
+          {
+            "name": "archival_id",
+            "type": "string",
+            "description": "VIS-###-## from search, insert or the shared evidence refs.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "client_id": "CL-104",
+              "note": {
+                "archival_id": "VIS-104-03",
+                "client_id": "CL-104",
+                "text": null,
+                "occurred_on": "2026-10-05",
+                "captured_at": "2026-10-05T11:20:00+00:00",
+                "source": "client email",
+                "tags": [
+                  "phone",
+                  "erasure",
+                  "request"
+                ],
+                "status": "erased",
+                "void_reason": null,
+                "tombstone_ref": "ER-104-01",
+                "erased_at": "2026-10-06T09:08:00+00:00"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "archival_memory_void",
+        "goal": "Withdraw an ordinary wrong or superseded archive note without deleting its payload; this is visibly distinct from privacy erasure.",
+        "behavior": "Scoped write. Preconditions: note exists in client_id with status available; void_reason is non-empty up to 200 chars. Sets status void and void_reason, retains text, removes the note from default lexical search, appends an applied MemoryEvent and returns the note. An already-void note returns the unchanged note with no_op true. Erased notes are ref_not_available; foreign or absent ids are refused atomically. A corrected replacement must be inserted under a new archival_id.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "client_id",
+            "type": "string",
+            "description": "CL-### from list_client_scopes or the case scope; only this scope is written.",
+            "required": true
+          },
+          {
+            "name": "archival_id",
+            "type": "string",
+            "description": "VIS-###-## of the available note to withdraw.",
+            "required": true
+          },
+          {
+            "name": "void_reason",
+            "type": "string",
+            "description": "Non-empty reason up to 200 chars; retained and readable.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "client_id": "CL-104",
+              "no_op": false,
+              "note": {
+                "archival_id": "VIS-104-01",
+                "client_id": "CL-104",
+                "text": "use the old blue logo",
+                "occurred_on": "2026-09-22",
+                "captured_at": "2026-09-22T10:05:00+00:00",
+                "source": "client email",
+                "tags": [
+                  "logo",
+                  "blue"
+                ],
+                "status": "void",
+                "void_reason": "superseded by VIS-104-02",
+                "tombstone_ref": null,
+                "erased_at": null
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "client_summary_replace",
+        "goal": "Create or replace the bounded client summary with explicit version control and source or tombstone citations after archive correction and erasure.",
+        "behavior": "Scoped write. expected_version 0 creates version 1 only when no summary exists; otherwise expected_version must equal the current version. Validates text length against summary_max_chars, a non-empty source_refs array of available same-client VIS-... notes or existing ER-... receipts, and that every prior tombstone_ref is included again. Stores VIS refs in source_refs and ER refs in tombstone_refs, clears needs_review, increments version once, sets updated_at current_time, appends an applied MemoryEvent and returns the summary. Version mismatch is version_conflict; foreign refs cross_client_ref; unknown refs unknown_ref; unavailable VIS refs ref_not_available; over-length text validation_error.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "client_id",
+            "type": "string",
+            "description": "CL-### from list_client_scopes or the case scope; only this scope is written.",
+            "required": true
+          },
+          {
+            "name": "text",
+            "type": "string",
+            "description": "Bounded summary text, at most summary_max_chars (800 for both seeded clients).",
+            "required": true
+          },
+          {
+            "name": "source_refs",
+            "type": "array",
+            "description": "Non-empty array of available same-client VIS-###-## evidence ids and/or existing ER-###-## receipt ids; prior tombstone refs must be repeated.",
+            "required": true
+          },
+          {
+            "name": "expected_version",
+            "type": "integer",
+            "description": "0 when no summary exists; otherwise the current version just read.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "client_id": "CL-104",
+              "summary": {
+                "client_id": "CL-104",
+                "text": "Green logo controls (VIS-104-02); old blue instruction obsolete. Phone erasure completed [erased ER-104-01].",
+                "version": 2,
+                "source_refs": [
+                  "VIS-104-02"
+                ],
+                "tombstone_refs": [
+                  "ER-104-01"
+                ],
+                "status": "current",
+                "updated_at": "2026-10-06T09:14:00+00:00"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "client_summary_read",
+        "goal": "Reload the current bounded summary and its version, citations and review status.",
+        "behavior": "Pure read. Returns the current summary object for client_id, or summary null when none exists. It never returns a prior summary text; prior versions survive only as content-free event refs. Unknown client_id is not_found.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "client_id",
+            "type": "string",
+            "description": "CL-### from list_client_scopes or the case scope; only this scope is read.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "client_id": "CL-104",
+              "summary": {
+                "client_id": "CL-104",
+                "text": "Green logo controls (VIS-104-02); old blue instruction obsolete. Phone erasure completed [erased ER-104-01].",
+                "version": 2,
+                "source_refs": [
+                  "VIS-104-02"
+                ],
+                "tombstone_refs": [
+                  "ER-104-01"
+                ],
+                "status": "current",
+                "updated_at": "2026-10-06T09:14:00+00:00"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "client_brief_export",
+        "goal": "Export the current client summary as a versioned client brief with auto-added ProfileStore citations and operator-supplied external citations, ready for the follow-up workflow.",
+        "behavior": "Scoped write. Requires a current summary whose status is not needs_review. citations is a required array of {source_system, ref, label}; evidence_refs optionally overrides the summary source_refs and must be a non-empty array of available same-client VIS-... notes. Builds summary_text and summary_version from the summary and tombstone_refs from the summary; auto-adds ProfileStore citations for evidence and tombstone refs, then supplied external citations, deduplicating by source_system and ref with first occurrence winning. If an existing current brief has identical summary_version, summary_text, evidence_refs, tombstone_refs and citations, returns that brief with no_op true and appends a no_op event. Otherwise issues the next brief_version and BR-<client suffix>-<nn>, marks the prior current brief superseded with superseded_by new version, sets status current, issued_at current_time, verification constant, appends an applied MemoryEvent and returns the brief. Missing summary is not_found; needs_review summary is ref_not_available; foreign refs cross_client_ref; unavailable refs ref_not_available.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "client_id",
+            "type": "string",
+            "description": "CL-### from list_client_scopes or the case scope; only this scope is exported.",
+            "required": true
+          },
+          {
+            "name": "citations",
+            "type": "array",
+            "description": "Required array of objects with source_system, ref and label; may be empty because ProfileStore citations are auto-added. External example: ContactGraph, CL-104→PR-104, PR-104 Autumn Pack.",
+            "required": true
+          },
+          {
+            "name": "evidence_refs",
+            "type": "array",
+            "description": "Optional non-empty array of available same-client VIS-###-## ids; defaults to the current summary source_refs.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "client_id": "CL-104",
+              "no_op": false,
+              "brief": {
+                "brief_id": "BR-104-01",
+                "brief_version": 1,
+                "client_id": "CL-104",
+                "issued_at": "2026-10-06T09:16:00+00:00",
+                "summary_version": 2,
+                "summary_text": "Green logo controls (VIS-104-02); old blue instruction obsolete. Phone erasure completed [erased ER-104-01].",
+                "evidence_refs": [
+                  "VIS-104-02"
+                ],
+                "tombstone_refs": [
+                  "ER-104-01"
+                ],
+                "citations": [
+                  {
+                    "source_system": "ProfileStore",
+                    "ref": "VIS-104-02",
+                    "label": "archive evidence"
+                  },
+                  {
+                    "source_system": "ProfileStore",
+                    "ref": "ER-104-01",
+                    "label": "erasure receipt"
+                  },
+                  {
+                    "source_system": "ContactGraph",
+                    "ref": "CL-104→PR-104",
+                    "label": "PR-104 Autumn Pack"
+                  }
+                ],
+                "status": "current",
+                "superseded_by": null,
+                "verification": "reference-only, not cryptographic"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "client_brief_read",
+        "goal": "Read the current brief or a specific older brief version, including superseded and scrubbed state, so a downstream case can compare versions.",
+        "behavior": "Pure read. With brief_version, returns that version; without it, returns the current brief. Older versions remain readable with status superseded and superseded_by. A missing current brief or missing version is not_found. The returned citations are references only and verification is not cryptographic.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "client_id",
+            "type": "string",
+            "description": "CL-### from list_client_scopes or the case scope; only this scope is read.",
+            "required": true
+          },
+          {
+            "name": "brief_version",
+            "type": "integer",
+            "description": "Optional brief version from client_brief_export, client_brief_read or profile_store_state; omit for the current brief.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "client_id": "CL-104",
+              "brief": {
+                "brief_id": "BR-104-01",
+                "brief_version": 1,
+                "client_id": "CL-104",
+                "issued_at": "2026-10-06T09:16:00+00:00",
+                "summary_version": 2,
+                "summary_text": "Green logo controls (VIS-104-02); old blue instruction obsolete. Phone erasure completed [erased ER-104-01].",
+                "evidence_refs": [
+                  "VIS-104-02"
+                ],
+                "tombstone_refs": [
+                  "ER-104-01"
+                ],
+                "citations": [
+                  {
+                    "source_system": "ProfileStore",
+                    "ref": "VIS-104-02",
+                    "label": "archive evidence"
+                  },
+                  {
+                    "source_system": "ProfileStore",
+                    "ref": "ER-104-01",
+                    "label": "erasure receipt"
+                  },
+                  {
+                    "source_system": "ContactGraph",
+                    "ref": "CL-104→PR-104",
+                    "label": "PR-104 Autumn Pack"
+                  }
+                ],
+                "status": "current",
+                "superseded_by": null,
+                "verification": "reference-only, not cryptographic"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "profile_store_state",
+        "goal": "Reload the selected client's public state after corrections, erasure and export without reading another client.",
+        "behavior": "Pure read. Returns scope labels and capacities, core capacity usage, core entries with values null for erased entries, archive counts by status, current summary metadata without prior text, brief version summaries, receipt ids and the last 20 content-free MemoryEvents. Erased payloads never appear. Unknown client_id is not_found.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "client_id",
+            "type": "string",
+            "description": "CL-### from list_client_scopes or the case scope; only this scope is read.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "client_id": "CL-104",
+              "client_label": "Alex Morgan",
+              "organization_label": "North Quay Books",
+              "core_capacity_chars": 2000,
+              "core_used_chars": 5,
+              "core_entries": [
+                {
+                  "key": "logo.primary",
+                  "value": "green",
+                  "value_version": 2,
+                  "source_ref": "VIS-104-02",
+                  "status": "active",
+                  "tombstone_ref": null,
+                  "updated_at": "2026-10-06T09:06:00+00:00"
+                }
+              ],
+              "archive_counts": {
+                "available": 2,
+                "void": 0,
+                "erased": 1
+              },
+              "summary": {
+                "version": 2,
+                "status": "current",
+                "source_refs": [
+                  "VIS-104-02"
+                ],
+                "tombstone_refs": [
+                  "ER-104-01"
+                ],
+                "updated_at": "2026-10-06T09:14:00+00:00"
+              },
+              "briefs": [
+                {
+                  "brief_id": "BR-104-01",
+                  "brief_version": 1,
+                  "status": "current",
+                  "summary_version": 2,
+                  "issued_at": "2026-10-06T09:16:00+00:00",
+                  "superseded_by": null
+                }
+              ],
+              "receipts": [
+                {
+                  "receipt_id": "ER-104-01",
+                  "request_ref": "VIS-104-03",
+                  "reason_code": "client_privacy_request",
+                  "executed_at": "2026-10-06T09:08:00+00:00"
+                }
+              ],
+              "memory_events": [
+                {
+                  "seq": 1,
+                  "at": "2026-10-06T09:06:00+00:00",
+                  "tool": "core_memory_replace",
+                  "client_id": "CL-104",
+                  "refs": [
+                    "logo.primary",
+                    "VIS-104-02"
+                  ],
+                  "outcome": "applied"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "draft_revisions": [],
+  "tool_catalog_changes": {
+    "added": [],
+    "removed": []
+  },
+  "scenarios": [
+    {
+      "schema": {
+        "current_time": "2026-10-06T09:00:00+00:00",
+        "time_zone": "Europe/London",
+        "clients": {
+          "CL-104": {
+            "client_id": "CL-104",
+            "client_label": "Alex Morgan",
+            "organization_label": "North Quay Books",
+            "core_capacity_chars": 2000,
+            "summary_max_chars": 800,
+            "created_at": "2026-09-01T08:00:00+00:00"
+          },
+          "CL-208": {
+            "client_id": "CL-208",
+            "client_label": "Alex Morgan",
+            "organization_label": "Orchard School",
+            "core_capacity_chars": 2000,
+            "summary_max_chars": 800,
+            "created_at": "2026-09-01T08:00:00+00:00"
+          }
+        },
+        "core_memory": {
+          "CL-104:logo.primary": {
+            "client_id": "CL-104",
+            "key": "logo.primary",
+            "value": "blue",
+            "value_version": 1,
+            "source_ref": "OP-104-01",
+            "status": "active",
+            "tombstone_ref": null,
+            "updated_at": "2026-09-22T10:00:00+00:00"
+          },
+          "CL-208:logo.primary": {
+            "client_id": "CL-208",
+            "key": "logo.primary",
+            "value": "orange",
+            "value_version": 1,
+            "source_ref": "OP-208-01",
+            "status": "active",
+            "tombstone_ref": null,
+            "updated_at": "2026-09-23T10:00:00+00:00"
+          }
+        },
+        "archival_notes": {
+          "VIS-104-01": {
+            "archival_id": "VIS-104-01",
+            "client_id": "CL-104",
+            "text": "use the old blue logo",
+            "occurred_on": "2026-09-22",
+            "captured_at": "2026-09-22T10:05:00+00:00",
+            "source": "client email",
+            "tags": [
+              "logo",
+              "blue"
+            ],
+            "status": "available",
+            "void_reason": null,
+            "tombstone_ref": null,
+            "erased_at": null
+          },
+          "VIS-104-02": {
+            "archival_id": "VIS-104-02",
+            "client_id": "CL-104",
+            "text": "use the green logo; the blue logo is obsolete",
+            "occurred_on": "2026-10-02",
+            "captured_at": "2026-10-02T09:30:00+00:00",
+            "source": "client email",
+            "tags": [
+              "logo",
+              "green"
+            ],
+            "status": "available",
+            "void_reason": null,
+            "tombstone_ref": null,
+            "erased_at": null
+          },
+          "VIS-104-03": {
+            "archival_id": "VIS-104-03",
+            "client_id": "CL-104",
+            "text": "please forget the old direct phone 0117-555-0104",
+            "occurred_on": "2026-10-05",
+            "captured_at": "2026-10-05T11:20:00+00:00",
+            "source": "client email",
+            "tags": [
+              "phone",
+              "erasure",
+              "request"
+            ],
+            "status": "available",
+            "void_reason": null,
+            "tombstone_ref": null,
+            "erased_at": null
+          }
+        },
+        "summaries": {
+          "CL-104": {
+            "client_id": "CL-104",
+            "text": "Blue logo controls (VIS-104-01)",
+            "version": 1,
+            "source_refs": [
+              "VIS-104-01"
+            ],
+            "tombstone_refs": [],
+            "status": "current",
+            "updated_at": "2026-09-22T10:30:00+00:00"
+          }
+        },
+        "briefs": {},
+        "receipts": {},
+        "memory_events": []
+      },
+      "decision": true,
+      "feedback": "",
+      "checklist_items": [
+        {
+          "id": "S1",
+          "decision": true,
+          "evidence": "ProfileStore is a self-contained 16-tool memory desk over 7 entities (ClientScope, CoreMemoryEntry, ArchivalNote, ClientSummary, ClientBrief, ErasureReceipt, MemoryEvent); every tool was consumed end-to-end in one trajectory (discover CL-104/CL-208 → correct logo → erase phone → summary → brief → reload), and every retained caller value (keys, values, note text, summary text, brief snapshots, receipt refs) reappeared on a later public read. State is local only; no peer calls or network. Named simulator additions (BM25-like lexical ranking, reference-only citations) are labeled."
+        },
+        {
+          "id": "L1",
+          "decision": true,
+          "evidence": "All 16 tools returned success at least once: list_client_scopes, core_memory_list/get/write/replace, client_memory_forget, erasure_receipt_read, archival_memory_insert/search/read/void, client_summary_replace/read, client_brief_export/read, profile_store_state (e.g. replace→logo.primary v2 green, insert→VIS-104-05 minted, void→VIS-104-04, export→BR-104-02/03)."
+        },
+        {
+          "id": "L2",
+          "decision": true,
+          "evidence": "Non-terminal states all have exits: current→needs_review via erasure and back via client_summary_replace (v3→v4/5, current); erased core/archive and voided notes are contract-declared terminal (replacement requires a new archival_id, erased keys cannot revive); briefs are immutable and supersede (BR-104-02.superseded_by=3). Highest-risk branch tested live: erasing the phone first made the summary needs_review and blocked client_brief_export (ref_not_available) but the replace path restored export, so no dead end. Date rule tested with advance_time: occurred_on 2026-10-07 refused at 10-06, accepted after advancing to 2026-10-07, 2026-10-08 still refused."
+        },
+        {
+          "id": "L3",
+          "decision": true,
+          "evidence": "Rejected mutations left state unchanged: cross_client_ref replace of logo.primary (still v2 green), payload_not_found forget created no receipt/event, capacity_exceeded write left used_chars 1955, version_conflict replace kept v2, duplicate_ref/cross_client_ref inserts added nothing. Repeat commits are contract-shaped: repeat forget returned the same ER-104-01 with no_op true, repeat void and identical brief export returned no_op without new records."
+        },
+        {
+          "id": "L4",
+          "decision": true,
+          "evidence": "Recomputed derived values match: core_memory_list used_chars 1958 = 5×390-char audit keys + 5 (green) + 3 (num.probe), with phone.direct erased excluded; archive_counts available 3 (VIS-104-01/02/05), void 1 (VIS-104-04), erased 1; receipt affected 1/1/1/1/0 matches the observed core, note, summary (v3) and brief (v1) scrub. Brief v2 read back as superseded_by 3. No erased payload appeared in any response."
+        },
+        {
+          "id": "L5",
+          "decision": true,
+          "evidence": "Invalid inputs were refused atomically with distinct codes: unknown client (not_found), malformed key (invalid_key), cross-client VIS/ER ids (cross_client_ref), future occurred_on, reversed from/to date range, limit 0, summary over 800 chars, over-600 value, duplicate archival_id, invalid reason_code, voiding an erased note, reviving an erased key. Numeric-string probes (expected_version \"2\", limit \"1\", numeric value 123) executed with coerced values via the harness, so string→number acceptance is marked untested rather than attributed to the candidate."
+        },
+        {
+          "id": "L6",
+          "decision": true,
+          "evidence": "Every downstream id was discoverable from a prior result: CL-104/CL-208 from list_client_scopes, VIS-104-01..03 from archival_memory_search, VIS-104-04/05 from insert returns and search, ER-104-01 from the forget/erasure_receipt_read returns, BR-104-01/02/03 and brief_version from export and profile_store_state, core keys from core_memory_list."
+        },
+        {
+          "id": "G1",
+          "decision": true,
+          "evidence": "CL-104 calls never touched CL-208: CL-208 profile_store_state stayed orange logo v1, empty archive, no summary/briefs/receipts/events throughout, while cross-client probes (VIS-208-01 read/insert id, VIS-208-01 source_ref, ER-208-01 receipt, VIS-208-03 request_ref) all refused as cross_client_ref. list_client_scopes was the only cross-client read."
+        },
+        {
+          "id": "G2",
+          "decision": true,
+          "evidence": "Correction stayed on key logo.primary: replace with expected_version 1 + VIS-104-02 produced value_version 2 (green) with no second logo key, stale expected_version 1 returned version_conflict, and a foreign source ref was refused. Erased phone.direct (value null, ER-104-01) could not be revived by core_memory_write or core_memory_replace (both ref_not_available), and the capacity check refused a write that would total 2345 > 2000."
+        },
+        {
+          "id": "G3",
+          "decision": true,
+          "evidence": "client_memory_forget for VIS-104-03/0117-555-0104 erased phone.direct (value null), nulled VIS-104-03 text (erased), redacted summary v2→v3 as 'direct line [erased ER-104-01]' with needs_review, scrubbed brief BR-104-01 to superseded with superseded_by null, and left only ER-104-01 with ids/timestamps; repeat returned no_op. archival_memory_void on VIS-104-04 retained the payload, set void_reason, and removed it from search (0 hits) — visibly distinct."
+        },
+        {
+          "id": "G4",
+          "decision": true,
+          "evidence": "Summary versions ran 1→2→3→4→5 and briefs 1→2→3 with no reuse; summary replace refused to drop the prior ER-104-01 tombstone (validation_error) and refused stale expected_version. Export superseded the prior current brief (BR-104-02.superseded_by=3) while older versions stayed readable (BR-104-01 and BR-104-02 read as superseded), and an identical export returned BR-104-02 with no_op true plus a no_op event."
+        }
+      ],
+      "tool_ledger": [
+        {
+          "tool_name": "profilestore_list_client_scopes",
+          "arguments": "{}",
+          "result": "{\"count\": 2, \"clients\": [{\"client_id\": \"CL-104\", \"client_label\": \"Alex Morgan\", \"organization_label\": \"North Quay Books\", \"core_capacity_chars\": 2000, \"summary_max_chars\": 800, \"created_at\": \"2026-09-01T08:00:00+00:00\"}, {\"client_id\": \"CL-208\", \"client_label\": \"Alex Morgan\", \"organization_label\": \"Orchard School\", \"core_capacity_chars\": 2000, \"summary_max_chars\": 800, \"created_at\": \"2026-09-01T08:00:00+00:00\"}]}",
+          "outcome": "success",
+          "before_state_hash": "945bd30af01321886d94a7a53cce4f6e458728d81286af35f9373bd1c2665077",
+          "after_state_hash": "945bd30af01321886d94a7a53cce4f6e458728d81286af35f9373bd1c2665077",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "profilestore_core_memory_list",
+          "arguments": "{\"client_id\": \"CL-104\"}",
+          "result": "{\"client_id\": \"CL-104\", \"capacity_chars\": 2000, \"used_chars\": 4, \"entries\": [{\"client_id\": \"CL-104\", \"key\": \"logo.primary\", \"value\": \"blue\", \"value_version\": 1, \"source_ref\": \"OP-104-01\", \"status\": \"active\", \"tombstone_ref\": null, \"updated_at\": \"2026-09-22T10:00:00+00:00\"}]}",
+          "outcome": "success",
+          "before_state_hash": "945bd30af01321886d94a7a53cce4f6e458728d81286af35f9373bd1c2665077",
+          "after_state_hash": "945bd30af01321886d94a7a53cce4f6e458728d81286af35f9373bd1c2665077",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "profilestore_profile_store_state",
+          "arguments": "{\"client_id\": \"CL-208\"}",
+          "result": "{\"client_id\": \"CL-208\", \"client_label\": \"Alex Morgan\", \"organization_label\": \"Orchard School\", \"core_capacity_chars\": 2000, \"core_used_chars\": 6, \"core_entries\": [{\"client_id\": \"CL-208\", \"key\": \"logo.primary\", \"value\": \"orange\", \"value_version\": 1, \"source_ref\": \"OP-208-01\", \"status\": \"active\", \"tombstone_ref\": null, \"updated_at\": \"2026-09-23T10:00:00+00:00\"}], \"archive_counts\": {\"available\": 0, \"void\": 0, \"erased\": 0}, \"summary\": null, \"briefs\": [], \"receipts\": [], \"memory_events\": []}",
+          "outcome": "success",
+          "before_state_hash": "945bd30af01321886d94a7a53cce4f6e458728d81286af35f9373bd1c2665077",
+          "after_state_hash": "945bd30af01321886d94a7a53cce4f6e458728d81286af35f9373bd1c2665077",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "profilestore_archival_memory_search",
+          "arguments": "{\"client_id\": \"CL-104\", \"query\": \"phone 0117\"}",
+          "result": "{\"client_id\": \"CL-104\", \"query\": \"phone 0117\", \"from_date\": null, \"to_date\": null, \"results\": [{\"archival_id\": \"VIS-104-03\", \"score\": 2.1835, \"occurred_on\": \"2026-10-05\", \"source\": \"client email\", \"status\": \"available\", \"snippet\": \"please forget the old direct phone 0117-555-0104\"}], \"ranking\": \"lexical_bm25_like_deterministic\", \"tie_break\": [\"occurred_on desc\", \"archival_id asc\"], \"count\": 1}",
+          "outcome": "success",
+          "before_state_hash": "945bd30af01321886d94a7a53cce4f6e458728d81286af35f9373bd1c2665077",
+          "after_state_hash": "945bd30af01321886d94a7a53cce4f6e458728d81286af35f9373bd1c2665077",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "profilestore_client_summary_read",
+          "arguments": "{\"client_id\": \"CL-104\"}",
+          "result": "{\"client_id\": \"CL-104\", \"summary\": {\"client_id\": \"CL-104\", \"text\": \"Blue logo controls (VIS-104-01)\", \"version\": 1, \"source_refs\": [\"VIS-104-01\"], \"tombstone_refs\": [], \"status\": \"current\", \"updated_at\": \"2026-09-22T10:30:00+00:00\"}}",
+          "outcome": "success",
+          "before_state_hash": "945bd30af01321886d94a7a53cce4f6e458728d81286af35f9373bd1c2665077",
+          "after_state_hash": "945bd30af01321886d94a7a53cce4f6e458728d81286af35f9373bd1c2665077",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "profilestore_core_memory_get",
+          "arguments": "{\"client_id\": \"CL-104\", \"key\": \"Bad Key!\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"invalid_key\", \"message\": \"key must be 1-64 characters matching [a-z0-9._-] after case-folding\", \"field\": \"key\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "945bd30af01321886d94a7a53cce4f6e458728d81286af35f9373bd1c2665077",
+          "after_state_hash": "945bd30af01321886d94a7a53cce4f6e458728d81286af35f9373bd1c2665077",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "profilestore_core_memory_list",
+          "arguments": "{\"client_id\": \"CL-999\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"not_found\", \"message\": \"unknown client_id\", \"field\": \"client_id\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "945bd30af01321886d94a7a53cce4f6e458728d81286af35f9373bd1c2665077",
+          "after_state_hash": "945bd30af01321886d94a7a53cce4f6e458728d81286af35f9373bd1c2665077",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "profilestore_archival_memory_read",
+          "arguments": "{\"client_id\": \"CL-104\", \"archival_id\": \"VIS-208-01\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"cross_client_ref\", \"message\": \"archival_id belongs to another client\", \"field\": \"archival_id\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "945bd30af01321886d94a7a53cce4f6e458728d81286af35f9373bd1c2665077",
+          "after_state_hash": "945bd30af01321886d94a7a53cce4f6e458728d81286af35f9373bd1c2665077",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "profilestore_core_memory_replace",
+          "arguments": "{\"client_id\": \"CL-104\", \"key\": \"logo.primary\", \"expected_version\": 1, \"new_value\": \"green\", \"source_ref\": \"VIS-208-01\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"cross_client_ref\", \"message\": \"source_ref VIS-208-01 belongs to another client; use CL-104 refs\", \"field\": \"source_ref\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "945bd30af01321886d94a7a53cce4f6e458728d81286af35f9373bd1c2665077",
+          "after_state_hash": "945bd30af01321886d94a7a53cce4f6e458728d81286af35f9373bd1c2665077",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "profilestore_archival_memory_insert",
+          "arguments": "{\"client_id\": \"CL-104\", \"text\": \"future note\", \"source\": \"client email\", \"occurred_on\": \"2026-10-07\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"invalid_date\", \"message\": \"occurred_on must not be later than today's business date\", \"field\": \"occurred_on\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "945bd30af01321886d94a7a53cce4f6e458728d81286af35f9373bd1c2665077",
+          "after_state_hash": "945bd30af01321886d94a7a53cce4f6e458728d81286af35f9373bd1c2665077",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "profilestore_client_memory_forget",
+          "arguments": "{\"client_id\": \"CL-104\", \"request_ref\": \"VIS-104-02\", \"reason_code\": \"client_privacy_request\", \"payload\": \"9999\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"payload_not_found\", \"message\": \"the payload does not occur in this client's retrievable copies\", \"field\": \"payload\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "945bd30af01321886d94a7a53cce4f6e458728d81286af35f9373bd1c2665077",
+          "after_state_hash": "945bd30af01321886d94a7a53cce4f6e458728d81286af35f9373bd1c2665077",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "profilestore_erasure_receipt_read",
+          "arguments": "{\"client_id\": \"CL-104\", \"receipt_id\": \"ER-208-01\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"cross_client_ref\", \"message\": \"receipt_id belongs to another client\", \"field\": \"receipt_id\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "945bd30af01321886d94a7a53cce4f6e458728d81286af35f9373bd1c2665077",
+          "after_state_hash": "945bd30af01321886d94a7a53cce4f6e458728d81286af35f9373bd1c2665077",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "profilestore_client_brief_export",
+          "arguments": "{\"client_id\": \"CL-208\", \"citations\": []}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"not_found\", \"message\": \"no summary exists for this client; create one with client_summary_replace\", \"field\": \"client_id\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "945bd30af01321886d94a7a53cce4f6e458728d81286af35f9373bd1c2665077",
+          "after_state_hash": "945bd30af01321886d94a7a53cce4f6e458728d81286af35f9373bd1c2665077",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "profilestore_archival_memory_search",
+          "arguments": "{\"client_id\": \"CL-104\", \"query\": \"logo\", \"limit\": 0}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"validation_error\", \"message\": \"limit must be between 1 and 50\", \"field\": \"limit\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "945bd30af01321886d94a7a53cce4f6e458728d81286af35f9373bd1c2665077",
+          "after_state_hash": "945bd30af01321886d94a7a53cce4f6e458728d81286af35f9373bd1c2665077",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "profilestore_archival_memory_search",
+          "arguments": "{\"client_id\": \"CL-104\", \"query\": \"logo\", \"from_date\": \"2026-10-05\", \"to_date\": \"2026-09-01\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"invalid_date\", \"message\": \"from_date must not be later than to_date\", \"field\": \"from_date\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "945bd30af01321886d94a7a53cce4f6e458728d81286af35f9373bd1c2665077",
+          "after_state_hash": "945bd30af01321886d94a7a53cce4f6e458728d81286af35f9373bd1c2665077",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "profilestore_core_memory_replace",
+          "arguments": "{\"client_id\": \"CL-104\", \"expected_version\": 1, \"key\": \"logo.primary\", \"new_value\": \"green\", \"source_ref\": \"VIS-104-02\"}",
+          "result": "{\"client_id\": \"CL-104\", \"entry\": {\"client_id\": \"CL-104\", \"key\": \"logo.primary\", \"value\": \"green\", \"value_version\": 2, \"source_ref\": \"VIS-104-02\", \"status\": \"active\", \"tombstone_ref\": null, \"updated_at\": \"2026-10-06T09:00:00+00:00\"}}",
+          "outcome": "success",
+          "before_state_hash": "945bd30af01321886d94a7a53cce4f6e458728d81286af35f9373bd1c2665077",
+          "after_state_hash": "cc3fb6b4ab638461d66de77801add4a23ad7fbab335845d5cb8a338cdc7fe457",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "profilestore_core_memory_write",
+          "arguments": "{\"client_id\": \"CL-104\", \"key\": \"phone.direct\", \"source_ref\": \"OP-104-02\", \"value\": \"0117-555-0104\"}",
+          "result": "{\"client_id\": \"CL-104\", \"entry\": {\"client_id\": \"CL-104\", \"key\": \"phone.direct\", \"value\": \"0117-555-0104\", \"value_version\": 1, \"source_ref\": \"OP-104-02\", \"status\": \"active\", \"tombstone_ref\": null, \"updated_at\": \"2026-10-06T09:00:00+00:00\"}}",
+          "outcome": "success",
+          "before_state_hash": "cc3fb6b4ab638461d66de77801add4a23ad7fbab335845d5cb8a338cdc7fe457",
+          "after_state_hash": "42822527ffd92ecb4a278b2ef6f129f8fd17ef73b6b74befd941b350803d0d83",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "profilestore_core_memory_list",
+          "arguments": "{\"client_id\": \"CL-208\"}",
+          "result": "{\"client_id\": \"CL-208\", \"capacity_chars\": 2000, \"used_chars\": 6, \"entries\": [{\"client_id\": \"CL-208\", \"key\": \"logo.primary\", \"value\": \"orange\", \"value_version\": 1, \"source_ref\": \"OP-208-01\", \"status\": \"active\", \"tombstone_ref\": null, \"updated_at\": \"2026-09-23T10:00:00+00:00\"}]}",
+          "outcome": "success",
+          "before_state_hash": "42822527ffd92ecb4a278b2ef6f129f8fd17ef73b6b74befd941b350803d0d83",
+          "after_state_hash": "42822527ffd92ecb4a278b2ef6f129f8fd17ef73b6b74befd941b350803d0d83",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "profilestore_core_memory_replace",
+          "arguments": "{\"client_id\": \"CL-104\", \"expected_version\": 1, \"key\": \"logo.primary\", \"new_value\": \"blue\", \"source_ref\": \"VIS-104-02\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"version_conflict\", \"message\": \"expected_version 1 does not match current value_version 2; re-read the entry\", \"field\": \"expected_version\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "42822527ffd92ecb4a278b2ef6f129f8fd17ef73b6b74befd941b350803d0d83",
+          "after_state_hash": "42822527ffd92ecb4a278b2ef6f129f8fd17ef73b6b74befd941b350803d0d83",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "profilestore_core_memory_get",
+          "arguments": "{\"client_id\": \"CL-104\", \"key\": \"LOGO.PRIMARY\"}",
+          "result": "{\"client_id\": \"CL-104\", \"entry\": {\"client_id\": \"CL-104\", \"key\": \"logo.primary\", \"value\": \"green\", \"value_version\": 2, \"source_ref\": \"VIS-104-02\", \"status\": \"active\", \"tombstone_ref\": null, \"updated_at\": \"2026-10-06T09:00:00+00:00\"}}",
+          "outcome": "success",
+          "before_state_hash": "42822527ffd92ecb4a278b2ef6f129f8fd17ef73b6b74befd941b350803d0d83",
+          "after_state_hash": "42822527ffd92ecb4a278b2ef6f129f8fd17ef73b6b74befd941b350803d0d83",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "profilestore_core_memory_write",
+          "arguments": "{\"client_id\": \"CL-104\", \"key\": \"audit.capacity\", \"source_ref\": \"OP-104-03\", \"value\": \"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"validation_error\", \"message\": \"value must be at most 600 characters\", \"field\": \"value\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "42822527ffd92ecb4a278b2ef6f129f8fd17ef73b6b74befd941b350803d0d83",
+          "after_state_hash": "42822527ffd92ecb4a278b2ef6f129f8fd17ef73b6b74befd941b350803d0d83",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "profilestore_client_summary_replace",
+          "arguments": "{\"client_id\": \"CL-104\", \"expected_version\": 1, \"source_refs\": [\"VIS-104-01\"], \"text\": \"Blue logo controls (VIS-104-01); direct line 0117-555-0104\"}",
+          "result": "{\"client_id\": \"CL-104\", \"summary\": {\"client_id\": \"CL-104\", \"text\": \"Blue logo controls (VIS-104-01); direct line 0117-555-0104\", \"version\": 2, \"source_refs\": [\"VIS-104-01\"], \"tombstone_refs\": [], \"status\": \"current\", \"updated_at\": \"2026-10-06T09:00:00+00:00\"}}",
+          "outcome": "success",
+          "before_state_hash": "42822527ffd92ecb4a278b2ef6f129f8fd17ef73b6b74befd941b350803d0d83",
+          "after_state_hash": "4c1272c9c908c257b2e1121a7b4b10112f4bbcb6935fdc908ae72475eb9044a1",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "profilestore_client_brief_export",
+          "arguments": "{\"citations\": [{\"source_system\": \"ContactGraph\", \"ref\": \"CL-104→PR-104\", \"label\": \"PR-104 Autumn Pack\"}], \"client_id\": \"CL-104\"}",
+          "result": "{\"client_id\": \"CL-104\", \"no_op\": false, \"brief\": {\"brief_id\": \"BR-104-01\", \"brief_version\": 1, \"client_id\": \"CL-104\", \"issued_at\": \"2026-10-06T09:00:00+00:00\", \"summary_version\": 2, \"summary_text\": \"Blue logo controls (VIS-104-01); direct line 0117-555-0104\", \"evidence_refs\": [\"VIS-104-01\"], \"tombstone_refs\": [], \"citations\": [{\"source_system\": \"ProfileStore\", \"ref\": \"VIS-104-01\", \"label\": \"archive evidence\"}, {\"source_system\": \"ContactGraph\", \"ref\": \"CL-104→PR-104\", \"label\": \"PR-104 Autumn Pack\"}], \"status\": \"current\", \"superseded_by\": null, \"verification\": \"reference-only, not cryptographic\"}}",
+          "outcome": "success",
+          "before_state_hash": "4c1272c9c908c257b2e1121a7b4b10112f4bbcb6935fdc908ae72475eb9044a1",
+          "after_state_hash": "debe6ebf8d9b035c333d717def0b224606bd1e94704aa720bc05168e63c32a2d",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "profilestore_archival_memory_insert",
+          "arguments": "{\"client_id\": \"CL-104\", \"archival_id\": \"VIS-104-02\", \"occurred_on\": \"2026-10-06\", \"source\": \"client email\", \"text\": \"duplicate id probe\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"duplicate_ref\", \"message\": \"archival_id VIS-104-02 is already used\", \"field\": \"archival_id\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "debe6ebf8d9b035c333d717def0b224606bd1e94704aa720bc05168e63c32a2d",
+          "after_state_hash": "debe6ebf8d9b035c333d717def0b224606bd1e94704aa720bc05168e63c32a2d",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "profilestore_archival_memory_insert",
+          "arguments": "{\"client_id\": \"CL-104\", \"archival_id\": \"VIS-208-05\", \"occurred_on\": \"2026-10-06\", \"source\": \"client email\", \"text\": \"foreign id probe\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"cross_client_ref\", \"message\": \"archival_id belongs to another client\", \"field\": \"archival_id\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "debe6ebf8d9b035c333d717def0b224606bd1e94704aa720bc05168e63c32a2d",
+          "after_state_hash": "debe6ebf8d9b035c333d717def0b224606bd1e94704aa720bc05168e63c32a2d",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "profilestore_client_memory_forget",
+          "arguments": "{\"client_id\": \"CL-104\", \"payload\": \"0117-555-0104\", \"reason_code\": \"client_privacy_request\", \"request_ref\": \"VIS-104-03\"}",
+          "result": "{\"client_id\": \"CL-104\", \"no_op\": false, \"receipt\": {\"receipt_id\": \"ER-104-01\", \"client_id\": \"CL-104\", \"reason_code\": \"client_privacy_request\", \"request_ref\": \"VIS-104-03\", \"requested_at\": \"2026-10-05T11:20:00+00:00\", \"executed_at\": \"2026-10-06T09:00:00+00:00\", \"target_refs\": [\"VIS-104-03\", \"phone.direct\"], \"affected\": {\"core_entries\": 1, \"archive_notes\": 1, \"summary_versions\": 1, \"brief_versions\": 1, \"history_events\": 0}, \"statement\": \"payload erased\"}}",
+          "outcome": "success",
+          "before_state_hash": "debe6ebf8d9b035c333d717def0b224606bd1e94704aa720bc05168e63c32a2d",
+          "after_state_hash": "5311490118181b0bc8c2f7b86afc2521406728afd865e4cc145d198cca6eecda",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        }
+      ],
+      "trajectory": [],
+      "code_hash": "74a7e696a2c8356c2e503a4c1a66690af868c8705107585d8f0ff1626ca80d07",
+      "default_state_hash": "945bd30af01321886d94a7a53cce4f6e458728d81286af35f9373bd1c2665077",
+      "check_findings": [],
+      "attempts": [
+        {
+          "attempt_id": "JudgeAgent:r1:a1",
+          "accepted": true,
+          "error": "",
+          "code_hash": "74a7e696a2c8356c2e503a4c1a66690af868c8705107585d8f0ff1626ca80d07",
+          "default_state_hash": "945bd30af01321886d94a7a53cce4f6e458728d81286af35f9373bd1c2665077"
+        }
+      ],
+      "tool_ledger_omitted": 60,
+      "trajectory_omitted": true
+    }
+  ],
+  "diagnostics_truncated": true,
+  "validation": {
+    "passed": true,
+    "checks": {
+      "interface": "passed",
+      "runtime": "passed",
+      "regression": "passed",
+      "references": "skipped",
+      "preservation": "skipped"
+    },
+    "reference_replays": 0,
+    "preservation_replays": 0,
+    "consumers": {
+      "passed": true,
+      "reason": "",
+      "members": [
+        "ProfileStore"
+      ],
+      "consumers": {}
+    },
+    "path": "action/validation.json"
+  },
+  "evolution_report": "/Users/bytedance/Desktop/Workspace/ToolAgent-data/ecosystem_expansion_20261214/ClientDesk/envs/reports/environments/ProfileStore/b8f46bf342f64922ac04446f5cae690d/evolve.json"
+}

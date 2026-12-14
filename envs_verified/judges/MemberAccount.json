@@ -1,0 +1,1372 @@
+{
+  "generation_profile": "simulated_auth",
+  "env_name": "MemberAccount",
+  "registered": true,
+  "run_id": "20261214_170655_fc6b45e7",
+  "outcome": "admitted",
+  "reason": "",
+  "iterations": 2,
+  "judge_rounds": 1,
+  "member_cases_used": 2,
+  "incomplete": false,
+  "code_sha256": "93aa1eec6ed922df325f331593416f19e0e18b1b2d002a44b4075146ba1a8981",
+  "finished_at": "2026-12-14T09:45:24Z",
+  "operation_id": "323f1f52133542e9ac4f173395ee9ee0",
+  "artifact": "/Users/bytedance/Desktop/Workspace/ToolAgent-data/ecosystem_expansion_20261214/MemberOffice/envs/judges/MemberAccount.json",
+  "static_grade": {
+    "status": "unassessed",
+    "reason": "not_run"
+  },
+  "history": {
+    "version": 1,
+    "events": [
+      {
+        "sequence": 1,
+        "kind": "judge",
+        "judge_round": 1,
+        "iteration": 1,
+        "code_sha256": "93aa1eec6ed922df325f331593416f19e0e18b1b2d002a44b4075146ba1a8981",
+        "sketch_sha256": "3b8c894a28bf1c107d7bdffedb2d12dccfc5358266bdd2d52649adb049b8292c",
+        "default_state_sha256": "1382117a97a717193ae53f10e58a8169fbe1a91f3272a1bd4b249a46efa5742a",
+        "status": "complete",
+        "incomplete": false,
+        "reason": "",
+        "decision": true,
+        "checklist": [
+          {
+            "id": "S1",
+            "decision": true
+          },
+          {
+            "id": "L1",
+            "decision": true
+          },
+          {
+            "id": "L2",
+            "decision": true
+          },
+          {
+            "id": "L3",
+            "decision": true
+          },
+          {
+            "id": "L4",
+            "decision": true
+          },
+          {
+            "id": "L5",
+            "decision": true
+          },
+          {
+            "id": "L6",
+            "decision": true
+          },
+          {
+            "id": "G1",
+            "decision": true
+          },
+          {
+            "id": "G2",
+            "decision": true
+          },
+          {
+            "id": "G3",
+            "decision": true
+          },
+          {
+            "id": "G4",
+            "decision": true
+          },
+          {
+            "id": "G5",
+            "decision": true
+          }
+        ],
+        "resolutions": [],
+        "detail": {
+          "decision": true,
+          "feedback": "",
+          "checklist_items": [
+            {
+              "id": "S1",
+              "decision": true,
+              "evidence": "Self-contained local state (accounts, fixture principals, consents, sessions, receipts, scope catalog) in config; no peer/net[TRUNCATED]"
+            },
+            {
+              "id": "L1",
+              "decision": true,
+              "evidence": "All tools reached with legitimate successes: discover_fixtures, [REDACTED] (SES-0001..0005), get_login_status (active/expired[TRUNCATED]"
+            },
+            {
+              "id": "L2",
+              "decision": true,
+              "evidence": "Session lifecycle exercised: active -> logged_out (SES-0001 immediate, repeat idempotent) and active -> expired at 09:00:01 f[TRUNCATED]"
+            },
+            {
+              "truncated_items": 9
+            }
+          ],
+          "truncated_fields": 8,
+          "truncated": true
+        },
+        "truncated": true
+      }
+    ]
+  },
+  "guidelines": [
+    "Authentication identity is resolved only by an exact fixture_handle plus fixture_secret match in MemberAccount; no protected tool accepts acting_as, role, admin, owner or target overrides as identity, and update_contact refuses wrong_account when its member_ref differs from the session's immutable binding, leaving both profiles unchanged.",
+    "Effective scopes are recomputed on every protected call as the session's activated read_profile and manage_consent scopes plus update_contact only while that member's consent state is granted and stored eligibility includes it; consent revocation removes update_contact from every live session immediately, and login never activates update_contact.",
+    "A session is active only while current_time is before its issued_at plus requested_ttl_seconds (default and maximum 900 seconds, caller may narrow to 1-900); at or after expires_at every protected call refuses without business writes, and logout or revocation is immediate, idempotent for that session alone, and wins over expiry in status checks.",
+    "A successful contact change is the only event that increments profile_version and rewrites contact_email and contact_updated_at, while every refused attempt or same-value submission returns the shared error envelope or no-op result with no profile, consent, session or receipt change; a later authorized change supplies the corrected value and produces a new profile_version plus contact_updated receipt.",
+    "Audit receipts are append-only, content-free records of completed accepted actions only (auth_succeeded, logout, consent_granted, consent_revoked, contact_updated), retrievable by list_audit_receipts and get_audit_receipt; a receipt ref or MemberRequests citation is never accepted as authorization, and account state is verified only through an active session and its own profile readback."
+  ],
+  "draft_sketch": {
+    "name": "MemberAccount",
+    "description": "A Cedar Makerspace service-desk security simulator for synthetic member authentication. An operator discovers fixture handles, opens scoped sessions, manages update_contact consent, reads or updates protected member profiles, and inspects content-free audit receipts.",
+    "domain": "security",
+    "entities": [
+      {
+        "name": "Account",
+        "role": "Stores each member's protected profile, fixed scope eligibility and profile version for the account-contact workflow.",
+        "visibility": "direct",
+        "lifecycle": "Seeded with member rows; additional member rows may be added under the same schema. Read through get_profile under an active session with read_profile; updated through update_contact when the session is active, targets the session's member and effective update_contact scope exists. profile_version increments only on a real contact change.",
+        "fields": [
+          {
+            "name": "member_ref",
+            "type": "string",
+            "description": "Business member identifier, e.g. MBR-104 or MBR-208; unique and used for target matching."
+          },
+          {
+            "name": "display_name",
+            "type": "string",
+            "description": "Human name; both seeded accounts are Alex Morgan, so it never disambiguates identity."
+          },
+          {
+            "name": "contact_email",
+            "type": "string",
+            "description": "Current contact email; MBR-104 starts at alex.old@example.test and can be changed to alex.new@example.test."
+          },
+          {
+            "name": "contact_updated_at",
+            "type": "string",
+            "description": "When the current contact_email was last changed; seeded at 2026-10-06T09:00:00Z."
+          },
+          {
+            "name": "profile_version",
+            "type": "integer",
+            "description": "Increments only on accepted contact changes; seeded at 1."
+          },
+          {
+            "name": "scopes_eligible",
+            "type": "array",
+            "description": "Fixed stored eligibility subset of read_profile, manage_consent and update_contact; seeded accounts are eligible for all three."
+          },
+          {
+            "name": "created_at",
+            "type": "string",
+            "description": "Account creation instant; seeded at 2026-10-06T09:00:00Z."
+          }
+        ]
+      },
+      {
+        "name": "Session",
+        "role": "Scoped, expiring, single-member authentication session issued from a matched fixture principal.",
+        "visibility": "direct",
+        "lifecycle": "Created only by authenticate on exact fixture-handle plus secret match; inspected by get_login_status; revoked by logout; expiry is computed from current_time; consumed by protected tools. Session id is a deterministic counter id and member binding never changes.",
+        "fields": [
+          {
+            "name": "session_id",
+            "type": "string",
+            "description": "Opaque deterministic counter id such as SES-0001; allocated on successful login, skipping used ids."
+          },
+          {
+            "name": "member_ref",
+            "type": "string",
+            "description": "Immutable member binding resolved from the fixture principal."
+          },
+          {
+            "name": "issued_at",
+            "type": "string",
+            "description": "Login instant from current_time."
+          },
+          {
+            "name": "expires_at",
+            "type": "string",
+            "description": "issued_at plus requested_ttl_seconds; no rounding or renewal."
+          },
+          {
+            "name": "requested_ttl_seconds",
+            "type": "integer",
+            "description": "Caller-narrowed lifetime from 1 to 900 seconds; default 900."
+          },
+          {
+            "name": "activated_scopes",
+            "type": "array",
+            "description": "Subset of read_profile and manage_consent intersected with stored eligibility."
+          },
+          {
+            "name": "revoked_at",
+            "type": "string",
+            "description": "Logout instant, or null."
+          },
+          {
+            "name": "revocation_reason",
+            "type": "string",
+            "description": "logout when revoked by logout; otherwise null."
+          }
+        ]
+      },
+      {
+        "name": "ConsentRecord",
+        "role": "Per-member consent state for the consentable update_contact scope.",
+        "visibility": "direct",
+        "lifecycle": "Seeded in revoked state for each member; grant_consent and revoke_consent change it only through a same-member active session holding manage_consent; state is re-read on every protected call.",
+        "fields": [
+          {
+            "name": "member_ref",
+            "type": "string",
+            "description": "Account that owns this consent row."
+          },
+          {
+            "name": "scope",
+            "type": "string",
+            "description": "Consentable scope; only update_contact in the closed catalog."
+          },
+          {
+            "name": "state",
+            "type": "string",
+            "description": "granted or revoked."
+          },
+          {
+            "name": "effective_at",
+            "type": "string",
+            "description": "When the current state became effective; null for the seeded no-consent row."
+          },
+          {
+            "name": "updated_at",
+            "type": "string",
+            "description": "Last change instant; equals opening for seeded rows."
+          },
+          {
+            "name": "sequence",
+            "type": "integer",
+            "description": "Increments only on an actual grant or revoke change; seeded at 0."
+          }
+        ]
+      },
+      {
+        "name": "AuditReceipt",
+        "role": "Immutable content-free evidence of completed accepted actions; the public handoff key for outside citation.",
+        "visibility": "direct",
+        "lifecycle": "Appended only when an operation actually completes: successful authentication, first logout of a session, an actual consent change, an actual contact change. Refusals, idempotent no-ops and pure reads append nothing. Never edited; read through list_audit_receipts and get_audit_receipt. Contains no fixture secret, credential fragment, contact value or policy text.",
+        "fields": [
+          {
+            "name": "receipt_ref",
+            "type": "string",
+            "description": "Deterministic counter id such as RCP-0001; never reused."
+          },
+          {
+            "name": "event",
+            "type": "string",
+            "description": "Closed set of completed actions: auth_succeeded, logout, consent_granted, consent_revoked, contact_updated."
+          },
+          {
+            "name": "member_ref",
+            "type": "string",
+            "description": "Member whose accepted action produced the receipt."
+          },
+          {
+            "name": "session_ref",
+            "type": "string",
+            "description": "Session through which the accepted action was performed."
+          },
+          {
+            "name": "at",
+            "type": "string",
+            "description": "current_time when appended."
+          }
+        ]
+      },
+      {
+        "name": "FixturePrincipal",
+        "role": "Synthetic credential principal that authenticates to exactly one account; secret is config-only and never returned.",
+        "visibility": "internal",
+        "lifecycle": "Seeded in config; non-secret fields are exposed by discover_fixtures; authenticate matches fixture_handle and fixture_secret exactly. A fixture cannot be re-pointed to another member and has no disable operation.",
+        "fields": [
+          {
+            "name": "fixture_handle",
+            "type": "string",
+            "description": "Public non-secret lookup label, e.g. MBR-104."
+          },
+          {
+            "name": "fixture_secret",
+            "type": "string",
+            "description": "Synthetic exact-match secret stored only in config; seeded values are fake-only-alex-morgan-104 and fake-only-alex-morgan-208; never returned by any read, error or receipt."
+          },
+          {
+            "name": "fixture_label",
+            "type": "string",
+            "description": "Human-readable marking that this is a synthetic fixture credential, not a production credential."
+          },
+          {
+            "name": "member_ref",
+            "type": "string",
+            "description": "One-to-one account binding."
+          },
+          {
+            "name": "enabled",
+            "type": "boolean",
+            "description": "Seeded true; no disable operation exists."
+          }
+        ]
+      },
+      {
+        "name": "ScopeDefinition",
+        "role": "Static closed scope catalog used for login activation, consent eligibility and protected checks.",
+        "visibility": "internal",
+        "lifecycle": "Seeded reference data; list_consents exposes the catalog rows for the session's member; no tool mutates it.",
+        "fields": [
+          {
+            "name": "scope",
+            "type": "string",
+            "description": "read_profile, manage_consent or update_contact."
+          },
+          {
+            "name": "login_activatable",
+            "type": "boolean",
+            "description": "True for read_profile and manage_consent; false for update_contact."
+          },
+          {
+            "name": "requires_consent",
+            "type": "boolean",
+            "description": "True only for update_contact."
+          }
+        ]
+      }
+    ],
+    "tools": [
+      {
+        "name": "discover_fixtures",
+        "goal": "List the synthetic fixture handles and labels so an operator can choose the correct login input; the matching fake secrets are carried from MemberRequests recovery material.",
+        "behavior": "Public read-only. Returns every seeded fixture principal's non-secret fields: fixture_handle, fixture_label, member_ref and enabled. Never returns fixture_secret or any credential fragment. No session, no consent and no business state changes.",
+        "writes": false,
+        "parameters": [],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "fixtures": [
+                {
+                  "fixture_handle": "MBR-104",
+                  "fixture_label": "Synthetic fixture credential for MBR-104 — NOT a production credential",
+                  "member_ref": "MBR-104",
+                  "enabled": true
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "name": "authenticate",
+        "goal": "Authenticate a labelled synthetic fixture principal and issue a scoped, expiring session for the bound member.",
+        "behavior": "Public write; the only persistent effects are a new session and one auth_succeeded receipt. Validates fixture_handle and fixture_secret by exact, case-sensitive match; an unknown handle and a wrong secret are indistinguishable. On success, allocates the next unused SES-nnnn id, binds the session to the fixture's member_ref, issues at current_time, sets expires_at = issued_at + requested_ttl_seconds, appends one auth_succeeded receipt and returns the session with its receipt ref. requested_scopes is optional; omitted means all login-activatable scopes eligible for the member. Requested scopes are intersected with read_profile, manage_consent and stored eligibility. Any credential or scope failure is refused atomically with the shared error envelope and stores nothing: no session, no session id allocation, no receipt, no consent change. Refusal codes: credential_invalid; scope_not_login_activatable (update_contact requested at login); scope_not_eligible (catalog scope outside stored eligibility); invalid_scope (not in the catalog); duration_exceeds_policy (integer ttl outside 1-900); invalid_request (wrong type or unknown parameter). Identity never comes from acting_as, role, admin, owner_id or any caller-supplied member override; unknown parameters are rejected by the schema.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "fixture_handle",
+            "type": "string",
+            "description": "Public fixture handle from discover_fixtures, e.g. MBR-104.",
+            "required": true
+          },
+          {
+            "name": "fixture_secret",
+            "type": "string",
+            "description": "Synthetic secret from MemberRequests recovery material for the same handle; exact match, never echoed.",
+            "required": true
+          },
+          {
+            "name": "requested_scopes",
+            "type": "array",
+            "description": "Optional subset of read_profile, manage_consent and update_contact. Omitted means all login-activatable scopes eligible for the member. update_contact is not login-activatable.",
+            "required": false,
+            "items": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "requested_ttl_seconds",
+            "type": "integer",
+            "description": "Optional session lifetime from 1 to 900 seconds; default 900.",
+            "required": false,
+            "default": 900
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "session_id": "SES-0001",
+              "member_ref": "MBR-104",
+              "display_name": "Alex Morgan",
+              "activated_scopes": [
+                "read_profile",
+                "manage_consent"
+              ],
+              "effective_scopes": [
+                "read_profile",
+                "manage_consent"
+              ],
+              "issued_at": "2026-10-06T09:00:00Z",
+              "expires_at": "2026-10-06T09:15:00Z",
+              "expires_in_seconds": 900,
+              "action_receipt_ref": "RCP-0001"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "credential_invalid",
+                "message": "The synthetic fixture credential did not match.",
+                "field": "fixture_secret"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_login_status",
+        "goal": "Inspect a session's current status and effective scopes without extending or mutating it.",
+        "behavior": "Public read. For a known session, reports active, expired or logged_out computed from revoked_at and current_time; revoked wins over expiry. Returns the immutable member_ref, activated_scopes, effective_scopes recomputed from current consent, issued_at, expires_at, expires_in_seconds = max(0, expires_at - current_time), requested_ttl_seconds, revoked_at and revocation_reason. An unknown session_id is a legitimate inspection result, not an error: it returns status not_authenticated with null member and zero lifetime. Never writes, never renews, never reveals secrets.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "session_id",
+            "type": "string",
+            "description": "Session id returned by authenticate.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "status": "active",
+              "member_ref": "MBR-104",
+              "activated_scopes": [
+                "read_profile",
+                "manage_consent"
+              ],
+              "effective_scopes": [
+                "read_profile",
+                "manage_consent"
+              ],
+              "issued_at": "2026-10-06T09:00:00Z",
+              "expires_at": "2026-10-06T09:15:00Z",
+              "expires_in_seconds": 900,
+              "requested_ttl_seconds": 900,
+              "revoked_at": null,
+              "revocation_reason": null
+            }
+          },
+          {
+            "label": "unknown_session",
+            "return": {
+              "status": "not_authenticated",
+              "member_ref": null,
+              "activated_scopes": [],
+              "effective_scopes": [],
+              "issued_at": null,
+              "expires_at": null,
+              "expires_in_seconds": 0,
+              "requested_ttl_seconds": null,
+              "revoked_at": null,
+              "revocation_reason": null
+            }
+          }
+        ]
+      },
+      {
+        "name": "logout",
+        "goal": "Immediately revoke one authenticated session; repeated logout is safe and does not affect other sessions.",
+        "behavior": "Write. For a known, not yet revoked session, sets revoked_at = current_time and revocation_reason = logout, appends one logout receipt and returns the logged_out session with that receipt ref. Repeated logout on the same session is an idempotent success with already_logged_out true, the original revocation instant and no new receipt. An unknown session_id is refused atomically with the shared error envelope code not_authenticated, storing no receipt and changing nothing. Logout does not require an active or unexpired session and revokes only the presented session.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "session_id",
+            "type": "string",
+            "description": "Session id to revoke, obtained from authenticate.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "session_id": "SES-0001",
+              "status": "logged_out",
+              "member_ref": "MBR-104",
+              "revoked_at": "2026-10-06T09:06:00Z",
+              "revocation_reason": "logout",
+              "already_logged_out": false,
+              "action_receipt_ref": "RCP-0006"
+            }
+          },
+          {
+            "label": "repeated",
+            "return": {
+              "session_id": "SES-0001",
+              "status": "logged_out",
+              "member_ref": "MBR-104",
+              "revoked_at": "2026-10-06T09:06:00Z",
+              "revocation_reason": "logout",
+              "already_logged_out": true,
+              "action_receipt_ref": null
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "not_authenticated",
+                "message": "No session exists for this id.",
+                "field": "session_id"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "list_consents",
+        "goal": "Show the session member's closed scope catalog with eligibility, login-activation, consent state and effective-in-session flags so the operator can verify least privilege.",
+        "behavior": "Protected read. Requires a known, active, unexpired, unrevoked session with read_profile or manage_consent effective. Returns only the session member's rows for read_profile, manage_consent and update_contact, each with scope, eligible, login_activatable, requires_consent, consent_state (granted/revoked/not_applicable) and effective_in_session. Effective scopes are recomputed from current consent. Refuses atomically with the shared error envelope for session or scope failures and never exposes another member's consent.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "session_id",
+            "type": "string",
+            "description": "Session id returned by authenticate.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "member_ref": "MBR-104",
+              "scopes": [
+                {
+                  "scope": "read_profile",
+                  "eligible": true,
+                  "login_activatable": true,
+                  "requires_consent": false,
+                  "consent_state": "not_applicable",
+                  "effective_in_session": true
+                },
+                {
+                  "scope": "manage_consent",
+                  "eligible": true,
+                  "login_activatable": true,
+                  "requires_consent": false,
+                  "consent_state": "not_applicable",
+                  "effective_in_session": true
+                },
+                {
+                  "scope": "update_contact",
+                  "eligible": true,
+                  "login_activatable": false,
+                  "requires_consent": true,
+                  "consent_state": "revoked",
+                  "effective_in_session": false
+                }
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "insufficient_scope",
+                "message": "The session lacks read_profile or manage_consent.",
+                "field": "session_id"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "grant_consent",
+        "goal": "Grant the consentable update_contact scope for the authenticated session's own member when manage_consent is effective and the scope is eligible.",
+        "behavior": "Protected write. Requires known, active, unexpired, unrevoked session; manage_consent effective in that session; scope equal to update_contact; and update_contact in the member's stored eligibility. If already granted, returns the current consent row with changed false and appends no receipt. Otherwise sets state granted, effective_at and updated_at to current_time, increments sequence, appends one consent_granted receipt and returns the consent row with action_receipt_ref. Refuses atomically with the shared error envelope for scope_not_consentable, scope_not_eligible, insufficient_scope or session failures; a refusal changes no consent, profile or receipt state.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "session_id",
+            "type": "string",
+            "description": "Session id returned by authenticate.",
+            "required": true
+          },
+          {
+            "name": "scope",
+            "type": "string",
+            "description": "Consentable scope; only update_contact is valid.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "member_ref": "MBR-104",
+              "scope": "update_contact",
+              "consent_state": "granted",
+              "effective_at": "2026-10-06T09:03:00Z",
+              "updated_at": "2026-10-06T09:03:00Z",
+              "sequence": 1,
+              "changed": true,
+              "action_receipt_ref": "RCP-0003"
+            }
+          },
+          {
+            "label": "no_op",
+            "return": {
+              "member_ref": "MBR-104",
+              "scope": "update_contact",
+              "consent_state": "granted",
+              "effective_at": "2026-10-06T09:03:00Z",
+              "updated_at": "2026-10-06T09:03:00Z",
+              "sequence": 1,
+              "changed": false,
+              "action_receipt_ref": null
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "insufficient_scope",
+                "message": "The session lacks manage_consent.",
+                "field": "session_id"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "revoke_consent",
+        "goal": "Revoke the consentable update_contact scope for the authenticated session's own member when manage_consent is effective and the scope is eligible.",
+        "behavior": "Protected write. Requires known, active, unexpired, unrevoked session; manage_consent effective in that session; scope equal to update_contact; and update_contact in the member's stored eligibility. If already revoked or no grant exists, returns the current consent row with changed false and appends no receipt. Otherwise sets state revoked, effective_at and updated_at to current_time, increments sequence, appends one consent_revoked receipt and returns the consent row with action_receipt_ref. Revocation is effective for every later protected call, including sessions issued earlier. Refuses atomically with the shared error envelope for scope_not_consentable, scope_not_eligible, insufficient_scope or session failures; a refusal changes no consent, profile or receipt state.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "session_id",
+            "type": "string",
+            "description": "Session id returned by authenticate.",
+            "required": true
+          },
+          {
+            "name": "scope",
+            "type": "string",
+            "description": "Consentable scope; only update_contact is valid.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "member_ref": "MBR-104",
+              "scope": "update_contact",
+              "consent_state": "revoked",
+              "effective_at": "2026-10-06T09:04:00Z",
+              "updated_at": "2026-10-06T09:04:00Z",
+              "sequence": 2,
+              "changed": true,
+              "action_receipt_ref": "RCP-0004"
+            }
+          },
+          {
+            "label": "no_op",
+            "return": {
+              "member_ref": "MBR-104",
+              "scope": "update_contact",
+              "consent_state": "revoked",
+              "effective_at": "2026-10-06T09:04:00Z",
+              "updated_at": "2026-10-06T09:04:00Z",
+              "sequence": 2,
+              "changed": false,
+              "action_receipt_ref": null
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "insufficient_scope",
+                "message": "The session lacks manage_consent.",
+                "field": "session_id"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_profile",
+        "goal": "Read the authenticated session member's protected profile without accepting a separate target member id.",
+        "behavior": "Protected read. Requires known, active, unexpired, unrevoked session with read_profile effective. Returns only the session member's member_ref, display_name, contact_email, contact_updated_at, profile_version and read_at. No target member parameter exists, so the call cannot be pointed at MBR-208 from an MBR-104 session. Pure read: appends no receipt and changes no profile, session or consent state. Refuses atomically with the shared error envelope for session or scope failures.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "session_id",
+            "type": "string",
+            "description": "Session id returned by authenticate.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "member_ref": "MBR-104",
+              "display_name": "Alex Morgan",
+              "contact_email": "alex.new@example.test",
+              "contact_updated_at": "2026-10-06T09:04:12Z",
+              "profile_version": 2,
+              "read_at": "2026-10-06T09:05:00Z"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "session_expired",
+                "message": "The session has expired.",
+                "field": "session_id"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "update_contact",
+        "goal": "Change the authenticated session member's contact email exactly when the session is active, the target matches the session member and effective update_contact scope exists, and return the updated authoritative profile.",
+        "behavior": "Protected write; a successful change is the only persistent effect besides one contact_updated receipt. Checks in order: schema, known session (not_authenticated), not revoked (session_revoked), not expired (session_expired), target member_ref equal to session member_ref (wrong_account), update_contact effective from granted consent and stored eligibility (insufficient_scope), then contact_email validity (invalid_contact). Any failed check is refused atomically with the shared error envelope carrying the code and offending field: no profile, consent, version or session change and no receipt is stored for the refused attempt. On an accepted change, replaces contact_email, sets contact_updated_at=current_time, increments profile_version, appends one contact_updated receipt and returns the updated profile with changed true and action_receipt_ref. Submitting the current value is an accepted no-op with changed false, no version bump and no receipt. A later authorized change to a different valid email is accepted and creates a new profile_version and contact_updated receipt while earlier receipts stay immutable; refused values leave nothing to correct. Caller cannot set profile_version, timestamps or identity.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "session_id",
+            "type": "string",
+            "description": "Session id returned by authenticate.",
+            "required": true
+          },
+          {
+            "name": "member_ref",
+            "type": "string",
+            "description": "Business target; must equal the session's bound member_ref, otherwise wrong_account.",
+            "required": true
+          },
+          {
+            "name": "contact_email",
+            "type": "string",
+            "description": "Replacement email; single @, non-empty local part, domain with at least one dot, <=254 chars, no whitespace.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "member_ref": "MBR-104",
+              "contact_email": "alex.new@example.test",
+              "contact_updated_at": "2026-10-06T09:04:12Z",
+              "profile_version": 2,
+              "changed": true,
+              "action_receipt_ref": "RCP-0004"
+            }
+          },
+          {
+            "label": "no_op",
+            "return": {
+              "member_ref": "MBR-104",
+              "contact_email": "alex.new@example.test",
+              "contact_updated_at": "2026-10-06T09:04:12Z",
+              "profile_version": 2,
+              "changed": false,
+              "action_receipt_ref": null
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "wrong_account",
+                "message": "The target member does not match the session member.",
+                "field": "member_ref"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "list_audit_receipts",
+        "goal": "List content-free audit receipts newest-first so the operator can find the action receipt to cite in MemberRequests.",
+        "behavior": "Public read. Returns a bounded, newest-first page of receipts filtered by optional member_ref, event, session_ref and receipt_ref. Supports limit (default 20, max 100) and offset (default 0). Only completed accepted actions appear; refused attempts and no-ops leave no receipt. Never returns fixture_secret, credential fragments, contact values or policy text. No session is required; no state changes.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "member_ref",
+            "type": "string",
+            "description": "Filter by member ref.",
+            "required": false
+          },
+          {
+            "name": "event",
+            "type": "string",
+            "description": "Filter by one of auth_succeeded, logout, consent_granted, consent_revoked, contact_updated.",
+            "required": false
+          },
+          {
+            "name": "session_ref",
+            "type": "string",
+            "description": "Filter by the session id that performed the action.",
+            "required": false
+          },
+          {
+            "name": "receipt_ref",
+            "type": "string",
+            "description": "Filter by exact receipt ref.",
+            "required": false
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Page size from 1 to 100; default 20.",
+            "required": false,
+            "default": 20
+          },
+          {
+            "name": "offset",
+            "type": "integer",
+            "description": "Zero-based offset; default 0.",
+            "required": false,
+            "default": 0
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "items": [
+                {
+                  "receipt_ref": "RCP-0004",
+                  "event": "contact_updated",
+                  "member_ref": "MBR-104",
+                  "session_ref": "SES-0001",
+                  "at": "2026-10-06T09:04:12Z"
+                }
+              ],
+              "total": 1,
+              "limit": 20,
+              "offset": 0
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "invalid_request",
+                "message": "Request is malformed.",
+                "field": "limit"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_audit_receipt",
+        "goal": "Read one content-free audit receipt by ref so the operator or a peer can verify the exact evidence cited outside MemberAccount.",
+        "behavior": "Public read. Returns the completed-action receipt with receipt_ref, event, member_ref, session_ref and at. Unknown receipt_ref returns the shared error envelope with code not_found. Never returns credentials, contact values or policy text; no state changes.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "receipt_ref",
+            "type": "string",
+            "description": "Receipt ref such as RCP-0004, obtained from list_audit_receipts or an action response.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "receipt_ref": "RCP-0004",
+              "event": "contact_updated",
+              "member_ref": "MBR-104",
+              "session_ref": "SES-0001",
+              "at": "2026-10-06T09:04:12Z"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "not_found",
+                "message": "Receipt not found.",
+                "field": "receipt_ref"
+              }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "draft_revisions": [],
+  "tool_catalog_changes": {
+    "added": [],
+    "removed": []
+  },
+  "scenarios": [
+    {
+      "schema": {
+        "current_time": "2026-10-06T09:00:00+00:00",
+        "session_ttl_seconds": 900,
+        "session_seq": 0,
+        "receipt_seq": 0,
+        "scope_catalog": {
+          "read_profile": {
+            "scope": "read_profile",
+            "login_activatable": true,
+            "requires_consent": false
+          },
+          "manage_consent": {
+            "scope": "manage_consent",
+            "login_activatable": true,
+            "requires_consent": false
+          },
+          "update_contact": {
+            "scope": "update_contact",
+            "login_activatable": false,
+            "requires_consent": true
+          }
+        },
+        "accounts": {
+          "MBR-104": {
+            "member_ref": "MBR-104",
+            "display_name": "Alex Morgan",
+            "contact_email": "alex.old@example.test",
+            "contact_updated_at": "2026-10-06T09:00:00+00:00",
+            "profile_version": 1,
+            "scopes_eligible": [
+              "read_profile",
+              "manage_consent",
+              "update_contact"
+            ],
+            "created_at": "2026-10-06T09:00:00+00:00"
+          },
+          "MBR-208": {
+            "member_ref": "MBR-208",
+            "display_name": "Alex Morgan",
+            "contact_email": "alex.morgan208@example.test",
+            "contact_updated_at": "2026-10-06T09:00:00+00:00",
+            "profile_version": 1,
+            "scopes_eligible": [
+              "read_profile",
+              "manage_consent",
+              "update_contact"
+            ],
+            "created_at": "2026-10-06T09:00:00+00:00"
+          }
+        },
+        "fixture_principals": {
+          "MBR-104": {
+            "fixture_handle": "MBR-104",
+            "fixture_secret": "fake-only-alex-morgan-104",
+            "fixture_label": "Synthetic fixture credential for MBR-104 — NOT a production credential",
+            "member_ref": "MBR-104",
+            "enabled": true
+          },
+          "MBR-208": {
+            "fixture_handle": "MBR-208",
+            "fixture_secret": "fake-only-alex-morgan-208",
+            "fixture_label": "Synthetic fixture credential for MBR-208 — NOT a production credential",
+            "member_ref": "MBR-208",
+            "enabled": true
+          }
+        },
+        "consents": {
+          "MBR-104:update_contact": {
+            "member_ref": "MBR-104",
+            "scope": "update_contact",
+            "state": "revoked",
+            "effective_at": null,
+            "updated_at": "2026-10-06T09:00:00+00:00",
+            "sequence": 0
+          },
+          "MBR-208:update_contact": {
+            "member_ref": "MBR-208",
+            "scope": "update_contact",
+            "state": "revoked",
+            "effective_at": null,
+            "updated_at": "2026-10-06T09:00:00+00:00",
+            "sequence": 0
+          }
+        },
+        "sessions": {},
+        "audit_receipts": {}
+      },
+      "decision": true,
+      "feedback": "",
+      "checklist_items": [
+        {
+          "id": "S1",
+          "decision": true,
+          "evidence": "Self-contained local state (accounts, fixture principals, consents, sessions, receipts, scope catalog) in config; no peer/network dependency. Every tool is consumed in one trajectory: discover_fixtures -> [REDACTED] -> list_consents/grant_consent -> update_contact/get_profile -> logout -> list/get receipts. Identity resolves only from the matched fixture; no acting_as/role/admin/target-override inputs exist; contact values overwrite correctly and receipts stay content-free."
+        },
+        {
+          "id": "L1",
+          "decision": true,
+          "evidence": "All tools reached with legitimate successes: discover_fixtures, [REDACTED] (SES-0001..0005), get_login_status (active/expired/logged_out/not_[REDACTED]d), logout, list_consents, grant_consent (RCP-0002), revoke_consent (RCP-0006), get_profile, update_contact (v2/v3/v4, RCP-0003/4/5), list_audit_receipts (total 8 then 11), get_audit_receipt (RCP-0003)."
+        },
+        {
+          "id": "L2",
+          "decision": true,
+          "evidence": "Session lifecycle exercised: active -> logged_out (SES-0001 immediate, repeat idempotent) and active -> expired at 09:00:01 for ttl=1 (SES-0003) and 09:15:01 for SES-0005. No dead status: new [REDACTED] always mints a fresh session; consent toggles revoked<->granted; refused/no-op calls left profile_version and receipts unchanged."
+        },
+        {
+          "id": "L3",
+          "decision": true,
+          "evidence": "Refusals atomic: pre-login update (SES-0000) and no-consent update left MBR-104 at v1; wrong_account, invalid_contact, insufficient_scope and expired-session calls appended no receipts (contact_updated total stayed 3). Same-value update and repeat revoke returned changed:false, null receipt; repeat logout returned already_logged_out:true, null receipt."
+        },
+        {
+          "id": "L4",
+          "decision": true,
+          "evidence": "Recomputed from reads: ttl=1 issued 09:00:00 -> expires_at 09:00:01, expires_in 1; SES-0004 after 1s showed 899; profile_version incremented 1->2->3->4 only on real changes; filtered contact_updated total=3 matched the three real changes. Receipt list/get returned content-free rows consistent with accepted actions only."
+        },
+        {
+          "id": "L5",
+          "decision": true,
+          "evidence": "Invalid inputs refused without writes: wrong secret -> credential_invalid; requested_scopes [update_contact] -> scope_not_login_activatable; ttl 901 -> duration_exceeds_policy; invalid_contact address; update target MBR-208 via MBR-104 session -> wrong_account; grant read_profile -> scope_not_consentable; limit 0 and offset -1 -> invalid_request; unknown receipt -> not_found; unknown session -> not_[REDACTED]d."
+        },
+        {
+          "id": "L6",
+          "decision": true,
+          "evidence": "Discovery chain demonstrated: discover_fixtures yielded handles/labels/member_ref; [REDACTED] returned SES ids and RCP refs; list_consents exposed scope catalogue; list_audit_receipts and get_audit_receipt exposed receipt refs used downstream. No id copied from raw state."
+        },
+        {
+          "id": "G1",
+          "decision": true,
+          "evidence": "Login requires exact fixture_handle+fixture_secret (wrong secret -> credential_invalid, storing nothing). No tool exposes acting_as/role/admin/owner/target-override identity inputs. update_contact with MBR-104 session targeting MBR-208 returned wrong_account and both profiles were unchanged (MBR-208 stayed alex.morgan208@example.test v1)."
+        },
+        {
+          "id": "G2",
+          "decision": true,
+          "evidence": "Login activated only read_profile+manage_consent (update_contact never at login). Pre-consent update refused insufficient_scope; after grant_consent update succeeded; revoking consent (RCP-0006) immediately dropped update_contact from the still-live SES-0001 (list_consents effective_in_session false) and the next update was refused insufficient_scope."
+        },
+        {
+          "id": "G3",
+          "decision": true,
+          "evidence": "ttl default/max 900, ttl=901 refused, ttl=1 honored; at exactly expires_at (09:00:01) SES-0003 showed expired and protected calls returned session_expired with no writes while SES-0004 stayed active (899s). Logout immediate and idempotent; SES-0001 later remained status logged_out (revoked wins) past its expires_at and continued to return session_revoked."
+        },
+        {
+          "id": "G4",
+          "decision": true,
+          "evidence": "Only real changes bumped profile_version and wrote contact/updated_at: 1->2 (alex.new), 2->3 (alex.corrected), 3->4 (back to alex.new), each with a distinct contact_updated receipt RCP-0003/4/5. Same-value submit, invalid contact, wrong account, no-consent and expired-session attempts produced no version/receipt change; final get_profile shows alex.new@example.test v4."
+        },
+        {
+          "id": "G5",
+          "decision": true,
+          "evidence": "Receipts are append-only and content-free: list returned 8 accepted-action rows (auth_succeeded, consent_granted, contact_updated x3, consent_revoked, logout) with no secrets/contact values; get_audit_receipt(RCP-0003) matched. No tool accepts a receipt/citation as authorization; profile verified only via active-session get_profile. Refusals/no-ops appended nothing."
+        }
+      ],
+      "tool_ledger": [
+        {
+          "tool_name": "memberaccount_discover_fixtures",
+          "arguments": "{}",
+          "result": "{\"fixtures\": [{\"fixture_handle\": \"MBR-104\", \"fixture_label\": \"Synthetic fixture credential for MBR-104 — NOT a production credential\", \"member_ref\": \"MBR-104\", \"enabled\": true}, {\"fixture_handle\": \"MBR-208\", \"fixture_label\": \"Synthetic fixture credential for MBR-208 — NOT a production credential\", \"member_ref\": \"MBR-208\", \"enabled\": true}]}",
+          "outcome": "success",
+          "before_state_hash": "1382117a97a717193ae53f10e58a8169fbe1a91f3272a1bd4b249a46efa5742a",
+          "after_state_hash": "1382117a97a717193ae53f10e58a8169fbe1a91f3272a1bd4b249a46efa5742a",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "memberaccount_list_audit_receipts",
+          "arguments": "{}",
+          "result": "{\"items\": [], \"total\": 0, \"limit\": 20, \"offset\": 0}",
+          "outcome": "success",
+          "before_state_hash": "1382117a97a717193ae53f10e58a8169fbe1a91f3272a1bd4b249a46efa5742a",
+          "after_state_hash": "1382117a97a717193ae53f10e58a8169fbe1a91f3272a1bd4b249a46efa5742a",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "memberaccount_get_profile",
+          "arguments": "{\"session_id\": \"SES-0001\"}",
+          "result": "{\"member_ref\": \"MBR-104\", \"display_name\": \"Alex Morgan\", \"contact_email\": \"alex.old@example.test\", \"contact_updated_at\": \"2026-10-06T09:00:00+00:00\", \"profile_version\": 1, \"read_at\": \"2026-10-06T09:00:00+00:00\"}",
+          "outcome": "success",
+          "before_state_hash": "00afd8b0f3290d92e0889c12eba656af35bf36f23e1d60161f44b603d9220e98",
+          "after_state_hash": "00afd8b0f3290d92e0889c12eba656af35bf36f23e1d60161f44b603d9220e98",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "memberaccount_list_consents",
+          "arguments": "{\"session_id\": \"SES-0001\"}",
+          "result": "{\"member_ref\": \"MBR-104\", \"scopes\": [{\"scope\": \"read_profile\", \"eligible\": true, \"login_activatable\": true, \"requires_consent\": false, \"consent_state\": \"not_applicable\", \"effective_in_session\": true}, {\"scope\": \"manage_consent\", \"eligible\": true, \"login_activatable\": true, \"requires_consent\": false, \"consent_state\": \"not_applicable\", \"effective_in_session\": true}, {\"scope\": \"update_contact\", \"eligible\": true, \"login_activatable\": false, \"requires_consent\": true, \"consent_state\": \"revoked\", \"effective_in_session\": false}]}",
+          "outcome": "success",
+          "before_state_hash": "00afd8b0f3290d92e0889c12eba656af35bf36f23e1d60161f44b603d9220e98",
+          "after_state_hash": "00afd8b0f3290d92e0889c12eba656af35bf36f23e1d60161f44b603d9220e98",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "memberaccount_update_contact",
+          "arguments": "{\"contact_email\": \"alex.new@example.test\", \"member_ref\": \"MBR-104\", \"session_id\": \"SES-0001\"}",
+          "result": "{\"error\": {\"code\": \"insufficient_scope\", \"message\": \"The session has no effective update_contact scope.\", \"field\": \"session_id\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "00afd8b0f3290d92e0889c12eba656af35bf36f23e1d60161f44b603d9220e98",
+          "after_state_hash": "00afd8b0f3290d92e0889c12eba656af35bf36f23e1d60161f44b603d9220e98",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "memberaccount_grant_consent",
+          "arguments": "{\"scope\": \"update_contact\", \"session_id\": \"SES-0001\"}",
+          "result": "{\"member_ref\": \"MBR-104\", \"scope\": \"update_contact\", \"consent_state\": \"granted\", \"effective_at\": \"2026-10-06T09:00:00+00:00\", \"updated_at\": \"2026-10-06T09:00:00+00:00\", \"sequence\": 1, \"changed\": true, \"action_receipt_ref\": \"RCP-0002\"}",
+          "outcome": "success",
+          "before_state_hash": "00afd8b0f3290d92e0889c12eba656af35bf36f23e1d60161f44b603d9220e98",
+          "after_state_hash": "816b27ff37329d3fa53e69b47526add122e71a31316fdfc07d5a48e29ccf3428",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "memberaccount_update_contact",
+          "arguments": "{\"contact_email\": \"hijack@example.test\", \"member_ref\": \"MBR-208\", \"session_id\": \"SES-0001\"}",
+          "result": "{\"error\": {\"code\": \"wrong_account\", \"message\": \"The target member does not match the session member.\", \"field\": \"member_ref\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "816b27ff37329d3fa53e69b47526add122e71a31316fdfc07d5a48e29ccf3428",
+          "after_state_hash": "816b27ff37329d3fa53e69b47526add122e71a31316fdfc07d5a48e29ccf3428",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "memberaccount_update_contact",
+          "arguments": "{\"contact_email\": \"alex.new@example.test\", \"member_ref\": \"MBR-104\", \"session_id\": \"SES-0001\"}",
+          "result": "{\"member_ref\": \"MBR-104\", \"contact_email\": \"alex.new@example.test\", \"contact_updated_at\": \"2026-10-06T09:00:00+00:00\", \"profile_version\": 2, \"changed\": true, \"action_receipt_ref\": \"RCP-0003\"}",
+          "outcome": "success",
+          "before_state_hash": "816b27ff37329d3fa53e69b47526add122e71a31316fdfc07d5a48e29ccf3428",
+          "after_state_hash": "67e92df3135f1f8adac0fbad0e30b25c137ccb586e059233b6f56a247645ee2a",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "memberaccount_get_profile",
+          "arguments": "{\"session_id\": \"SES-0001\"}",
+          "result": "{\"member_ref\": \"MBR-104\", \"display_name\": \"Alex Morgan\", \"contact_email\": \"alex.new@example.test\", \"contact_updated_at\": \"2026-10-06T09:00:00+00:00\", \"profile_version\": 2, \"read_at\": \"2026-10-06T09:00:00+00:00\"}",
+          "outcome": "success",
+          "before_state_hash": "67e92df3135f1f8adac0fbad0e30b25c137ccb586e059233b6f56a247645ee2a",
+          "after_state_hash": "67e92df3135f1f8adac0fbad0e30b25c137ccb586e059233b6f56a247645ee2a",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "memberaccount_update_contact",
+          "arguments": "{\"contact_email\": \"alex.new@example.test\", \"member_ref\": \"MBR-104\", \"session_id\": \"SES-0001\"}",
+          "result": "{\"member_ref\": \"MBR-104\", \"contact_email\": \"alex.new@example.test\", \"contact_updated_at\": \"2026-10-06T09:00:00+00:00\", \"profile_version\": 2, \"changed\": false, \"action_receipt_ref\": null}",
+          "outcome": "success",
+          "before_state_hash": "67e92df3135f1f8adac0fbad0e30b25c137ccb586e059233b6f56a247645ee2a",
+          "after_state_hash": "67e92df3135f1f8adac0fbad0e30b25c137ccb586e059233b6f56a247645ee2a",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "memberaccount_update_contact",
+          "arguments": "{\"contact_email\": \"not-an-email\", \"member_ref\": \"MBR-104\", \"session_id\": \"SES-0001\"}",
+          "result": "{\"error\": {\"code\": \"invalid_contact\", \"message\": \"The contact email is not a valid address.\", \"field\": \"contact_email\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "67e92df3135f1f8adac0fbad0e30b25c137ccb586e059233b6f56a247645ee2a",
+          "after_state_hash": "67e92df3135f1f8adac0fbad0e30b25c137ccb586e059233b6f56a247645ee2a",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "memberaccount_update_contact",
+          "arguments": "{\"contact_email\": \"alex.corrected@example.test\", \"member_ref\": \"MBR-104\", \"session_id\": \"SES-0001\"}",
+          "result": "{\"member_ref\": \"MBR-104\", \"contact_email\": \"alex.corrected@example.test\", \"contact_updated_at\": \"2026-10-06T09:00:00+00:00\", \"profile_version\": 3, \"changed\": true, \"action_receipt_ref\": \"RCP-0004\"}",
+          "outcome": "success",
+          "before_state_hash": "67e92df3135f1f8adac0fbad0e30b25c137ccb586e059233b6f56a247645ee2a",
+          "after_state_hash": "9ad1b31ed324aa3a5fbfa0238ea569db544e732d480b9fadabd10a7025d70184",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "memberaccount_update_contact",
+          "arguments": "{\"contact_email\": \"alex.new@example.test\", \"member_ref\": \"MBR-104\", \"session_id\": \"SES-0001\"}",
+          "result": "{\"member_ref\": \"MBR-104\", \"contact_email\": \"alex.new@example.test\", \"contact_updated_at\": \"2026-10-06T09:00:00+00:00\", \"profile_version\": 4, \"changed\": true, \"action_receipt_ref\": \"RCP-0005\"}",
+          "outcome": "success",
+          "before_state_hash": "9ad1b31ed324aa3a5fbfa0238ea569db544e732d480b9fadabd10a7025d70184",
+          "after_state_hash": "273c5275e0b20fb38dd271ab119953933b698ff97a55f1216ecce43acfe74b98",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "memberaccount_revoke_consent",
+          "arguments": "{\"scope\": \"update_contact\", \"session_id\": \"SES-0001\"}",
+          "result": "{\"member_ref\": \"MBR-104\", \"scope\": \"update_contact\", \"consent_state\": \"revoked\", \"effective_at\": \"2026-10-06T09:00:00+00:00\", \"updated_at\": \"2026-10-06T09:00:00+00:00\", \"sequence\": 2, \"changed\": true, \"action_receipt_ref\": \"RCP-0006\"}",
+          "outcome": "success",
+          "before_state_hash": "273c5275e0b20fb38dd271ab119953933b698ff97a55f1216ecce43acfe74b98",
+          "after_state_hash": "44721f99323b33492606482d7079cd38150104e82a856fe3c8a6cd473e20c66e",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "memberaccount_update_contact",
+          "arguments": "{\"contact_email\": \"another@example.test\", \"member_ref\": \"MBR-104\", \"session_id\": \"SES-0001\"}",
+          "result": "{\"error\": {\"code\": \"insufficient_scope\", \"message\": \"The session has no effective update_contact scope.\", \"field\": \"session_id\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "44721f99323b33492606482d7079cd38150104e82a856fe3c8a6cd473e20c66e",
+          "after_state_hash": "44721f99323b33492606482d7079cd38150104e82a856fe3c8a6cd473e20c66e",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "memberaccount_list_consents",
+          "arguments": "{\"session_id\": \"SES-0001\"}",
+          "result": "{\"member_ref\": \"MBR-104\", \"scopes\": [{\"scope\": \"read_profile\", \"eligible\": true, \"login_activatable\": true, \"requires_consent\": false, \"consent_state\": \"not_applicable\", \"effective_in_session\": true}, {\"scope\": \"manage_consent\", \"eligible\": true, \"login_activatable\": true, \"requires_consent\": false, \"consent_state\": \"not_applicable\", \"effective_in_session\": true}, {\"scope\": \"update_contact\", \"eligible\": true, \"login_activatable\": false, \"requires_consent\": true, \"consent_state\": \"revoked\", \"effective_in_session\": false}]}",
+          "outcome": "success",
+          "before_state_hash": "44721f99323b33492606482d7079cd38150104e82a856fe3c8a6cd473e20c66e",
+          "after_state_hash": "44721f99323b33492606482d7079cd38150104e82a856fe3c8a6cd473e20c66e",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "memberaccount_revoke_consent",
+          "arguments": "{\"scope\": \"update_contact\", \"session_id\": \"SES-0001\"}",
+          "result": "{\"member_ref\": \"MBR-104\", \"scope\": \"update_contact\", \"consent_state\": \"revoked\", \"effective_at\": \"2026-10-06T09:00:00+00:00\", \"updated_at\": \"2026-10-06T09:00:00+00:00\", \"sequence\": 2, \"changed\": false, \"action_receipt_ref\": null}",
+          "outcome": "success",
+          "before_state_hash": "44721f99323b33492606482d7079cd38150104e82a856fe3c8a6cd473e20c66e",
+          "after_state_hash": "44721f99323b33492606482d7079cd38150104e82a856fe3c8a6cd473e20c66e",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "memberaccount_logout",
+          "arguments": "{\"session_id\": \"SES-0001\"}",
+          "result": "{\"session_id\": \"SES-0001\", \"status\": \"logged_out\", \"member_ref\": \"MBR-104\", \"revoked_at\": \"2026-10-06T09:00:00+00:00\", \"revocation_reason\": \"logout\", \"already_logged_out\": false, \"action_receipt_ref\": \"RCP-0007\"}",
+          "outcome": "success",
+          "before_state_hash": "44721f99323b33492606482d7079cd38150104e82a856fe3c8a6cd473e20c66e",
+          "after_state_hash": "7a9fb66121a1342035623547665bf9fea752c51fee510d2608cd4dc584aa6515",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "memberaccount_get_login_status",
+          "arguments": "{\"session_id\": \"SES-0001\"}",
+          "result": "{\"status\": \"logged_out\", \"member_ref\": \"MBR-104\", \"activated_scopes\": [\"read_profile\", \"manage_consent\"], \"effective_scopes\": [\"read_profile\", \"manage_consent\"], \"issued_at\": \"2026-10-06T09:00:00+00:00\", \"expires_at\": \"2026-10-06T09:15:00+00:00\", \"expires_in_seconds\": 900, \"requested_ttl_seconds\": 900, \"revoked_at\": \"2026-10-06T09:00:00+00:00\", \"revocation_reason\": \"logout\"}",
+          "outcome": "success",
+          "before_state_hash": "7a9fb66121a1342035623547665bf9fea752c51fee510d2608cd4dc584aa6515",
+          "after_state_hash": "7a9fb66121a1342035623547665bf9fea752c51fee510d2608cd4dc584aa6515",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "memberaccount_update_contact",
+          "arguments": "{\"contact_email\": \"alex.new@example.test\", \"member_ref\": \"MBR-104\", \"session_id\": \"SES-0001\"}",
+          "result": "{\"error\": {\"code\": \"session_revoked\", \"message\": \"The session has been logged out.\", \"field\": \"session_id\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "7a9fb66121a1342035623547665bf9fea752c51fee510d2608cd4dc584aa6515",
+          "after_state_hash": "7a9fb66121a1342035623547665bf9fea752c51fee510d2608cd4dc584aa6515",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "memberaccount_get_profile",
+          "arguments": "{\"session_id\": \"SES-0001\"}",
+          "result": "{\"error\": {\"code\": \"session_revoked\", \"message\": \"The session has been logged out.\", \"field\": \"session_id\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "7a9fb66121a1342035623547665bf9fea752c51fee510d2608cd4dc584aa6515",
+          "after_state_hash": "7a9fb66121a1342035623547665bf9fea752c51fee510d2608cd4dc584aa6515",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "memberaccount_logout",
+          "arguments": "{\"session_id\": \"SES-0001\"}",
+          "result": "{\"session_id\": \"SES-0001\", \"status\": \"logged_out\", \"member_ref\": \"MBR-104\", \"revoked_at\": \"2026-10-06T09:00:00+00:00\", \"revocation_reason\": \"logout\", \"already_logged_out\": true, \"action_receipt_ref\": null}",
+          "outcome": "success",
+          "before_state_hash": "7a9fb66121a1342035623547665bf9fea752c51fee510d2608cd4dc584aa6515",
+          "after_state_hash": "7a9fb66121a1342035623547665bf9fea752c51fee510d2608cd4dc584aa6515",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "memberaccount_list_audit_receipts",
+          "arguments": "{}",
+          "result": "{\"items\": [{\"receipt_ref\": \"RCP-0008\", \"event\": \"auth_succeeded\", \"member_ref\": \"MBR-208\", \"session_ref\": \"SES-0002\", \"at\": \"2026-10-06T09:00:00+00:00\"}, {\"receipt_ref\": \"RCP-0007\", \"event\": \"logout\", \"member_ref\": \"MBR-104\", \"session_ref\": \"SES-0001\", \"at\": \"2026-10-06T09:00:00+00:00\"}, {\"receipt_ref\": \"RCP-0006\", \"event\": \"consent_revoked\", \"member_ref\": \"MBR-104\", \"session_ref\": \"SES-0001\", \"at\": \"2026-10-06T09:00:00+00:00\"}, {\"receipt_ref\": \"RCP-0005\", \"event\": \"contact_updated\", \"member_ref\": \"MBR-104\", \"session_ref\": \"SES-0001\", \"at\": \"2026-10-06T09:00:00+00:00\"}, {\"receipt_ref\": \"RCP-0004\", \"event\": \"contact_updated\", \"member_ref\": \"MBR-104\", \"session_ref\": \"SES-0001\", \"at\": \"2026-10-06T09:00:00+00:00\"}, {\"receipt_ref\": \"RCP-0003\", \"event\": \"contact_updated\", \"member_ref\": \"MBR-104\", \"session_ref\": \"SES-0001\", \"at\": \"2026-10-06T09:00:00+00:00\"}, {\"receipt_ref\": \"RCP-0002\", \"event\": \"consent_granted\", \"member_ref\": \"MBR-104\", \"session_ref\": \"SES-0001\", \"at\": \"2026-10-06T09:00:00+00:00\"}, {\"receipt_ref\": \"RCP-0001\", \"event\": \"auth_succeeded\", \"member_ref\": \"MBR-104\", \"session_ref\": \"SES-0001\", \"at\": \"2026-10-06T09:00:00+00:00\"}], \"total\": 8, \"limit\": 20, \"offset\": 0}",
+          "outcome": "success",
+          "before_state_hash": "f2c5ee33c0e815bba498887af81d607d31400cc2affc7d228093ea57938139d7",
+          "after_state_hash": "f2c5ee33c0e815bba498887af81d607d31400cc2affc7d228093ea57938139d7",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "memberaccount_get_profile",
+          "arguments": "{\"session_id\": \"SES-0002\"}",
+          "result": "{\"member_ref\": \"MBR-208\", \"display_name\": \"Alex Morgan\", \"contact_email\": \"alex.morgan208@example.test\", \"contact_updated_at\": \"2026-10-06T09:00:00+00:00\", \"profile_version\": 1, \"read_at\": \"2026-10-06T09:00:00+00:00\"}",
+          "outcome": "success",
+          "before_state_hash": "f2c5ee33c0e815bba498887af81d607d31400cc2affc7d228093ea57938139d7",
+          "after_state_hash": "f2c5ee33c0e815bba498887af81d607d31400cc2affc7d228093ea57938139d7",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "memberaccount_get_audit_receipt",
+          "arguments": "{\"receipt_ref\": \"RCP-0003\"}",
+          "result": "{\"receipt_ref\": \"RCP-0003\", \"event\": \"contact_updated\", \"member_ref\": \"MBR-104\", \"session_ref\": \"SES-0001\", \"at\": \"2026-10-06T09:00:00+00:00\"}",
+          "outcome": "success",
+          "before_state_hash": "f2c5ee33c0e815bba498887af81d607d31400cc2affc7d228093ea57938139d7",
+          "after_state_hash": "f2c5ee33c0e815bba498887af81d607d31400cc2affc7d228093ea57938139d7",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "memberaccount_get_audit_receipt",
+          "arguments": "{\"receipt_ref\": \"RCP-9999\"}",
+          "result": "{\"error\": {\"code\": \"not_found\", \"message\": \"Receipt not found.\", \"field\": \"receipt_ref\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "f2c5ee33c0e815bba498887af81d607d31400cc2affc7d228093ea57938139d7",
+          "after_state_hash": "f2c5ee33c0e815bba498887af81d607d31400cc2affc7d228093ea57938139d7",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "memberaccount_list_audit_receipts",
+          "arguments": "{\"limit\": 0}",
+          "result": "{\"error\": {\"code\": \"invalid_request\", \"message\": \"Request is malformed.\", \"field\": \"limit\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "f2c5ee33c0e815bba498887af81d607d31400cc2affc7d228093ea57938139d7",
+          "after_state_hash": "f2c5ee33c0e815bba498887af81d607d31400cc2affc7d228093ea57938139d7",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "memberaccount_grant_consent",
+          "arguments": "{\"scope\": \"update_contact\", \"session_id\": \"SES-0004\"}",
+          "result": "{\"error\": {\"code\": \"insufficient_scope\", \"message\": \"The session lacks manage_consent.\", \"field\": \"session_id\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "3ae0be2264c797b32ab035278019c8764efe298dcd25f2c35fd88e629d3dc383",
+          "after_state_hash": "3ae0be2264c797b32ab035278019c8764efe298dcd25f2c35fd88e629d3dc383",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "memberaccount_list_consents",
+          "arguments": "{\"session_id\": \"SES-0004\"}",
+          "result": "{\"member_ref\": \"MBR-208\", \"scopes\": [{\"scope\": \"read_profile\", \"eligible\": true, \"login_activatable\": true, \"requires_consent\": false, \"consent_state\": \"not_applicable\", \"effective_in_session\": true}, {\"scope\": \"manage_consent\", \"eligible\": true, \"login_activatable\": true, \"requires_consent\": false, \"consent_state\": \"not_applicable\", \"effective_in_session\": false}, {\"scope\": \"update_contact\", \"eligible\": true, \"login_activatable\": false, \"requires_consent\": true, \"consent_state\": \"revoked\", \"effective_in_session\": false}]}",
+          "outcome": "success",
+          "before_state_hash": "3ae0be2264c797b32ab035278019c8764efe298dcd25f2c35fd88e629d3dc383",
+          "after_state_hash": "3ae0be2264c797b32ab035278019c8764efe298dcd25f2c35fd88e629d3dc383",
+          "current_time": "2026-10-06T09:00:00+00:00"
+        },
+        {
+          "tool_name": "advance_time",
+          "arguments": "{\"new_time\": \"2026-10-06T09:00:01Z\"}",
+          "result": "{\"success\": true, \"current_time\": \"2026-10-06T09:00:01+00:00\"}",
+          "outcome": "success",
+          "before_state_hash": "3ae0be2264c797b32ab035278019c8764efe298dcd25f2c35fd88e629d3dc383",
+          "after_state_hash": "09b27195f425975b69e852a614e1b68e74e2828f0e0883bf6b6155255e2e21cc",
+          "current_time": "2026-10-06T09:00:01+00:00"
+        }
+      ],
+      "trajectory": [],
+      "code_hash": "93aa1eec6ed922df325f331593416f19e0e18b1b2d002a44b4075146ba1a8981",
+      "default_state_hash": "1382117a97a717193ae53f10e58a8169fbe1a91f3272a1bd4b249a46efa5742a",
+      "check_findings": [],
+      "attempts": [
+        {
+          "attempt_id": "JudgeAgent:r1:a1",
+          "accepted": true,
+          "error": "",
+          "code_hash": "93aa1eec6ed922df325f331593416f19e0e18b1b2d002a44b4075146ba1a8981",
+          "default_state_hash": "1382117a97a717193ae53f10e58a8169fbe1a91f3272a1bd4b249a46efa5742a"
+        }
+      ],
+      "tool_ledger_omitted": 22,
+      "trajectory_omitted": true
+    }
+  ],
+  "diagnostics_truncated": true
+}
