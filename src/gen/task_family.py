@@ -383,6 +383,14 @@ def discover_perturbation_candidates(
     return candidates
 
 
+def readonly_slot(state_sha256: str, max_variants: int, world_pct: int) -> int | None:
+    """Deterministically reserve an existing non-baseline slot, not an extra request."""
+    if type(world_pct) is not int or not 0 <= world_pct <= 100 or max_variants < 2:
+        raise ValueError("Expected 0..100 percent of worlds and at least two variants")
+    draw = int(_hash(["readonly-slot-v1", state_sha256]), 16)
+    return 1 + (draw // 100) % (max_variants - 1) if draw % 100 < world_pct else None
+
+
 def plan_contrastive_family(
     base_world: FrozenWorld,
     base_situation: str,
@@ -390,9 +398,13 @@ def plan_contrastive_family(
     max_variants: int = 3,
     tool_manager=None,
     preferred_operators: list[PerturbationOperator] | None = None,
+    readonly_world_pct: int = 0,
 ) -> list[ContrastiveVariantSpec]:
     """Build a world-grounded contrastive variant plan using W1..W8 x M1..M7 instead of a fixed naive trio."""
     max_variants = max(2, max_variants)
+    slot = readonly_slot(base_world.state_sha256, max_variants, readonly_world_pct)
+    if preferred_operators and readonly_world_pct:
+        raise ValueError("Choose explicit operator priorities or a read-only quota, not both")
     discovered = discover_perturbation_candidates(base_world, tool_manager=tool_manager)
     multi_env = len(base_world.envs) >= 2
 
@@ -429,7 +441,10 @@ def plan_contrastive_family(
 
     for op in operator_order:
         if len(specs) >= max_variants:
-            break
+            if slot is None:
+                break
+            if op != "M7_delivery_mode_shift":
+                continue
         if op == "M2_authority_gate_switch" and op in discovered:
             specs.append(ContrastiveVariantSpec(
                 variant_id="authority_gate_hold",
@@ -522,6 +537,10 @@ def plan_contrastive_family(
                 perturbation_operator="M7_delivery_mode_shift",
             ))
 
+    # M7 was already the fallback for sparse worlds. In denser worlds
+    # replace just one sibling, without dropping the execute control.
+    if slot is not None and len(specs) > max_variants:
+        specs[slot] = specs.pop()
     return specs
 
 

@@ -7,9 +7,12 @@ from collections import Counter
 from pathlib import Path
 
 from src.data.task_bundle import LIFECYCLE, assessment_verdict
-from src.utils.qwen_tool_serialization import serialize_tool_call
+from src.data.sft_contract import mask_call_batches, validate_tool_args_against_schema
+from src.utils.qwen_tool_serialization import loads_strict, serialize_tool_call, visible_final
 from src.gen.evidence import current_time_note
 from src.tools.schema_version import task_schema_exporter_version
+from src.tools.frozen_menu import menu_order
+from src.tools.argument_schema import history_schema_errors
 from src.gen.grade_gen.evidence import candidate_input_identity, qualification_diagnosis
 from src.gen.query_gen.query import Attempt, Task, Turn, render_turns
 from src.gen.query_gen.prompts import REFERENCE_ASSISTANT_PROMPT as INSTRUCTION
@@ -662,6 +665,7 @@ def _training_turns(sample: dict, *, require_trust: bool, tool_manager=None, log
     """Each committed turn's selected task, with the history of earlier committed turns."""
     result = []
     builtin = {name.lower() for name in BUILTIN_ENVS | set(getattr(tool_manager, "builtin_servers", ()))}
+    invalid_history = False
     for turn, phases in turns_with_phases(sample):
         if log is not None:
             log.counts["turns_seen"] += 1
@@ -681,6 +685,14 @@ def _training_turns(sample: dict, *, require_trust: bool, tool_manager=None, log
         task = turn.get("best_task") or {}
         reference = task.get("reference")
         reference = reference if isinstance(reference, dict) else {}
+        issue = "readonly_history" if invalid_history else _family_issue(sample, turn, task, reference)
+        if issue:
+            # A skipped turn still becomes prior context in both formats.
+            # Do not rewrite that history or silently train its descendants.
+            invalid_history = True
+            if admitted is not None:
+                reject(issue, {"category": "tool_contract", "code": issue})
+                admitted = None
         envs = unlocked_envs(phases, turn, turn.get("init_state") or {}) or sample.get("envs") or []
         for env in set(envs) | set(turn.get("init_state") or {}) | set(reference.get("final_state") or {}):
             if env.lower() in builtin:
@@ -821,10 +833,31 @@ def _family_metadata(*records):
     result = {}
     for source in records:
         for record in _family_records(source):
-            for key in ("family_id", "split_group", "variant_id", "archetype", "base_world_sha256"):
-                if key in record:
+            for key in ("family_id", "split_group", "variant_id", "archetype", "base_world_sha256",
+                        "expected_action_mode"):
+                if key in record and record[key] is not None:
                     result[key] = record[key]
     return result
+
+
+def _family_sources(sample, turn, task):
+    root = {k: v for k, v in sample.items() if k not in {"scenarios", "turns", "tasks"}}
+    scenario = next((s for s in sample.get("scenarios", ()) if any(t is turn for t in s.get("turns", ()))), {})
+    return root, scenario.get("seed_receipt"), task
+
+
+def _family_issue(sample, turn, task, reference):
+    modes = [r["expected_action_mode"] for source in _family_sources(sample, turn, task)
+             for r in _family_records(source) if r.get("expected_action_mode") is not None]
+    if any(not isinstance(mode, str) or not mode or mode != modes[0] for mode in modes):
+        return "family_mode_conflict"
+    if "readonly_reply" in modes:
+        execution = (task.get("construction") or {}).get("execution") or {}
+        if (execution.get("mutated_steps") or execution.get("mutated_envs")
+                or sha256_json(reference.get("final_state"), strict=True)
+                != sha256_json(turn.get("init_state") or {}, strict=True)):
+            return "readonly_effect"
+    return None
 
 
 def _row_identity(sample: dict, turn: dict, task: dict) -> dict:
@@ -842,8 +875,7 @@ def _row_identity(sample: dict, turn: dict, task: dict) -> dict:
         "grade_fcn_sha256": task["construction"]["qualification"]["grade_fcn_sha256"],
         "assessment_verdict": assessment_verdict(task["construction"]),
         "curation": {"decision": "admit", "reason": "current_qualification"},
-        **_family_metadata({k: v for k, v in sample.items() if k not in {"scenarios", "turns", "tasks"}},
-                           task),
+        **_family_metadata(*_family_sources(sample, turn, task)),
     }
 
 
@@ -967,6 +999,23 @@ def _slime_rows(sample, tool_manager, log, training_turns):
             reference = task.get("reference")
             gold_calls = _gold_tool_calls(reference.get("trajectory") or [])
             query = task.get("query", "")
+            version = task_schema_exporter_version(task)
+            if version >= 2:
+                # An executable Python reference need not satisfy its public
+                # JSON contract. Don't penalize a policy for copying that trace.
+                tools = tool_manager.filter_tools(unlocked, exporter_version=version)
+                schemas = {tool["function"]["name"]: tool for tool in tools}
+                problems = [reason for call in gold_calls for reason in
+                            validate_tool_args_against_schema(call["name"], call["arguments"], schemas)]
+                reason = "reference_schema" if problems else "history_schema"
+                problems = problems or history_schema_errors(history, schemas)
+                if problems:
+                    if log is not None:
+                        log.reject(sample, turn, reason, {
+                            "category": "tool_contract", "code": reason,
+                            "issues": sorted(set(problems))[:5],
+                        })
+                    continue
             identity = _row_identity(sample, turn, task)
             env_paths = _snapshot_paths(sample, unlocked, tool_manager)
 
@@ -981,7 +1030,8 @@ def _slime_rows(sample, tool_manager, log, training_turns):
                 "metadata": {
                     **{key: value for key, value in identity.items() if key != "id"},
                     "envs": env_paths,
-                    "schema_exporter_version": task_schema_exporter_version(task),
+                    "schema_exporter_version": version,
+                    **(menu_order(tools) if version >= 2 else {}),
                     "initial_state": init_state,
                     "final_state": reference.get("final_state") or {},
                     "grade_fcn": task.get("grade_fcn") or "",
@@ -1036,7 +1086,7 @@ def convert_to_swift_format(
                 assert content, f"User content should never be empty: {content}."
                 messages.append({"role": "user", "content": content})
             elif role == "assistant":
-                step_loss = loss and step.get("loss") is not False
+                step_loss = loss and step.get("loss") is not False and step.get("loss_scale") != 0
                 # Mask the reasoning associated with a rejected batch, not later recovery.
                 if reasoning_content and think:
                     assert isinstance(reasoning_content, str)

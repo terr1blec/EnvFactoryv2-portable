@@ -1,51 +1,11 @@
 """Locate malformed call tokens without changing the engine's sampled IDs."""
 
 from bisect import bisect_left
-from functools import lru_cache
 import json
 
+from src.tools.argument_schema import _json_schema_with_nullable, schema_validator as _schema_validator
 from src.tools.tool_parser import Qwen35ToolParser, _assistant_action_bounds, _tool_call_blocks
 from src.rollout.slime.repetition import canonical_json
-
-
-def _json_schema_with_nullable(schema):
-    """Normalize validation-only nullable/type unions without walking literal data."""
-    if not isinstance(schema, dict):
-        return schema
-    result = {key: value for key, value in schema.items() if key != "nullable"}
-    # Native Transformers can emit repeated primitive types for distinct list[T]
-    # union branches. They mean the same allowed types, but fail check_schema.
-    # Copy only schema nodes: advertised tools and enum/const/default stay intact.
-    kind = result.get("type")
-    if isinstance(kind, list) and all(isinstance(value, str) for value in kind):
-        result["type"] = list(dict.fromkeys(kind))
-    for key in ("properties", "patternProperties", "$defs", "definitions", "dependentSchemas"):
-        if isinstance(result.get(key), dict):
-            result[key] = {name: _json_schema_with_nullable(value) for name, value in result[key].items()}
-    for key in ("allOf", "anyOf", "oneOf", "prefixItems"):
-        if isinstance(result.get(key), list):
-            result[key] = [_json_schema_with_nullable(value) for value in result[key]]
-    for key in ("items", "additionalItems", "additionalProperties", "unevaluatedItems",
-                "unevaluatedProperties", "contains", "propertyNames", "not", "if", "then", "else",
-                "contentSchema"):
-        value = result.get(key)
-        if isinstance(value, (dict, bool)):
-            result[key] = _json_schema_with_nullable(value)
-        elif key == "items" and isinstance(value, list):
-            result[key] = [_json_schema_with_nullable(item) for item in value]
-    if schema.get("nullable") is True:
-        return {"anyOf": [result, {"type": "null"}]}
-    return result
-
-
-@lru_cache(maxsize=2048)
-def _schema_validator(schema_json):
-    from jsonschema.validators import validator_for
-
-    schema = _json_schema_with_nullable(json.loads(schema_json))
-    validator = validator_for(schema)
-    validator.check_schema(schema)
-    return validator(schema)
 
 
 def _invalid_qwen_spans(parser, text, tools):

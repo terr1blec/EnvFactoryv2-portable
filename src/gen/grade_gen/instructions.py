@@ -97,7 +97,8 @@ Select the complete frozen subject/joins from authentic state/events, including 
 removed and reparented members; return actual values, never expected literals or only good rows.
 Apply normalization only with allowed_variation/public authority; preserve exact identities,
 wire values, currency/units and time relationships. Observe declared unordered stable-ID children
-as complete business-ID rows; genuinely ordered payloads stay ordered. Missing fields fail;
+as complete business-ID rows, iterating sets of IDs in stable sorted order across Python hash
+seeds. Preserve duplicate rows, raw values and genuinely ordered payloads. Missing fields fail;
 malformed output is an error.
 For joins/derived predicates, apply the frozen basis to independent authoritative inputs in
 ordinary Python. When a frozen expected=[] assertion represents violations, return every actual

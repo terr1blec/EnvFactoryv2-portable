@@ -544,6 +544,7 @@ business branch, inspect the actual result and edit. Self-tests are optional and
 - `from src.utils.decorator import tool`; decorate every agent-facing method with `@tool`, leave helpers undecorated. Tools read and mutate `self.config`.
 - Give each tool a plain snake_case verb name (`add_item`, `record_sale`) without an environment prefix.
 - Give each tool a Google-style docstring (summary, Args, Returns) and type every parameter with JSON primitives or their typed containers, `Optional`, `Union`, `Literal`, and `Annotated` forms. Never use `Any` or custom model/enum parameters; receive nested objects as typed dictionaries and validate them inside the tool.
+- Match actual wire types at every depth. Never use Python `object` as a catch-all: `Dict[str, object]` advertises object-valued fields, not strings or numbers. Include nested arrays in the value type when allowed (e.g. `Dict[str, Union[str, List[str]]]`). Use `str` for decimal text like `"1900.00"`, not `float`. Avoid ambiguous scalar unions such as `Union[str, float]` for a single argument.
 - Type a parameter that takes a closed set of values as `Literal["a", "b", ...]` so the schema lists them, and still refuse other values at runtime. A parameter the call cannot work without has no default; only genuinely optional parameters default to `None`.
 - Write the public docstring as API reference documentation, not implementation
   commentary. Its summary states the operation and consequential preconditions,
@@ -551,6 +552,9 @@ business branch, inspect the actual result and edit. Self-tests are optional and
   formats, valid values, defaults and required nested keys. Returns states in one or
   two sentences (about 300 characters at most) the result object, the fields a caller
   uses next, and any list cursor; never just "dict" or "Page of results".
+  For record IDs, name the lookup tool and returned field. Use format placeholders
+  rather than live opening IDs in documentation examples. Keep genuine public
+  constants, closed vocabularies and required defaults accurate.
   For cross-system exports, document that the tool emits an outbound wire/payload and does
   not update the recipient environment; name the recipient import/receive tool to call.
   Keep source response casing and types even when internal state uses another form.

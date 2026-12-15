@@ -184,3 +184,36 @@ def test_archive_cannot_reference_files_outside_itself(archive):
 def test_restoration_is_required(archive):
     with pytest.raises(ValueError, match="restorable data source"):
         replay.generate_rollout(archive.args, 0, object())
+
+
+def test_old_archives_cannot_silently_opt_into_step_credit(archive):
+    archive.args.reward_step_mode = "apply"
+    with pytest.raises(ValueError, match="reward_step_mode"):
+        replay.generate_rollout(archive.args, 0, archive.source)
+    assert archive.source.restores == 0
+
+
+def test_old_step_archives_cannot_silently_opt_into_prerequisites(archive):
+    archive.args.reward_step_mode = "shadow"
+    archive.args.reward_step_prerequisite_share = .10
+    with pytest.raises(ValueError, match="reward_step_prerequisite_share"):
+        replay.generate_rollout(archive.args, 0, archive.source)
+    assert archive.source.restores == 0
+
+
+def test_old_archives_cannot_change_to_group_reward(archive):
+    archive.args.group_rm = True
+    with pytest.raises(ValueError, match="group_rm"):
+        replay.generate_rollout(archive.args, 0, archive.source)
+    assert archive.source.restores == 0
+
+
+def test_step_spans_must_survive_batch_conversion(archive):
+    archive.args.reward_step_mode = "apply"
+    samples = [SimpleNamespace(**s, train_metadata={"step_credit_spans": [(0, 1, .2)]})
+               for s in archive.samples]
+    archive.converted["metadata"] = [dict(s.train_metadata) for s in samples]
+    replay._validate_conversion(archive.args, samples, archive.converted)
+    archive.converted["metadata"][5]["step_credit_spans"] = []
+    with pytest.raises(ValueError, match="step metadata"):
+        replay._validate_conversion(archive.args, samples, archive.converted)

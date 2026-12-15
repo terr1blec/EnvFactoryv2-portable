@@ -9,6 +9,7 @@ from src.utils.chat_template import (
     _render_new_messages, _strip_reasoning_in_history, _truncate,
 )
 from src.utils.parser import to_JSON
+from src.utils.qwen_tool_serialization import patch_tokenizer_chat_template
 
 logger = logging.getLogger(__name__)
 TOOL_PARSE_ERROR = "Your previous messages look like a tool call but failed to parse. Please use the exact tool-calling format from your system prompt."

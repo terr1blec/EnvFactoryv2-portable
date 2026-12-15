@@ -12,12 +12,14 @@ import argparse
 import concurrent.futures
 import contextlib
 import fcntl
+import hashlib
 import importlib.metadata
 import itertools
 import json
 import math
 import os
 from pathlib import Path
+import re
 import runpy
 import signal
 import subprocess
@@ -48,6 +50,10 @@ def arguments(argv=None):
                           ("repetition-penalty", 1.0), ("concurrency", 8), ("task-timeout", 1800)):
         p.add_argument("--" + name, type=type(default), default=default)
     p.add_argument("--enable-thinking", action=argparse.BooleanOptionalAction, default=True)
+    p.add_argument("--qwen-argument-parser", choices=["schema-v1", "schema-v2"], default=argparse.SUPPRESS,
+                   help="Record the patched server decoder; omitted for legacy manifests")
+    p.add_argument("--decode-audit", action="store_true", default=argparse.SUPPRESS,
+                   help="Match private server byte counts to HTTP usage on a new diagnostic run")
     p.add_argument("--api-key", default=os.getenv("AB_MODEL_API_KEY", "EMPTY"))
     modes = p.add_mutually_exclusive_group()
     for mode in ("verify-only", "prepare-only", "probe-server"):
@@ -87,6 +93,7 @@ def sampling(a):
 def protocol(a):
     omit = {"api_key", "prepare_only", "verify_only", "probe_server", "run_single_task", "attempt"}
     return {**{k: v for k, v in vars(a).items() if k not in omit}, "revision": PIN,
+            **({"qwen_history": "json-literals-v1"} if getattr(a, "qwen_argument_parser", None) == "schema-v2" else {}),
             "verifiers": "0.2.1", "extra_body": sampling(a), "api": "chat_completions",
             "api_key_var": "AB_MODEL_API_KEY", "strict_assertions": True, "schema_version": 1}
 
@@ -138,7 +145,7 @@ def wire_size(messages):
     return sum(len(json.dumps(m, ensure_ascii=False).encode()) + 32 for m in messages)
 
 
-def http_hook(attempt, limit, base_url):
+def http_hook(attempt, limit, base_url, *, decode_audit=False):
     import httpx
     base = httpx.URL(base_url)
     chat_path = base.path.rstrip("/") + "/chat/completions"
@@ -196,6 +203,8 @@ def http_hook(attempt, limit, base_url):
             event["status_code"] = response.status_code
             if response.is_success:
                 payload = json.loads(await response.aread())
+                if decode_audit and isinstance(payload.get("id"), str):
+                    event["decode_sha256"] = hashlib.sha256(payload["id"].encode()).hexdigest()
                 choice = payload["choices"][0]
                 msg, usage = choice["message"], payload.get("usage") or {}
                 calls = msg.get("tool_calls") or []
@@ -247,7 +256,7 @@ def worker(a, receipt):
                 "--domains", task["domain"], "--tasks", task["name"], "--num-examples", "1",
                 "--max-steps", str(p.max_steps), "--max-concurrent", "1", "--extra-body",
                 json.dumps(p.extra_body), "--no-ensure-complete", "--export-json", str(attempt / "official.json")]
-    with http_hook(attempt, p.context_limit, p.base_url):
+    with http_hook(attempt, p.context_limit, p.base_url, decode_audit=getattr(p, "decode_audit", False)):
         runpy.run_module("automationbench.scripts.eval", run_name="__main__")
 
 
@@ -419,6 +428,22 @@ def execute(root, a, receipt, index, workers=None):
     write(path / "exit.json", {"exit_code": code})
 
 
+def probe_qwen_history(request, model):
+    """Exercise the actual OpenAI message -> Jinja path, independent of what a model generates."""
+    values = {"previous": None, "on": True, "off": False, "id": "0001", "literal": "None"}
+    call = {"type": "function", "id": "history", "function": {
+        "name": "history_probe", "arguments": json.dumps(values)}}
+    messages = [{"role": "user", "content": "Check history."},
+                {"role": "assistant", "content": "", "tool_calls": [call]},
+                {"role": "tool", "tool_call_id": "history", "content": "ok"}]
+    ids = request("/tokenize", {"model": model, "messages": messages})["tokens"]
+    rendered = request("/detokenize", {"model": model, "tokens": ids, "skip_special_tokens": False})["text"]
+    params = re.findall(r"<parameter=(\w+)>(.*?)</parameter>", rendered, flags=re.S)
+    expected = {k: v if isinstance(v, str) else json.dumps(v) for k, v in values.items()}
+    if len(params) != len(values) or {k: v.strip() for k, v in params} != expected:
+        raise ValueError("Server does not preserve Qwen JSON history literals")
+
+
 def probe(a):
     def request(route, body=None):
         req = urllib.request.Request(a.base_url + route, data=json.dumps(body).encode() if body else None,
@@ -428,6 +453,8 @@ def probe(a):
 
     if a.model not in [m["id"] for m in request("/models")["data"]]:
         raise ValueError("served model missing from /v1/models")
+    if getattr(a, "qwen_argument_parser", None) == "schema-v2":
+        probe_qwen_history(request, a.model)
 
     def chat(messages, **kwargs):
         payload = request("/chat/completions", {**sampling(a), "model": a.model, "messages": messages, **kwargs})

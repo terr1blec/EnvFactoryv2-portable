@@ -8,6 +8,7 @@ ranks reduce masked statistics together even when a rank has no action tokens.
 import torch
 
 from src.rollout.slime.local_feedback import FEEDBACK_SPANS, call_feedback_weights, feedback_settings
+from src.rollout.slime.step_feedback import evidence_tilt, step_settings
 
 
 def _cp_local_mask_chunks(loss_masks, total_lengths, response_lengths, cp_size, device):
@@ -120,7 +121,7 @@ def compute_decoupled_gae(args, rollout_data):
 
 
 def compute_advantages(args, rollout_data):
-    """Compute task advantages, then apply local format/repetition feedback.
+    """Compute task advantages, add optional bounded evidence, then apply local penalties.
 
     Returns/critic targets retain the task objective. The existing binary loss
     mask remains unchanged; separate response-token spans select negative policy
@@ -130,6 +131,8 @@ def compute_advantages(args, rollout_data):
     """
     from megatron.core import mpu
 
+    step_mode, step_weight = step_settings(args)
+    use_step = step_mode == "apply" and step_weight > 0
     if getattr(args, "normalize_advantages", False):
         raise ValueError("Local format feedback requires normalize_advantages=False; whitening could reverse its sign.")
     if getattr(args, "use_opd", False):
@@ -149,7 +152,7 @@ def compute_advantages(args, rollout_data):
 
     settings = {kind: feedback_settings(args, kind) for kind in FEEDBACK_SPANS}
     enabled = {kind: values for kind, values in settings.items() if all(values)}
-    if not enabled:
+    if not enabled and not use_step:
         return
 
     advantages = rollout_data["advantages"]
@@ -166,15 +169,38 @@ def compute_advantages(args, rollout_data):
             if not torch.any(loss_mask):
                 continue
             raise ValueError(f"Missing {missing[0]}; use the tool-agent rollout generator.")
-        if not any(meta[FEEDBACK_SPANS[kind]] for kind in enabled):
+        credit = (meta or {}).get("step_credit_spans", ()) if use_step else ()
+        has_negative = any(meta[FEEDBACK_SPANS[kind]] for kind in enabled)
+        if not credit and not has_negative:
             continue
-        weights = torch.zeros(response_length, device=advantage.device, dtype=advantage.dtype)
         action_mask = loss_mask.to(device=advantage.device, dtype=advantage.dtype)
-        action_count = action_mask.sum().item()
+        # A bf16 reduction can round a long response below its supported span
+        # count. Count binary labels exactly, even when KL tensors are bf16.
+        action_count = action_mask.sum(dtype=torch.int64).item()
         if action_count == 0:
             # Infrastructure failures are excluded by BatchBuilder even if the
             # generator recorded a malformed call before the failure occurred.
             continue
+        if credit:
+            tilt = torch.zeros(response_length, device=advantage.device, dtype=torch.float32)
+            blocked = [span for field in FEEDBACK_SPANS.values() for span in meta.get(field, ())]
+            for start, end, weight in evidence_tilt(credit, response_length, action_count, step_weight):
+                if any(start < right and end > left for left, right in blocked):
+                    raise ValueError("Step spans overlap a rejected call.")
+                tilt[start:end] = weight
+            if torch.any((tilt != 0) & (action_mask != 1)):
+                raise ValueError("Step spans must contain only generated assistant tokens.")
+            local_tilt = _cp_local_mask_chunks(
+                [tilt], [rollout_data["total_lengths"][index]], [response_length], cp_size, advantage.device
+            )[0]
+            if local_tilt.shape != advantage.shape:
+                raise ValueError("Step spans do not match the context-parallel advantage layout.")
+            # Out of place: GRPO advantages initially share the returns' storage.
+            advantage = advantage + advantage.abs() * local_tilt
+            advantages[index] = advantage
+        if not has_negative:
+            continue
+        weights = torch.zeros(response_length, device=advantage.device, dtype=advantage.dtype)
         for kind, settings in enabled.items():
             for start, end, weight, _ in call_feedback_weights(
                 settings, meta[FEEDBACK_SPANS[kind]], response_length, action_count,

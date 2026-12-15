@@ -61,6 +61,8 @@ def test_prepare_manifest(tmp_path, monkeypatch):
     assert not ab.sampling(ab.arguments(cli(run) + ["--no-enable-thinking"]))["chat_template_kwargs"]["enable_thinking"]
     with pytest.raises(ValueError, match="different manifest"):
         ab.main(args + ["--max-steps", "49"])
+    with pytest.raises(ValueError, match="different manifest"):
+        ab.main(args + ["--qwen-argument-parser", "schema-v1"])
     dirty = True
     with pytest.raises(ValueError, match="clean AutomationBench"):
         ab.main(args)
@@ -90,12 +92,12 @@ def test_http_hook(tmp_path, server_limit, expected_cap):
         caps.append(body["max_tokens"])
         msg = {"reasoning_content": "think", "tool_calls": [{"id": str(len(caps)), "function":
                {"name": "lookup", "arguments": '{"x": 1}'}}]}
-        return httpx.Response(200, json={"choices": [{"message": msg, "finish_reason": "tool_calls"}],
+        return httpx.Response(200, json={"id": str(len(caps)), "choices": [{"message": msg, "finish_reason": "tool_calls"}],
                                          "usage": {"prompt_tokens": 80, "completion_tokens": 20}})
 
     async def run():
         async with httpx.AsyncClient(transport=httpx.MockTransport(transport)) as client:
-            with ab.http_hook(tmp_path, 1024, base):
+            with ab.http_hook(tmp_path, 1024, base, decode_audit=server_limit == 900):
                 for other in ("http://host:8112/proxy/v1", "http://host:8111/v1", "http://other:8111/proxy/v1"):
                     assert (await client.post(other + "/chat/completions", json={"unrelated": True})).status_code == 204
                 for i in range(2):
@@ -111,6 +113,10 @@ def test_http_hook(tmp_path, server_limit, expected_cap):
     assert second["status_code"] == 200 and second["elapsed_seconds"] >= 0
     assert (second["prompt_tokens"], second["completion_tokens"], second["tool_calls"]) == (80, 20, 1)
     assert second["has_reasoning_content"] and second["reasoning_chars"] == 5
+    if server_limit == 900:
+        assert first["decode_sha256"] == ab.hashlib.sha256(b"1").hexdigest()
+    else:
+        assert "decode_sha256" not in first
     assert all(0 < cap < 1024 - 256 for cap in caps)
     if expected_cap is not None:
         assert caps == [expected_cap, expected_cap]
@@ -316,13 +322,38 @@ def test_probe(tmp_path, monkeypatch):
     assert len(seen) == 3
 
 
+def test_history_protocol_is_opt_in_and_checks_server_tokens(tmp_path):
+    for args in ([], ["--qwen-argument-parser", "schema-v1"]):
+        assert "qwen_history" not in ab.protocol(ab.arguments(cli(tmp_path) + args))
+    protocol = ab.protocol(ab.arguments(cli(tmp_path) + ["--qwen-argument-parser", "schema-v2"]))
+    assert protocol["qwen_history"] == "json-literals-v1"
+    literals = {"previous": "null", "on": "true", "off": "false", "id": "0001", "literal": "None"}
+
+    def request(path, body):
+        assert body["model"] == "qwen"
+        if path == "/tokenize":
+            encoded = body["messages"][1]["tool_calls"][0]["function"]["arguments"]
+            assert json.loads(encoded)["previous"] is None
+            return {"tokens": [42]}
+        assert path == "/detokenize" and body["tokens"] == [42] and not body["skip_special_tokens"]
+        return {"text": "".join(f"<parameter={k}>\n{v}\n</parameter>" for k, v in literals.items())}
+
+    ab.probe_qwen_history(request, "qwen")
+    for k, wrong in {"previous": "None", "on": "True", "id": "1", "literal": "null"}.items():
+        prior, literals[k] = literals[k], wrong
+        with pytest.raises(ValueError, match="history literals"):
+            ab.probe_qwen_history(request, "qwen")
+        literals[k] = prior
+
+
 def test_dry_run(tmp_path):
     env = dict(os.environ, MODEL_PATH="/path with spaces/4B", RUN_DIR=str(tmp_path / "run"),
                TP_SIZE="1", DP_SIZE="4", PORT="31123", MAX_TASKS="3", DRY_RUN="1",
                SLIME_ACTIVATE_SCRIPT="/nonexistent/activate")
     out = subprocess.check_output([SCRIPTS / "run_automationbench_hpc3.sh"], env=env, text=True)
     server, probe, evaluation = map(shlex.split, out.splitlines())
-    assert server[:3] == ["python", "-m", "sglang.launch_server"]
+    assert server[:2] == ["python", str(SCRIPTS / "launch_qwen_sglang.py")]
+    assert evaluation[evaluation.index("--qwen-argument-parser") + 1] == "schema-v1"
     for flag, value in {"--model-path": env["MODEL_PATH"], "--served-model-name": "4B", "--dp-size": "4",
                         "--tool-call-parser": "qwen3_coder", "--reasoning-parser": "qwen3"}.items():
         assert server[server.index(flag) + 1] == value
@@ -334,3 +365,7 @@ def test_dry_run(tmp_path):
     env["SLURM_JOB_ID"] = "12345"
     out = subprocess.check_output([SCRIPTS / "run_automationbench_hpc3.sh"], env=env, text=True)
     assert "--port 30445 " in out and "127.0.0.1:30445/v1" in out
+    env["QWEN_ARGUMENT_PARSER"] = "legacy"
+    out = subprocess.check_output([SCRIPTS / "run_automationbench_hpc3.sh"], env=env, text=True)
+    assert out.startswith("python -m sglang.launch_server ")
+    assert "--qwen-argument-parser" not in out

@@ -152,6 +152,36 @@ def test_inference_failure_cancels_other_samples_before_returning(monkeypatch):
     assert sorted(cancelled) == [1, 2]
 
 
+def test_group_training_keeps_eval_single_sample_and_does_not_modify_state(monkeypatch):
+    args = SimpleNamespace(group_rm=True, eval_dataset="benchmark", eval_max_concurrent=2)
+    seen = []
+
+    async def generate(received, sample, params, evaluation):
+        assert received is args and received.group_rm and evaluation
+        sample.status, sample.response, sample.reward = Status.COMPLETED, "done", None
+        return sample
+
+    async def grade(received, sample):
+        assert received is args and sample.metadata["eval_protocol"]["samples_per_task"] == 1
+        seen.append(sample.index)
+        return {"score": 1., "graded": 1.}
+
+    install_runtime(monkeypatch, generate)
+    types = sys.modules["slime.utils.types"]
+    types.Sample = type("Sample", (SimpleNamespace,), {"Status": SimpleNamespace(ABORTED="aborted")})
+    rm = ModuleType("slime.rollout.rm_hub")
+    rm.async_rm = grade
+    monkeypatch.setitem(sys.modules, rm.__name__, rm)
+    monkeypatch.setattr("src.eval.backend.build_eval_rows", lambda _: (
+        "benchmark", [([], {}, {"eval_domain": "sales", "eval_name": "benchmark"})] * 3))
+    with pytest.raises(ValueError, match="single-sample"):
+        asyncio.run(eval_rollout._eval_rollout(args, 0, None, True))
+    args.custom_rm_path = "src.rollout.slime.reward.reward"
+    result = asyncio.run(eval_rollout._eval_rollout(args, 0, None, True))
+    assert args.group_rm and sorted(seen) == [0, 1, 2]
+    assert result.data["benchmark"]["rewards"] == [1.] * 3
+
+
 def test_simple_diagnostic_domain_does_not_change_official_public_score():
     samples = [result(0, score=1.0), result(1, score=0.0, domain="simple")]
     samples[1].metadata["eval_scored"] = False

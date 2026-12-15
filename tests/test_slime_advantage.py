@@ -329,3 +329,67 @@ def test_repetition_policy_gradient_lowers_only_repeated_call_probability(gae):
     ((loss * mask).sum() / mask.sum()).backward()
     assert torch.all(logits.grad[4:, 0] > 0)
     assert torch.all(logits.grad[:4] == 0)
+
+
+@pytest.mark.parametrize("task", [-.8, 0., .8])
+@pytest.mark.parametrize("cp", [1, 4])
+def test_step_tilt_is_bounded_positive_only_and_cp_local(gae, task, cp):
+    module, _, rank, _ = gae
+    rank.size = cp
+    mask = torch.tensor([1, 1, 1, 0, 0, 1, 1, 1, 1, 1, 1])
+    expected = torch.full((11,), task)
+    expected[1:3] += .02 * 9 / 2 * abs(task)
+    assert (expected * mask).sum() == pytest.approx(float((task + .02 * abs(task)) * mask.sum()))
+    for rank.index in range(cp):
+        local = module._cp_local_mask_chunks([expected], [19], [11], cp, torch.device("cpu"))[0]
+        data = {"rewards": [task], "kl": [torch.zeros_like(local)], "total_lengths": [19],
+                "response_lengths": [11], "loss_masks": [mask],
+                "metadata": [{"step_credit_spans": [(1, 3, 1.)]}]}
+        module.compute_advantages(_format_args(reward_format_penalty_per_call=0, reward_step_mode="apply",
+                                               rewards_normalization=True), data)
+        torch.testing.assert_close(data["advantages"][0], local)
+        torch.testing.assert_close(data["returns"][0], torch.full_like(local, task))
+
+
+@pytest.mark.parametrize("mode", ["off", "shadow", "apply"])
+def test_step_signal_preserves_penalties_and_masked_context_in_policy_loss(gae, mode):
+    module, ppo, _, _ = gae
+    mask = torch.tensor([1, 1, 0, 0, 1, 1, 1])
+    meta = {"malformed_tool_call_spans": [], "repetition_tool_call_spans": [(6, 7)],
+            "step_credit_spans": [(4, 6, .5)]}
+    data = {"rewards": [.8], "kl": [torch.zeros(7)], "total_lengths": [10],
+            "response_lengths": [7], "loss_masks": [mask], "metadata": [meta]}
+    module.compute_advantages(_repetition_args(reward_step_mode=mode, rewards_normalization=True), data)
+    logits = torch.zeros(7, 8, requires_grad=True)
+    logp = logits.log_softmax(-1)[:, 0]
+    loss, _ = ppo.compute_policy_loss(logp.detach()-logp, data["advantages"][0], .2, .2)
+    ((loss * mask).sum() / mask.sum()).backward()
+    assert all(logits.grad[2:4, 0] == 0)
+    assert logits.grad[6, 0] > 0
+    if mode == "apply":
+        assert logits.grad[4, 0] < logits.grad[0, 0] < 0
+    else:
+        assert logits.grad[4, 0] == logits.grad[0, 0]
+    torch.testing.assert_close(data["returns"][0], torch.full((7,), .8))
+
+
+def test_step_tilt_counts_long_bf16_masks_exactly_and_preserves_small_adjustment(gae):
+    module, _, _, _ = gae
+    n = 16385
+    data = {"rewards": [1.], "kl": [torch.zeros(n, dtype=torch.bfloat16)], "total_lengths": [n + 5],
+            "response_lengths": [n], "loss_masks": [torch.ones(n, dtype=torch.int8)],
+            "metadata": [{"step_credit_spans": [(0, n, .05)]}]}
+    module.compute_advantages(_format_args(reward_format_penalty_per_call=0, reward_step_mode="apply",
+                                           rewards_normalization=True), data)
+    torch.testing.assert_close(data["advantages"][0], torch.full((n,), 1.001))
+    torch.testing.assert_close(data["returns"][0], torch.ones(n, dtype=torch.bfloat16))
+
+
+def test_step_metadata_rejects_observation_or_rejected_call_overlap(gae):
+    module, _, _, _ = gae
+    for start in (1, 2):
+        meta = {"malformed_tool_call_spans": [(2, 3)], "step_credit_spans": [(0, 1, .25), (start, start+1, .25)]}
+        data = {"rewards": [.4], "kl": [torch.zeros(4)], "total_lengths": [6],
+                "response_lengths": [4], "loss_masks": [torch.tensor([1, 0, 1, 1])], "metadata": [meta]}
+        with pytest.raises(ValueError, match="Step spans"):
+            module.compute_advantages(_format_args(reward_step_mode="apply", rewards_normalization=True), data)

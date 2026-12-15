@@ -222,7 +222,7 @@ def test_registry_only_and_frozen_ast_coverage_metadata(bundle):
 def test_canonical_registry_role_maps_match_documented_library_counts():
     report = build_report(environment_config=ROOT / "configs/environment_config.json",
                           ecosystem_config=ROOT / "configs/ecosystem_config.json")
-    assert [report["registry"][key]["value"] for key in ("environments", "ecosystems", "unique_members", "standalone")] == [282, 48, 282, 0]
+    assert [report["registry"][key]["value"] for key in ("environments", "ecosystems", "unique_members", "standalone")] == [335, 59, 335, 0]
     assert not report["input_issues"]
 
 

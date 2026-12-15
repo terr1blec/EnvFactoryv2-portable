@@ -11,6 +11,7 @@ from src.gen.task_family import (
     discover_perturbation_candidates,
     freeze_world,
     plan_contrastive_family,
+    readonly_slot,
 )
 from src.rewards.answer_delivery import contract_from_bindings, evaluate_delivery, field_type
 from src.rewards.grade_runtime import compile_grade_fcn
@@ -69,6 +70,41 @@ def test_world_scanner_and_plan_contrastive_family():
     assert len(trio) == 3
     assert trio[0].work_primitives == ["W2_single_boundary_mutation"]
     assert trio[2].perturbation_operator == "M7_delivery_mode_shift"
+
+
+@pytest.mark.parametrize("cap", [2, 3, 4, 5])
+def test_m7_quota_keeps_a_paired_execution_without_allocating_more_slots(cap):
+    state = {"Office": {"orders": {"PO-100": {
+        "status": "APPROVED", "amount": 450, "due_date": "2026-06-15", "notes": "ok",
+    }}}, "Records": {}}
+    base = freeze_world(state, list(state), clock="2026-06-01T09:00:00Z")
+    plan = plan_contrastive_family(base, "Process PO-100", max_variants=cap)
+    assert plan_contrastive_family(base, "Process PO-100", max_variants=cap, readonly_world_pct=0) == plan
+    selected = plan_contrastive_family(base, "Process PO-100", max_variants=cap, readonly_world_pct=100)
+    assert len(selected) == len(plan)
+    assert selected[0] == plan[0]
+    assert sum(s.expected_action_mode == "readonly_reply" for s in selected) == 1
+    slot = readonly_slot(base.state_sha256, cap, 100)
+    if not any(s.expected_action_mode == "readonly_reply" for s in plan):
+        assert selected[slot].expected_action_mode == "readonly_reply"
+        assert all(x == y for i, (x, y) in enumerate(zip(plan, selected)) if i != slot)
+    family = build_contrastive_family(base, selected)
+    audit, = [v for v in family.variants if v.expected_action_mode == "readonly_reply"]
+    assert audit.variant_world.state_sha256 == family.variants[0].variant_world.state_sha256
+
+
+def test_readonly_hash_sample_is_nested_and_never_duplicates_a_fallback():
+    low = {i for i in range(100) if readonly_slot(str(i), 3, 20)}
+    high = {i for i in range(100) if readonly_slot(str(i), 3, 50)}
+    assert low and low < high < set(range(100))
+    base = freeze_world({"Office": {}}, ["Office"])
+    plan = plan_contrastive_family(base, "Audit", readonly_world_pct=100)
+    assert [s.expected_action_mode for s in plan] == ["mutate", "readonly_reply"]
+    with pytest.raises(ValueError, match="0..100"):
+        plan_contrastive_family(base, "Audit", readonly_world_pct=101)
+    with pytest.raises(ValueError, match="operator"):
+        plan_contrastive_family(base, "Audit", readonly_world_pct=25,
+                                preferred_operators=["M7_delivery_mode_shift"])
 
 
 def test_g1_answer_delivery_number_units_and_reason_with_negation():

@@ -16,6 +16,8 @@ import math
 from collections import Counter
 from pathlib import Path
 
+from src.rollout.slime.step_feedback import step_settings
+
 logger = logging.getLogger(__name__)
 
 _FROZEN = {
@@ -23,7 +25,7 @@ _FROZEN = {
     "rollout_batch_size", "n_samples_per_prompt", "global_batch_size",
     "num_steps_per_rollout", "advantage_estimator", "rewards_normalization",
     "grpo_std_normalization", "reward_key", "custom_reward_post_process_path",
-    "custom_rm_path", "custom_generate_function_path", "rollout_temperature",
+    "custom_rm_path", "group_rm", "custom_generate_function_path", "rollout_temperature",
     "rollout_top_p", "rollout_top_k", "rollout_max_context_len",
     "rollout_max_prompt_len", "rollout_max_response_len", "tool_format",
     "max_interaction_turns", "max_tool_response_length", "truncate_side",
@@ -79,6 +81,14 @@ def _validate_configuration(args, launch, journal):
     frozen = _FROZEN | {name for name in configuration if name.startswith("reward_")}
     changed = [name for name in sorted(frozen & configuration.keys())
                if getattr(args, name, None) != configuration[name]]
+    if getattr(args, "group_rm", False) and "group_rm" not in configuration:
+        changed.append("group_rm")
+    if step_settings(args)[0] != "off":
+        # Pre-credit archives have no trusted action/evidence alignment.
+        changed.extend(sorted({"reward_step_mode", "reward_step_weight",
+                               "reward_step_link_share"} - configuration.keys()))
+        if getattr(args, "reward_step_prerequisite_share", 0) and "reward_step_prerequisite_share" not in configuration:
+            changed.append("reward_step_prerequisite_share")
     if changed:
         raise ValueError("First-batch replay configuration differs: " + ", ".join(changed))
     boundary = journal["resume_configuration"]
@@ -126,6 +136,10 @@ def _validate_conversion(args, samples, converted):
             raise ValueError(f"First-batch converted {key} differs")
     if converted.get("sample_indices") != [sample.index for sample in samples]:
         raise ValueError("First-batch converted sample indices differ")
+    if step_settings(args)[0] == "apply":
+        expected = [getattr(sample, "train_metadata", None) for sample in samples]
+        if not all(isinstance(meta, dict) for meta in expected) or converted.get("metadata") != expected:
+            raise ValueError("First-batch converted step metadata differs")
     for key in ("tokens", "loss_masks"):
         if len(converted.get(key, [])) != len(samples):
             raise ValueError(f"First-batch converted {key} count differs")

@@ -11,6 +11,8 @@ from functools import lru_cache
 
 from pydantic import BaseModel
 
+from src.utils.qwen_tool_serialization import decode_argument, loads_strict, schema_type
+
 logger = logging.getLogger(__name__)
 logger.setLevel(os.getenv("LOGGING_LEVEL", "INFO"))
 
@@ -599,21 +601,7 @@ class Qwen35ToolParser(ToolParser):
                 types[name] = {k: Qwen35ToolParser._schema_type(v) for k, v in props.items()}
         return types
 
-    @staticmethod
-    def _schema_type(schema: dict):
-        """A property's ``type``, or its ``anyOf``/``oneOf`` member types as a union.
-
-        Pydantic renders ``Optional[str]`` as ``anyOf: [{type: string}, {type: null}]``
-        with no top-level ``type``; without this the value would be JSON-decoded.
-        """
-        if schema.get("type") is not None:
-            return schema["type"]
-        members = schema.get("anyOf") or schema.get("oneOf") or []
-        types = []
-        for member in members:
-            member_type = member.get("type") if isinstance(member, dict) else None
-            types.extend(member_type if isinstance(member_type, list) else [member_type] if member_type else [])
-        return types or None
+    _schema_type = staticmethod(schema_type)
 
     @staticmethod
     def _strip_newlines(value: str) -> str:
@@ -628,40 +616,21 @@ class Qwen35ToolParser(ToolParser):
 
     @staticmethod
     def _coerce(value: str, schema_type, *, strict_json_tokens: bool = True):
-        """Convert a raw string value to its schema type.
-
-        The XML format is untyped on the wire (int 5 and str "5" look identical),
-        so the tool schema is needed to decode correctly. Without a schema, fall
-        back to best-effort JSON parsing (keeps genuine strings as strings).
-
-        Qwen scalar tokens are case-sensitive: only ``null`` can denote ``None``.
-        A non-nullable string schema preserves that token as raw text; an explicit
-        null union member takes priority. Only ``true``/``false`` denote booleans.
-        Invalid bare Python tokens stay raw even when a nullable schema or the
-        literal fallback would otherwise rescue them. JSON whitespace may surround
-        these tokens.
-        GLM opts out to retain its existing case-insensitive scalar coercion.
-
-        A JSON-Schema union coerces as the first non-null member whose coercion
-        sticks. Compound Python literals remain a compatibility fallback, not
-        a guarantee that all parameter values follow strict JSON syntax.
-        """
-        token = value.strip(" \t\r\n")
+        """Qwen uses JSON scalars. GLM retains its legacy literal coercion."""
         if strict_json_tokens:
-            if token == "null":
-                members = schema_type if isinstance(schema_type, (list, tuple)) else (schema_type,)
-                types = {str(member or "").strip().lower() for member in members}
-                if "null" not in types and types.intersection(_STRING_SCHEMA_TYPES):
+            if schema_type is None:
+                try:
+                    return loads_strict(value)
+                except (ValueError, RecursionError):
                     return value
-                return None
-            if token == "None" or (token.lower() in ("null", "true", "false") and token != token.lower()):
-                return value
-        elif value.lower() == "null":
+            types = list(schema_type) if isinstance(schema_type, (list, tuple)) else [schema_type]
+            return decode_argument(value, {"type": types})
+        if value.lower() == "null":
             return None
         if isinstance(schema_type, (list, tuple)):
             members = [s for s in schema_type if str(s).lower() != "null"]
             for member in members:
-                coerced = Qwen35ToolParser._coerce(value, member, strict_json_tokens=strict_json_tokens)
+                coerced = Qwen35ToolParser._coerce(value, member, strict_json_tokens=False)
                 is_string_member = str(member or "").strip().lower() in _STRING_SCHEMA_TYPES
                 if is_string_member or not isinstance(coerced, str):
                     return coerced

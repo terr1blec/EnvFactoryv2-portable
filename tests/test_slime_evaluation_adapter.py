@@ -1290,3 +1290,122 @@ def test_role_delimited_observations_preserve_generated_tensors(adapter, content
     assert sample.rollout_log_probs == [-0.125] + [0.0] * len(suffix)
     # The no-history fallback must also omit the system/user probe bytes.
     assert adapter._render_new_messages(tokenizer, [], observations, [], tokenizer.eos_token) == suffix
+
+
+@pytest.mark.parametrize("mode, error", [
+    ("off", None), ("shadow", None), ("apply", None), ("apply", "snapshot_error"),
+    ("apply", "call_alignment"), ("apply", "timeout"), ("apply", "final_alignment"),
+    ("apply", "readonly_effect"), ("apply", "sibling"), ("apply", "evidence_mismatch"),
+    ("shadow", "unbound_grade"), ("shadow", "prerequisite"), ("apply", "prerequisite"),
+])
+def test_step_feedback_from_real_batch_to_worker_without_mutating_terminal_reward(adapter, monkeypatch, mode, error):
+    import subprocess
+    from src.rewards import step_credit
+
+    class SnapshotManager(Manager):
+        def get_config(self, cid):
+            if error == "snapshot_error":
+                raise ValueError("unavailable")
+            return copy.deepcopy(self.clients[cid])
+
+        def filter_tools(self, *args, **kwargs):
+            return [{"type": "function", "function": {"name": name, "parameters": {
+                "type": "object", "properties": {"amount": {"type": "integer"}, "draft": {"type": "string"}}}}}
+                    for name in ("test_add", "test_scratch")]
+
+        def call_tool(self, cid, name, arguments):
+            if name == "test_scratch":
+                self.clients[cid]["scratch"] = arguments["amount"]
+                if error == "prerequisite":
+                    self.clients[cid]["draft"] = "DRAFT-001"
+                    return '{"draft":"DRAFT-001"}'
+                return "scratch"
+            return super().call_tool(cid, name, arguments)
+
+    manager = SnapshotManager()
+    operations = [("add", 1), ("add", 2)] if error == "sibling" else [("scratch", 1), ("add", 3)]
+    functions = [f"<function=test_{name}><parameter=amount>{n}</parameter></function>" for name, n in operations]
+    closing = "done<think>hidden" if error == "final_alignment" else "<think>hidden</think>done<eos>"
+    outputs = iter(["<think>scratch</think><tool_call>" + "".join(functions) + "</tool_call>", closing])
+    if error == "prerequisite":
+        functions[1] = functions[1].replace("</function>", "<parameter=draft>DRAFT-001</parameter></function>")
+        outputs = iter([f"<think>step</think><tool_call>{fn}</tool_call>" for fn in functions] + [closing])
+
+    async def post(*args, **kwargs):
+        text = next(outputs)
+        return {"text": text, "meta_info": {"finish_reason": {"type": "stop"},
+                "output_token_logprobs": [(-.1, ord(c), None) for c in text]}}
+
+    monkeypatch.setattr(adapter, "get_snapshot_tool_manager", lambda envs: manager)
+    monkeypatch.setattr(adapter, "post", post)
+    if error == "call_alignment":
+        monkeypatch.setattr(adapter, "locate_tool_call_token_spans", lambda *unused: [])
+    if error == "timeout":
+        def timeout(payload, *, deadline):
+            assert deadline > 0
+            raise subprocess.TimeoutExpired("grader", 1)
+
+        monkeypatch.setattr(step_credit, "in_worker", timeout)
+    md = dict(row(), _step_trace="fake", step_credit={"status": "fake"})
+    if error == "readonly_effect":
+        md["expected_action_mode"] = "readonly_reply"
+    md["grade_fcn"] = '''CONSTRAINTS=[]
+SUBGOALS=[{"id":"value","description":"Increment value"}]
+def evaluate(trajectory, initial_state, final_state):
+    return {"constraints":[],"subgoals":[{"id":"value","passed":final_state["Test"]["value"]==3,"evidence":{}}]}
+'''
+    settings = args(False)
+    settings.reward_step_mode = mode
+    if error == "prerequisite":
+        settings.reward_step_prerequisite_share = .10
+    settings.advantage_estimator = "grpo"
+    settings.rewards_normalization = True
+    settings.rollout_max_response_len = 1024
+    sample = asyncio.run(adapter.generate(settings, Sample(md), {}))
+    assert not sample.remove_sample and sample.status is Sample.Status.COMPLETED and not manager.clients
+    assert "_step_trace" not in sample.metadata and "step_credit" not in sample.metadata
+    if mode != "off" and not error:
+        assert [sample.response[a:b] for a, b in sample._step_trace.spans] == [*functions, "done"]
+    spec = importlib.util.spec_from_file_location("step_reward", ROOT / "src/rollout/slime/reward.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    if error in ("evidence_mismatch", "unbound_grade"):
+        grade = module.compute_tool_reward_fcn
+
+        def drift(*args, **kwargs):
+            result = grade(*args, **kwargs)
+            assert len(result["grade_report_sha256"]) == 64
+            result["grade_report_sha256"] = None if error == "unbound_grade" else "0" * 64
+            return result
+
+        monkeypatch.setattr(module, "compute_tool_reward_fcn", drift)
+    outcome = asyncio.run(module.reward(settings, sample))
+    assert not hasattr(sample, "_step_trace") and not sample.remove_sample
+    assert "grade_report_sha256" not in outcome
+    assert outcome["score"] == pytest.approx(1.3) and outcome["success"] == 1
+    if mode == "off":
+        assert "step_credit" not in sample.metadata
+    elif error == "prerequisite":
+        detail = sample.metadata["step_credit"]
+        assert detail["status"] == "ok" and detail["prerequisite_writes"] == 1
+        assert detail["prerequisite_gain"] == pytest.approx(.1)
+        if mode == "apply":
+            spans = sample.train_metadata["step_credit_spans"]
+            assert [sample.response[a:b] for a, b, _ in spans] == functions
+            assert [gain for a, b, gain in spans] == pytest.approx([.1, .9])
+        else:
+            assert "step_credit_spans" not in sample.train_metadata
+        return
+    elif error == "sibling":
+        assert sample.metadata["step_credit"]["status"] == "ok"
+        assert sample.metadata["step_credit"]["protected_writes"] == 1
+        assert sample.metadata["step_credit"]["active"]
+    else:
+        assert sample.metadata["step_credit"]["status"] == (error or "ok")
+    if mode == "apply" and error in (None, "sibling"):
+        spans = sample.train_metadata["step_credit_spans"]
+        assert [sample.response[a:b] for a, b, _ in spans] == functions[1:]
+        assert [gain for a, b, gain in spans] == [1]
+        assert all(all(sample.loss_mask[a:b]) for a, b, _ in spans)
+    else:
+        assert "step_credit_spans" not in sample.train_metadata

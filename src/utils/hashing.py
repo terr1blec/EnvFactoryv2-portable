@@ -1,6 +1,12 @@
 """Digests recorded in task folders; the canonical JSON form must never change."""
 import hashlib
 import json
+from pathlib import Path
+
+
+def sha256_file(path: Path) -> str:
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
 def sha256_text(value: str) -> str:

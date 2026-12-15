@@ -23,7 +23,22 @@ export RAYON_NUM_THREADS=${RAYON_NUM_THREADS:-1}
 export TOKIO_WORKER_THREADS=${TOKIO_WORKER_THREADS:-1}
 export TOKENIZERS_PARALLELISM=${TOKENIZERS_PARALLELISM:-false}
 
-server=(python -m sglang.launch_server --model-path "$MODEL_PATH" --served-model-name "$SERVED_MODEL_NAME"
+export QWEN_ARGUMENT_PARSER=${QWEN_ARGUMENT_PARSER:-schema-v1}
+case $QWEN_ARGUMENT_PARSER in
+    schema-v1|schema-v2) server=(python "$PROJECT_DIR/scripts/eval/launch_qwen_sglang.py")
+               parser_args=(--qwen-argument-parser "$QWEN_ARGUMENT_PARSER") ;;
+    legacy) server=(python -m sglang.launch_server); parser_args=() ;;
+    *) echo "Expected QWEN_ARGUMENT_PARSER=schema-v1, schema-v2 or legacy" >&2; exit 2 ;;
+esac
+unset QWEN_DECODE_COUNTS_PATH
+case ${QWEN_DECODE_AUDIT:-0} in
+    0) ;;
+    1) [[ $QWEN_ARGUMENT_PARSER != legacy ]] || { echo "Decode counters require a schema launcher" >&2; exit 2; }
+       export QWEN_DECODE_COUNTS_PATH="$RUN_DIR/decode-counts.jsonl"
+       parser_args+=(--decode-audit) ;;
+    *) echo "Expected QWEN_DECODE_AUDIT=0 or 1" >&2; exit 2 ;;
+esac
+server+=(--model-path "$MODEL_PATH" --served-model-name "$SERVED_MODEL_NAME"
     --host 127.0.0.1 --port "$PORT" --dtype bfloat16 --tp-size "${TP_SIZE:-1}" --dp-size "${DP_SIZE:-1}"
     --context-length "$CONTEXT_LENGTH" --mem-fraction-static "${MEM_FRACTION_STATIC:-0.85}"
     --tool-call-parser qwen3_coder --reasoning-parser qwen3 --trust-remote-code)
@@ -31,7 +46,7 @@ evaluation=(python "$PROJECT_DIR/scripts/eval/run_automationbench_sglang.py"
     --automationbench-root "$AUTOMATIONBENCH_ROOT" --eval-python "$TOOLAGENT_EVAL_PYTHON"
     --model-path "$MODEL_PATH" --model "$SERVED_MODEL_NAME" --base-url "http://127.0.0.1:$PORT/v1"
     --run-dir "$RUN_DIR" --context-limit "$CONTEXT_LENGTH" --concurrency "${CONCURRENCY:-16}"
-    --max-tasks "${MAX_TASKS:-0}")
+    --max-tasks "${MAX_TASKS:-0}" "${parser_args[@]}")
 
 print_cmd() { printf '%q ' "$@"; printf '\n'; }
 print_cmd "${server[@]}"

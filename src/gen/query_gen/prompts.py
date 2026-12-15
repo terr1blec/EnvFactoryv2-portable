@@ -909,7 +909,9 @@ remove input or relax the active tools, permissions, or typed-answer delivery co
   exploration.
 - Exploration calls are disposable. The host executes tool_calls afresh from the frozen opening,
   so carry over every argument that made an exploratory call succeed. Every reference call must
-  succeed; probe refusals during exploration, never in tool_calls.
+  succeed and match the public schema after resolving $from, including nested types. Required
+  nullable keys must be present (use null where allowed); Python accepting a different shape
+  does not make it a valid demonstration. Probe refusals during exploration, never in tool_calls.
 - Honor temporal language in the request across every externally visible action; a staged or
   draft action does not itself count as that action.
 - evidence contains exactly every Design check ID. task_description quotes task.request apart

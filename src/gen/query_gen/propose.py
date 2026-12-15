@@ -672,6 +672,9 @@ def _require_disposed_choices(
                 exec_meta.pop("mutated_steps", None)
                 exec_meta.pop("mutated_envs", None)
                 exec_meta.pop("readonly_checked", None)
+    from src.tools.argument_schema import reference_schema_error
+    if reference is None and (issue := reference_schema_error(attempt.trajectory, getattr(context, "assistant_tools", ()))):
+        raise ModelOutputValidationError(issue)
     auto_diff = bool(getattr(gen.config, "enable_auto_diff_binding", False))
     draft = None
     if auto_diff and task is not None and getattr(task, "spec", None) is not None:

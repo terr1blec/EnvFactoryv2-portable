@@ -17,12 +17,15 @@ from tempfile import TemporaryFile
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from scripts.sft import build_teacher_sft as sft
+from src.data.sft_contract import mask_history
+
 
 def parser():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--input", required=True, type=Path)
     p.add_argument("--out-dir", required=True, type=Path)
-    p.add_argument("--null-policy", choices=sft.NULL_POLICIES, default="strip-optional")
+    p.add_argument("--null-policy", choices=sft.NULL_POLICIES, default="keep",
+                   help=sft.NULL_POLICY_HELP)
     for positive, negative, dest in [
         ("drop-reference", "keep-reference", "drop_reference"),
         ("require-think", "allow-no-think", "require_think"),
@@ -131,7 +134,7 @@ def clean_tool_turns(messages, *, strip_tool_turn_text: bool, mask_all_error_tur
 
 
 def decode_row(line):
-    row = json.loads(line)
+    row = sft.loads_strict(line)
     if not isinstance(row, dict):
         raise ValueError("expected object")
     msgs = row.get("messages")
@@ -139,7 +142,7 @@ def decode_row(line):
                                             and isinstance(m.get("content"), str) for m in msgs):
         raise ValueError("expected Swift text messages")
     raw = row.get("tools", [])
-    tools = json.loads(raw) if isinstance(raw, str) else raw
+    tools = sft.loads_strict(raw) if isinstance(raw, str) else raw
     if not isinstance(tools, list):
         raise ValueError("expected list of tools")
     schemas = {}
@@ -194,6 +197,8 @@ def clean(args):
             if split is not None and isinstance(reward, (float, int)):
                 bucket = "hard" if reward < 0.2 else "easy" if reward > 0.8 else None
             msgs = row["messages"]
+            if args.batch_mask == "upstream":
+                mask_history(msgs)
             life, phase = md.get("lifecycle_id"), md.get("phase")
             group = (str(life), str(phase)) if life is not None and phase is not None else None
             if group is not None:
@@ -204,12 +209,17 @@ def clean(args):
                 for m in msgs if m["role"] == "assistant"
                 for pat in sft.LEAK_PATTERNS
             )
-            strip_nullable = args.null_policy == "strip-nullable"
-            raw_nulls = sft.apply_null_policy(msgs, schemas, "keep") if strip_nullable else None
+            strip_all = args.null_policy == "strip-all-nullable"
+            raw_nulls = sft.apply_null_policy(msgs, schemas, "keep") if strip_all else None
             metrics = sft.apply_null_policy(msgs, schemas, args.null_policy)
             errors, calls, paired, supervised_errors = pair_errors(msgs, args.error_policy == "mask")
             metrics.update(clean_tool_turns(msgs, strip_tool_turn_text=args.strip_tool_turn_text,
                                             mask_all_error_turn_think=args.mask_all_error_turn_think))
+            if paired and args.batch_mask == "upstream" and args.mask_all_error_turn_think:
+                try:
+                    metrics.update(sft.mask_call_batches(msgs))
+                except (TypeError, ValueError):
+                    paired = False
             metrics["masked_long_thinks"] = sft.mask_long_thinks(msgs, args.mask_long_think_chars)
             metrics.update(dict(meta_gaming_rows=int(raw_meta), max_think_gt12k_rows=int(raw_longest > 12000),
                                 error_calls=errors, supervised_error_calls=supervised_errors,
@@ -220,7 +230,8 @@ def clean(args):
             metrics["meta_gaming_rows"] = int(meta)
             metrics["max_think_gt12k_rows"] = int(longest > 12000)
             metrics["no_think_rows"] = int(not blocks)
-            audit = sft.audit_swift_row(str(lineno), msgs, schemas, allow_omitted_nullable_required=strip_nullable)
+            audit = sft.audit_swift_row(str(lineno), msgs, schemas,
+                                        allow_omitted_nullable_required=args.null_policy == "strip-all-nullable")
             reason = next((label for condition, label in [
                 (args.drop_reference and metrics["reference_rows"], "reference"),
                 (args.require_think and not blocks, "missing_think"),
@@ -242,10 +253,15 @@ def clean(args):
             if length > args.max_length - margin:
                 drops["length"] += 1
                 continue
-            data = json.dumps(row, ensure_ascii=False).encode() + b"\n"
-            rank = (metrics["required_nulls"], meta, errors, longest, calls, length, hashlib.sha256(data).digest())
+            if audit["passed"]:
+                row.setdefault("metadata", {}).update(
+                    **sft.phase_behavior(msgs), token_length=length, tokenizer_mode=mode,
+                    sft_tool_serialization={"policy": "json-literals-v1", "backend": "ms-swift-native"},
+                )
+            data = json.dumps(row, ensure_ascii=False, allow_nan=False).encode() + b"\n"
+            rank = (meta, errors, longest, calls, length, hashlib.sha256(data).digest())
             metrics["optional_nulls"] -= metrics["optional_nulls_stripped"]
-            if args.error_policy == "mask":
+            if args.error_policy == "mask" or (args.batch_mask == "upstream" and args.mask_all_error_turn_think):
                 metrics["supervised_error_calls"] = 0
                 supervised = sft.apply_null_policy(msgs, schemas, "keep")
                 for key in ("supervised_optional_nulls", "supervised_required_nulls"):

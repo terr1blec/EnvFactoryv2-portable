@@ -103,3 +103,59 @@ def is_tool_error(result: Any) -> bool:
             for issue in issues
         )
     )
+
+
+MALFORMED_PREFIXES = (
+    "Unknown function ",
+    "Invalid JSON in arguments",
+    "Error calling ",
+)
+
+
+def is_malformed_tool_response(result: Any) -> bool:
+    """True when the tool harness rejected a tool call due to unknown name / bad JSON / harness error."""
+    if isinstance(result, str):
+        return result.startswith(MALFORMED_PREFIXES)
+    return False
+
+
+def _failed_record(fields: dict) -> bool:
+    """A returned job/export can itself have failed even though the call worked."""
+    # Stay conservative on ambiguous payloads. A request ID or error timestamp
+    # alone is not evidence of a business object.
+    if any(value and (key in {"code", "message", "detail", "fault", "retryable", "status_code"}
+                      or key.startswith("error")) for key, value in fields.items()):
+        return False
+    has_identity = any(value and (key in {"id", "reference"} or key.endswith(("_reference", "_id")))
+                       and key.replace("_", "") not in _TRACE_IDS for key, value in fields.items())
+    return bool(has_identity and any(fields.get(k) for k in ("created_at", "requested_at", "started_at"))
+                and any(fields.get(k) for k in ("updated_at", "ended_at", "completed_at")))
+
+
+def is_error_tool_response(result: Any) -> bool:
+    """True when a tool response represents a harness or runtime tool error."""
+    if is_malformed_tool_response(result) or is_tool_error(result):
+        return True
+    parsed = result
+    if isinstance(result, str):
+        s = result.strip()
+        if s.startswith("Error:") or s.startswith("ERROR:"):
+            return True
+        try:
+            parsed = json.loads(s)
+        except (TypeError, ValueError):
+            return False
+    if isinstance(parsed, dict):
+        if parsed.get("ok") is False or parsed.get("success") is False:
+            return True
+        status = str(parsed.get("status", "")).strip().lower()
+        if status in {"error", "failure"}:
+            return True
+        if status == "failed" and not _failed_record({str(k).lower(): v for k, v in parsed.items()}):
+            return True
+        err_val = parsed.get("error")
+        if err_val not in (None, "", False):
+            return True
+        if isinstance(parsed.get("result"), str) and parsed["result"].startswith((*MALFORMED_PREFIXES, "Error:", "ERROR:")):
+            return True
+    return False

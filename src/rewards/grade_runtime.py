@@ -14,6 +14,7 @@ from typing import Callable, Dict, Iterator, List, cast
 
 from src.rewards.answer_delivery import evaluate_delivery
 from src.utils.code import get_namespace
+from src.utils.hashing import sha256_json
 from src.utils.trajectory import FINAL_REPLY, final_reply_text, normalize_trajectory
 
 
@@ -97,6 +98,14 @@ class GradeReport:
             **({"collateral": self.collateral} if self.collateral else {}),
             **({"delivery": self.delivery} if self.delivery else {}),
         }
+
+    def evidence_digest(self) -> str | None:
+        """Bind optional per-action credit to the terminal worker's actual evidence."""
+        try:
+            return sha256_json(self.to_dict(), strict=True)
+        except (TypeError, ValueError, OverflowError, RecursionError):
+            # Non-JSON evidence must not turn a valid scalar grade into a failure.
+            return None
 
 
 def _grade_definitions(value: object, label: str) -> List[dict]:
@@ -216,6 +225,32 @@ def _normalize_results(
     return results
 
 
+def assertion_outcomes(item: dict) -> dict:
+    evidence = item.get("evidence")
+    return {
+        k: v["passed"] for k, v in (evidence.items() if isinstance(evidence, dict) else ())
+        if not str(k).startswith("_") and isinstance(v, dict) and isinstance(v.get("passed"), bool)
+    }
+
+
+def progress_units(subgoals: list[dict], delivery: dict, *, shaped: bool) -> tuple[float, ...]:
+    """Pre-gate unit scores in the grader's declared order. Not a terminal reward."""
+    scores = []
+    for item in subgoals:
+        if item["passed"] or not shaped:
+            scores.append(float(item["passed"]))
+            continue
+        outcomes = assertion_outcomes(item).values()
+        # Never grant all assertion credit for an authoritative failure.
+        scores.append(sum(outcomes) / len(outcomes) if outcomes and not all(outcomes) else 0.0)
+    if delivery:
+        evidence = delivery.get("evidence") or {}
+        total = evidence.get("total_rows", 0)
+        scores.append(evidence.get("matched_rows", 0) / total
+                      if shaped and isinstance(total, int) and total > 0 else float(delivery["passed"]))
+    return tuple(scores)
+
+
 @dataclass
 class GradeFCN:
     constraints: List[dict]
@@ -277,30 +312,7 @@ class GradeFCN:
 
             # Dense shaped_reward: hard safety fuse on constraints + collateral; granular progress on subgoals + delivery.
             if constraints_ok and subgoals:
-                shaped_units = 0.0
-                for item in subgoals:
-                    if item["passed"]:
-                        shaped_units += 1.0
-                        continue
-                    ev = item.get("evidence")
-                    assertion_outcomes = [
-                        v["passed"] for k, v in (ev.items() if isinstance(ev, dict) else ())
-                        if not str(k).startswith("_") and isinstance(v, dict) and isinstance(v.get("passed"), bool)
-                    ]
-                    # Only award sub-assertion credit when evidence agrees with a failed conjunctive check
-                    # (at least one sub-assertion is False); never override authoritative item["passed"].
-                    if assertion_outcomes and not all(assertion_outcomes):
-                        shaped_units += sum(assertion_outcomes) / len(assertion_outcomes)
-                    else:
-                        shaped_units += 0.0
-                if delivery:
-                    dev = delivery.get("evidence") or {}
-                    total_rows = dev.get("total_rows", 0)
-                    matched_rows = dev.get("matched_rows", 0)
-                    if isinstance(total_rows, int) and total_rows > 0:
-                        shaped_units += matched_rows / total_rows
-                    else:
-                        shaped_units += 1.0 if delivery["passed"] else 0.0
+                shaped_units = sum(progress_units(subgoals, delivery, shaped=True))
                 shaped_reward = round(shaped_units / units, 6)
             else:
                 shaped_reward = 0.0

@@ -83,6 +83,8 @@ host helpers, not another rule engine; each check is independent of other checks
 Identical inputs must give the same complete reward vector across repeats, other attempts and
 fresh compilation. Pure memoization is allowed, but not dependence on counters, prior inputs,
 cache warmness, wall-clock time or randomness. Bounded replay tests this; repair code, not outcomes.
+The evidence itself must also be reproducible across Python hash seeds. Iterate sets of IDs
+in stable sorted order; never sort ordered payloads, alter wire values or discard duplicate rows.
 
 - Check bindings against the whole request, public facts and untouched-state results before
   implementation and repair. Preservation that passes on the opening cannot demand new work.

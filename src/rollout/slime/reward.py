@@ -3,19 +3,24 @@
 from __future__ import annotations
 
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import inspect
 import logging
 import math
 import os
+import statistics
+import subprocess
+import time
 from typing import Any
 
 from slime.utils.types import Sample
 
 from src.rewards.penalty import calculate_penalty_components
-from src.rewards.tool_reward_fcn import compute_tool_reward_fcn
+from src.rewards.tool_reward_fcn import compute_tool_reward_fcn, get_grade_states
 from src.eval.backend import grade_eval_sample
 from src.utils.parser import to_JSON
-from src.rollout.slime.local_feedback import feedback_budget
+from src.rollout.slime.local_feedback import FEEDBACK_SPANS, feedback_budget
+from src.rollout.slime.step_feedback import evidence_tilt, step_settings, supported_spans
 
 logger = logging.getLogger(__name__)
 logger.setLevel(os.getenv("LOGGING_LEVEL", "INFO"))
@@ -26,6 +31,7 @@ DEFAULT_TRACE_WEIGHT = 0.5
 DEFAULT_STATE_WEIGHT = 0.5
 DEFAULT_SUCCESS_BONUS = 0.3
 DEFAULT_LENGTH_TOLERANCE_RATIO = 0.0
+_STEP_WORKERS = ThreadPoolExecutor(max_workers=4, thread_name_prefix="step-credit")
 
 _ZERO_REWARD = {"score": 0.0, "success": 0.0, "penalty": 0.0, "penalty_length": 0.0, "penalty_format": 0.0,
                 "penalty_repetition": 0.0,
@@ -62,11 +68,92 @@ def _is_eval_sample(sample: Sample) -> bool:
     return isinstance(eval_name, str) and bool(eval_name)
 
 
-async def reward(args, sample: Sample, **kwargs) -> dict:
-    """Grade one rollout; eval samples go to src.eval.backend."""
+async def _credit(sample, trace, info, outcome, shaped, mode, weight, *, flat=False):
+    from src.rewards.grade_runtime import GRADE_TIMEOUT
+    from src.rewards.step_credit import in_worker
+
+    if sample.status is not Sample.Status.COMPLETED:
+        return {"status": "unfinished"}
+    if not outcome["constraints_passed"] or not outcome["collateral_passed"]:
+        return {"status": "hard_gate"}
+    if not outcome["shaped_reward" if shaped else "coarse_reward"]:
+        return {"status": "zero"}
+    if trace is None or trace.error:
+        return {"status": trace.error if trace else "missing_trace"}
+    if info.get("expected_action_mode") == "readonly_reply" and any(trace.updates):
+        return {"status": "readonly_effect"}
+    if not outcome.get("grade_report_sha256"):
+        return {"status": "unbound_grade"}
+    if flat:
+        return {"status": "flat_group"}
+    initial, final = get_grade_states(info)
+    rejected = [s for field in FEEDBACK_SPANS.values() for s in sample.train_metadata.get(field, ())]
+    blocked = [i for i, (a, b) in enumerate(trace.spans)
+               if i in trace.blocked or any(a < y and b > x for x, y in rejected)]
+    payload = dict(
+        code=info["grade_fcn"], initial=initial, final=final, trajectory=info["executed_trajectory"],
+        updates=trace.updates, shaped=shaped, link_context=trace.link_context, blocked=blocked,
+        expected={key: outcome[key] for key in ("coarse_reward", "shaped_reward", "success", "grade_report_sha256")},
+    )
+    submitted = time.monotonic()
+
+    def run():
+        start = time.monotonic()
+        result = in_worker(payload, deadline=submitted + GRADE_TIMEOUT)
+        return result, start - submitted, time.monotonic() - start
+
+    # Cancelling the future alone cannot stop an already running subprocess.
+    # Charge queueing and serialization to the same wall-clock budget.
+    pending = asyncio.get_running_loop().run_in_executor(_STEP_WORKERS, run)
+    result, queue_seconds, worker_seconds = await asyncio.wait_for(pending, timeout=GRADE_TIMEOUT)
+    if result["status"] != "ok":
+        return {"status": result["status"]}
+    spans = supported_spans(trace.spans, result, sample.train_metadata, sample.loss_mask)
+    action_count = sum(sample.loss_mask)
+    tilt = evidence_tilt(spans, sample.response_length, action_count, weight)
+    active = bool(tilt)
+    summary = {k: result[k] for k in ("status", "mass", "read_gain", "direct_read_gain", "final_gain", "initial")}
+    summary.update(row_splits=result.get("row_splits", 0), protected_writes=result.get("protected_writes", 0))
+    summary["link_gain"] = sum(link[2] for link in result["links"])
+    prerequisites = result.get("prerequisites", ())
+    summary["prerequisite_gain"] = sum(amount for _, _, amount in prerequisites)
+    summary["prerequisite_writes"] = len({source for source, _, _ in prerequisites})
+    relative_l1 = sum((b - a) * v for a, b, v in tilt) / max(1, action_count)
+    summary.update(supported_mass=sum(g for _, _, g in spans), active=active, decisions=len(spans),
+                   relative_l1=relative_l1, queue_seconds=queue_seconds, worker_seconds=worker_seconds)
+    if mode == "apply" and active:
+        sample.train_metadata["step_credit_spans"] = spans
+    return summary
+
+
+async def _attach_credit(sample, *inputs, flat=False):
+    started = time.monotonic()
+    try:
+        summary = await _credit(sample, *inputs, flat=flat)
+    except (asyncio.TimeoutError, subprocess.TimeoutExpired):
+        summary = {"status": "timeout"}
+    except Exception as exc:
+        logger.warning("Step feedback skipped for sample %s: %s", sample.index, type(exc).__name__)
+        summary = {"status": "worker_error"}
+    sample.metadata["step_credit"] = dict(summary, seconds=time.monotonic() - started)
+
+
+async def reward(args, sample: Sample | list[Sample], **kwargs) -> dict | list[dict]:
+    """Slime passes a list to the same hook under --group-rm."""
+    if isinstance(sample, list) and getattr(args, "group_rm", False):
+        return await batched_reward(args, sample, **kwargs)
+    return await _reward(args, sample, None, **kwargs)
+
+
+async def _reward(args, sample, pending, **kwargs):
     if not isinstance(sample, Sample):
         raise TypeError(f"Expected a slime Sample, got {type(sample).__name__}.")
 
+    trace = vars(sample).pop("_step_trace", None)
+    if isinstance(sample.metadata, dict):
+        sample.metadata.pop("step_credit", None)
+    if isinstance(getattr(sample, "train_metadata", None), dict):
+        sample.train_metadata.pop("step_credit_spans", None)
     if _is_eval_sample(sample):
         try:
             # Benchmark simulators/checkers can block; keep the rollout event loop free.
@@ -90,6 +177,7 @@ async def reward(args, sample: Sample, **kwargs) -> dict:
     if not extra_info.get("rollout_state"):
         logger.warning(f"⚠️ Sample {sample.index}: no rollout_state; grading trace only.")
 
+    step_mode, step_weight = step_settings(args)
     reward_kwargs = {
         "tool_format": _cfg(args, "tool_format", DEFAULT_TOOL_FORMAT),
         "trace_weight": float(_cfg(args, "reward_trace_weight", DEFAULT_TRACE_WEIGHT)),
@@ -99,6 +187,7 @@ async def reward(args, sample: Sample, **kwargs) -> dict:
         **kwargs,
         # Slime applies length shaping below; format feedback is local to bad-call tokens.
         "apply_penalty": False,
+        "include_grade_digest": step_mode != "off",
     }
 
     try:
@@ -126,6 +215,16 @@ async def reward(args, sample: Sample, **kwargs) -> dict:
         else:
             sample.metadata["reward_error"] = "The generated grader did not complete successfully."
         return {**_ZERO_REWARD, "grader_error": result.get("grader_error", 0.0)}
+
+    if step_mode != "off" and extra_info.get("grade_fcn"):
+        # Keep a private snapshot of the terminal grade, before scalar penalties
+        # and digest removal. Never put the trace in serialized Sample metadata.
+        inputs = sample, trace, extra_info, dict(result), reward_kwargs["use_shaped_reward"], step_mode, step_weight
+        if pending is None:
+            await _attach_credit(*inputs)
+        else:
+            pending.append(inputs)
+    result.pop("grade_report_sha256", None)
 
     ground_truth = to_JSON(_ground_truth(sample))
     stats = extra_info.get("rollout_stats") or {}
@@ -175,6 +274,39 @@ async def reward(args, sample: Sample, **kwargs) -> dict:
     return result
 
 
+def _can_defer(args, samples):
+    if not getattr(args, "group_rm", False) or step_settings(args)[0] == "off":
+        return False
+    if any(getattr(s, "reward", None) is not None for s in samples):
+        raise ValueError("Step credit cannot regrade retained group rewards without the original traces")
+    return (len(samples) >= 2 and len(samples) == getattr(args, "n_samples_per_prompt", None)
+            and getattr(samples[0], "group_index", None) is not None
+            and all(getattr(s, "group_index", None) == samples[0].group_index and not _is_eval_sample(s)
+                    for s in samples)
+            and getattr(args, "advantage_estimator", None) == "grpo"
+            and getattr(args, "rewards_normalization", False)
+            and not getattr(args, "normalize_advantages", False) and not getattr(args, "use_opd", False)
+            and getattr(args, "reward_key", None) == "score"
+            and getattr(args, "custom_reward_post_process_path", None)
+            == "src.rollout.slime.reward_post_process.post_process_rewards"
+            and getattr(args, "custom_advantage_function_path", None)
+            == "src.rollout.slime.advantage.compute_advantages")
+
+
 async def batched_reward(args, samples: list[Sample], **kwargs) -> list[dict]:
-    """``--group-rm`` variant: grade a whole group concurrently."""
-    return list(await asyncio.gather(*(reward(args, sample, **kwargs) for sample in samples)))
+    """Defer only prefix replay. Grade every outcome and charge all penalties as usual."""
+    if any(not isinstance(s, Sample) for s in samples):
+        raise TypeError("Group reward requires a flat list of slime Samples")
+    if any(getattr(s, "custom_rm_path", None) not in (None, "", getattr(args, "custom_rm_path", None))
+           for s in samples):
+        raise ValueError("Group reward cannot override a sample-specific reward hook")
+    pending = [] if _can_defer(args, samples) else None
+    results = await asyncio.gather(*(_reward(args, s, pending, **kwargs) for s in samples))
+    if pending:
+        # Exactly the same valid set, centering and scalar as post_process_rewards.
+        # A small but nonzero advantage still deserves the ordinary prefix replay.
+        values = [r["score"] for s, r in zip(samples, results, strict=True) if not s.remove_sample]
+        mean = statistics.fmean(values) if values else None
+        flat = bool(values) and all(value == mean for value in values)
+        await asyncio.gather(*(_attach_credit(*inputs, flat=flat) for inputs in pending))
+    return list(results)

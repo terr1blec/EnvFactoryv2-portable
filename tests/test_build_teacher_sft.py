@@ -6,6 +6,7 @@ import json
 import sys
 from collections import Counter
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -118,6 +119,22 @@ def _make_messages(
         **({"reasoning_content": "Verified final balance is zero."} if think else {}),
     })
     return msgs
+
+
+@pytest.mark.parametrize("encode", [json.dumps, lambda value: value])
+def test_failed_business_status_does_not_mask_a_successful_call(encode):
+    from src.utils.trajectory import normalize_trajectory
+
+    job = dict(job_reference="J-1", created_at="2026-01-01", updated_at="2026-01-02",
+               status="failed", outcome_annotation="Inspected")
+    assert not sft.is_error_tool_response(encode(job))
+    [observed] = normalize_trajectory([dict(call_id=0, name="annotate", arguments={}, result=encode(job))])
+    assert observed["ok"]
+    refused = [dict(status="failed"), dict(status="failed", id="tentative"),
+               dict(status="failed", request_id="t-1", created_at="a", updated_at="b"),
+               dict(job, status="error"), dict(job, success=False), dict(job, ok=False),
+               dict(job, error="invalid"), dict(job, message="denied"), dict(job, status_code=403)]
+    assert all(sft.is_error_tool_response(encode(row)) for row in refused)
 
 
 def test_is_error_tool_response_and_counting():
@@ -429,6 +446,347 @@ def test_blocking_gates_for_non_completed_extended_audit_and_length_margin():
     assert res["swift_extended_rows"][0]["metadata"]["rep"] == 2
 
 
+def test_adaptive_cli():
+    parser = sft.build_parser()
+    rollout = ["rollout", "--slime-data", "rows", "--out", "attempts"]
+    defaults = parser.parse_args(rollout)
+    assert not defaults.adaptive_k and defaults.adaptive_stages == (2, 4, 8)
+    assert parser.parse_args(rollout + ["--adaptive-stages", "1, 3,5"]).adaptive_stages == (1, 3, 5)
+    for invalid in ("0,2", "4,2", "2,2", "2,", "one", ""):
+        with pytest.raises(SystemExit):
+            parser.parse_args(rollout + ["--adaptive-stages", invalid])
+    build = ["build-sft", "--slime-data", "rows", "--attempts", "attempts", "--out-dir", "out"]
+    assert parser.parse_args(build).selection_policy == "legacy"
+    assert not parser.parse_args(build + ["--no-reserve-recovery-slot"]).reserve_recovery_slot
+
+
+def test_adaptive_wave_planning_and_resume(tmp_path):
+    rows = [{"id": tid} for tid in ("easy", "medium", "struggling", "hard")]
+    path = tmp_path / "attempts.jsonl"
+
+    def record(tid, rep, success):
+        with path.open("a") as stream:
+            print(json.dumps(dict(task_id=tid, replicate=rep, success=success, reward=int(success),
+                                  collateral_passed=True, termination_reason="completed")), file=stream)
+
+    def wave(i):
+        done, _, reps = sft.load_attempt_progress(path)
+        cutoff = (0, 2, 4)[i]
+        jobs = sft.plan_adaptive_stage_reps(
+            rows, done, {t: len(rs) for t, rs in reps.items()}, stage_idx=i, stages=(2, 4, 8),
+            stage1_passes_by_tid={t: len(rs & {0, 1}) for t, rs in reps.items()},
+            prior_stage_passes_by_tid={t: sum(r < cutoff for r in rs) for t, rs in reps.items()})
+        assert all(rows[idx - 1] == row for idx, row, rep in jobs)
+        return [(row["id"], rep) for _, row, rep in jobs]
+
+    assert wave(0) == [(r["id"], k) for r in rows for k in range(2)]
+    record("easy", 0, True)
+    assert wave(0)[0] == ("easy", 1)
+    record("easy", 1, True)
+    for task in ("medium", "struggling", "hard"):
+        record(task, 0, task != "hard")
+        record(task, 1, False)
+    assert wave(0) == []
+    assert wave(1) == [(r["id"], k) for r in rows[1:] for k in (2, 3)]
+    for rep in (2, 3):
+        for task in ("medium", "struggling", "hard"):
+            record(task, rep, task != "struggling")
+    assert wave(2) == [(r["id"], k) for r in rows[2:] for k in range(4, 8)]
+    record("struggling", 4, True)  # Now has two, but entered this stage with one.
+    record("hard", 4, True)
+    record("hard", 4, True)  # Duplicate checkpoint line is not another clean replicate.
+    assert wave(2) == [(r["id"], k) for r in rows[2:] for k in range(5, 8)]
+    record("hard", 5, True)
+    assert wave(2) == [("struggling", k) for k in range(5, 8)]
+
+
+def test_adaptive_rollout_stops_calls_within_waves_and_resumes(tmp_path, monkeypatch):
+    from src.rewards import grade_runtime
+    from src.tools import tool_manager
+
+    outcomes = {"easy": [1, 1], "medium": [1, 0, 0, 1, 1], "hard": [0, 0, 0, 1, 1, 0, 1, 1]}
+    calls = Counter()
+
+    class Client:
+        def __init__(self, **kwargs):
+            self.chat = SimpleNamespace(completions=self)
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            pass
+
+        async def create(self, *, messages, **kwargs):
+            tid = messages[0]["content"]
+            rep = calls[tid]
+            calls[tid] += 1
+            message = SimpleNamespace(content=str(outcomes[tid][rep]), tool_calls=[])
+            return SimpleNamespace(usage=None, choices=[SimpleNamespace(message=message, finish_reason="stop")])
+
+    def evaluate(trajectory, *args, **kwargs):
+        reward = int(trajectory[-1]["content"])
+        return SimpleNamespace(to_dict=lambda: dict(reward=reward, success=bool(reward)))
+
+    monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(AsyncOpenAI=Client))
+    monkeypatch.setattr(grade_runtime, "compile_grade_fcn", lambda *a, **kw: SimpleNamespace(evaluate=evaluate))
+    monkeypatch.setattr(tool_manager, "get_snapshot_tool_manager",
+                        lambda _: SimpleNamespace(filter_tools=lambda *a, **kw: []))
+    rows = [dict(id=t, prompt=[dict(role="user", content=t)],
+                 metadata=dict(envs={}, initial_state={}, grade_fcn="unused")) for t in outcomes]
+    bundle = tmp_path / "rows"
+    bundle.write_text("\n".join(map(json.dumps, rows)))
+    path = tmp_path / "attempts"
+    args = sft.build_parser().parse_args(["rollout", "--slime-data", str(bundle), "--out", str(path),
+                                          "--adaptive-k", "--adaptive-stages", "3,6,10", "--base-url", "mock"])
+    args.func(args)
+    assert calls == {t: len(reps) for t, reps in outcomes.items()}
+    records = list(map(json.loads, path.read_text().splitlines()))
+    # Restart after the first call in the last wave. Earlier waves have no pending work.
+    path.write_text("".join(json.dumps(r) + "\n" for r in records if r["replicate"] < 7))
+    calls["hard"] -= 1
+    args.func(args)
+    args.func(args)  # Fully completed checkpoint makes no requests.
+    resumed = list(map(json.loads, path.read_text().splitlines()))
+    assert [(r["task_id"], r["replicate"], r["success"]) for r in resumed] == [
+        (r["task_id"], r["replicate"], r["success"]) for r in records]
+    assert calls == {t: len(reps) for t, reps in outcomes.items()}
+
+
+@pytest.fixture
+def frozen_teacher(tmp_path, monkeypatch):
+    """A signed row with a real public argument schema, but no network or model."""
+    from src.rewards import grade_runtime
+    from src.tools import tool_manager
+    from src.utils.hashing import sha256_json, sha256_text
+
+    def task(tid):
+        envs = {"LedgerBooks": {"sha256": "f" * 64}}
+        query, grade = "private prompt " + tid, "grade"
+        hashes = {k: sha256_json(v) for k, v in dict(
+            tools=SAMPLE_TOOLS, opening={}, query=query, opening_time="now",
+            implementations={"LedgerBooks": "f" * 64}, schema_exporter_version=2).items()}
+        digest = sha256_text(tid)
+        md = dict(envs=envs, initial_state={}, grade_fcn=grade, grade_fcn_sha256=sha256_text(grade),
+                  grade_trustworthy=True, schema_exporter_version=2, difficulty={"level": "hard"},
+                  input_identity=dict(version=2, digest=digest, component_hashes=hashes), start_time="now",
+                  qualification=dict(status="qualified", input_sha256=digest, grade_fcn_sha256=sha256_text(grade)))
+        reference = dict(name="LedgerBooks__get_bill", arguments={"bill_id": "private bill"})
+        return dict(id=tid, metadata=md, prompt=[dict(role="user", content=query)], label=dict(ground_truth=[reference]))
+
+    rows = [task(t) for t in ("first", "second", "last")]
+    context = SimpleNamespace(rows=rows, src=tmp_path / "input", log=tmp_path / "attempts",
+                              held=tmp_path / "held", clients=0, calls=[])
+
+    class Client:
+        def __init__(self, **kwargs):
+            context.clients += 1
+            self.chat = SimpleNamespace(completions=self)
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            pass
+
+        async def create(self, *, messages, tools, **kw):
+            assert tools == SAMPLE_TOOLS
+            context.calls.append(messages[-1]["content"])
+            msg = SimpleNamespace(content="ok", tool_calls=[])
+            return SimpleNamespace(usage=None, choices=[SimpleNamespace(message=msg, finish_reason="stop")])
+
+    def run(*flags):
+        context.src.write_text("\n".join(map(json.dumps, rows)))
+        args = sft.build_parser().parse_args(["rollout", "--slime-data", str(context.src), "--out",
+                                              str(context.log), "--base-url", "mock", "--model", "mock", *flags])
+        args.func(args)
+
+    def record(idx, rep):
+        row = rows[idx - 1]
+        return dict(model="mock", task_id=row["id"], row_idx=idx, replicate=rep, messages=row["prompt"],
+                    termination_reason="completed", success=False, collateral_passed=True, reward=0)
+
+    context.run, context.record = run, record
+    result = SimpleNamespace(to_dict=lambda: dict(reward=1.0, success=True))
+    monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(AsyncOpenAI=Client))
+    monkeypatch.setattr(grade_runtime, "compile_grade_fcn", lambda *a, **kw:
+                        SimpleNamespace(evaluate=lambda *a, **kw: result))
+    monkeypatch.setattr(tool_manager, "get_snapshot_tool_manager", lambda _: SimpleNamespace(
+        filter_tools=lambda *a, **kw: copy.deepcopy(SAMPLE_TOOLS)))
+    return context
+
+
+@pytest.mark.parametrize("mode", ["fixed", "adaptive", "plan"])
+def test_teacher_preflights_entire_schedule_before_client(frozen_teacher, mode):
+    c = frozen_teacher
+    flags = []
+    if mode == "adaptive":
+        flags.append("--adaptive-k")
+        # The malformed task has no first-wave work; a check of just the next wave misses it.
+        c.log.write_text("".join(json.dumps(c.record(3, k)) + "\n" for k in range(2)))
+    if mode == "plan":
+        plan = c.src.with_name("plan")
+        plan.write_text("\n".join(json.dumps(dict(task_id=r["id"], route="wave_2", reps=[1],
+                                     input_sha256=r["metadata"]["input_identity"]["digest"])) for r in c.rows))
+        flags.extend(["--plan", str(plan)])
+    c.rows[-1]["label"]["ground_truth"][0]["arguments"]["bill_id"] = []
+    with pytest.raises(ValueError, match="reference_schema"):
+        c.run(*flags)
+    assert not c.clients and not c.calls
+
+
+def test_teacher_pinned_quarantine_retains_indices_and_never_pays_again(frozen_teacher, capsys):
+    c = frozen_teacher
+    c.rows[1]["prompt"].insert(0, dict(role="assistant", tool_calls=[
+        dict(function=dict(name="LedgerBooks__get_bill", arguments=dict(bill_id=3)))]))
+    checkpoint = json.dumps(c.record(1, 0)) + "\n"
+    c.log.write_text(checkpoint)
+    flags = ["--adaptive-k", "--quarantine-out", str(c.held)]
+    c.run(*flags, "--check-only")
+    assert "first_pending=3, attempt_ceiling=15" in capsys.readouterr().out
+    receipt = c.held.read_text()
+    held = json.loads(receipt)["held"]
+    assert len(held) == 1 and held[0]["row_idx"] == 2 and held[0]["status"] == "history_schema"
+    assert "private" not in receipt and c.log.read_text() == checkpoint and not c.clients
+    c.run(*flags)
+    records = [json.loads(l) for l in c.log.read_text().splitlines()]
+    assert sorted((r["row_idx"], r["replicate"]) for r in records) == [(1, k) for k in range(4)] + [(3, 0), (3, 1)]
+    assert all(r.get("row_sha256") == sft.sha256_json(c.rows[r["row_idx"] - 1]) for r in records[1:])
+    c.run(*flags)
+    assert c.clients == 1 and len(c.calls) == 5 and c.held.read_text() == receipt
+    c.rows[1]["prompt"].pop(0)
+    with pytest.raises(ValueError, match="Quarantine changed"):
+        c.run(*flags)
+    assert c.clients == 1 and c.held.read_text() == receipt
+
+
+@pytest.mark.parametrize("issue", ["model", "idx", "rep", "prompt", "hash", "partial", "duplicate", "json"])
+def test_teacher_corrupt_resume_never_opens_client(frozen_teacher, issue):
+    c = frozen_teacher
+    r = c.record(1, 0)
+    r.update({"model": {"model": "another"}, "idx": {"row_idx": 2}, "rep": {"replicate": True},
+              "prompt": {"messages": []}, "hash": {"row_sha256": "bad"}}.get(issue, {}))
+    content = json.dumps(r) + "\n"
+    c.log.write_text({"partial": content.rstrip(), "duplicate": content * 2, "json": "bad\n"}.get(issue, content))
+    with pytest.raises(ValueError, match="teacher checkpoint"):
+        c.run("--quarantine-out", str(c.held))
+    assert not c.clients and not c.held.exists()
+
+
+def test_teacher_quarantine_never_waives_identity_or_lock(frozen_teacher):
+    import fcntl
+    c = frozen_teacher
+    c.rows[-1]["metadata"]["grade_trustworthy"] = False
+    with pytest.raises(ValueError, match="identity mismatch"):
+        c.run("--quarantine-out", str(c.held))
+    assert not c.held.exists()
+    c.rows[-1]["metadata"]["grade_trustworthy"] = True
+    with c.log.open("a") as stream:
+        fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with pytest.raises(ValueError, match="Another teacher"):
+            c.run()
+    c.rows[-1]["id"] = c.rows[0]["id"]
+    with pytest.raises(ValueError, match="duplicate teacher task"):
+        c.run()
+    assert not c.clients
+
+
+def test_reservation_covers_preexisting_attempts_and_viewer(frozen_teacher):
+    c = frozen_teacher
+    heldout = c.src.with_name("dev")
+    # Same query, unrelated ID and menu.
+    heldout.write_text(json.dumps(dict(task_id="unseen", ecosystem=["Other"], input_sha256="other",
+                                       query_sha256=sft.sha256_json("private prompt second"))) + "\n")
+    flags = ["--heldout", str(heldout)]
+    c.log.write_text(json.dumps(c.record(2, 0)) + "\n")
+    c.run("--adaptive-k", "--quarantine-out", str(c.held), *flags)
+    assert Counter(c.calls) == {"private prompt first": 2, "private prompt last": 2}
+    assert json.loads(c.held.read_text())["reservation"]["tasks"] == [
+        dict(row_idx=2, task_id="second", matches=["query"])]
+    export = c.src.with_name("export")
+    args = sft.build_parser().parse_args(["build-sft", "--slime-data", str(c.src), "--attempts", str(c.log),
+                                          "--out-dir", str(export), *flags])
+    args.func(args)
+    audit = json.loads((export / "sft_stats.json").read_text())
+    assert audit["total_attempts"] == 4 and audit["reservation"]["excluded_attempts"] == 1
+    viewer = (export / "all_attempts_viewer.jsonl").read_text()
+    assert "private prompt second" not in viewer and len(viewer.splitlines()) == 4
+    heldout.write_text("")
+    with pytest.raises(ValueError, match="Empty teacher reservation"):
+        c.run(*flags)
+
+
+def _selection_attempt(tid, rep, lengths, *, errors=0):
+    msgs = _make_messages(err_count=errors)
+    msgs[2]["tool_calls"][0]["function"]["arguments"] = json.dumps({"bill_id": str(rep)})
+    for msg, length in zip((msgs[2], msgs[-3], msgs[-1]), lengths):
+        msg["reasoning_content"] = "  " + "x" * length + "  "
+    return dict(task_id=tid, replicate=rep, messages=msgs, reward=1.0, success=True,
+                collateral_passed=True, termination_reason="completed")
+
+
+@pytest.mark.parametrize("reserve, expected", [(False, [0, 1]), (True, [0, 2])])
+def test_balanced_rank_includes_masked_current_reasoning(reserve, expected):
+    attempts = [_selection_attempt("t", rep, (size, 1, 1), errors=int(rep >= 2))
+                for rep, size in enumerate([30, 40, 3, 1])]
+    for rep, size in [(2, 8), (3, 800)]:
+        attempts[rep]["messages"][4]["reasoning_content"] = "x" * size
+    attempts[2]["messages"][2:2] = [
+        {"role": "assistant", "content": "<think>" + "x" * 1000 + "</think>previous"},
+        {"role": "user", "content": "current"},
+    ]
+    result = sft.build_sft_dataset([{"id": "t"}], attempts, lambda _: SAMPLE_TOOLS,
+                                   selection_policy="balanced-compact", reserve_recovery_slot=reserve)
+    assert [r["metadata"]["rep"] for r in result["swift_rows"]] == expected
+
+
+def test_balanced_tier_quotas_and_audit():
+    tiers = {"easy": 0, "medium": 5, "hard": 10}
+    attempts = []
+    for tid, failures in tiers.items():
+        attempts.extend(_selection_attempt(tid, rep, (1, 1, 1)) for rep in range(5))
+        attempts.extend(dict(task_id=tid, success=False) for _ in range(failures))
+        attempts.extend([dict(task_id=tid, termination_reason="api_error"), dict(task_id=tid, error="API timeout")])
+    result = sft.build_sft_dataset([{"id": t} for t in tiers], attempts, lambda _: SAMPLE_TOOLS,
+                                   selection_policy="balanced-compact", max_per_task=5)
+    audit = result["audit"]
+    assert audit["selection_policy"] == "balanced-compact"
+    assert audit["by_teacher_tier"] == {"easy": 2, "medium": 3, "hard": 4}
+    assert audit["by_teacher_tier_think_chars"] == {"easy": 6, "medium": 9, "hard": 12}
+    assert audit["mean_think_chars_64k"] == 3 and audit["recovery_rows_64k"] == 0
+    for row in result["swift_rows"]:
+        md = row["metadata"]
+        tid = md["task_id"]
+        assert md["teacher_tier"] == tid
+        assert md["teacher_pass_rate"] == 5 / (5 + tiers[tid])
+        assert md["total_think_chars"] == 3 and not md["is_recovery"]
+
+
+@pytest.mark.parametrize("options,expected", [
+    ({}, [0, 2]),  # Legacy minimizes largest single block, not total.
+    ({"selection_policy": "legacy", "max_per_easy_task": 1}, [0, 2]),
+    ({"selection_policy": "balanced-compact", "reserve_recovery_slot": False}, [1, 2]),
+    ({"selection_policy": "balanced-compact"}, [1, 3]),
+])
+def test_compact_ranking_and_recovery_reservation(options, expected):
+    attempts = [_selection_attempt("t", 0, (5, 5, 5)), _selection_attempt("t", 1, (8, 1, 1)),
+                _selection_attempt("t", 2, (7, 3, 1)), _selection_attempt("t", 3, (20, 1, 1), errors=1),
+                _selection_attempt("t", 4, (1, 1, 1), errors=1)]
+    attempts.append(copy.deepcopy(attempts[1]))
+    attempts[4]["messages"][-1]["content"] = "extended"
+    result = sft.build_sft_dataset([{"id": "t"}], attempts, lambda _: SAMPLE_TOOLS, **options,
+                                   token_counter=lambda msgs, *_: 70000 if msgs[-1]["content"] == "extended" else 100)
+    audit = result["audit"]
+    assert audit["dropped_dedup"] == 1
+    assert [r["metadata"]["rep"] for r in result["swift_extended_rows"]] == [4]
+    selected = [r["metadata"] for r in result["swift_rows"]]
+    assert [md["rep"] for md in selected] == expected
+    assert audit["recovery_rows_64k"] == int(3 in expected)
+    totals = [15, 10, 11, 22]  # Masked reasoning on the failed call does not count.
+    assert [md["total_think_chars"] for md in selected] == [totals[i] for i in expected]
+    assert audit["mean_think_chars_64k"] == sum(totals[i] for i in expected) / 2
+
+
 def test_load_completed_keys_checkpoint_resume(tmp_path: Path):
     p = tmp_path / "attempts.jsonl"
     rows = [
@@ -501,7 +859,10 @@ def test_swift_template_counter_v4_api_train_mode_and_errors(monkeypatch):
     swift_model = ModuleType("swift.model")
     swift_template = ModuleType("swift.template")
     swift_model.get_model_processor = lambda path, load_model=False: (None, "FAKE_PROC")
-    swift_template.get_template = lambda proc, agent_template="qwen3_5", max_length=None: FakeTemplate()
+    def get_template(proc, agent_template, max_length, **options):
+        assert options == {"preserve_thinking": True, "add_non_thinking_prefix": False, "template_backend": "swift"}
+        return FakeTemplate()
+    swift_template.get_template = get_template
     monkeypatch.setitem(sys.modules, "swift", swift_pkg)
     monkeypatch.setitem(sys.modules, "swift.model", swift_model)
     monkeypatch.setitem(sys.modules, "swift.template", swift_template)
@@ -529,7 +890,7 @@ def test_builder_null_policy_before_counting(policy):
 
     tools = copy.deepcopy(SAMPLE_TOOLS)
     params = tools[0]["function"]["parameters"]
-    params["properties"].update(bill_id={"type": ["null", "string"]}, comment={"type": "string"})
+    params["properties"].update(bill_id={"type": ["null", "string"]}, comment={"type": ["null", "string"]})
     result = sft.build_sft_dataset([{"id": "t"}], [attempt], lambda _: tools, null_policy=policy, token_counter=count)
     if policy == "drop-any-null":
         assert not seen and not result["swift_rows"] and result["audit"]["dropped_null_policy"] == 1
@@ -546,7 +907,7 @@ def test_builder_null_policy_before_counting(policy):
     {"nullable": True}, {"type": "null"}, {"type": ["string", "null"]},
     {"anyOf": [False, {"nullable": True}]}, {"oneOf": [{"anyOf": [{"type": "null"}]}]},
 ])
-def test_strip_nullable_required_only_syncs_exports(prop):
+def test_legacy_strip_nullable_never_omits_required_and_syncs_exports(prop):
     tools = copy.deepcopy(SAMPLE_TOOLS)
     tools[0]["function"]["parameters"]["properties"]["bill_id"] = prop
     schema = copy.deepcopy(tools)
@@ -556,11 +917,11 @@ def test_strip_nullable_required_only_syncs_exports(prop):
                    termination_reason="completed", messages=msgs)
     result = sft.build_sft_dataset([{"id": "t"}], [attempt], lambda _: tools, null_policy="strip-nullable")
     swift = result["swift_rows"][0]
-    assert json.loads(next(m["content"] for m in swift["messages"] if m["role"] == "tool_call"))["arguments"] == {}
-    assert json.loads(result["openai_rows"][0]["messages"][2]["tool_calls"][0]["function"]["arguments"]) == {}
+    assert json.loads(next(m["content"] for m in swift["messages"] if m["role"] == "tool_call"))["arguments"] == {"bill_id": None}
+    assert json.loads(result["openai_rows"][0]["messages"][2]["tool_calls"][0]["function"]["arguments"]) == {"bill_id": None}
     assert json.loads(swift["tools"]) == tools == schema
-    assert result["audit"]["nullable_required_nulls_stripped"] == 1
-    assert result["audit"]["required_null_calls"] == result["audit"]["required_null_rows"] == 0
+    assert result["audit"]["nullable_required_nulls_stripped"] == 0
+    assert result["audit"]["required_null_calls"] == result["audit"]["required_null_rows"] == 1
     name = tools[0]["function"]["name"]
     assert "missing_required" in sft.validate_tool_args_against_schema(name, {}, {name: tools[0]})[0]
 
@@ -580,7 +941,42 @@ def test_builder_terminal_think_audit(final, error):
         assert error in result["audit"]["format_errors"][0]
 
 
-def test_rank_prefers_no_meta_then_shorter_think_then_fewer_required_nulls():
+@pytest.mark.parametrize("prop", [
+    {"nullable": True}, {"type": "null"}, {"type": ["string", "null"]},
+    {"oneOf": [False, {"anyOf": [{"nullable": True}]}]},
+])
+def test_strip_all_nullable_aligns_exports_and_dedup(prop):
+    tools = copy.deepcopy(SAMPLE_TOOLS)
+    tools[0]["function"]["parameters"]["properties"]["bill_id"] = prop
+    attempts = [_selection_attempt("t", i, (1, 1, 1)) for i in range(2)]
+    for attempt, args in zip(attempts, ['{"bill_id":null}', '{}']):
+        attempt["messages"][2]["tool_calls"][0]["function"]["arguments"] = args
+    result = sft.build_sft_dataset([{"id": "t"}], attempts, lambda _: tools,
+                                   null_policy="strip-all-nullable", token_counter=lambda *_: 100)
+    audit = result["audit"]
+    assert audit["dropped_dedup"] == audit["nullable_required_nulls_stripped"] == 1
+    assert audit["required_null_calls"] == audit["required_null_rows"] == audit["optional_nulls_stripped"] == 0
+    swift = result["swift_rows"][0]
+    assert json.loads(next(m["content"] for m in swift["messages"] if m["role"] == "tool_call"))["arguments"] == {}
+    assert json.loads(result["openai_rows"][0]["messages"][2]["tool_calls"][0]["function"]["arguments"]) == {}
+    assert json.loads(swift["tools"])[0]["function"]["parameters"]["required"] == ["bill_id"]
+
+
+def test_recovered_malformed_inner_arguments_only_allowed_when_masked():
+    attempt = _selection_attempt("t", 0, (1, 1, 1), errors=1)
+    attempt["messages"][4]["tool_calls"][0]["function"]["arguments"] = "{broken"
+    result = sft.build_sft_dataset([{"id": "t"}], [attempt], lambda _: SAMPLE_TOOLS)
+    msgs = result["swift_rows"][0]["messages"]
+    schemas = {t["function"]["name"]: t for t in SAMPLE_TOOLS}
+    call = next(m for m in msgs if m["role"] == "tool_call" and "{broken" in m["content"])
+    assert call["loss"] is False
+    call["loss"] = True
+    assert sft.audit_swift_row("r", msgs, schemas)["format_errors"]
+    call.update(loss=False, content="{broken")
+    assert sft.audit_swift_row("r", msgs, schemas)["format_errors"]
+
+
+def test_rank_prefers_no_meta_then_shorter_think_without_penalizing_valid_null():
     attempts = []
     for rep, (think, value) in enumerate([("grader", "meta"), ("x" * 12001, "ok"), ("short", None),
                                          ("short", "winner")]):
@@ -589,9 +985,40 @@ def test_rank_prefers_no_meta_then_shorter_think_then_fewer_required_nulls():
         msgs[2]["tool_calls"][0]["function"]["arguments"] = json.dumps({"bill_id": value})
         attempts.append(dict(task_id="t", replicate=rep, success=True, reward=1, collateral_passed=True,
                              termination_reason="completed", messages=msgs))
-    result = sft.build_sft_dataset([{"id": "t"}], attempts, lambda _: SAMPLE_TOOLS, max_per_task=4)
-    assert [r["metadata"]["rep"] for r in result["swift_rows"]] == [3, 2, 1, 0]
+    tools = copy.deepcopy(SAMPLE_TOOLS)
+    tools[0]["function"]["parameters"]["properties"]["bill_id"]["nullable"] = True
+    result = sft.build_sft_dataset([{"id": "t"}], attempts, lambda _: tools, max_per_task=4)
+    assert [r["metadata"]["rep"] for r in result["swift_rows"]] == [2, 3, 1, 0]
     assert result["audit"]["max_single_think_gt12k_rows"] == result["audit"]["meta_gaming_rows"] == 1
+
+
+def test_behavior_and_strategy_are_phase_local():
+    attempts = []
+    for rep in range(2):
+        history = _make_messages()
+        history[2]["tool_calls"][0]["function"]["arguments"] = json.dumps({"bill_id": str(rep)})
+        current = _make_messages(include_write=False)[1:]
+        current[1]["tool_calls"][0]["function"]["name"] = "ledger_get_credit"
+        attempts.append(dict(task_id="t", replicate=rep, success=True, reward=1, collateral_passed=True,
+                             termination_reason="completed", messages=history + current))
+    tools = copy.deepcopy(SAMPLE_TOOLS)
+    tools[0]["function"]["name"] = "ledger_get_credit"
+    result = sft.build_sft_dataset([{"id": "t", "metadata": {"family_id": "f"}}], attempts, lambda _: tools)
+    [row] = result["swift_rows"]
+    md = row["metadata"]
+    assert md["behavior_bucket"] == "read_only" and md["actual_write_calls"] == 0 and md["actual_read_calls"] == 1
+    assert md["history_behavior"]["actual_write_calls"] == 1
+    assert md["family_id"] == "f" and result["audit"]["dropped_dedup"] == 1
+
+
+def test_reject_nested_invalid_arguments_even_under_legacy_cleaner():
+    fn = {"name": "f", "parameters": {"type": "object", "properties": {
+        "data": {"type": "array", "items": {"type": "integer", "nullable": True}},
+    }, "required": ["data"]}}
+    schema = {"f": {"function": fn}}
+    assert not sft.validate_tool_args_against_schema("f", {"data": [None, 2]}, schema)
+    for invalid in ({"data": ["2"]}, {"data": [True]}, {"data": [float("nan")]}, {}, {"data": None}):
+        assert sft.validate_tool_args_against_schema("f", invalid, schema)
 
 
 def test_run_swift_sh_defaults_to_safe_delete_truncation():
@@ -718,6 +1145,64 @@ def test_build_sft_dataset_mask_long_think_chars():
     tc_msg = next(m for m in row_msgs if m["role"] == "tool_call")
     assert think_msg["loss"] is False
     assert tc_msg["loss"] is True
+
+
+def test_overlength_candidate_does_not_suppress_trainable_duplicate():
+    long_reply = _make_messages(final_reply="x" * 2000)
+    long_reply[2]["reasoning_content"] = "short"
+    short_reply = _make_messages(final_reply="ok")
+    short_reply[2]["reasoning_content"] = "slightly longer think"
+    attempts = [
+        dict(task_id="t", replicate=0, success=True, reward=1, collateral_passed=True,
+             termination_reason="completed", messages=long_reply),
+        dict(task_id="t", replicate=1, success=True, reward=1, collateral_passed=True,
+             termination_reason="completed", messages=short_reply),
+    ]
+    res = sft.build_sft_dataset(
+        [{"id": "t"}], attempts, lambda _: SAMPLE_TOOLS,
+        selection_policy="balanced-compact",
+        max_length=500, extended_max_length=5000, length_margin=0,
+        token_counter=lambda msgs, *_: sum(len(m["content"]) for m in msgs),
+    )
+    assert len(res["swift_rows"]) == 1
+    assert res["swift_rows"][0]["metadata"]["rep"] == 1
+    assert len(res["swift_extended_rows"]) == 1
+    assert res["swift_extended_rows"][0]["metadata"]["rep"] == 0
+
+
+def test_strip_all_nullable_does_not_strip_conflicting_non_null_type():
+    tools = copy.deepcopy(SAMPLE_TOOLS)
+    tools[0]["function"]["parameters"]["properties"]["bill_id"] = {
+        "type": "string",
+        "anyOf": [{"type": "null"}, {"type": "string"}],
+    }
+    msgs = _make_messages()
+    msgs[2]["tool_calls"][0]["function"]["arguments"] = '{"bill_id": null}'
+    attempt = dict(task_id="t", replicate=0, success=True, reward=1, collateral_passed=True,
+                   termination_reason="completed", messages=msgs)
+    res = sft.build_sft_dataset([{"id": "t"}], [attempt], lambda _: tools, null_policy="strip-all-nullable")
+    assert not res["swift_rows"]
+    assert res["audit"]["dropped_audit_failed"] == 1
+    assert res["audit"]["nullable_required_nulls_stripped"] == 0
+
+
+def test_audit_swift_row_masked_envelope_and_loss_scale_zero():
+    schema_by_name = {t["function"]["name"]: t for t in SAMPLE_TOOLS}
+    base = [
+        {"role": "system", "content": "sys"},
+        {"role": "user", "content": "u"},
+        {"role": "assistant", "content": "<think>x</think>\n", "loss": False},
+        {"role": "tool_call", "content": "{}", "loss": False},
+        {"role": "tool_response", "content": '{"error": "bad"}'},
+        {"role": "assistant", "content": "<think>ok</think>\nDone.", "loss": True},
+    ]
+    bad_env = sft.audit_swift_row("r1", base, schema_by_name)
+    assert not bad_env["passed"] and any("unparseable tool_call json" in e for e in bad_env["format_errors"])
+
+    base[3] = {"role": "tool_call", "content": '{"name":"get_bill","arguments":"{broken"}', "loss_scale": 0}
+    ok_ls0 = sft.audit_swift_row("r2", base, schema_by_name)
+    assert ok_ls0["passed"]
+
 
 
 

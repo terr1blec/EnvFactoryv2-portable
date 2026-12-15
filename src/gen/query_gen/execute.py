@@ -22,6 +22,7 @@ from src.gen.task_contract import (
 from src.gen.evidence import FINAL_REPLY, final_reply_text, last_payload, normalize_trajectory, render_state_diff
 from src.utils.tool_result import is_tool_crash, is_tool_error
 from src.tools.tool_manager import ToolManager
+from src.tools.argument_schema import reference_schema_error
 from src.tools.tool_template import render_tools
 from src.tools.tool_parser import ResponsesToolParser
 from src.utils.decorator import ModelOutputError, ModelOutputValidationError, provider_failure_kind, retry
@@ -667,6 +668,8 @@ def execute_plan(gen, context: QueryGenContext, task: Task) -> Attempt:
             task.construction["reference_reply"],
             f"{context.id}-plan:{len(context.turns)}:{task.candidate_index}",
         )
+    if not error and (error := reference_schema_error(attempt.trajectory, getattr(context, "assistant_tools", ()))):
+        attempt.termination_reason = "plan_error"
     task.construction["execution"] = {
         "termination_reason": attempt.termination_reason,
         "error": error,

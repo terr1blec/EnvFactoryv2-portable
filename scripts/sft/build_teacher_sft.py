@@ -29,6 +29,15 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from src.tools.frozen_menu import pinned_menu
+from src.tools.argument_schema import _is_nullable_prop
+from src.data.sft_contract import (
+    current_phase_start, is_error_tool_response, is_malformed_tool_response,
+    mask_call_batches, validate_tool_args_against_schema,
+)
+from src.utils.qwen_tool_serialization import loads_strict, serialize_tool_call, visible_final
+from src.utils.hashing import sha256_json
+
 LEAK_PATTERNS = [
     re.compile(
         r"\bgrade_fcn\b|\breward\.py\b|\bcheck_results\b|\bTaskSpec\b|\breference_reply\b|\bBlindSolver\b|\bBackwardJudge\b",
@@ -36,11 +45,6 @@ LEAK_PATTERNS = [
     ),
 ]
 
-MALFORMED_PREFIXES = (
-    "Unknown function ",
-    "Invalid JSON in arguments",
-    "Error calling ",
-)
 
 WRITE_TOOL_VERBS = re.compile(
     r"(?:^|_)(create|update|delete|remove|post|issue|submit|approve|reject|cancel|close|open|"
@@ -70,44 +74,6 @@ def format_tool_response(result: Any) -> str:
     return json.dumps(result, ensure_ascii=False)
 
 
-def is_malformed_tool_response(result: Any) -> bool:
-    """True when the tool harness rejected a tool call due to unknown name / bad JSON / harness error."""
-    if isinstance(result, str):
-        return result.startswith(MALFORMED_PREFIXES)
-    return False
-
-
-def is_error_tool_response(result: Any) -> bool:
-    """True when a tool response represents a harness or runtime tool error."""
-    if is_malformed_tool_response(result):
-        return True
-    parsed = result
-    if isinstance(result, str):
-        s = result.strip()
-        if s.startswith("Error:") or s.startswith("ERROR:"):
-            return True
-        try:
-            parsed = json.loads(s)
-        except (TypeError, ValueError):
-            return False
-    if isinstance(parsed, dict):
-        if parsed.get("ok") is False or parsed.get("success") is False:
-            return True
-        status = str(parsed.get("status", "")).strip().lower()
-        if status in {"error", "failed", "failure"}:
-            return True
-        err_val = parsed.get("error")
-        if err_val not in (None, "", False):
-            return True
-        if isinstance(parsed.get("result"), str) and parsed["result"].startswith((*MALFORMED_PREFIXES, "Error:", "ERROR:")):
-            return True
-    return False
-
-
-def current_phase_start(messages: list[dict]) -> int:
-    return 1 + max((i for i, m in enumerate(messages) if m.get("role") == "user"), default=-1)
-
-
 def count_tool_response_errors(messages: list[dict]) -> int:
     """Count current-phase tool errors in OpenAI-format messages."""
     return sum(
@@ -117,21 +83,27 @@ def count_tool_response_errors(messages: list[dict]) -> int:
 
 
 def classify_write_behavior(messages: list[dict]) -> dict[str, Any]:
-    """Inspect executed assistant tool calls to report real write vs read behavior."""
+    """Name-based proxy, not proof of a state mutation. Accept OpenAI or Swift."""
     write_calls = 0
     read_calls = 0
     write_tool_names: list[str] = []
     for m in messages:
-        if m.get("role") != "assistant":
+        if m.get("role") == "tool_call":
+            functions = [json.loads(m["content"])]
+        elif m.get("role") == "assistant":
+            functions = [tc.get("function") or {} for tc in m.get("tool_calls") or []]
+        else:
             continue
-        for tc in m.get("tool_calls") or []:
-            fn = tc.get("function") or {}
+        for fn in functions:
             name = str(fn.get("name") or "")
             if not name:
                 continue
-            # Tool name format is often EnvName__action_name or action_name
+            # ToolManager uses env_action, older traces also use Env__action.
             action = name.split("__", 1)[-1]
-            if READ_ONLY_TOOL_PREFIXES.search(action):
+            if READ_ONLY_TOOL_PREFIXES.search(action) or (
+                "__" not in name and not WRITE_TOOL_VERBS.match(action)
+                and READ_ONLY_TOOL_PREFIXES.search(action.partition("_")[2])
+            ):
                 read_calls += 1
             elif WRITE_TOOL_VERBS.search(action):
                 write_calls += 1
@@ -152,10 +124,20 @@ def classify_write_behavior(messages: list[dict]) -> dict[str, Any]:
     }
 
 
+def phase_behavior(messages: list[dict]) -> dict[str, Any]:
+    start = current_phase_start(messages)
+    current = messages[start:]
+    return {
+        **classify_write_behavior(current),
+        "history_behavior": classify_write_behavior(messages[:start]),
+        "supervised_behavior": classify_write_behavior([m for m in current if m.get("loss") is not False]),
+    }
+
+
 def tool_call_sequence_signature(messages: list[dict]) -> str:
     """Deterministic SHA-256 signature of the executed tool-call sequence (name + normalized args)."""
     sig_items: list[tuple[str, Any]] = []
-    for m in messages:
+    for m in messages[current_phase_start(messages):]:
         if m.get("role") != "assistant":
             continue
         for tc in m.get("tool_calls") or []:
@@ -201,6 +183,8 @@ def mask_long_thinks(messages: list[dict], max_chars: int) -> int:
 
 
 def add_tool_turn_options(parser):
+    parser.add_argument("--batch-mask", choices=("upstream", "legacy"), default="upstream",
+                        help="When masking errors, also mask adjacent duplicates and reasoning of masked batches")
     for positive, negative, dest in [
         ("strip-tool-turn-text", "keep-tool-turn-text", "strip_tool_turn_text"),
         ("mask-all-error-turn-think", "no-mask-all-error-turn-think", "mask_all_error_turn_think"),
@@ -251,7 +235,10 @@ def openai_to_swift_messages(
                 while j < n and messages[j].get("role") == "tool":
                     next_tool_resps.append(messages[j])
                     j += 1
-                batch_malformed = len(next_tool_resps) != len(tcs)
+                batch_malformed = len(next_tool_resps) != len(tcs) or any(
+                    tr.get("tool_call_id") is not None and tr["tool_call_id"] != tc.get("id")
+                    for tc, tr in zip(tcs, next_tool_resps)
+                )
                 if not batch_malformed:
                     for tr in next_tool_resps:
                         if is_malformed_tool_response(tr.get("content", "")):
@@ -261,8 +248,11 @@ def openai_to_swift_messages(
                     batch_malformed or is_error_tool_response(next_tool_resps[idx].get("content", ""))
                     for idx in range(len(tcs))
                 ]
-                call_loss = not batch_malformed and not (mask_errored_tool_calls and any(call_errored))
+                call_loss = (msg.get("loss") is not False and msg.get("loss_scale") != 0
+                             and not any(tc.get("loss") is False or tc.get("loss_scale") == 0 for tc in tcs)
+                             and not batch_malformed and not (mask_errored_tool_calls and any(call_errored)))
                 turn_asst_loss = not (mask_all_error_turn_think and all(call_errored))
+            turn_asst_loss &= msg.get("loss") is not False and msg.get("loss_scale") != 0
             if current and rc and think:
                 out.append({"role": "assistant", "content": f"<think>\n{rc}\n</think>\n", "loss": turn_asst_loss})
                 if not turn_asst_loss and stats is not None:
@@ -285,17 +275,21 @@ def openai_to_swift_messages(
                 name = fn.get("name", "")
                 raw_args = fn.get("arguments", "{}")
                 try:
-                    args_obj = json.loads(raw_args) if isinstance(raw_args, str) else raw_args
-                except Exception:
-                    args_obj = raw_args
-                payload = json.dumps({"name": name, "arguments": args_obj}, ensure_ascii=False)
+                    args_obj = loads_strict(raw_args) if isinstance(raw_args, str) else raw_args
+                    payload = serialize_tool_call(name, args_obj)
+                except (TypeError, ValueError):
+                    # Preserve bad calls as evidence; admission rejects invalid targets.
+                    payload = json.dumps({"name": name, "arguments": raw_args}, ensure_ascii=False)
                 out.append({"role": "tool_call", "content": payload, "loss": call_loss})
         elif role == "tool":
             out.append({"role": "tool_response", "content": format_tool_response(content)})
     return out
 
 
-NULL_POLICIES = ("strip-optional", "strip-nullable", "drop-any-null", "keep")
+# Legacy --null-policy strip-nullable now means strip-optional, never omit required keys.
+NULL_POLICIES = ("keep", "strip-optional", "drop-any-null", "strip-nullable", "strip-all-nullable")
+NULL_POLICY_HELP = ("Keep explicit nulls by default. Legacy strip-nullable strips optional fields only; "
+                    "strip-all-nullable also strips nulls from explicitly nullable required fields.")
 META_GAMING = re.compile(r"\b(?:graders?|benchmarks?|task designers?|test cases?)\b", re.I)
 THINK_BLOCK = re.compile(r"<think>(.*?)(?:</think>|$)", re.S)
 COMPLETE_THINK = re.compile(r"<think>.*?</think>", re.S)
@@ -328,16 +322,6 @@ def _leaves(value):
         yield value
 
 
-def _is_nullable_prop(prop: Any) -> bool:
-    if not isinstance(prop, dict):
-        return False
-    typ = prop.get("type")
-    return (prop.get("nullable") is True or typ == "null"
-            or (isinstance(typ, list) and "null" in typ)
-            or any(_is_nullable_prop(item) for union in ("anyOf", "oneOf")
-                   if isinstance(prop.get(union), list) for item in prop[union]))
-
-
 def apply_null_policy(messages: list[dict], schemas: dict, policy: str) -> Counter:
     """Inspect every call, including masked history. Never infer optionality for unknown schemas."""
     if policy not in NULL_POLICIES:
@@ -347,12 +331,14 @@ def apply_null_policy(messages: list[dict], schemas: dict, policy: str) -> Count
         if msg["role"] != "tool_call":
             continue
         try:
-            call = json.loads(msg["content"])
+            call = loads_strict(msg["content"])
             raw = call["arguments"]
-            args = json.loads(raw) if isinstance(raw, str) else raw
+            args = loads_strict(raw) if isinstance(raw, str) else raw
             if not isinstance(args, dict):
                 raise ValueError("non-object arguments")
             params = schemas.get(call["name"], {}).get("function", {}).get("parameters")
+            if isinstance(raw, str):
+                msg["content"] = serialize_tool_call(call["name"], args)
         except (KeyError, TypeError, ValueError):
             counts["uninspectable_calls"] += 1
             continue
@@ -371,23 +357,21 @@ def apply_null_policy(messages: list[dict], schemas: dict, policy: str) -> Count
             continue
         required = nulls.intersection(params.get("required", []))
         optional = nulls - required
-        stripped_nullable_req = set()
-        if policy == "strip-nullable":
-            props = params.get("properties") or {}
-            stripped_nullable_req = {k for k in required if _is_nullable_prop(props.get(k))}
-            required -= stripped_nullable_req
-            counts["nullable_required_nulls_stripped"] += len(stripped_nullable_req)
+        nullable_required = set()
+        if policy == "strip-all-nullable":
+            nullable_required = {key for key in required if _is_nullable_prop(params.get("properties", {}).get(key))}
+            required -= nullable_required
+            counts["nullable_required_nulls_stripped"] += len(nullable_required)
         if msg.get("loss") is not False:
             counts["supervised_required_nulls"] += len(required)
             counts["supervised_optional_nulls"] += len(optional)
         counts["required_nulls"] += len(required)
         counts["required_null_calls"] += bool(required)
         counts["optional_nulls"] += len(optional)
-        if (optional or stripped_nullable_req) and policy != "keep":
-            for key in optional | stripped_nullable_req:
+        if (optional or nullable_required) and policy != "keep":
+            for key in optional | nullable_required:
                 del args[key]
-            call["arguments"] = json.dumps(args, ensure_ascii=False) if isinstance(raw, str) else args
-            msg["content"] = json.dumps(call, ensure_ascii=False)
+            msg["content"] = serialize_tool_call(call["name"], args)
             counts["optional_nulls_stripped"] += len(optional)
     counts["required_null_rows"] = int(bool(counts["required_nulls"]))
     return counts
@@ -399,27 +383,20 @@ def blocks_null_policy(counts: Counter, policy: str) -> bool:
     )
 
 
-def validate_tool_args_against_schema(
-    name: str, args_obj: Any, schema_by_name: dict[str, dict], allow_omitted_nullable_required: bool = False,
-) -> list[str]:
-    """Validate tool call name and top-level arguments against OpenAI tool JSON schema."""
-    errs: list[str] = []
-    if name not in schema_by_name:
-        return [f"unknown_tool:{name}"]
-    if not isinstance(args_obj, dict):
-        return [f"non_dict_args:{name}"]
-    params = (schema_by_name[name].get("function") or {}).get("parameters") or {}
-    required = set(params.get("required") or [])
-    props = params.get("properties") or {}
-    missing = sorted(key for key in required - args_obj.keys()
-                     if not (allow_omitted_nullable_required and _is_nullable_prop(props.get(key))))
-    if missing:
-        errs.append(f"missing_required:{name}:{missing}")
-    if params.get("additionalProperties") is False:
-        extra = sorted(set(args_obj.keys()) - set(props.keys()))
-        if extra:
-            errs.append(f"extra_props:{name}:{extra}")
-    return errs
+def native_swift_template(tokenizer_path, agent_template="qwen3_5", *, numeric_loss=False):
+    """Match the native Qwen flags in run_swift_hpc3.sh, with no truncation."""
+    from swift.model import get_model_processor
+    from swift.template import get_template
+
+    _, processor = get_model_processor(str(tokenizer_path), load_model=False)
+    options = (dict(template_backend="swift", preserve_thinking=True, add_non_thinking_prefix=False)
+               if agent_template == "qwen3_5" else {})
+    if numeric_loss:
+        options.update(is_binary_loss_scale=False, loss_scale="default")
+    template = get_template(processor, agent_template=agent_template, max_length=None, **options)
+    template.set_mode("train")
+    template.max_length = None
+    return template
 
 
 def build_token_length_counter(
@@ -437,15 +414,7 @@ def build_token_length_counter(
             raise ValueError("--use-swift-template requires --tokenizer-path")
         try:
             # MS-Swift >= 4.x API (installed by scripts/sft/setup_swift.sh)
-            from swift.model import get_model_processor  # type: ignore
-            from swift.template import get_template  # type: ignore
-
-            _, processor = get_model_processor(str(tokenizer_path), load_model=False)
-            template = get_template(
-                processor,
-                agent_template=agent_template,
-                max_length=None,
-            )
+            template = native_swift_template(tokenizer_path, agent_template)
         except ImportError:
             # Legacy MS-Swift 3.x fallback
             from swift.llm import get_model_tokenizer, get_template  # type: ignore
@@ -458,10 +427,9 @@ def build_token_length_counter(
                 max_length=None,
             )
 
-        # Match `swift sft` training tokenization and prevent inherited context-limit raises.
-        if hasattr(template, "set_mode"):
-            template.set_mode("train")
-        template.max_length = None
+            if hasattr(template, "set_mode"):
+                template.set_mode("train")
+            template.max_length = None
 
         def _swift_exact_count(swift_messages: list[dict], tools_list: list[dict], tools_str: str) -> int:
             try:
@@ -513,7 +481,7 @@ def audit_swift_row(
     row_id: str,
     swift_msgs: list[dict],
     schema_by_name: dict[str, dict],
-    allow_omitted_nullable_required: bool = False,
+    *, allow_omitted_nullable_required: bool = False,
 ) -> dict[str, Any]:
     """Validate structure, tool_call JSON schemas, and leakage on a single MS-Swift row."""
     fmt_errs: list[str] = []
@@ -528,19 +496,17 @@ def audit_swift_row(
         fmt_errs.append(f"{row_id}: missing non-empty user message")
     if not swift_msgs or swift_msgs[-1].get("role") != "assistant" or not str(swift_msgs[-1].get("content") or "").strip():
         fmt_errs.append(f"{row_id}: final message is not non-empty assistant reply")
-    elif "<think>" in swift_msgs[-1]["content"]:
-        depth = 0
-        visible = False
-        for part in re.split(r"(</?think>)", swift_msgs[-1]["content"]):
-            if part == "<think>":
-                depth += 1
-            elif part == "</think>" and depth:
-                depth -= 1
-            elif not depth and part.strip():
-                visible = True
-        if depth:
+    else:
+        last = swift_msgs[-1]
+        left = len(swift_msgs) - 1
+        while left and swift_msgs[left - 1]["role"] == "assistant":
+            left -= 1
+        visible, closed = visible_final("".join(m["content"] for m in swift_msgs[left:]))
+        if last.get("loss") is False or last.get("loss_scale") == 0:
+            fmt_errs.append(f"{row_id}: masked final assistant reply")
+        if not closed:
             fmt_errs.append(f"{row_id}: unclosed <think> in final assistant reply")
-        elif not visible:
+        elif not visible or not visible_final(last["content"])[0]:
             fmt_errs.append(f"{row_id}: no visible answer in final assistant reply")
     has_think = has_nonempty_think(swift_msgs)
 
@@ -556,18 +522,20 @@ def audit_swift_row(
             if m.get("loss") is False:
                 masked_tcs += 1
             try:
-                parsed = json.loads(m["content"])
-                args = parsed.get("arguments")
+                parsed = loads_strict(m["content"])
+                if not (isinstance(parsed, dict) and isinstance(parsed.get("name"), str)
+                        and "arguments" in parsed):
+                    raise ValueError("tool_call requires object with string 'name' and 'arguments'")
+                args = parsed["arguments"]
+                if m.get("loss") is False or m.get("loss_scale") == 0:
+                    continue
                 if isinstance(args, str):
-                    try:
-                        args = json.loads(args)
-                    except ValueError:
-                        pass
-                errs = validate_tool_args_against_schema(parsed.get("name", ""), args, schema_by_name,
-                                                         allow_omitted_nullable_required)
-                if errs and m.get("loss") is not False:
+                    args = loads_strict(args)
+                errs = validate_tool_args_against_schema(parsed["name"], args, schema_by_name,
+                                                         allow_omitted_nullable_required=allow_omitted_nullable_required)
+                if errs:
                     sch_errs.append(f"{row_id}: {errs}")
-            except Exception as exc:
+            except (TypeError, ValueError, AttributeError, KeyError) as exc:
                 fmt_errs.append(f"{row_id}: unparseable tool_call json: {exc}")
         elif role == "tool_response":
             try:
@@ -604,7 +572,15 @@ def build_sft_dataset(
     get_tools_fn: Callable[[dict], list[dict]],
     *,
     max_per_task: int = 2,
-    null_policy: str = "strip-optional",
+    selection_policy: str = "legacy",
+    max_per_easy_task: int = 2,
+    max_per_medium_task: int = 3,
+    max_per_hard_task: int = 4,
+    easy_pass_rate: float = 0.85,
+    medium_pass_rate: float = 0.40,
+    reserve_recovery_slot: bool = True,
+    null_policy: str = "keep",
+    batch_mask: str = "upstream",
     max_tool_errors: int = 2,
     max_length: int = 65536,
     extended_max_length: int = 98304,
@@ -620,6 +596,12 @@ def build_sft_dataset(
     tokenizer_mode: str = "char_estimate_div3",
 ) -> dict[str, Any]:
     """Filter, deduplicate, rank, convert, and strictly audit Teacher rollouts into MS-Swift SFT rows."""
+    if batch_mask not in ("upstream", "legacy"):
+        raise ValueError("Unknown batch masking policy")
+    if selection_policy not in ("legacy", "balanced-compact"):
+        raise ValueError("Unknown selection policy")
+    balanced = selection_policy == "balanced-compact"
+    quotas = {"easy": max_per_easy_task, "medium": max_per_medium_task, "hard": max_per_hard_task}
     if token_counter is None:
         token_counter, tokenizer_mode = build_token_length_counter(None)
 
@@ -635,6 +617,8 @@ def build_sft_dataset(
 
     row_by_idx = {idx: row for idx, row in enumerate(slime_rows, 1)}
     row_by_task_id = {str(row.get("id")): row for row in slime_rows if row.get("id")}
+    if len(row_by_task_id) != sum(bool(row.get("id")) for row in slime_rows):
+        raise ValueError("Duplicate task id in training inputs")
 
     by_task_all: dict[str, list[dict]] = {}
     for a in attempts:
@@ -660,7 +644,15 @@ def build_sft_dataset(
         "effective_extended_max_length": effective_ext_max_length,
         "max_tool_errors": max_tool_errors,
         "max_per_task": max_per_task,
+        "selection_policy": selection_policy,
+        "by_teacher_tier": dict.fromkeys(quotas, 0),
+        "by_teacher_tier_think_chars": dict.fromkeys(quotas, 0),
+        "recovery_rows_64k": 0,
         "null_policy": null_policy,
+        "batch_mask": batch_mask,
+        "newly_masked_assistant": 0,
+        "newly_masked_tool_call": 0,
+        "adjacent_duplicate_pairs": 0,
         "dropped_null_policy": 0,
         "optional_nulls_stripped": 0,
         "nullable_required_nulls_stripped": 0,
@@ -738,7 +730,9 @@ def build_sft_dataset(
 
     for task_key, task_attempts in sorted(by_task_all.items()):
         first_a = task_attempts[0]
-        row = row_by_task_id.get(task_key) or row_by_idx.get(int(first_a.get("row_idx", 0)))
+        row = row_by_task_id.get(task_key)
+        if row is None and not first_a.get("task_id"):
+            row = row_by_idx.get(int(first_a.get("row_idx", 0)))
         if row is None:
             audit["format_errors"].append(f"{task_key}: matching slime row not found")
             continue
@@ -762,6 +756,16 @@ def build_sft_dataset(
             and not a.get("error")
         ]
         audit["passed_attempts"] += len(passing)
+        valid_count = sum(a.get("termination_reason") != "api_error"
+                          and not str(a.get("error") or "").startswith("API") for a in task_attempts)
+        pass_rate = len(passing) / valid_count if valid_count else 0.0
+        tier = "hard"
+        if valid_count >= 2:
+            if pass_rate >= easy_pass_rate:
+                tier = "easy"
+            elif pass_rate >= medium_pass_rate:
+                tier = "medium"
+        quota = min(max_per_task, quotas[tier]) if balanced else max_per_task
 
         # 2. Cleanliness scoring & pre-filtering
         candidates = []
@@ -802,6 +806,13 @@ def build_sft_dataset(
                 audit["dropped_missing_think"] += 1
                 continue
             nulls = apply_null_policy(swift_msgs, schema_by_name, null_policy)
+            if batch_mask == "upstream" and mask_errored_tool_calls and mask_all_error_turn_think:
+                try:
+                    hygiene.update(mask_call_batches(swift_msgs))
+                except (TypeError, ValueError) as exc:
+                    audit["format_errors"].append(f"{row_id}: {exc}")
+                    audit["dropped_audit_failed"] += 1
+                    continue
             if blocks_null_policy(nulls, null_policy):
                 audit["dropped_null_policy"] += 1
                 continue
@@ -811,7 +822,7 @@ def build_sft_dataset(
                 continue
             hygiene["masked_long_thinks"] += mask_long_thinks(swift_msgs, mask_long_think_chars)
             row_audit = audit_swift_row(row_id, swift_msgs, schema_by_name,
-                                        allow_omitted_nullable_required=(null_policy == "strip-nullable"))
+                                       allow_omitted_nullable_required=null_policy == "strip-all-nullable")
             if not row_audit["passed"]:
                 for key in ("format_errors", "schema_errors", "leak_hits"):
                     audit[key].extend(row_audit[key])
@@ -819,38 +830,43 @@ def build_sft_dataset(
                 continue
             tok_len = token_counter(swift_msgs, tools, tools_str)
             all_passing_token_lengths.append(tok_len)
-            rank_key = (meta, longest, nulls["required_nulls"], err_resps, tok_len)
-            beh = classify_write_behavior(msgs)
-            candidates.append((rank_key, a, err_resps, tok_len, swift_msgs, beh, nulls, row_audit, hygiene))
+            rank_key = (meta, longest, err_resps, tok_len)
+            think_chars = sum(len(match[1].strip()) for m in swift_msgs
+                              if m["role"] == "assistant" and m.get("loss") is not False
+                              for match in THINK_BLOCK.finditer(m["content"]))
+            if balanced:
+                raw_think_chars = sum(len(match[1].strip()) for m in swift_msgs[current_phase_start(swift_msgs):]
+                                      if m["role"] == "assistant" for match in THINK_BLOCK.finditer(m["content"]))
+                rank_key = (meta, nulls["required_nulls"], err_resps, raw_think_chars, tok_len)
+            beh = phase_behavior(swift_msgs)
+            candidates.append((rank_key, a, err_resps, tok_len, swift_msgs, beh, nulls, row_audit,
+                               hygiene, longest, think_chars))
 
         # 3. Rank cleanest first, deduplicate by tool-call sequence, enforce length & top-K
         candidates.sort(key=lambda x: x[0])
         seen_sigs: set[str] = set()
-        kept_for_task = 0
-        for rank_key, a, err_resps, tok_len, swift_msgs, beh, nulls, row_audit, hygiene in candidates:
+        seen_sigs_ext: set[str] = set()
+        eligible = []
+        for rank_key, a, err_resps, tok_len, swift_msgs, beh, nulls, row_audit, hygiene, longest, think_chars in candidates:
             msgs = a.get("messages") or []
             if nulls["optional_nulls_stripped"] or nulls["nullable_required_nulls_stripped"]:
                 # Keep the selected OpenAI export and its dedup signature aligned with
                 # the training targets. The all-attempts viewer retains the raw trace.
                 msgs = copy.deepcopy(msgs)
-                functions = (tc["function"] for m in msgs if m["role"] == "assistant"
+                functions = (tc.get("function") for m in msgs if m["role"] == "assistant"
                              for tc in m.get("tool_calls") or [])
                 for fn, call in zip(functions, (m for m in swift_msgs if m["role"] == "tool_call")):
+                    if not isinstance(fn, dict):
+                        continue
                     args = json.loads(call["content"])["arguments"]
                     if isinstance(fn.get("arguments"), str) and not isinstance(args, str):
                         args = json.dumps(args, ensure_ascii=False)
                     fn["arguments"] = args
             sig = tool_call_sequence_signature(msgs)
-            if sig in seen_sigs:
-                audit["dropped_dedup"] += 1
-                continue
-
             rep_id = a.get("replicate", a.get("rep", 0))
             row_idx = int(a.get("row_idx", 0))
             eco = str(a.get("ecosystem") or md.get("ecosystem") or "unknown")
             row_id = f"task{row_idx:03d}_rep{rep_id}_{eco}"
-
-            seen_sigs.add(sig)
 
             # Build MS-Swift row
             swift_row = {
@@ -863,15 +879,20 @@ def build_sft_dataset(
                     "ecosystem": eco,
                     "difficulty": a.get("difficulty", ""),
                     "variant": vtype,
-                    "behavior_bucket": beh["behavior_bucket"],
-                    "actual_write_calls": beh["actual_write_calls"],
-                    "actual_read_calls": beh["actual_read_calls"],
+                    **beh,
+                    **{k: md[k] for k in ("phase_id", "family_id", "split_group", "variant_id",
+                                           "base_world_sha256", "grade_fcn_sha256", "expected_action_mode") if md.get(k)},
+                    "sft_tool_serialization": {"policy": "json-literals-v1", "backend": "ms-swift-native"},
                     "teacher_model": a.get("model", ""),
                     "reward": a.get("reward", 1.0),
                     "shaped_reward": a.get("shaped_reward", 1.0),
                     "turns": a.get("turns", 0),
                     "tool_calls": a.get("tool_calls", 0),
                     "err_tool_resps": err_resps,
+                    "is_recovery": err_resps > 0,
+                    "teacher_tier": tier,
+                    "teacher_pass_rate": pass_rate,
+                    "total_think_chars": think_chars,
                     "token_length": tok_len,
                     "tokenizer_mode": tokenizer_mode,
                 },
@@ -880,14 +901,36 @@ def build_sft_dataset(
             if tok_len > effective_max_length:
                 audit["dropped_over_max_length"] += 1
                 if extended_max_length > max_length and tok_len <= effective_ext_max_length:
-                    swift_extended_rows.append(swift_row)
-                    audit["extended_bucket_rows"] += 1
+                    if sig in seen_sigs_ext:
+                        audit["dropped_dedup"] += 1
+                    else:
+                        seen_sigs_ext.add(sig)
+                        swift_extended_rows.append(swift_row)
+                        audit["extended_bucket_rows"] += 1
                 continue
 
-            if kept_for_task >= max_per_task:
-                audit["dropped_top_k"] += 1
+            if sig in seen_sigs:
+                audit["dropped_dedup"] += 1
                 continue
+            seen_sigs.add(sig)
 
+            eligible.append((swift_row, row_id, msgs, row_audit, nulls, hygiene, rank_key[0], longest))
+
+        if balanced and reserve_recovery_slot and quota >= 2:
+            first = {}
+            for idx, candidate in enumerate(eligible):
+                first.setdefault(candidate[0]["metadata"]["is_recovery"], idx)
+                if len(first) == 2:
+                    eligible = [eligible[first[False]], eligible[first[True]]] + [
+                        item for i, item in enumerate(eligible) if i not in first.values()]
+                    break
+        limit = max(0, quota)
+        audit["dropped_top_k"] += max(0, len(eligible) - limit)
+        for swift_row, row_id, msgs, row_audit, nulls, hygiene, meta, longest in eligible[:limit]:
+            metadata = swift_row["metadata"]
+            audit["by_teacher_tier"][tier] += 1
+            audit["by_teacher_tier_think_chars"][tier] += metadata["total_think_chars"]
+            audit["recovery_rows_64k"] += metadata["is_recovery"]
             if not row_audit["has_think"]:
                 audit["missing_think_rows"] += 1
             audit["total_tool_calls"] += row_audit["total_tool_calls"]
@@ -899,24 +942,25 @@ def build_sft_dataset(
             for key in ("required_null_rows", "required_null_calls", "optional_nulls_stripped",
                         "nullable_required_nulls_stripped"):
                 audit[key] += nulls[key]
-            audit["meta_gaming_rows"] += rank_key[0]
-            audit["max_single_think_gt12k_rows"] += rank_key[1] > 12000
+            audit["meta_gaming_rows"] += meta
+            audit["max_single_think_gt12k_rows"] += longest > 12000
             openai_rows.append({
                 "id": row_id,
-                "reward": a.get("reward", 1.0),
+                "reward": metadata["reward"],
                 "messages": msgs,
                 "tools": tools,
                 "metadata": swift_row["metadata"],
             })
-            kept_token_lengths.append(tok_len)
-            kept_for_task += 1
+            kept_token_lengths.append(metadata["token_length"])
             kept_tasks.add(task_key)
-            kept_ecos.add(eco)
+            kept_ecos.add(metadata["ecosystem"])
             audit["by_variant"][vtype] += 1
-            audit["by_behavior_bucket"][beh["behavior_bucket"]] += 1
-            audit["by_ecosystem"][eco] += 1
+            audit["by_behavior_bucket"][metadata["behavior_bucket"]] += 1
+            audit["by_ecosystem"][metadata["ecosystem"]] += 1
 
     audit["selected_sft_rows"] = len(swift_rows)
+    audit["mean_think_chars_64k"] = (round(sum(audit["by_teacher_tier_think_chars"].values()) / len(swift_rows), 2)
+                                     if swift_rows else 0.0)
     audit["unique_tasks_covered"] = len(kept_tasks)
     audit["unique_ecosystems_covered"] = len(kept_ecos)
     audit["token_length_stats"] = {
@@ -948,21 +992,66 @@ def load_completed_keys(
 
     Returns `(completed_pairs, clean_pass_count_by_task_id)`.
     """
+    completed, clean_passes, _ = load_attempt_progress(attempts_path, retry_api_errors=retry_api_errors)
+    return completed, clean_passes
+
+
+def _checkpoint_rows(path, rows, model):
+    """A paid resume must not turn a corrupt or cross-shard receipt into fresh spend."""
+    with path.open(encoding="utf-8") as stream:
+        for lineno, line in enumerate(stream, 1):
+            if not line.strip():
+                continue
+            if rows is None:  # Preserve the tolerant offline summary API.
+                try:
+                    yield json.loads(line)
+                except ValueError:
+                    continue
+                continue
+            try:
+                rec = loads_strict(line)
+                idx, rep = rec["row_idx"], rec["replicate"]
+                if (not line.endswith("\n") or type(idx) is not int or not 1 <= idx <= len(rows)
+                        or type(rep) is not int or rep < 0):
+                    raise ValueError
+                row = rows[idx - 1]
+                # Older logs predate row_sha256; require their entire prompt, not just a task ID.
+                if (not rec["model"] or (model is not None and rec["model"] != model) or rec["task_id"] != row["id"]
+                        or not isinstance(rec["messages"], list)
+                        or rec["messages"][:len(row["prompt"])] != row["prompt"]
+                        or ("row_sha256" in rec and rec["row_sha256"] != sha256_json(row, strict=True))
+                        or not rec["termination_reason"] or type(rec["success"]) is not bool):
+                    raise ValueError
+            except (KeyError, TypeError, ValueError) as exc:
+                raise ValueError(f"Invalid or foreign teacher checkpoint at {path}:{lineno}") from exc
+            yield rec
+
+
+def _checkpoint_version(path):
+    try:
+        stat = path.stat()
+    except FileNotFoundError:
+        return None
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns
+
+
+def load_attempt_progress(attempts_path: Path, *, retry_api_errors: bool = False, rows=None, model=None):
+    """Return completed keys, legacy pass counts, and distinct clean replicate IDs."""
     completed: set[tuple[str, int]] = set()
+    clean_reps: dict[str, set[int]] = {}
     clean_passes: dict[str, int] = Counter()
     if not attempts_path.exists():
-        return completed, clean_passes
-    for line in attempts_path.read_text(encoding="utf-8").splitlines():
-        if not line.strip():
-            continue
-        try:
-            rec = json.loads(line)
-        except Exception:
-            continue
+        return completed, clean_passes, clean_reps
+    finished = set()
+    for rec in _checkpoint_rows(attempts_path, rows, model):
         if retry_api_errors and rec.get("termination_reason") in {"api_error", "runner_error"}:
             continue
         tid = str(rec.get("task_id") or f"row_{rec.get('row_idx')}")
         rep = int(rec.get("replicate", rec.get("rep", 0)))
+        if rows is not None and rec.get("termination_reason") not in {"api_error", "runner_error"}:
+            if (tid, rep) in finished:
+                raise ValueError(f"Duplicate teacher checkpoint: {tid} replicate {rep}")
+            finished.add((tid, rep))
         completed.add((tid, rep))
         if (
             rec.get("success") is True
@@ -972,7 +1061,47 @@ def load_completed_keys(
             and not rec.get("error")
         ):
             clean_passes[tid] += 1
-    return completed, clean_passes
+            clean_reps.setdefault(tid, set()).add(rep)
+    return completed, clean_passes, clean_reps
+
+
+def parse_adaptive_stages(value: str) -> tuple[int, ...]:
+    try:
+        stages = tuple(int(part) for part in value.split(","))
+    except ValueError:
+        stages = ()
+    if not stages or stages[0] <= 0 or any(a >= b for a, b in zip(stages, stages[1:])):
+        raise argparse.ArgumentTypeError("stages must be positive, strictly increasing integers")
+    return stages
+
+
+def _adaptive_target(stage_idx, first, easy, medium, hard):
+    if stage_idx == 0:
+        return easy
+    if first:
+        return medium if stage_idx == 1 else min(medium, hard)
+    return hard
+
+
+def plan_adaptive_stage_reps(slime_rows, completed, clean_passes, *, stage_idx, stages,
+                             easy_stop_passes=2, medium_stop_passes=3, hard_stop_passes=4,
+                             stage1_passes_by_tid=None, prior_stage_passes_by_tid=None) -> list[tuple[int, dict, int]]:
+    """Plan a wave; prior-stage counts freeze escalation eligibility during a resumed wave."""
+    start = stages[stage_idx - 1] if stage_idx else 0
+    jobs = []
+    for idx, row in enumerate(slime_rows, 1):
+        tid = str(row.get("id") or f"row_{idx}")
+        total = clean_passes.get(tid, 0)
+        first = (clean_passes if stage1_passes_by_tid is None else stage1_passes_by_tid).get(tid, 0)
+        prior = total if prior_stage_passes_by_tid is None else prior_stage_passes_by_tid.get(tid, 0)
+        if stage_idx and first >= easy_stop_passes:
+            continue
+        if stage_idx >= 2 and first and prior >= 2:
+            continue
+        if total >= _adaptive_target(stage_idx, first, easy_stop_passes, medium_stop_passes, hard_stop_passes):
+            continue
+        jobs.extend((idx, row, rep) for rep in range(start, stages[stage_idx]) if (tid, rep) not in completed)
+    return jobs
 
 
 def extract_split_group(row: dict, group_by: str = "family") -> str:
@@ -1166,7 +1295,7 @@ def _exec_tool_calls(
             result = f"Unknown function '{name}'. Available tools: {sorted(valid_tools)}"
         else:
             try:
-                arguments = json.loads(raw_args) if isinstance(raw_args, str) else raw_args
+                arguments = loads_strict(raw_args) if isinstance(raw_args, str) else raw_args
                 if not isinstance(arguments, dict):
                     raise ValueError("arguments must be a JSON object")
             except Exception as exc:
@@ -1192,29 +1321,82 @@ def _maybe_configure_toolagent_root(slime_data_path: Path) -> None:
         os.environ["TOOLAGENT_ROOT"] = str(bundle_root)
 
 
-async def _run_rollout_async(args: argparse.Namespace) -> None:
-    _maybe_configure_toolagent_root(args.slime_data)
-    from openai import AsyncOpenAI
-    from src.rewards.grade_runtime import compile_grade_fcn
-    from src.tools.tool_manager import get_snapshot_tool_manager
-    from src.tools.tool_schema import validate_schema_exporter_version
+def planned_replicates(rows, plan):
+    """Fail closed: do not let missing reservations silently expand into full K."""
     from src.utils.parser import to_JSON
 
-    slime_rows = [
-        json.loads(line) for line in args.slime_data.read_text(encoding="utf-8").splitlines() if line.strip()
-    ]
-    args.out.parent.mkdir(parents=True, exist_ok=True)
-    completed, clean_passes = load_completed_keys(args.out, retry_api_errors=args.retry_api_errors)
+    jobs = {}
+    for record in plan:
+        tid, route, reps = record["task_id"], record["route"], record["reps"]
+        limit = {"wave_2": 2, "wave_4": 4, "wave_8": 8}.get(route, 0)
+        if (tid in jobs or not isinstance(reps, list)
+                or any(type(rep) is not int or not 0 <= rep < limit for rep in reps)
+                or len(reps) != len(set(reps))):
+            raise ValueError(f"Invalid teacher plan: {tid}")
+        jobs[tid] = record
+    if len(rows) != len(jobs) or {r["id"] for r in rows} != jobs.keys():
+        raise ValueError("Plan must cover the exact input bundle, including held-out records")
+    for row in rows:
+        md = to_JSON(row["metadata"], force_return_dict=True)
+        if jobs[row["id"]]["input_sha256"] != md["input_identity"]["digest"]:
+            raise ValueError("Stale teacher plan")
+    return {tid: r["reps"] for tid, r in jobs.items()}
 
-    api_key = args.api_key or os.environ.get("OPENAI_API_KEY") or "EMPTY"
-    client = AsyncOpenAI(base_url=args.base_url, api_key=api_key)
-    managers_cache: dict[str, Any] = {}
 
-    def get_mgr(envs_map: dict):
-        key = json.dumps(envs_map, sort_keys=True)
-        if key not in managers_cache:
-            managers_cache[key] = get_snapshot_tool_manager(envs_map)
-        return managers_cache[key]
+async def dispatch_attempts(pending, run_one, early_stop):
+    """Keep parallelism across tasks, but let a previous same-task result stop the next call."""
+    if not early_stop:
+        await asyncio.gather(*(run_one(*job) for job in pending))
+        return
+    groups = {}
+    for job in pending:
+        groups.setdefault(job[0], []).append(job)
+
+    async def series(jobs):
+        for job in jobs:
+            await run_one(*job)
+
+    await asyncio.gather(*(series(jobs) for jobs in groups.values()))
+
+
+async def _run_rollout_async(args: argparse.Namespace) -> None:
+    _maybe_configure_toolagent_root(args.slime_data)
+    from scripts.sft.preflight_teacher import prepare_requests, split_reservations
+    from src.rewards.grade_runtime import compile_grade_fcn
+    from src.utils.parser import to_JSON
+
+    if min(args.concurrency, args.max_turns, args.max_tokens, args.k, args.easy_stop_passes,
+           args.medium_stop_passes, args.hard_stop_passes) <= 0 or args.early_stop_per_task < 0:
+        raise ValueError("Teacher budgets and concurrency must be positive")
+    quarantine_out = getattr(args, "quarantine_out", None)
+    if quarantine_out and quarantine_out.resolve() == args.out.resolve():
+        raise ValueError("--quarantine-out must not be the attempts checkpoint")
+    with args.slime_data.open(encoding="utf-8") as stream:
+        slime_rows = [loads_strict(line) for line in stream if line.strip()]
+    seen = set()
+    for idx, row in enumerate(slime_rows, 1):
+        md = row["metadata"] = to_JSON(row["metadata"], force_return_dict=True)
+        row["prompt"] = to_JSON(row["prompt"])
+        if not row.get("id") and md.get("schema_exporter_version", 1) == 1 and not md.get("input_identity"):
+            row["id"] = f"row_{idx}"
+        if not isinstance(row.get("id"), str) or not row["id"].strip() or row["id"] in seen:
+            raise ValueError(f"Missing or duplicate teacher task ID at row {idx}")
+        seen.add(row["id"])
+    adaptive = getattr(args, "adaptive_k", False)
+    checkpoint = _checkpoint_version(args.out)
+    completed, clean_passes, clean_reps = load_attempt_progress(
+        args.out, retry_api_errors=args.retry_api_errors, rows=slime_rows, model=args.model)
+    if adaptive:
+        if args.plan or args.early_stop_per_task:
+            raise ValueError("--adaptive-k cannot be combined with --plan or --early-stop-per-task")
+        clean_passes = {tid: len(reps) for tid, reps in clean_reps.items()}
+    orders = loads_strict(args.orders.read_text()) if getattr(args, "orders", None) else None
+    plan = None
+    if args.plan:
+        if args.early_stop_per_task:
+            raise ValueError("Do not mix adaptive plans with count-only early stopping")
+        with args.plan.open() as src:
+            plan = planned_replicates(slime_rows, (loads_strict(line) for line in src if line.strip()))
 
     extra_body: dict[str, Any] = {}
     if args.thinking:
@@ -1223,47 +1405,92 @@ async def _run_rollout_async(args: argparse.Namespace) -> None:
     sem = asyncio.Semaphore(args.concurrency)
     write_lock = asyncio.Lock()
 
-    pending_jobs: list[tuple[int, dict, int]] = []
-    for row_idx, row in enumerate(slime_rows, 1):
-        tid = str(row.get("id") or f"row_{row_idx}")
-        if args.early_stop_per_task and clean_passes.get(tid, 0) >= args.early_stop_per_task:
-            continue
-        for rep in range(args.k):
-            if (tid, rep) in completed:
-                continue
-            pending_jobs.append((row_idx, row, rep))
+    targets = {}
+    reservation = split_reservations(slime_rows, getattr(args, "heldout", None))
+    held = {r["row_idx"] for r in reservation["tasks"]} if reservation else set()
+    if reservation:
+        if plan is not None and any(plan[r["task_id"]] for r in reservation["tasks"]):
+            raise ValueError("Teacher plan would sample reserved tasks")
+        print(f"[reservation] excluded {len(held)} of {len(slime_rows)} tasks", flush=True)
 
-    print(
-        f"[rollout] tasks={len(slime_rows)} K={args.k} already_done={len(completed)} "
-        f"pending={len(pending_jobs)} model={args.model} conc={args.concurrency}",
-        flush=True,
-    )
-    if not pending_jobs:
+    def waves(*, preview=False):
+        if adaptive:
+            stages = args.adaptive_stages
+            for i, k in enumerate(stages):
+                first = {tid: sum(0 <= rep < stages[0] for rep in reps) for tid, reps in clean_reps.items()}
+                start = stages[i - 1] if i else 0
+                prior = {tid: sum(0 <= rep < start for rep in reps) for tid, reps in clean_reps.items()}
+                jobs = plan_adaptive_stage_reps(
+                    slime_rows, completed, clean_passes, stage_idx=i, stages=stages,
+                    easy_stop_passes=args.easy_stop_passes, medium_stop_passes=args.medium_stop_passes,
+                    hard_stop_passes=args.hard_stop_passes, stage1_passes_by_tid=first,
+                    prior_stage_passes_by_tid=prior)
+                jobs = [job for job in jobs if job[0] not in held]
+                if not preview:
+                    targets.clear()
+                    for _, row, _ in jobs:
+                        tid = row["id"]
+                        targets[tid] = _adaptive_target(i, first.get(tid, 0), args.easy_stop_passes,
+                                                        args.medium_stop_passes, args.hard_stop_passes)
+                    print(f"[adaptive-k] stage={i + 1} K={k} tasks={len(targets)} pending={len(jobs)}", flush=True)
+                if jobs:
+                    yield jobs
+            return
+        jobs = []
+        for row_idx, row in enumerate(slime_rows, 1):
+            if row_idx in held:
+                continue
+            tid = row["id"]
+            if args.early_stop_per_task and clean_passes.get(tid, 0) >= args.early_stop_per_task:
+                continue
+            jobs.extend((row_idx, row, rep) for rep in (plan[tid] if plan is not None else range(args.k))
+                        if (tid, rep) not in completed)
+        if not preview:
+            print(f"[rollout] tasks={len(slime_rows)} K={'plan' if plan is not None else args.k} already_done={len(completed)} "
+                  f"pending={len(jobs)} model={args.model} conc={args.concurrency}", flush=True)
+        if jobs:
+            yield jobs
+
+    # Include tasks that only have later-stage work on resume, but never freeze
+    # future waves: their eligibility depends on the new, paid results.
+    scheduled = {idx for wave in waves(preview=True) for idx, _, _ in wave}
+    if not scheduled:
+        print("No pending teacher attempts.")
+        return
+    ready = prepare_requests(slime_rows, scheduled, orders, quarantine_out=quarantine_out,
+                             plan=plan, model=args.model, reservation=reservation)
+    held.update(scheduled - ready.keys())
+    if getattr(args, "check_only", False):
+        sizes = [len(wave) for wave in waves(preview=True)]
+        slots = (sum((slime_rows[idx - 1]["id"], rep) not in completed
+                     for idx in ready for rep in range(args.adaptive_stages[-1])) if adaptive else sum(sizes))
+        print(f"Preflight OK: {len(ready)} tasks, held={len(held)}, first_pending={next(filter(bool, sizes), 0)}, "
+              f"attempt_ceiling={slots}; no teacher requests.")
+        return
+    if not ready:
+        print("No pending teacher attempts outside quarantine.")
         return
 
     async def run_one(row_idx: int, row: dict, rep: int) -> None:
-        tid = str(row.get("id") or f"row_{row_idx}")
-        if args.early_stop_per_task and clean_passes.get(tid, 0) >= args.early_stop_per_task:
+        tid = row["id"]
+        target = targets.get(tid, args.early_stop_per_task)
+        if target and clean_passes.get(tid, 0) >= target:
             return
         async with sem:
-            if args.early_stop_per_task and clean_passes.get(tid, 0) >= args.early_stop_per_task:
+            if target and clean_passes.get(tid, 0) >= target:
                 return
             t0 = time.monotonic()
-            md = to_JSON(row["metadata"], force_return_dict=True)
+            md = row["metadata"]
             envs_map = md["envs"]
             env_names = list(envs_map.keys())
             initial_state = copy.deepcopy(to_JSON(md["initial_state"], force_return_dict=True))
-            exporter_version = validate_schema_exporter_version(md.get("schema_exporter_version", 1))
             diff = (md.get("difficulty") or {}).get("level", "hard")
             eco = md.get("ecosystem") or (env_names[0] if env_names else "?")
 
-            tool_manager = await asyncio.to_thread(get_mgr, envs_map)
-            tool_schemas = await asyncio.to_thread(
-                tool_manager.filter_tools, env_names, exporter_version=exporter_version
-            )
+            tool_manager, tool_schemas, row_hash = ready[row_idx]
             valid_tools = {s["function"]["name"] for s in tool_schemas}
 
-            messages = copy.deepcopy(to_JSON(row["prompt"]))
+            messages = copy.deepcopy(row["prompt"])
             session_id = uuid.uuid4().hex
             client_ids: dict[str, str] = {}
             executed_trajectory: list[dict] = []
@@ -1379,6 +1606,7 @@ async def _run_rollout_async(args: argparse.Namespace) -> None:
             record = {
                 "model": args.model,
                 "row_idx": row_idx,
+                "row_sha256": row_hash,
                 "task_id": tid,
                 "ecosystem": eco,
                 "difficulty": diff,
@@ -1403,8 +1631,10 @@ async def _run_rollout_async(args: argparse.Namespace) -> None:
                 "executed_trajectory": executed_trajectory,
             }
             async with write_lock:
-                with args.out.open("a", encoding="utf-8") as f:
-                    f.write(json.dumps(record, ensure_ascii=False) + "\n")
+                log.write(json.dumps(record, ensure_ascii=False, allow_nan=False) + "\n")
+                log.flush()
+                if adaptive:
+                    completed.add((tid, rep))
                 if (
                     record["success"]
                     and float(record["reward"]) >= 0.9999
@@ -1413,6 +1643,8 @@ async def _run_rollout_async(args: argparse.Namespace) -> None:
                     and not record["error"]
                 ):
                     clean_passes[tid] = clean_passes.get(tid, 0) + 1
+                    if adaptive:
+                        clean_reps.setdefault(tid, set()).add(rep)
             print(
                 f"[{args.model[:24]:24s}] #{row_idx:03d} {eco[:20]:20s} ({diff:4s}) rep={rep} | "
                 f"rew={record['reward']:.3f} succ={int(record['success'])} col={int(record['collateral_passed'])} "
@@ -1420,7 +1652,26 @@ async def _run_rollout_async(args: argparse.Namespace) -> None:
                 flush=True,
             )
 
-    await asyncio.gather(*(run_one(i, r, rep) for i, r, rep in pending_jobs))
+    if not args.base_url:
+        raise ValueError("--base-url is required for teacher requests")
+    import fcntl
+    from openai import AsyncOpenAI
+
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    api_key = args.api_key or os.environ.get("OPENAI_API_KEY") or "EMPTY"
+    with args.out.open("a", encoding="utf-8") as log:
+        # Two queued restarts may both have preflighted the same partial shard.
+        try:
+            fcntl.flock(log, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise ValueError("Another teacher is writing this checkpoint") from exc
+        current = _checkpoint_version(args.out)
+        if (not os.path.samefile(log.fileno(), args.out)
+                or (current != checkpoint if checkpoint is not None else current[2] != 0)):
+            raise ValueError("Teacher checkpoint changed during preflight; retry against its new state")
+        async with AsyncOpenAI(base_url=args.base_url, api_key=api_key) as client:
+            for jobs in waves():
+                await dispatch_attempts(jobs, run_one, adaptive or args.early_stop_per_task)
 
 
 def cmd_rollout(args: argparse.Namespace) -> None:
@@ -1437,24 +1688,39 @@ def cmd_build_sft(args: argparse.Namespace) -> None:
     from src.tools.tool_schema import validate_schema_exporter_version
     from src.utils.parser import to_JSON
 
-    slime_rows = [
-        json.loads(line) for line in args.slime_data.read_text(encoding="utf-8").splitlines() if line.strip()
-    ]
-    attempts = [
-        json.loads(line) for line in args.attempts.read_text(encoding="utf-8").splitlines() if line.strip()
-    ]
+    with args.slime_data.open(encoding="utf-8") as src:
+        slime_rows = [loads_strict(line) for line in src if line.strip()]
+    heldout = getattr(args, "heldout", None)
+    reservation = None
+    if heldout:
+        from scripts.sft.preflight_teacher import split_reservations
+        reservation = split_reservations(slime_rows, heldout)
+    if reservation:
+        # Also exclude historical receipts, including the otherwise unfiltered viewer.
+        excluded = {r["task_id"] for r in reservation["tasks"]}
+        attempts = []
+        reservation["excluded_attempts"] = 0
+        for attempt in _checkpoint_rows(args.attempts, slime_rows, None):
+            if attempt["task_id"] in excluded:
+                reservation["excluded_attempts"] += 1
+            else:
+                attempts.append(attempt)
+    else:
+        with args.attempts.open(encoding="utf-8") as src:
+            attempts = [json.loads(line) for line in src if line.strip()]
 
     tool_cache: dict[str, list[dict]] = {}
+    orders = loads_strict(args.orders.read_text()) if getattr(args, "orders", None) else None
 
     def get_tools_for_row(row: dict) -> list[dict]:
         md = to_JSON(row["metadata"], force_return_dict=True)
         envs_map = md["envs"]
-        key = json.dumps(envs_map, sort_keys=True)
+        ev = validate_schema_exporter_version(md.get("schema_exporter_version", 1))
+        key = json.dumps([envs_map, ev], sort_keys=True)
         if key not in tool_cache:
             mgr = get_snapshot_tool_manager(envs_map)
-            ev = validate_schema_exporter_version(md.get("schema_exporter_version", 1))
             tool_cache[key] = mgr.filter_tools(list(envs_map.keys()), exporter_version=ev)
-        return tool_cache[key]
+        return pinned_menu(tool_cache[key], md, archived_orders=orders)
 
     token_counter, tokenizer_mode = build_token_length_counter(
         args.tokenizer_path,
@@ -1467,7 +1733,15 @@ def cmd_build_sft(args: argparse.Namespace) -> None:
         attempts,
         get_tools_for_row,
         max_per_task=args.max_per_task,
+        selection_policy=args.selection_policy,
+        max_per_easy_task=args.max_per_easy_task,
+        max_per_medium_task=args.max_per_medium_task,
+        max_per_hard_task=args.max_per_hard_task,
+        easy_pass_rate=args.easy_pass_rate,
+        medium_pass_rate=args.medium_pass_rate,
+        reserve_recovery_slot=args.reserve_recovery_slot,
         null_policy=args.null_policy,
+        batch_mask=args.batch_mask,
         max_tool_errors=args.max_tool_errors,
         max_length=args.max_length,
         extended_max_length=args.extended_max_length,
@@ -1483,6 +1757,8 @@ def cmd_build_sft(args: argparse.Namespace) -> None:
         tokenizer_mode=tokenizer_mode,
     )
 
+    if reservation:
+        result["audit"]["reservation"] = reservation
     args.out_dir.mkdir(parents=True, exist_ok=True)
 
     def _write_jsonl(path: Path, rows: list[dict]) -> None:
@@ -1524,10 +1800,20 @@ def build_parser() -> argparse.ArgumentParser:
     p_roll = sub.add_parser("rollout", help="Checkpoint-resumable closed-book Teacher Rejection Sampling")
     p_roll.add_argument("--slime-data", type=Path, required=True)
     p_roll.add_argument("--out", type=Path, required=True)
-    p_roll.add_argument("--base-url", type=str, required=True)
+    p_roll.add_argument("--base-url", type=str)
+    p_roll.add_argument("--check-only", action="store_true", help="Validate pending tasks without contacting a model")
+    p_roll.add_argument("--quarantine-out", type=Path,
+                        help="Explicitly skip contract-invalid tasks and pin their receipt; review with --check-only first")
     p_roll.add_argument("--api-key", type=str, default="")
     p_roll.add_argument("--model", type=str, default="deepseek_v41_flash_1017_B200_32card")
     p_roll.add_argument("--k", type=int, default=2)
+    p_roll.add_argument("--adaptive-k", action="store_true", help="Sample in stages instead of using flat --k")
+    p_roll.add_argument("--adaptive-stages", type=parse_adaptive_stages, default="2,4,8")
+    p_roll.add_argument("--easy-stop-passes", type=int, default=2)
+    p_roll.add_argument("--medium-stop-passes", type=int, default=3)
+    p_roll.add_argument("--hard-stop-passes", type=int, default=4)
+    p_roll.add_argument("--plan", type=Path, help="Use exact replicate IDs from plan_teacher wave instead of --k")
+    p_roll.add_argument("--orders", type=Path, help="Frozen enum order for legacy qualified bundles")
     p_roll.add_argument("--concurrency", type=int, default=3)
     p_roll.add_argument("--max-turns", type=int, default=35)
     p_roll.add_argument("--max-tokens", type=int, default=16384)
@@ -1542,9 +1828,21 @@ def build_parser() -> argparse.ArgumentParser:
     p_sft = sub.add_parser("build-sft", help="Filter, tokenize, convert, and audit Teacher rollouts into MS-Swift SFT")
     p_sft.add_argument("--slime-data", type=Path, required=True)
     p_sft.add_argument("--attempts", type=Path, required=True)
+    p_sft.add_argument("--orders", type=Path, help="Frozen enum order for legacy qualified bundles")
+    for command in (p_roll, p_sft):
+        command.add_argument("--heldout", type=Path, nargs="+",
+                             help="Reserve catalog tasks and matching families, menus, queries and inputs")
     p_sft.add_argument("--out-dir", type=Path, required=True)
     p_sft.add_argument("--max-per-task", type=int, default=2)
-    p_sft.add_argument("--null-policy", choices=NULL_POLICIES, default="strip-optional")
+    p_sft.add_argument("--selection-policy", choices=("legacy", "balanced-compact"), default="legacy")
+    p_sft.add_argument("--max-per-easy-task", type=int, default=2)
+    p_sft.add_argument("--max-per-medium-task", type=int, default=3)
+    p_sft.add_argument("--max-per-hard-task", type=int, default=4)
+    p_sft.add_argument("--easy-pass-rate", type=float, default=0.85)
+    p_sft.add_argument("--medium-pass-rate", type=float, default=0.40)
+    p_sft.add_argument("--reserve-recovery-slot", action=argparse.BooleanOptionalAction, default=True)
+    p_sft.add_argument("--null-policy", choices=NULL_POLICIES, default="keep",
+                       help=NULL_POLICY_HELP)
     p_sft.add_argument("--max-tool-errors", type=int, default=2)
     p_sft.add_argument("--max-length", type=int, default=65536)
     p_sft.add_argument("--extended-max-length", type=int, default=98304)

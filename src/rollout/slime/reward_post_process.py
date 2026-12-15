@@ -1,5 +1,6 @@
 """Reward grouping and sampling filters that exclude infrastructure failures."""
 
+from collections import Counter
 import statistics
 import logging
 import math
@@ -7,6 +8,7 @@ from src.rollout.slime.consumption_ledger import record_group
 
 from slime.utils.types import Sample
 from src.rollout.slime.local_feedback import FEEDBACK_SPANS, call_feedback_weights, feedback_enabled, feedback_settings
+from src.rollout.slime.step_feedback import step_health
 
 logger = logging.getLogger(__name__)
 
@@ -40,10 +42,14 @@ def post_process_rewards(args, samples: list[Sample]) -> tuple[list[float], list
     if samples and all(sample.remove_sample for sample in samples):
         raise RuntimeError("Every rollout in the training batch failed; refusing an entirely masked update.")
     rewards = [0.0 if sample.remove_sample else value for sample, value in zip(samples, raw_rewards)]
+    skipped = [i for i, s in enumerate(samples) if not s.remove_sample
+               and ((getattr(s, "metadata", None) or {}).get("step_credit") or {}).get("status") == "flat_group"]
     if not (
         args.advantage_estimator in ["grpo", "gspo", "cispo", "reinforce_plus_plus_baseline"]
         and args.rewards_normalization
     ):
+        if skipped:
+            raise ValueError("Flat-group step credit requires centered rewards")
         record_group(args, samples, rewards)
         return raw_rewards, rewards
 
@@ -63,6 +69,8 @@ def post_process_rewards(args, samples: list[Sample]) -> tuple[list[float], list
         scale = std + 1e-6 if normalize_std else 1.0
         for index in indices:
             rewards[index] = (raw_rewards[index] - mean) / scale
+    if any(rewards[i] != 0 for i in skipped):
+        raise ValueError("A skipped flat-group replay acquired nonzero advantage")
     record_group(args, samples, rewards)
     return raw_rewards, rewards
 
@@ -105,12 +113,20 @@ def log_reward_components(rollout_id, args, samples, rollout_extra_metrics, roll
         groups.setdefault(group, []).append(sample)
     active = uniform_zero = uniform_positive = mixed_success = format_only = repetition_only = shaped_variance_gain = 0
     spreads = []
+    step_active_groups = 0
+    step_pressure = []
     for group in groups.values():
         values = [sample.get_reward_value(args) for sample in group]
         low, high = min(values), max(values)
         spread = high - low
         spreads.append(spread)
         informative = _has_reward_variance(values)
+        if informative:
+            mean = statistics.fmean(values)
+            supported = [s.metadata["step_credit"] for s, value in zip(group, values, strict=True)
+                         if abs(value - mean) > 1e-8 and (s.metadata or {}).get("step_credit")]
+            step_active_groups += any(item.get("active") for item in supported)
+            step_pressure.extend(item.get("relative_l1", 0) for item in supported)
         active += informative
         uniform_zero += not informative and high == 0
         uniform_positive += not informative and high > 0
@@ -145,8 +161,39 @@ def log_reward_components(rollout_id, args, samples, rollout_extra_metrics, roll
     ]
     if lengths:
         ordered = sorted(lengths)
-        for quantile in (50, 90, 99):
+        for quantile in (50, 90, 95, 99):
             metrics[f"rollout/generated_tokens_p{quantile}"] = ordered[max(0, math.ceil(len(ordered) * quantile / 100) - 1)]
+        passed = sum(bool((s.reward or {}).get("success")) for s in valid_samples)
+        if passed and len(lengths) == len(samples):
+            metrics["rollout/generated_tokens_per_success"] = sum(lengths) / passed
+    summaries = [(s.metadata or {}).get("step_credit") for s in valid_samples]
+    summaries = [summary for summary in summaries if summary]
+    if summaries:
+        metrics["rollout/step_active_groups"] = step_active_groups
+        metrics["rollout/step_active_group_fraction"] = step_active_groups / len(groups)
+        if active:
+            metrics["rollout/step_active_given_nonflat"] = step_active_groups / active
+        metrics["rollout/step_relative_l1_nonflat"] = statistics.fmean(step_pressure) if step_pressure else 0
+        times = sorted(s["seconds"] for s in summaries)
+        metrics["rollout/step_seconds_p95"] = times[math.ceil(.95 * len(times)) - 1]
+        work = [s["worker_seconds"] for s in summaries if "worker_seconds" in s]
+        if work:
+            metrics["rollout/step_worker_seconds_ok"] = statistics.fmean(work)
+        waits = sorted(s["queue_seconds"] for s in summaries if "queue_seconds" in s)
+        if waits:
+            metrics["rollout/step_queue_seconds_ok_p95"] = waits[math.ceil(.95 * len(waits)) - 1]
+        for key in ("active", "mass", "supported_mass", "final_gain", "read_gain", "direct_read_gain",
+                    "link_gain", "prerequisite_gain", "prerequisite_writes", "seconds", "row_splits", "protected_writes"):
+            metrics[f"rollout/step_{key}"] = statistics.fmean(s.get(key, 0) for s in summaries)
+        statuses = Counter(s["status"] for s in summaries)
+        for status in ("ok", "zero", "hard_gate", "unfinished", "flat_group", "timeout", "worker_error",
+                       "no_final", "missing_trace", "call_alignment", "final_alignment", "state_mismatch",
+                       "terminal_mismatch", "prefix_error", "call_budget", "snapshot_budget", "snapshot_error",
+                       "opening_drift", "unaligned", "terminal_error", "invalid_update", "readonly_effect",
+                       "prefix_mismatch", "unbound_grade", "evidence_mismatch"):
+            metrics[f"rollout/step_status_{status}"] = statuses[status]
+        metrics["rollout/step_missing"] = len(valid_samples) - len(summaries)
+        metrics.update({f"rollout/{k}": v for k, v in step_health(statuses).items() if v is not None})
     for kind, field in FEEDBACK_SPANS.items():
         max_weight, capped = 0, 0
         settings = feedback_settings(args, kind)

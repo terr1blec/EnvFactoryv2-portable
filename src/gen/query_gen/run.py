@@ -125,6 +125,7 @@ class QueryGenConfig(GenConfig):
     contrastive_family_enabled: bool = False
     contrastive_family_max_variants: int = 3
     contrastive_family_concurrency: int = 2
+    contrastive_readonly_world_pct: int = 0
 
     # File management
     save_folder: str = "tasks"
@@ -165,6 +166,9 @@ class QueryGenConfig(GenConfig):
             raise ValueError("contrastive_family_max_variants must be an integer between 2 and 5.")
         if type(self.contrastive_family_enabled) is not bool:
             raise ValueError("contrastive_family_enabled must be a boolean.")
+        if (type(self.contrastive_readonly_world_pct) is not int
+                or not 0 <= self.contrastive_readonly_world_pct <= 100):
+            raise ValueError("contrastive_readonly_world_pct must be an integer between 0 and 100.")
         if type(self.contrastive_family_concurrency) is not int:
             raise ValueError("contrastive_family_concurrency must be an integer.")
         self.contrastive_family_concurrency = max(1, self.contrastive_family_concurrency)
@@ -1072,6 +1076,7 @@ class QueryGen(Gen):
             count = self.config.contrastive_family_max_variants if max_variants is None else max_variants
             specs = plan_contrastive_family(
                 base_world, situation, max_variants=count, tool_manager=self.tool_manager,
+                readonly_world_pct=self.config.contrastive_readonly_world_pct,
             )
         family = build_contrastive_family(base_world, specs, tool_manager=self.tool_manager)
         outputs = []
@@ -1135,6 +1140,7 @@ class QueryGen(Gen):
                     "split_group": family.split_group,
                     "variant_id": variant.variant_id,
                     "archetype": variant.archetype,
+                    "expected_action_mode": variant.expected_action_mode,
                     "base_world_sha256": variant.base_world_sha256,
                     "delta_sha256": variant.delta_sha256,
                 },

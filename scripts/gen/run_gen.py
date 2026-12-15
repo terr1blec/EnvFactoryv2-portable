@@ -222,6 +222,8 @@ def parser():
     result.add_argument("--p1-contrastive-family", action="store_true", default=False,
                         help="Run QueryGen.gen_contrastive_family() in fresh ScenGen and --resume runs.")
     result.add_argument("--p1-contrastive-family-variants", type=int, choices=range(2, 6), default=3)
+    result.add_argument("--p1-readonly-world-pct", type=int, default=0, metavar="PCT",
+                        help="Reserve one existing M7 sibling in a stable hash sample of worlds (0-100).")
     result.add_argument("--p1-contrastive-family-concurrency", type=int, default=2,
                         help="Max concurrent sibling variants inside gen_contrastive_family().")
     result.add_argument("--p1-tiered-routing", action="store_true", default=False,
@@ -363,6 +365,7 @@ async def _generate(index: int, evo_config: EnvGenConfig, args, create_ecosystem
                 blind_collision_samples=int(getattr(args, "p1_blind_collision_samples", 0) or 0),
                 contrastive_family_max_variants=int(getattr(args, "p1_contrastive_family_variants", 3) or 3),
                 contrastive_family_concurrency=int(getattr(args, "p1_contrastive_family_concurrency", 2) or 2),
+                contrastive_readonly_world_pct=getattr(args, "p1_readonly_world_pct", 0),
                 contrastive_family_enabled=bool(getattr(args, "p1_contrastive_family", False)))
             grade_overrides = {"log_folder": folder / "logs" / "GradeGen"}
             if getattr(args, "p1_audit_mode", None) is not None:
@@ -796,6 +799,8 @@ async def run_querygen(args) -> None:
                         enable_tiered_routing=bool(getattr(args, "p1_tiered_routing", False)),
                         blind_collision_samples=int(getattr(args, "p1_blind_collision_samples", 0) or 0),
                         contrastive_family_max_variants=int(getattr(args, "p1_contrastive_family_variants", 3) or 3),
+                        contrastive_family_concurrency=int(getattr(args, "p1_contrastive_family_concurrency", 2) or 2),
+                        contrastive_readonly_world_pct=getattr(args, "p1_readonly_world_pct", 0),
                         contrastive_family_enabled=bool(getattr(args, "p1_contrastive_family", False)))
                     grade_overrides = {"log_folder": folder / "logs" / "GradeGen"}
                     if getattr(args, "p1_audit_mode", None) is not None:
@@ -863,6 +868,9 @@ async def run_querygen(args) -> None:
 async def main(args):
     shared = Gen.load_config(GenConfig, _config_path(args))
     apply_logging_level(shared.logging_level)
+    pct = getattr(args, "p1_readonly_world_pct", 0)
+    if not 0 <= pct <= 100 or (pct and not getattr(args, "p1_contrastive_family", False)):
+        raise ValueError("--p1-readonly-world-pct requires --p1-contrastive-family and a value from 0 to 100")
     # Concurrent run records restore this handler, so SIGTERM always exits through their finally.
     signal.signal(signal.SIGTERM, terminate)
     generation_startup("querygen" if args.resume else "scengen")

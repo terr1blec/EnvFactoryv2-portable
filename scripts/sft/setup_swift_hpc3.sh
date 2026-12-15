@@ -85,7 +85,8 @@ install_proxy_dep 'httpx2<2.18.1'
 install "${pins[@]}" "$MS_SWIFT_SRC" 'uvicorn<0.56' 'httpx2<2.18.1'
 
 echo "3. Installing training dependencies"
-install "${pins[@]}" 'deepspeed<0.19' ninja packaging wheel 'qwen_vl_utils>=0.0.14' decord 'flash-linear-attention>=0.4.2' liger-kernel
+install "${pins[@]}" 'deepspeed<0.19' ninja packaging wheel 'qwen_vl_utils>=0.0.14' decord 'flash-linear-attention>=0.4.2' liger-kernel \
+    'jsonschema>=4,<5' python-dotenv
 echo "4. Installing ABI-matched flash-attn"
 if [[ -z ${FLASH_ATTN_WHL:-} ]]; then
     for whl in "$el8_dir"/flash_attn-2.8.3*.whl; do
@@ -127,6 +128,7 @@ echo "7. Verifying imports and tool-call serialization"
 "$CONDA_PREFIX/bin/swift" sft --help >/dev/null
 python - <<'PY'
 import re
+import dotenv, jsonschema
 from importlib.metadata import version
 import torch, torchvision, transformers, swift, deepspeed
 import flash_attn, flash_attn_2_cuda, causal_conv1d, causal_conv1d_cuda
@@ -136,10 +138,12 @@ from swift.agent_template.mapping import agent_template_map
 
 assert (torch.__version__, torchvision.__version__) == ("2.9.1+cu128", "0.24.1+cu128")
 template = agent_template_map["qwen3_5"]()
-call = {"name": "probe", "arguments": {"x": None, "y": "ok"}}
+call = {"name": "probe", "arguments": {"x": None, "y": "ok", "a": False, "b": True, "s": "None"}}
 rendered = template._format_tool_calls([{"role": "tool_call", "content": call}])
 assert re.search(r"<parameter=x>\s*null\s*</parameter>", rendered), rendered
 assert re.search(r"<parameter=y>\s*ok\s*</parameter>", rendered), rendered
+for key, value in (("a", "false"), ("b", "true"), ("s", "None")):
+    assert re.search(rf"<parameter={key}>\s*{value}\s*</parameter>", rendered), rendered
 print(rendered, "\ntorch:", torch.__version__, "CUDA:", torch.version.cuda,
       "C++11 ABI:", torch._C._GLIBCXX_USE_CXX11_ABI)
 for dist in ("liger-kernel", "flash-linear-attention", "qwen-vl-utils", "decord"):

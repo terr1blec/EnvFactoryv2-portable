@@ -112,7 +112,8 @@ async def _eval_rollout(args, rollout_id: int, data_source: Any, evaluation: boo
 
     from src.eval.backend import build_eval_rows
 
-    assert not args.group_rm, "Group RM is not supported for eval rollout"
+    if args.group_rm and _cfg(args, "custom_rm_path", None) != "src.rollout.slime.reward.reward":
+        raise ValueError("Runtime eval requires a single-sample reward hook")
     if int(_cfg(args, "n_samples_per_eval_prompt", 1)) != 1:
         raise ValueError("Runtime benchmark evaluation supports n_samples_per_eval_prompt=1; repeated sampling is not implemented")
     max_concurrent = int(_cfg(args, "eval_max_concurrent", 32))
@@ -169,7 +170,13 @@ async def _eval_rollout(args, rollout_id: int, data_source: Any, evaluation: boo
 
     async def run_sample(sample):
         async with semaphore:
-            return await generate_and_rm(args, sample, dict(sampling_params), evaluation=True)
+            result = await generate_and_rm(args, sample, dict(sampling_params), evaluation=True)
+            if args.group_rm and result.status != Sample.Status.ABORTED and result.reward is None:
+                # Slime skips its scalar hook in group mode. Keep eval single-sample
+                # without changing the shared GenerateState's training arguments.
+                from slime.rollout.rm_hub import async_rm
+                result.reward = await async_rm(args, result)
+            return result
 
     tasks = [
         asyncio.create_task(run_sample(sample))

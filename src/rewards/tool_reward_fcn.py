@@ -112,6 +112,7 @@ def compute_tool_reward_fcn(
     apply_penalty: bool = True,
     strict_evidence: bool = False,
     use_shaped_reward: bool = False,
+    include_grade_digest: bool = False,
     **kwargs,
 ) -> dict:
     """Compute reward for tool agent loop using function-based method."""
@@ -164,6 +165,7 @@ def compute_tool_reward_fcn(
                 "apply_penalty": apply_penalty,
                 "strict_evidence": strict_evidence,
                 "use_shaped_reward": use_shaped_reward,
+                "include_grade_digest": include_grade_digest,
                 **kwargs,
             })
         grade_fcn = compile_grade_fcn_cache(code, _grade_timeout())
@@ -198,6 +200,8 @@ def compute_tool_reward_fcn(
             if report.subgoals else 0.0
         )
         delivery_passed = float(report.delivery["passed"]) if report.delivery else 1.0
+        if include_grade_digest:
+            metadata["grade_report_sha256"] = report.evidence_digest()
 
         return _reward(
             score=base_reward - penalty,

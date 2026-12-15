@@ -298,6 +298,39 @@ def test_rl_export_verifies_history_across_scenarios(qualified_task):
     assert rows[1]["prompt"][1]["content"] == rows[0]["prompt"][-1]["content"]
 
 
+@pytest.mark.parametrize("mode, reason", [
+    (None, "readonly_effect"),
+    ("readonly_reply", "readonly_effect"),
+    ("mutate", "family_mode_conflict"),
+])
+def test_readonly_effect_cannot_enter_direct_sft_rl_or_later_history(two_phase_task, mode, reason):
+    from src.tools.tool_manager import ToolManager
+
+    sample = process_data.load_query_sample(two_phase_task)
+    scenario = sample["scenarios"][0]
+    scenario["seed_receipt"] = {"expected_action_mode": "readonly_reply"}
+    first = scenario["turns"][0]["best_task"]
+    if mode is not None:
+        first["construction"]["family"] = {"expected_action_mode": mode}
+    log = process_data.ExportLog()
+    manager = ToolManager(sample["environment_config_path"], check_determinism=False)
+    try:
+        assert not process_data.convert_to_slime_format(sample, tool_manager=manager, log=log)
+        assert [item["reason"] for item in log.excluded] == [reason, "readonly_history"]
+        assert not process_data.convert_to_swift_format(sample, manager)
+    finally:
+        manager.shutdown()
+
+
+def test_only_explicit_readonly_policy_blocks_reversed_write():
+    turn = {"init_state": {"A": 1}}
+    task = {"construction": {"execution": {"mutated_steps": ["set", "undo"]}}}
+    final = {"final_state": {"A": 1}}
+    assert not process_data._family_issue({"variant_id": "readonly_reply"}, turn, task, final)
+    assert not process_data._family_issue({"expected_action_mode": "noop_hold"}, turn, task, final)
+    assert process_data._family_issue({"expected_action_mode": "readonly_reply"}, turn, task, final) == "readonly_effect"
+
+
 def test_source_exclusion_report_blocks_rl_without_mutating_tasks_or_sft(qualified_task, tmp_path):
     from src.tools.tool_manager import ToolManager
 

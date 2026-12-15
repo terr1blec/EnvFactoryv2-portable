@@ -13,21 +13,23 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
-from slime.rollout.sglang_rollout import GenerateState
 from slime.utils.http_utils import post
 from slime.observability.trace_utils import build_sglang_meta_trace_attrs, trace_span
 from slime.utils.types import Sample
 
 from src.tools.tool_manager import get_snapshot_tool_manager
+from src.tools.frozen_menu import pinned_menu
 from src.tools.tool_parser import get_tool_parser
 from src.utils.chat_template import (
     _map_tokens_to_ids, _render_messages,
     _render_new_messages, _strip_reasoning_in_history, _truncate,
 )
 from src.utils.parser import to_JSON
-from src.rollout.slime.format_mask import locate_malformed_token_spans, locate_tool_call_token_spans
+from src.utils.qwen_tool_serialization import patch_tokenizer_chat_template, visible_final
+from src.rollout.slime.format_mask import align_token_spans, locate_malformed_token_spans, locate_tool_call_token_spans
 from src.rollout.slime.local_feedback import feedback_enabled
 from src.rollout.slime.repetition import RepetitionTracker, state_digest
+from src.rollout.slime.step_feedback import step_settings
 
 logger = logging.getLogger(__name__)
 logger.setLevel(os.getenv("LOGGING_LEVEL", "INFO"))
@@ -45,6 +47,12 @@ DEFAULT_REWARD = {"score": 0.0, "task_score": 0.0, "success": 0.0, "penalty": 0.
 TOOL_PARSE_ERROR = "Your previous messages look like a tool call but failed to parse. Please use the exact tool-calling format from your system prompt."
 
 _BLOCKING_EXECUTOR: ThreadPoolExecutor | None = None
+
+
+def GenerateState(args):
+    # The loopback calibration runner has its own tokenizer and transport.
+    from slime.rollout.sglang_rollout import GenerateState as State
+    return State(args)
 
 
 def _cfg(args, name: str, default: Any = None) -> Any:
@@ -160,6 +168,7 @@ def call_tools(
     initial_state: dict,
     session_id: str,
     repetition_tracker=None,
+    step_trace=None,
 ) -> list[str]:
     """Execute tool calls sequentially."""
     results = []
@@ -170,6 +179,8 @@ def call_tools(
         if name not in tools:
             if repetition_tracker is not None:
                 repetition_tracker.reset()
+            if step_trace is not None:
+                step_trace.append()
             results.append(f"Unknown function '{name}'. Available tools: {sorted(tools)}")
             continue
         try:
@@ -177,6 +188,8 @@ def call_tools(
         except (json.JSONDecodeError, TypeError) as e:
             if repetition_tracker is not None:
                 repetition_tracker.reset()
+            if step_trace is not None:
+                step_trace.append()
             results.append(f"Invalid JSON in arguments for '{name}': {e}")
             continue
         # ToolManager returns policy-caused invocation errors as observations.
@@ -187,17 +200,32 @@ def call_tools(
             client_id = f"{env}-{session_id}"
             tool_manager.get_or_create_client(client_id, initial_state.get(env, {}))
             client_ids[env] = client_id
+            if step_trace is not None and not step_trace.error:
+                try:
+                    step_trace.check_opening(env, tool_manager.get_config(client_id))
+                except Exception:
+                    step_trace.error = "snapshot_error"
         before = state_digest(tool_manager.get_config(client_id)) if repetition_tracker is not None else None
         result = tool_manager.call_tool(client_id, name, arguments)
         results.append(result)
         if repetition_tracker is not None:
-            after = state_digest(tool_manager.get_config(client_id))
+            snapshot = tool_manager.get_config(client_id)
+            after = state_digest(snapshot)
             repetition_tracker.observe(index, name, arguments, result, before, after)
+        if step_trace is not None and not step_trace.error:
+            try:
+                if repetition_tracker is None:
+                    snapshot = tool_manager.get_config(client_id)
+                step_trace.append(env, snapshot)
+            except Exception:
+                # Optional diagnostics cannot turn a valid outcome into an infrastructure failure.
+                step_trace.error = "snapshot_error"
     return results
 
 
-async def generate(args, sample: Sample, sampling_params: dict, evaluation: bool = False) -> Sample:
+async def generate(args, sample: Sample, sampling_params: dict, evaluation: bool = False, *, runtime=None) -> Sample:
     """Run one multi-turn tool-agent rollout and return the trainable sample."""
+    vars(sample).pop("_step_trace", None)
     sample.train_metadata = {"malformed_tool_call_spans": [], "repetition_tool_call_spans": []}
     eval_manager = None
     try:
@@ -216,7 +244,7 @@ async def generate(args, sample: Sample, sampling_params: dict, evaluation: bool
                 int(_cfg(args, "tool_max_workers", DEFAULT_TOOL_MAX_WORKERS)),
                 initialize_eval_manager,
             )
-        return await _generate(args, sample, sampling_params, evaluation, eval_manager)
+        return await _generate(args, sample, sampling_params, evaluation, eval_manager, runtime=runtime)
     except (AssertionError, NotImplementedError):
         raise
     except Exception as e:
@@ -237,7 +265,7 @@ async def generate(args, sample: Sample, sampling_params: dict, evaluation: bool
                 _mark_failed(sample, sample.metadata["eval_error"])
 
 
-async def _generate(args, sample: Sample, sampling_params: dict, evaluation: bool, eval_manager=None) -> Sample:
+async def _generate(args, sample: Sample, sampling_params: dict, evaluation: bool, eval_manager=None, *, runtime=None) -> Sample:
     assert not args.partial_rollout, "Partial rollout cannot resume a stateful tool environment."
     assert not _cfg(args, "use_rollout_routing_replay", False), (
         "Rollout routing replay is not supported by the tool-agent rollout since routed experts cannot be stitched across turns."
@@ -261,7 +289,7 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
     # Never reconstruct reward evidence from assistant-written tool markup.
     metadata["executed_trajectory"] = []
     for name in ("failure_reason", "reward_error", "eval_error", "format_alignment_error",
-                 "repetition_alignment_error", "termination_reason"):
+                 "repetition_alignment_error", "termination_reason", "_step_trace", "step_credit"):
         metadata.pop(name, None)
     tool_manager_in_thread = bool(_cfg(args, "tool_manager_in_thread", DEFAULT_TOOL_MANAGER_IN_THREAD))
     tool_max_workers = int(_cfg(args, "tool_max_workers", DEFAULT_TOOL_MAX_WORKERS))
@@ -271,6 +299,11 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
 
     # Training rows declare exactly the frozen environments exposed to this task.
     initial_state = copy.deepcopy(to_JSON(metadata.get("initial_state"), force_return_dict=True))
+    step_trace = None
+    if not evaluation and metadata.get("grade_fcn") and step_settings(args)[0] != "off":
+        from src.rewards.step_credit import StepTrace
+
+        step_trace = StepTrace(initial_state)
     envs = (metadata.get("envs") or []) if evaluation else metadata.get("envs")
     if not evaluation:
         assert isinstance(envs, dict) and envs, (
@@ -316,7 +349,7 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
     session_id = sample.session_id
 
     # Set up the tokenizer, the tool parser, and the rollout knobs
-    state = GenerateState(args)
+    state = GenerateState(args) if runtime is None else runtime
     tokenizer = state.tokenizer
     eos = tokenizer.eos_token
     assert eos, "❌ The tokenizer must define an EOS token."
@@ -348,12 +381,15 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
         tools = eval_manager.tools
     else:
         tool_schemas = tool_manager.filter_tools(envs, exporter_version=exporter_version) if envs else []
+        if not evaluation and envs:
+            tool_schemas = pinned_menu(tool_schemas, metadata)
         tools = {s["function"]["name"] for s in tool_schemas}
         if envs:
             assert tool_schemas, f"❌ Envs {envs} are registered but expose no tools."
 
     # Address the router, pinning the sample to one engine so its prefix stays cached
-    url = f"http://{args.sglang_router_ip}:{args.sglang_router_port}/generate"
+    url = f"http://{args.sglang_router_ip}:{args.sglang_router_port}/generate" if runtime is None else ""
+    runtime_post = post if runtime is None else runtime.post
     headers = None
     if getattr(args, "router_policy", None) == "consistent_hashing":
         headers = {"X-SMG-Routing-Key": session_id}
@@ -369,6 +405,13 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
         tool_manager_in_thread, tool_max_workers, _render_messages, tokenizer, messages, tool_schemas, True
     )
     prompt_ids = tokenizer(prompt_text, add_special_tokens=False)["input_ids"]
+    read_share = _cfg(args, "reward_step_link_share", 0)
+    prerequisite_share = _cfg(args, "reward_step_prerequisite_share", 0)
+    if step_trace is not None and (read_share or prerequisite_share) and not max_tool_response_length:
+        from src.rewards.step_credit import mentioned_ids
+
+        step_trace.link_context = dict(share=read_share, prerequisite_share=prerequisite_share,
+                                      known=mentioned_ids(prompt_text) if read_share else [], actions=[], turns=[])
     if len(prompt_ids) >= max_context_len:
         return _mark_failed(sample, f"Length of prompt ({len(prompt_ids)} tokens) exceeds context budget ({max_context_len}).")
     sample.tokens = list(prompt_ids)
@@ -432,7 +475,7 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
                 "return_logprob": True,
             }
             with trace_span(sample, "sglang_generate", attrs={"turn": turn}) as span:
-                output = await post(url, payload, headers=headers)
+                output = await runtime_post(url, payload, headers=headers)
                 span.update(build_sglang_meta_trace_attrs(output["meta_info"]))
             meta_info = output["meta_info"]
 
@@ -521,6 +564,8 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
                 ):
                     if repetition_tracker is not None:
                         repetition_tracker.reset()
+                    if step_trace is not None:
+                        step_trace.link_context = None  # Further user input can independently disclose IDs.
                     user_turn_steps = 0
                     if len(sample.tokens) >= max_context_len or turn == max_turns - 1:
                         metadata["termination_reason"] = (
@@ -533,6 +578,20 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
                 metadata["termination_reason"] = "completed"
                 if eval_manager is None and not malformed and (reply := _final_reply(content)):
                     metadata["executed_trajectory"].append({"role": "assistant", "content": reply})
+                    if step_trace is not None and not step_trace.error:
+                        # Qwen may prefill the opening think tag in the prompt.
+                        full = "<think>" + content if "</think>" in content and "<think>" not in content else content
+                        try:
+                            if visible_final(full) != (reply, True):
+                                raise ValueError("Ambiguous terminal reasoning")
+                            left = content.rfind(reply)
+                            [(start, end)] = align_token_spans(tokenizer, gen_ids, gen_text,
+                                                               [(left, left + len(reply))])
+                            step_trace.spans.append((response_start + start, response_start + end))
+                        except Exception:
+                            step_trace.error = "final_alignment"
+                elif step_trace is not None:
+                    step_trace.error = "no_final"
                 break
 
             # Match StatefulToolEnv's model-round budget: the final assistant
@@ -546,6 +605,8 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
             if malformed:
                 if repetition_tracker is not None:
                     repetition_tracker.reset()
+                if step_trace is not None:
+                    step_trace.link_context = None
                 results = [TOOL_PARSE_ERROR]
             else:
                 tool_call_start = time.perf_counter()
@@ -560,11 +621,31 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
                         call_tools,
                         tool_manager, tool_calls, tools,
                         client_ids, initial_state, session_id,
-                        repetition_tracker,
+                        repetition_tracker, step_trace,
                     )
                 sample.non_generation_time += time.perf_counter() - tool_call_start
                 all_tool_calls[-1] = attempted_tool_calls[-1]
                 if eval_manager is None:
+                    if step_trace is not None and not step_trace.error:
+                        try:
+                            spans = locate_tool_call_token_spans(
+                                tool_parser, tokenizer, gen_ids, gen_text, tool_schemas,
+                                tool_calls, range(len(tool_calls)),
+                            )
+                            if len(spans) != len(tool_calls):
+                                raise ValueError("Ambiguous action boundaries")
+                            from src.tools.argument_schema import validate_tool_args_against_schema
+
+                            schemas = {t["function"]["name"]: t for t in tool_schemas}
+                            for call, (start, end) in zip(tool_calls, spans, strict=True):
+                                if validate_tool_args_against_schema(call.name, json.loads(call.arguments), schemas):
+                                    step_trace.blocked.append(len(step_trace.spans))
+                                step_trace.spans.append((response_start + start, response_start + end))
+                            if (context := step_trace.link_context) is not None:
+                                context["turns"].extend([len(context["actions"])] * len(spans))
+                                context["actions"].append(mentioned_ids(content) if read_share else [])
+                        except Exception:
+                            step_trace.error = "call_alignment"
                     metadata["executed_trajectory"].extend([
                         {"role": "assistant", "tools": copy.deepcopy(attempted_tool_calls[-1])},
                         {"role": "tool", "tools": [
@@ -623,6 +704,9 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
         metadata["attempted_tool_calls"] = attempted_tool_calls
         if close_errors:
             _mark_failed(sample, "Environment close failed: " + "; ".join(close_errors))
+        elif step_trace is not None and sample.status is Sample.Status.COMPLETED:
+            # Host-only scratch space. The reward worker consumes it before BatchBuilder.
+            sample._step_trace = step_trace
 
     if sample.status is Sample.Status.PENDING:
         sample.status = Sample.Status.COMPLETED

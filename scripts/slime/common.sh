@@ -175,13 +175,19 @@ import sys
 os.environ.update(json.loads(sys.argv.pop(1))["env_vars"])
 from slime.utils.arguments import parse_args
 from slime.ray.training_recovery import training_recovery_enabled
+from src.rollout.slime.step_feedback import step_settings
 args = parse_args()
+step_settings(args)
 keys = ("load", "prompt_data", "actor_num_gpus_per_node", "tensor_model_parallel_size",
         "context_parallel_size", "rollout_batch_size", "n_samples_per_prompt",
         "global_batch_size", "num_steps_per_rollout", "num_rollout",
         "rollout_max_context_len", "rollout_max_response_len",
         "max_interaction_turns", "reward_format_penalty_per_call",
         "reward_length_penalty_per_call", "reward_repetition_penalty_per_call",
+        "reward_use_shaped", "reward_step_mode", "reward_step_weight", "reward_step_link_share",
+        "reward_step_prerequisite_share",
+        "advantage_estimator", "rewards_normalization", "normalize_advantages",
+        "custom_advantage_function_path", "custom_reward_post_process_path", "custom_rm_path", "group_rm",
         "reward_repetition_min_repeats", "reward_validate_tool_schema", "no_save_optim")
 values = {key: getattr(args, key, None) for key in keys}
 values["training_recovery_enabled"] = training_recovery_enabled(args)
