@@ -173,6 +173,33 @@ def tool_call_sequence_signature(messages: list[dict]) -> str:
     return hashlib.sha256(json.dumps(sig_items, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
 
 
+def mask_long_thinks(messages: list[dict], max_chars: int) -> int:
+    """Mask pure `<think>...</think>` assistant messages longer than `max_chars`.
+
+    Only sets `loss: False` on current-phase standalone `<think>` messages (never
+    masking visible reply text or subsequent `tool_call` messages). In ms-swift 4.7,
+    consecutive assistant messages merge into a list of segments with per-segment
+    `loss` flags, so masking only the `<think>` block preserves full supervision on
+    the following tool call or final answer while keeping the think text in context.
+    """
+    if max_chars <= 0:
+        return 0
+    masked = 0
+    for msg in messages[current_phase_start(messages):]:
+        if msg.get("role") != "assistant" or msg.get("loss") is False:
+            continue
+        content = msg.get("content") or ""
+        if not COMPLETE_THINK.search(content):
+            continue
+        if COMPLETE_THINK.sub("", content).strip():
+            continue
+        think_len = sum(len(block.strip()) for block in THINK_BLOCK.findall(content))
+        if think_len > max_chars:
+            msg["loss"] = False
+            masked += 1
+    return masked
+
+
 def add_tool_turn_options(parser):
     for positive, negative, dest in [
         ("strip-tool-turn-text", "keep-tool-turn-text", "strip_tool_turn_text"),
@@ -199,9 +226,8 @@ def openai_to_swift_messages(
     Loss masking rules:
     - If a turn's tool_call / tool_response count mismatches or any call is malformed,
       every tool_call in that turn receives `loss: False`.
-    - When `mask_errored_tool_calls=True`, any individual `tool_call` whose paired
-      `tool_response` returned a tool error also receives `loss: False` (while sibling
-      clean calls in the same batch remain `loss: True`).
+    - When `mask_errored_tool_calls=True`, any tool error masks the whole call group:
+      ms-swift 4.7 merges parallel calls using only the first call's loss flag.
     """
     out: list[dict] = []
     n = len(messages)
@@ -217,7 +243,7 @@ def openai_to_swift_messages(
             rc = msg.get("reasoning_content")
             tcs = msg.get("tool_calls") or []
             current = i >= start
-            call_losses = [False] * len(tcs)
+            call_loss = False
             turn_asst_loss = current
             if current and tcs:
                 next_tool_resps: list[dict] = []
@@ -235,7 +261,7 @@ def openai_to_swift_messages(
                     batch_malformed or is_error_tool_response(next_tool_resps[idx].get("content", ""))
                     for idx in range(len(tcs))
                 ]
-                call_losses = [not batch_malformed and not (mask_errored_tool_calls and err) for err in call_errored]
+                call_loss = not batch_malformed and not (mask_errored_tool_calls and any(call_errored))
                 turn_asst_loss = not (mask_all_error_turn_think and all(call_errored))
             if current and rc and think:
                 out.append({"role": "assistant", "content": f"<think>\n{rc}\n</think>\n", "loss": turn_asst_loss})
@@ -254,7 +280,7 @@ def openai_to_swift_messages(
                     out.append({"role": "assistant", "content": content, "loss": turn_asst_loss})
                     if current and not turn_asst_loss and stats is not None and THINK_BLOCK.search(content):
                         stats["masked_all_error_turn_thinks"] += 1
-            for tc, call_loss in zip(tcs, call_losses):
+            for tc in tcs:
                 fn = tc.get("function") or {}
                 name = fn.get("name", "")
                 raw_args = fn.get("arguments", "{}")
@@ -269,7 +295,7 @@ def openai_to_swift_messages(
     return out
 
 
-NULL_POLICIES = ("strip-optional", "drop-any-null", "keep")
+NULL_POLICIES = ("strip-optional", "strip-nullable", "drop-any-null", "keep")
 META_GAMING = re.compile(r"\b(?:graders?|benchmarks?|task designers?|test cases?)\b", re.I)
 THINK_BLOCK = re.compile(r"<think>(.*?)(?:</think>|$)", re.S)
 COMPLETE_THINK = re.compile(r"<think>.*?</think>", re.S)
@@ -300,6 +326,16 @@ def _leaves(value):
             yield from _leaves(item)
     else:
         yield value
+
+
+def _is_nullable_prop(prop: Any) -> bool:
+    if not isinstance(prop, dict):
+        return False
+    typ = prop.get("type")
+    return (prop.get("nullable") is True or typ == "null"
+            or (isinstance(typ, list) and "null" in typ)
+            or any(_is_nullable_prop(item) for union in ("anyOf", "oneOf")
+                   if isinstance(prop.get(union), list) for item in prop[union]))
 
 
 def apply_null_policy(messages: list[dict], schemas: dict, policy: str) -> Counter:
@@ -335,14 +371,20 @@ def apply_null_policy(messages: list[dict], schemas: dict, policy: str) -> Count
             continue
         required = nulls.intersection(params.get("required", []))
         optional = nulls - required
+        stripped_nullable_req = set()
+        if policy == "strip-nullable":
+            props = params.get("properties") or {}
+            stripped_nullable_req = {k for k in required if _is_nullable_prop(props.get(k))}
+            required -= stripped_nullable_req
+            counts["nullable_required_nulls_stripped"] += len(stripped_nullable_req)
         if msg.get("loss") is not False:
             counts["supervised_required_nulls"] += len(required)
             counts["supervised_optional_nulls"] += len(optional)
         counts["required_nulls"] += len(required)
         counts["required_null_calls"] += bool(required)
         counts["optional_nulls"] += len(optional)
-        if optional and policy != "keep":
-            for key in optional:
+        if (optional or stripped_nullable_req) and policy != "keep":
+            for key in optional | stripped_nullable_req:
                 del args[key]
             call["arguments"] = json.dumps(args, ensure_ascii=False) if isinstance(raw, str) else args
             msg["content"] = json.dumps(call, ensure_ascii=False)
@@ -358,7 +400,7 @@ def blocks_null_policy(counts: Counter, policy: str) -> bool:
 
 
 def validate_tool_args_against_schema(
-    name: str, args_obj: Any, schema_by_name: dict[str, dict]
+    name: str, args_obj: Any, schema_by_name: dict[str, dict], allow_omitted_nullable_required: bool = False,
 ) -> list[str]:
     """Validate tool call name and top-level arguments against OpenAI tool JSON schema."""
     errs: list[str] = []
@@ -369,7 +411,8 @@ def validate_tool_args_against_schema(
     params = (schema_by_name[name].get("function") or {}).get("parameters") or {}
     required = set(params.get("required") or [])
     props = params.get("properties") or {}
-    missing = sorted(required - set(args_obj.keys()))
+    missing = sorted(key for key in required - args_obj.keys()
+                     if not (allow_omitted_nullable_required and _is_nullable_prop(props.get(key))))
     if missing:
         errs.append(f"missing_required:{name}:{missing}")
     if params.get("additionalProperties") is False:
@@ -470,6 +513,7 @@ def audit_swift_row(
     row_id: str,
     swift_msgs: list[dict],
     schema_by_name: dict[str, dict],
+    allow_omitted_nullable_required: bool = False,
 ) -> dict[str, Any]:
     """Validate structure, tool_call JSON schemas, and leakage on a single MS-Swift row."""
     fmt_errs: list[str] = []
@@ -484,6 +528,20 @@ def audit_swift_row(
         fmt_errs.append(f"{row_id}: missing non-empty user message")
     if not swift_msgs or swift_msgs[-1].get("role") != "assistant" or not str(swift_msgs[-1].get("content") or "").strip():
         fmt_errs.append(f"{row_id}: final message is not non-empty assistant reply")
+    elif "<think>" in swift_msgs[-1]["content"]:
+        depth = 0
+        visible = False
+        for part in re.split(r"(</?think>)", swift_msgs[-1]["content"]):
+            if part == "<think>":
+                depth += 1
+            elif part == "</think>" and depth:
+                depth -= 1
+            elif not depth and part.strip():
+                visible = True
+        if depth:
+            fmt_errs.append(f"{row_id}: unclosed <think> in final assistant reply")
+        elif not visible:
+            fmt_errs.append(f"{row_id}: no visible answer in final assistant reply")
     has_think = has_nonempty_think(swift_msgs)
 
     tc_count = sum(1 for m in swift_msgs if m.get("role") == "tool_call")
@@ -505,7 +563,8 @@ def audit_swift_row(
                         args = json.loads(args)
                     except ValueError:
                         pass
-                errs = validate_tool_args_against_schema(parsed.get("name", ""), args, schema_by_name)
+                errs = validate_tool_args_against_schema(parsed.get("name", ""), args, schema_by_name,
+                                                         allow_omitted_nullable_required)
                 if errs and m.get("loss") is not False:
                     sch_errs.append(f"{row_id}: {errs}")
             except Exception as exc:
@@ -554,6 +613,7 @@ def build_sft_dataset(
     strip_tool_turn_text: bool = True,
     mask_all_error_turn_think: bool = True,
     max_single_think_chars: int = 0,
+    mask_long_think_chars: int = 0,
     require_think: bool = True,
     require_completed: bool = True,
     token_counter: Callable[[list[dict], list[dict], str], int] | None = None,
@@ -603,6 +663,7 @@ def build_sft_dataset(
         "null_policy": null_policy,
         "dropped_null_policy": 0,
         "optional_nulls_stripped": 0,
+        "nullable_required_nulls_stripped": 0,
         "required_null_rows": 0,
         "required_null_calls": 0,
         "meta_gaming_rows": 0,
@@ -611,8 +672,10 @@ def build_sft_dataset(
         "strip_tool_turn_text": strip_tool_turn_text,
         "mask_all_error_turn_think": mask_all_error_turn_think,
         "max_single_think_chars": max_single_think_chars,
+        "mask_long_think_chars": mask_long_think_chars,
         "stripped_tool_turn_texts": 0,
         "masked_all_error_turn_thinks": 0,
+        "masked_long_thinks": 0,
         "dropped_long_think": 0,
         "require_completed": require_completed,
         "total_attempts": len(attempts),
@@ -746,7 +809,9 @@ def build_sft_dataset(
             if max_single_think_chars > 0 and longest > max_single_think_chars:
                 audit["dropped_long_think"] += 1
                 continue
-            row_audit = audit_swift_row(row_id, swift_msgs, schema_by_name)
+            hygiene["masked_long_thinks"] += mask_long_thinks(swift_msgs, mask_long_think_chars)
+            row_audit = audit_swift_row(row_id, swift_msgs, schema_by_name,
+                                        allow_omitted_nullable_required=(null_policy == "strip-nullable"))
             if not row_audit["passed"]:
                 for key in ("format_errors", "schema_errors", "leak_hits"):
                     audit[key].extend(row_audit[key])
@@ -764,7 +829,7 @@ def build_sft_dataset(
         kept_for_task = 0
         for rank_key, a, err_resps, tok_len, swift_msgs, beh, nulls, row_audit, hygiene in candidates:
             msgs = a.get("messages") or []
-            if nulls["optional_nulls_stripped"]:
+            if nulls["optional_nulls_stripped"] or nulls["nullable_required_nulls_stripped"]:
                 # Keep the selected OpenAI export and its dedup signature aligned with
                 # the training targets. The all-attempts viewer retains the raw trace.
                 msgs = copy.deepcopy(msgs)
@@ -831,7 +896,8 @@ def build_sft_dataset(
             swift_rows.append(swift_row)
             for key, value in hygiene.items():
                 audit[key] += value
-            for key in ("required_null_rows", "required_null_calls", "optional_nulls_stripped"):
+            for key in ("required_null_rows", "required_null_calls", "optional_nulls_stripped",
+                        "nullable_required_nulls_stripped"):
                 audit[key] += nulls[key]
             audit["meta_gaming_rows"] += rank_key[0]
             audit["max_single_think_gt12k_rows"] += rank_key[1] > 12000
@@ -1410,6 +1476,7 @@ def cmd_build_sft(args: argparse.Namespace) -> None:
         strip_tool_turn_text=args.strip_tool_turn_text,
         mask_all_error_turn_think=args.mask_all_error_turn_think,
         max_single_think_chars=args.max_single_think_chars,
+        mask_long_think_chars=args.mask_long_think_chars,
         require_think=not args.allow_no_think,
         require_completed=not args.allow_non_completed,
         token_counter=token_counter,
@@ -1488,6 +1555,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_sft.add_argument("--no-mask-errored-tool-calls", action="store_true")
     add_tool_turn_options(p_sft)
     p_sft.add_argument("--max-single-think-chars", type=int, default=0)
+    p_sft.add_argument("--mask-long-think-chars", type=int, default=0, help="Set loss=False on standalone <think> blocks exceeding N chars (0=disabled)")
     p_sft.add_argument("--allow-no-think", action="store_true")
     p_sft.add_argument("--allow-non-completed", action="store_true")
     p_sft.set_defaults(func=cmd_build_sft)

@@ -1,6 +1,7 @@
 """Unit tests for scripts/sft/build_teacher_sft.py and scripts/sft/run_swift.sh."""
 from __future__ import annotations
 
+import copy
 import json
 import sys
 from collections import Counter
@@ -133,7 +134,12 @@ def test_is_error_tool_response_and_counting():
     assert sft.count_tool_response_errors(msgs) == 2
 
 
-def test_openai_to_swift_masks_errored_tool_call_only():
+@pytest.mark.parametrize("first_response,second_response,think_loss", [
+    ('{"ok": true}', '{"error": "negative amount"}', True),
+    ('{"error": "missing bill"}', '{"error": "negative amount"}', False),
+    ('{"ok": true}', "Unknown function 'BadTool'.", False),
+])
+def test_parallel_error_masks_call_group_independently_of_think(first_response, second_response, think_loss):
     msgs = [
         {"role": "system", "content": "sys"},
         {"role": "user", "content": "do it"},
@@ -146,19 +152,20 @@ def test_openai_to_swift_masks_errored_tool_call_only():
                 {"id": "c2", "type": "function", "function": {"name": "LedgerBooks__post_credit", "arguments": '{"bill_id":"B1","amount":-5}'}},
             ],
         },
-        {"role": "tool", "tool_call_id": "c1", "content": '{"ok": true}'},
-        {"role": "tool", "tool_call_id": "c2", "content": '{"error": "negative amount"}'},
+        {"role": "tool", "tool_call_id": "c1", "content": first_response},
+        {"role": "tool", "tool_call_id": "c2", "content": second_response},
         {"role": "assistant", "content": "Done.", "reasoning_content": "All set."},
     ]
     swift_msgs = sft.openai_to_swift_messages(msgs, think=True, mask_errored_tool_calls=True)
     tc_msgs = [m for m in swift_msgs if m["role"] == "tool_call"]
     assert len(tc_msgs) == 2
-    assert tc_msgs[0]["loss"] is True
+    assert tc_msgs[0]["loss"] is False
     assert tc_msgs[1]["loss"] is False
     assert swift_msgs[2]["content"] == "<think>\nTry two calls in parallel.\n</think>\n"
-    assert swift_msgs[2]["loss"] is True
+    assert swift_msgs[2]["loss"] is think_loss
 
-    # Malformed call masks the whole turn batch
+
+def test_malformed_call_masks_turn():
     bad_msgs = [
         {"role": "system", "content": "sys"},
         {"role": "user", "content": "do it"},
@@ -520,7 +527,6 @@ def test_builder_null_policy_before_counting(policy):
         seen.append(json.loads(next(m["content"] for m in messages if m["role"] == "tool_call"))["arguments"])
         return 100
 
-    import copy
     tools = copy.deepcopy(SAMPLE_TOOLS)
     params = tools[0]["function"]["parameters"]
     params["properties"].update(bill_id={"type": ["null", "string"]}, comment={"type": "string"})
@@ -534,6 +540,44 @@ def test_builder_null_policy_before_counting(policy):
         exported = result["openai_rows"][0]["messages"][2]["tool_calls"][0]["function"]["arguments"]
         assert json.loads(exported) == seen[0]
     assert msgs[2]["tool_calls"][0]["function"]["arguments"] == args
+
+
+@pytest.mark.parametrize("prop", [
+    {"nullable": True}, {"type": "null"}, {"type": ["string", "null"]},
+    {"anyOf": [False, {"nullable": True}]}, {"oneOf": [{"anyOf": [{"type": "null"}]}]},
+])
+def test_strip_nullable_required_only_syncs_exports(prop):
+    tools = copy.deepcopy(SAMPLE_TOOLS)
+    tools[0]["function"]["parameters"]["properties"]["bill_id"] = prop
+    schema = copy.deepcopy(tools)
+    msgs = _make_messages()
+    msgs[2]["tool_calls"][0]["function"]["arguments"] = '{"bill_id": null}'
+    attempt = dict(task_id="t", success=True, reward=1, collateral_passed=True,
+                   termination_reason="completed", messages=msgs)
+    result = sft.build_sft_dataset([{"id": "t"}], [attempt], lambda _: tools, null_policy="strip-nullable")
+    swift = result["swift_rows"][0]
+    assert json.loads(next(m["content"] for m in swift["messages"] if m["role"] == "tool_call"))["arguments"] == {}
+    assert json.loads(result["openai_rows"][0]["messages"][2]["tool_calls"][0]["function"]["arguments"]) == {}
+    assert json.loads(swift["tools"]) == tools == schema
+    assert result["audit"]["nullable_required_nulls_stripped"] == 1
+    assert result["audit"]["required_null_calls"] == result["audit"]["required_null_rows"] == 0
+    name = tools[0]["function"]["name"]
+    assert "missing_required" in sft.validate_tool_args_against_schema(name, {}, {name: tools[0]})[0]
+
+
+@pytest.mark.parametrize("final,error", [
+    ("<think>unfinished", "unclosed"), ("<think>x</think>answer<think>", "unclosed"),
+    ("<think>a</think>\n<think>b</think> ", "no visible answer"),
+    ("<think>a</think>\nFinal answer", None), ("Final answer", None),
+])
+def test_builder_terminal_think_audit(final, error):
+    attempt = dict(task_id="t", success=True, reward=1, collateral_passed=True,
+                   termination_reason="completed", messages=_make_messages(final_reply=final))
+    result = sft.build_sft_dataset([{"id": "t"}], [attempt], lambda _: SAMPLE_TOOLS)
+    assert len(result["swift_rows"]) == int(error is None)
+    if error:
+        assert result["audit"]["dropped_audit_failed"] == 1
+        assert error in result["audit"]["format_errors"][0]
 
 
 def test_rank_prefers_no_meta_then_shorter_think_then_fewer_required_nulls():
@@ -632,5 +676,48 @@ def test_audit_hard_pool_and_reward_density():
     assert dens["shaped_active_groups"] == 2
     assert dens["shaped_variance_gain_groups"] == 1
     assert dens["collateral_failures"] == 1
+
+
+def test_mask_long_thinks_preserves_actions_and_final_reply():
+    msgs = [
+        {"role": "system", "content": "sys"},
+        {"role": "user", "content": "past"},
+        {"role": "assistant", "content": "<think>\n" + ("p" * 9000) + "\n</think>\n", "loss": False},
+        {"role": "user", "content": "current"},
+        {"role": "assistant", "content": "<think>\n" + ("a" * 8001) + "\n</think>\n", "loss": True},
+        {"role": "tool_call", "content": '{"name":"get_bill","arguments":{"bill_id":"b1"}}', "loss": True},
+        {"role": "tool_response", "content": '{"ok": true}'},
+        {"role": "assistant", "content": "<think>\n" + ("b" * 7999) + "\n</think>\n", "loss": True},
+        {"role": "assistant", "content": "short reply", "loss": True},
+        {"role": "assistant", "content": "<think>\n" + ("c" * 9000) + "\n</think>\nvisible answer", "loss": True},
+    ]
+    assert sft.mask_long_thinks(msgs, 0) == 0
+    assert msgs[4]["loss"] is True
+
+    masked = sft.mask_long_thinks(msgs, 8000)
+    assert masked == 1
+    assert msgs[2]["loss"] is False  # past phase untouched
+    assert msgs[4]["loss"] is False  # >8000 standalone think masked
+    assert msgs[5]["loss"] is True   # following tool_call kept
+    assert msgs[7]["loss"] is True   # <=8000 think kept
+    assert msgs[8]["loss"] is True   # final reply kept
+    assert msgs[9]["loss"] is True   # mixed think+visible NOT masked
+    assert sft.mask_long_thinks(msgs, 8000) == 0  # idempotent
+
+
+def test_build_sft_dataset_mask_long_think_chars():
+    msgs = _make_messages()
+    msgs[2]["reasoning_content"] = "x" * 8500
+    attempt = dict(task_id="t", replicate=0, success=True, reward=1, collateral_passed=True,
+                   termination_reason="completed", messages=msgs)
+    res = sft.build_sft_dataset([{"id": "t"}], [attempt], lambda _: SAMPLE_TOOLS, mask_long_think_chars=8000)
+    assert res["audit"]["masked_long_thinks"] == 1
+    assert len(res["swift_rows"]) == 1
+    row_msgs = res["swift_rows"][0]["messages"]
+    think_msg = next(m for m in row_msgs if m["role"] == "assistant" and "<think>" in m["content"])
+    tc_msg = next(m for m in row_msgs if m["role"] == "tool_call")
+    assert think_msg["loss"] is False
+    assert tc_msg["loss"] is True
+
 
 
