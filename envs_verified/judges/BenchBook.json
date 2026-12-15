@@ -1,0 +1,1883 @@
+{
+  "env_name": "BenchBook",
+  "registered": true,
+  "run_id": "20261215_024638_b9ff6960",
+  "outcome": "admitted",
+  "reason": "",
+  "iterations": 2,
+  "judge_rounds": 1,
+  "member_cases_used": 2,
+  "incomplete": false,
+  "code_sha256": "0b96e6b5ba388c9782b74819f7ccd20b80671cca70ca145326901f50fb668a8b",
+  "finished_at": "2026-12-14T19:37:31Z",
+  "operation_id": "d951ac507b234230a9840a6062217a32",
+  "artifact": "envs_verified/judges/BenchBook.json",
+  "static_grade": {
+    "status": "unassessed",
+    "reason": "not_run"
+  },
+  "history": {
+    "version": 1,
+    "events": [
+      {
+        "sequence": 1,
+        "kind": "judge",
+        "judge_round": 1,
+        "iteration": 1,
+        "code_sha256": "0b96e6b5ba388c9782b74819f7ccd20b80671cca70ca145326901f50fb668a8b",
+        "sketch_sha256": "2984908fdca2d9e3051c72e381cbaf2ba5349a8da373f8a5c811e85842c335c3",
+        "default_state_sha256": "29b922928e7d047fc6733ae625745eea6841e6e5a2fb055a779eca082d14d5e4",
+        "status": "complete",
+        "incomplete": false,
+        "reason": "",
+        "decision": true,
+        "checklist": [
+          {
+            "id": "S1",
+            "decision": true
+          },
+          {
+            "id": "L1",
+            "decision": true
+          },
+          {
+            "id": "L2",
+            "decision": true
+          },
+          {
+            "id": "L3",
+            "decision": true
+          },
+          {
+            "id": "L4",
+            "decision": true
+          },
+          {
+            "id": "L5",
+            "decision": true
+          },
+          {
+            "id": "L6",
+            "decision": true
+          },
+          {
+            "id": "G1",
+            "decision": true
+          },
+          {
+            "id": "G2",
+            "decision": true
+          },
+          {
+            "id": "G3",
+            "decision": true
+          },
+          {
+            "id": "G4",
+            "decision": true
+          },
+          {
+            "id": "G5",
+            "decision": true
+          },
+          {
+            "id": "G6",
+            "decision": true
+          },
+          {
+            "id": "G7",
+            "decision": true
+          },
+          {
+            "id": "G8",
+            "decision": true
+          }
+        ],
+        "resolutions": [],
+        "detail": {
+          "decision": true,
+          "feedback": "",
+          "checklist_items": [
+            {
+              "id": "S1",
+              "decision": true,
+              "evidence": "One self-contained Troy NY hire desk: clients/sites (CL-1001, STE-2001), rate card (65/20/15, fleets 4/6/8), 4 bookings and 2[TRUNCATED]"
+            },
+            {
+              "id": "L1",
+              "decision": true,
+              "evidence": "All 15 tools succeeded from reachable state: search_clients/list_client_sites/search_bookings/read_booking/read_booking_basis[TRUNCATED]"
+            },
+            {
+              "id": "L2",
+              "decision": true,
+              "evidence": "Every non-terminal status has a public exit and no legitimate action strands the workflow: AWAITING_ACCESS exits via set_site[TRUNCATED]"
+            },
+            {
+              "truncated_items": 12
+            }
+          ],
+          "truncated_fields": 8,
+          "truncated": true
+        },
+        "truncated": true
+      }
+    ]
+  },
+  "guidelines": [
+    "A published basis is addressed only by booking_ref plus version_ref: issue, amendment and correction leave exactly one current version, retain earlier complete snapshots as superseded, never renumber or mutate them, and return the existing version with created=false rather than minting an identical basis; observations naming a superseded version remain readable but cannot advance or close the current version.",
+    "The 500.00 USD refundable deposit is carried unchanged across every successor version, while a WINDOW_AMENDED version recomputes exactly one hire charge from inclusive America/New_York hire days times the category rate card (21-24 July becomes 340.00 and 21-25 July becomes 425.00), so the current version always supplies one charge basis and no second charge.",
+    "read_booking reports CLOSED only when the current version has a COLLECTED observation with a return condition and a RELEASED or DEDUCTED deposit observation carrying exactly one settled charge equal to that version's hire_charge_usd; missing, multiple or mismatched settlement evidence and every cancelled booking leave the hire not closed with the named blocker.",
+    "Cancellation is terminal for that booking_ref and is allowed only before COLLECTED and before the deposit is released or deducted; BLOCKED dispatch must be cancelled here and the reference is never reused, so recovery is a fresh create_booking with a new reference.",
+    "Capacity is fleet_units minus quantities committed by current versions of other non-cancelled bookings whose windows overlap, excluding the booking being amended or corrected; a superseded version stops committing while its successor starts, and issue or end-date change is refused if any category would be overcommitted.",
+    "Hire windows use America/New_York wall-clock offsets, require start before end with both endpoints within 07:30-17:00 Monday-Saturday, require a new booking to start no earlier than the clock, keep an amended end at or after the clock, preserve the end time-of-day through amendment, and count charge days as inclusive local calendar dates touched.",
+    "Received dispatch evidence advances only RELEASED to DELIVERED to COLLECTED, with BLOCKED permitted only before delivery and terminal, while deposit evidence moves HELD to one terminal RELEASED or DEDUCTED with DEDUCTED only after COLLECTED on the same version; observed_at is the peer event instant, must fall between the version's issued_at and the current clock, and duplicate or regressing receipts are refused.",
+    "A version can be published only after the site contact name, telephone and gate code are all non-blank; later access corrections are ACCESS_CORRECTED superseding versions allowed until collection or deposit settlement and never rewrite a published snapshot."
+  ],
+  "draft_sketch": {
+    "name": "BenchBook",
+    "description": "BenchBook is WorkshopHire's hire-coordinator booking desk for a Troy, New York tool-and-equipment cooperative. It maintains client and site-access records, category availability, and numbered immutable booking versions that dispatch and accounts peers key jobs and money to, and reads back their standing to close a hire.",
+    "domain": "business",
+    "entities": [
+      {
+        "name": "Client",
+        "role": "BenchBook's client register identifies the hiring party and disambiguates similar trading names before a booking is created.",
+        "visibility": "direct",
+        "lifecycle": "Seeded and read through search_clients; copied into a booking by create_booking and into every published BookingVersion snapshot. No tool edits or deletes a client.",
+        "fields": [
+          {
+            "name": "client_id",
+            "type": "string",
+            "description": "Local client identifier such as CL-1001; returned by search_clients and consumed by create_booking and search_bookings."
+          },
+          {
+            "name": "name",
+            "type": "string",
+            "description": "Legal or trading name, e.g. Riverside Renovations or the deliberate near-name distractor Riverside Restoration LLC; matched case-insensitively by search_clients."
+          },
+          {
+            "name": "contact_name",
+            "type": "string",
+            "description": "Named person at the client for hire correspondence; displayed by search_clients."
+          },
+          {
+            "name": "phone",
+            "type": "string",
+            "description": "Client contact telephone; displayed by search_clients."
+          },
+          {
+            "name": "billing_reference",
+            "type": "string",
+            "description": "Client billing reference copied into each published booking version so accounts can identify the payer."
+          }
+        ]
+      },
+      {
+        "name": "Site",
+        "role": "The registered place of use under a client, holding the address and optional default access details that seed a new booking's site-access draft.",
+        "visibility": "direct",
+        "lifecycle": "Seeded and listed by list_client_sites; read by create_booking to populate the booking draft. The site register itself is never edited by set_site_access or correct_site_access, which change only the booking's access draft or its published version snapshot.",
+        "fields": [
+          {
+            "name": "site_id",
+            "type": "string",
+            "description": "Local site identifier such as STE-2001; returned by list_client_sites and required by create_booking."
+          },
+          {
+            "name": "client_id",
+            "type": "string",
+            "description": "Owning client; create_booking refuses a site that does not belong to the supplied client."
+          },
+          {
+            "name": "label",
+            "type": "string",
+            "description": "Short place name such as St. Agnes Lofts; copied into the booking and every version snapshot."
+          },
+          {
+            "name": "address",
+            "type": "string",
+            "description": "Full postal address preserved exactly, e.g. 8 State Street, Troy, New York, USA."
+          },
+          {
+            "name": "default_contact_name",
+            "type": "string",
+            "description": "Optional site-access contact used to initialise a new booking draft; null for St. Agnes Lofts at opening, which is why WH-2026-0718 starts with missing access."
+          },
+          {
+            "name": "default_contact_phone",
+            "type": "string",
+            "description": "Optional site-access telephone used with default_contact_name to initialise a new booking draft."
+          },
+          {
+            "name": "default_gate_code",
+            "type": "string",
+            "description": "Optional gate or lock code used to initialise a new booking draft; null for St. Agnes Lofts at opening."
+          }
+        ]
+      },
+      {
+        "name": "Booking",
+        "role": "The hire case identified publicly by booking_ref; it holds the editable access draft, the money and equipment basis, the pointer to the current published version, and the terminal cancellation state.",
+        "visibility": "direct",
+        "lifecycle": "Created by create_booking in AWAITING_ACCESS; set_site_access completes its access draft; issue_booking_version publishes the first BookingVersion; correct_site_access and amend_hire_end publish superseding versions; cancel_booking is terminal. read_booking and search_bookings observe it. Its overall standing is derived on read from the current version, standing observations and cancellation: AWAITING_ACCESS, CONFIRMED, AMENDED, DISPATCHED, CLOSED or CANCELLED.",
+        "fields": [
+          {
+            "name": "booking_ref",
+            "type": "string",
+            "description": "Public business reference in the form WH-YYYY-NNNN, e.g. WH-2026-0718; generated once by create_booking and never reused or renumbered, including after cancellation."
+          },
+          {
+            "name": "client_id",
+            "type": "string",
+            "description": "Client owning the hire; fixed at creation and copied into every version snapshot."
+          },
+          {
+            "name": "site_id",
+            "type": "string",
+            "description": "Place of use; fixed at creation and copied into every version snapshot."
+          },
+          {
+            "name": "draft_start_local",
+            "type": "string",
+            "description": "Hire start wall-clock time with America/New_York offset, e.g. 2026-07-21T08:00:00-04:00; held in the draft and snapshotted on publication."
+          },
+          {
+            "name": "draft_end_local",
+            "type": "string",
+            "description": "Hire end wall-clock time with America/New_York offset, e.g. 2026-07-24T16:00:00-04:00; replaced only by a superseding version."
+          },
+          {
+            "name": "draft_equipment_lines",
+            "type": "array",
+            "description": "Array of {category_code, description, quantity} equipment lines forming the draft basis; at least one line, categories limited to SCAFF, POWER and LIGHT."
+          },
+          {
+            "name": "deposit_amount_usd",
+            "type": "number",
+            "description": "Refundable security deposit in USD, fixed at 500.00 for every booking and carried unchanged through amendments and access corrections."
+          },
+          {
+            "name": "hire_charge_usd",
+            "type": "number",
+            "description": "Single agreed hire charge in USD, derived at creation and on end-date amendment as inclusive local hire days times the category rate card; 340.00 for the opening 21-24 July window and 425.00 for 21-25 July."
+          },
+          {
+            "name": "draft_site_contact_name",
+            "type": "string",
+            "description": "Site access contact for this hire; nullable in the opening draft and completed by set_site_access before publication, then replaced only by a new version."
+          },
+          {
+            "name": "draft_site_contact_phone",
+            "type": "string",
+            "description": "Site access telephone for this hire; nullable in the opening draft and completed by set_site_access before publication."
+          },
+          {
+            "name": "draft_gate_code",
+            "type": "string",
+            "description": "Site gate or lock code for this hire; nullable at opening, required non-blank for publication, and correctable only through a superseding ACCESS_CORRECTED version."
+          },
+          {
+            "name": "current_version_ref",
+            "type": "string",
+            "description": "Opaque reference of the one current confirmed version, or null before any version is issued; peers key their records to booking_ref plus this value."
+          },
+          {
+            "name": "created_at",
+            "type": "string",
+            "description": "UTC instant the booking was opened, e.g. 2026-07-20T13:00:00Z."
+          },
+          {
+            "name": "cancelled_at",
+            "type": "string",
+            "description": "UTC instant the booking was cancelled, or null while live; once set, no further version may be issued."
+          },
+          {
+            "name": "cancellation_reason",
+            "type": "string",
+            "description": "One of CLIENT_REQUEST, ACCESS_DENIED or EQUIPMENT_UNAVAILABLE when cancelled, otherwise null; retained permanently with the cancelled booking."
+          }
+        ]
+      },
+      {
+        "name": "BookingVersion",
+        "role": "The immutable, numbered published basis that YardDispatch and DepositLedger read; every version is a complete snapshot rather than a delta.",
+        "visibility": "direct",
+        "lifecycle": "Created by issue_booking_version (first version, SITE_ACCESS_COMPLETED), amend_hire_end (WINDOW_AMENDED) or correct_site_access (ACCESS_CORRECTED). A successor marks it superseded_by_version_ref; it is never mutated afterwards. read_booking_basis returns the current one and list_booking_versions returns the retained history with current/superseded flags.",
+        "fields": [
+          {
+            "name": "version_ref",
+            "type": "string",
+            "description": "Stable opaque identity such as WH-2026-0718-V1, ordered by issue and never reused, renumbered or mutated; peers must quote this exact value."
+          },
+          {
+            "name": "booking_ref",
+            "type": "string",
+            "description": "Business booking reference this version belongs to."
+          },
+          {
+            "name": "revision_reason",
+            "type": "string",
+            "description": "Why the version was published: SITE_ACCESS_COMPLETED for the first version, WINDOW_AMENDED for an end-date change, ACCESS_CORRECTED for a site-access change."
+          },
+          {
+            "name": "issued_at",
+            "type": "string",
+            "description": "UTC instant of publication; every standing observation for the version must be observed at or after this instant."
+          },
+          {
+            "name": "supersedes_version_ref",
+            "type": "string",
+            "description": "The immediately preceding version this one replaces, or null for the first version."
+          },
+          {
+            "name": "superseded_by_version_ref",
+            "type": "string",
+            "description": "The successor version, or null while this is the current version; an old version is retained read-only after supersession."
+          },
+          {
+            "name": "start_local",
+            "type": "string",
+            "description": "Snapshot hire start with -04:00 offset; amendment does not move the start."
+          },
+          {
+            "name": "end_local",
+            "type": "string",
+            "description": "Snapshot hire end with -04:00 offset; changed only by a WINDOW_AMENDED successor."
+          },
+          {
+            "name": "equipment_lines",
+            "type": "array",
+            "description": "Complete array of equipment-line snapshots {category_code, description, quantity}; never reconstructed from an older version."
+          },
+          {
+            "name": "deposit_amount_usd",
+            "type": "number",
+            "description": "Refundable deposit snapshot in USD, always carried as 500.00 across successors."
+          },
+          {
+            "name": "hire_charge_usd",
+            "type": "number",
+            "description": "The single charge basis for this version; 340.00 for four days at 85.00 per day, 425.00 for five days."
+          },
+          {
+            "name": "site_contact_name",
+            "type": "string",
+            "description": "Published site access contact; must be non-blank before a version can exist."
+          },
+          {
+            "name": "site_contact_phone",
+            "type": "string",
+            "description": "Published site access telephone; must be non-blank before a version can exist."
+          },
+          {
+            "name": "gate_code",
+            "type": "string",
+            "description": "Published gate or lock code; must be non-blank before a version can exist and is exposed to the operator and downstream peers that need access."
+          },
+          {
+            "name": "client_name",
+            "type": "string",
+            "description": "Client trading-name snapshot, e.g. Riverside Renovations."
+          },
+          {
+            "name": "client_billing_reference",
+            "type": "string",
+            "description": "Client billing-reference snapshot for accounts."
+          },
+          {
+            "name": "site_label",
+            "type": "string",
+            "description": "Place-name snapshot, e.g. St. Agnes Lofts."
+          },
+          {
+            "name": "site_address",
+            "type": "string",
+            "description": "Full address snapshot, e.g. 8 State Street, Troy, New York, USA."
+          }
+        ]
+      },
+      {
+        "name": "EquipmentLine",
+        "role": "A category line inside a booking version; it drives the capacity overlap check and the per-day charge calculation.",
+        "visibility": "indirect",
+        "lifecycle": "Created with a booking's draft and copied unchanged into each published version; immutable once the containing version is issued and read through read_booking_basis or list_booking_versions.",
+        "fields": [
+          {
+            "name": "category_code",
+            "type": "string",
+            "description": "One of the shared closed set SCAFF, POWER or LIGHT; must match EquipmentCategory."
+          },
+          {
+            "name": "description",
+            "type": "string",
+            "description": "Human description carrying the equipment attribute, e.g. 6.0 m alloy scaffold tower or 3.5 kVA generator; the 6.0 m and 3.5 kVA are attributes, not booking quantities."
+          },
+          {
+            "name": "quantity",
+            "type": "integer",
+            "description": "Number of units of this category hired, at least 1; summed for committed units in the availability check and multiplied by the category day rate for the charge."
+          }
+        ]
+      },
+      {
+        "name": "EquipmentCategory",
+        "role": "Reference rate-card and fleet record per shared category, used to derive hire charges and free units over a window.",
+        "visibility": "direct",
+        "lifecycle": "Seeded reference data; read by check_availability and consumed internally by create_booking and amend_hire_end to derive the one charge basis. No public tool changes it.",
+        "fields": [
+          {
+            "name": "category_code",
+            "type": "string",
+            "description": "Shared code: SCAFF, POWER or LIGHT."
+          },
+          {
+            "name": "name",
+            "type": "string",
+            "description": "Display name: scaffold towers and access, generators and distribution, or lighting towers."
+          },
+          {
+            "name": "day_rate_usd",
+            "type": "number",
+            "description": "Local simulator rate card in USD per unit per billable day: SCAFF 65.00, POWER 20.00, LIGHT 15.00; SCAFF 65 plus POWER 20 reproduces the agreed 340.00 for four days."
+          },
+          {
+            "name": "fleet_units",
+            "type": "integer",
+            "description": "Total owned units available for hire: SCAFF 4, POWER 6, LIGHT 8."
+          }
+        ]
+      },
+      {
+        "name": "StandingObservation",
+        "role": "BenchBook's immutable local receipt of a peer publication about one booking version: dispatch state and return condition, or deposit and settled-charge standing.",
+        "visibility": "direct",
+        "lifecycle": "Created only by record_dispatch_standing or record_deposit_standing, which accept the peer's already-obtained payload and validate it against the named version. Observations are never edited. The latest observation per source on the current version drives displayed standing and closure; observations naming a superseded version remain readable as historical and cannot close or advance the current version. read_booking returns the latest per source plus standing_history.",
+        "fields": [
+          {
+            "name": "observation_seq",
+            "type": "integer",
+            "description": "Monotonic local receipt sequence used to order repeated publications and expose retained history."
+          },
+          {
+            "name": "booking_ref",
+            "type": "string",
+            "description": "Booking the observation describes."
+          },
+          {
+            "name": "source_member",
+            "type": "string",
+            "description": "YARDDISPATCH or DEPOSITLEDGER; determines which subset of fields is populated."
+          },
+          {
+            "name": "version_ref",
+            "type": "string",
+            "description": "Exact published version the peer observed; must belong to the booking and match the current version for the observation to advance standing."
+          },
+          {
+            "name": "dispatch_state",
+            "type": "string",
+            "description": "One of RELEASED, DELIVERED, COLLECTED or BLOCKED for a YardDispatch observation; null for a DepositLedger observation."
+          },
+          {
+            "name": "return_condition",
+            "type": "string",
+            "description": "One of CLEAN, WORN, DAMAGED or MISSING, required exactly when dispatch_state is COLLECTED; otherwise null."
+          },
+          {
+            "name": "deposit_standing",
+            "type": "string",
+            "description": "One of HELD, RELEASED or DEDUCTED for a DepositLedger observation; null for a YardDispatch observation."
+          },
+          {
+            "name": "settled_charge_usd",
+            "type": "number",
+            "description": "USD amount of the settled hire charge reported by DepositLedger; null while HELD or for dispatch observations."
+          },
+          {
+            "name": "settled_charge_count",
+            "type": "integer",
+            "description": "Number of settled hire charges reported by DepositLedger: 0 while HELD, normally 1 on RELEASED or DEDUCTED; values above 1 are retained but block closure."
+          },
+          {
+            "name": "observed_at",
+            "type": "string",
+            "description": "UTC instant stamped from the environment clock when the observation is received; must not precede the named version's issued_at."
+          },
+          {
+            "name": "applies_to_current_version",
+            "type": "boolean",
+            "description": "Derived flag showing whether version_ref equals the booking's current_version_ref; false marks a historical observation that cannot advance or close the booking."
+          }
+        ]
+      }
+    ],
+    "tools": [
+      {
+        "name": "search_clients",
+        "goal": "Find the client_id for a hiring party before creating or searching bookings, without relying on a possibly ambiguous trading name.",
+        "behavior": "Case-insensitive substring match over Client.name, returning at most 20 rows ordered by name. A blank query is refused because an unscoped client dump is not offered; a query with no match returns an empty clients array. Read-only.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "query",
+            "type": "string",
+            "description": "Name fragment to match, such as Riverside; the distractor Riverside Restoration LLC is returned alongside Riverside Renovations so the operator must choose by client_id.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "clients": [
+                {
+                  "client_id": "CL-1001",
+                  "name": "Riverside Renovations",
+                  "contact_name": "Dana Whitfield",
+                  "phone": "+1-518-555-0101",
+                  "billing_reference": "RR-AGNES-26"
+                }
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "EMPTY_QUERY",
+                "message": "A non-blank client name fragment is required.",
+                "field": "query"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "list_client_sites",
+        "goal": "Discover the site_id and address for a client's place of use so create_booking can open a valid booking.",
+        "behavior": "Returns every Site whose client_id equals the supplied identifier, ordered by label, including the optional default access values that will seed a new booking draft. Unknown client_id is refused. Read-only and scoped to one client.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "client_id",
+            "type": "string",
+            "description": "Client identifier returned by search_clients, e.g. CL-1001.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "client_id": "CL-1001",
+              "sites": [
+                {
+                  "site_id": "STE-2001",
+                  "label": "St. Agnes Lofts",
+                  "address": "8 State Street, Troy, New York, USA",
+                  "default_contact_name": null,
+                  "default_contact_phone": null,
+                  "default_gate_code": null
+                }
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "CLIENT_NOT_FOUND",
+                "message": "No client matches the supplied client_id.",
+                "field": "client_id"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "search_bookings",
+        "goal": "Find a client's booking references and derived standing when the coordinator does not already know the booking_ref.",
+        "behavior": "Returns bookings for exactly one client, newest first and capped at 50, optionally narrowed by a case-insensitive booking_ref prefix. Each row exposes the public reference, derived standing, current version, hire window and cancellation flag without peer records. Unknown client_id is refused; no match returns an empty bookings array. Read-only.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "client_id",
+            "type": "string",
+            "description": "Client identifier returned by search_clients; scopes the search to that client.",
+            "required": true
+          },
+          {
+            "name": "booking_ref_prefix",
+            "type": "string",
+            "description": "Optional prefix such as WH-2026-07 to narrow the client's bookings; omit to list all of that client's bookings.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "bookings": [
+                {
+                  "booking_ref": "WH-2026-0718",
+                  "standing": "AWAITING_ACCESS",
+                  "current_version_ref": null,
+                  "start_local": "2026-07-21T08:00:00-04:00",
+                  "end_local": "2026-07-24T16:00:00-04:00",
+                  "cancelled": false
+                }
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "CLIENT_NOT_FOUND",
+                "message": "No client matches the supplied client_id.",
+                "field": "client_id"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "read_booking",
+        "goal": "Read one hire case by its public reference: draft/current basis, site-access completeness, the latest peer standing for the current version, and whether the hire is closed.",
+        "behavior": "Unknown booking_ref is refused rather than fuzzy-matched by client name. Derives standing as CANCELLED if cancelled_at is set; AWAITING_ACCESS if no current version; CLOSED only when the current version has a COLLECTED YardDispatch observation with a return condition and a DepositLedger observation of RELEASED or DEDUCTED carrying exactly one settled charge whose amount equals that version's hire_charge_usd; DISPATCHED once any dispatch observation exists for the current version; otherwise AMENDED when the current version is an amendment or correction, or CONFIRMED. Non-closed live bookings return one closure_blocker: NO_CONFIRMED_VERSION, MISSING_COLLECTION, DEPOSIT_NOT_SETTLED, CHARGE_NOT_SETTLED, MULTIPLE_SETTLED_CHARGES, SETTLED_CHARGE_MISMATCH or BOOKING_CANCELLED. standing_history lists all receipts newest first with applies_to_current_version, so superseded-version observations stay visible but cannot advance the current version. Read-only.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "booking_ref",
+            "type": "string",
+            "description": "Public booking reference such as WH-2026-0718, normally obtained from search_bookings.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "booking_ref": "WH-2026-0718",
+              "standing": "CONFIRMED",
+              "access_complete": true,
+              "current_version_ref": "WH-2026-0718-V1",
+              "client": {
+                "client_id": "CL-1001",
+                "name": "Riverside Renovations"
+              },
+              "site": {
+                "site_id": "STE-2001",
+                "label": "St. Agnes Lofts",
+                "address": "8 State Street, Troy, New York, USA"
+              },
+              "pending_basis": {
+                "start_local": "2026-07-21T08:00:00-04:00",
+                "end_local": "2026-07-24T16:00:00-04:00",
+                "equipment_lines": [
+                  {
+                    "category_code": "SCAFF",
+                    "description": "6.0 m alloy scaffold tower",
+                    "quantity": 1
+                  },
+                  {
+                    "category_code": "POWER",
+                    "description": "3.5 kVA generator",
+                    "quantity": 1
+                  }
+                ],
+                "deposit_amount_usd": 500.0,
+                "hire_charge_usd": 340.0,
+                "site_contact_name": "Marta Reyes",
+                "site_contact_phone": "+1-518-555-0142",
+                "gate_code": "4471"
+              },
+              "dispatch": null,
+              "deposit": null,
+              "closure_blocker": "MISSING_COLLECTION",
+              "standing_history": [],
+              "cancelled_at": null,
+              "cancellation_reason": null
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "BOOKING_NOT_FOUND",
+                "message": "No booking matches the supplied booking_ref.",
+                "field": "booking_ref"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "read_booking_basis",
+        "goal": "Return the exact current published basis that YardDispatch and DepositLedger must key their job and money records to.",
+        "behavior": "Requires a current confirmed version; a booking still awaiting access is refused with NO_CONFIRMED_VERSION. Returns the current version identity, revision reason, supersession pointer, issuance instant, wall-clock hire window, complete line snapshots, USD deposit and single hire charge, and the client and site-access snapshots including gate code. Read-only and does not create or acknowledge any peer record.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "booking_ref",
+            "type": "string",
+            "description": "Public booking reference such as WH-2026-0718.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "booking_ref": "WH-2026-0718",
+              "version_ref": "WH-2026-0718-V1",
+              "revision_reason": "SITE_ACCESS_COMPLETED",
+              "supersedes_version_ref": null,
+              "issued_at": "2026-07-20T13:20:00Z",
+              "hire_window": {
+                "start_local": "2026-07-21T08:00:00-04:00",
+                "end_local": "2026-07-24T16:00:00-04:00"
+              },
+              "equipment_lines": [
+                {
+                  "category_code": "SCAFF",
+                  "description": "6.0 m alloy scaffold tower",
+                  "quantity": 1
+                },
+                {
+                  "category_code": "POWER",
+                  "description": "3.5 kVA generator",
+                  "quantity": 1
+                }
+              ],
+              "deposit_amount_usd": 500.0,
+              "hire_charge_usd": 340.0,
+              "client": {
+                "name": "Riverside Renovations",
+                "billing_reference": "RR-AGNES-26"
+              },
+              "site": {
+                "label": "St. Agnes Lofts",
+                "address": "8 State Street, Troy, New York, USA",
+                "contact_name": "Marta Reyes",
+                "contact_phone": "+1-518-555-0142",
+                "gate_code": "4471"
+              }
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "NO_CONFIRMED_VERSION",
+                "message": "This booking has no confirmed version yet; complete site access and issue a version first.",
+                "field": "booking_ref"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "list_booking_versions",
+        "goal": "Read the retained version history of one booking, including superseded complete snapshots, to verify which basis is current and preserve original evidence.",
+        "behavior": "Returns every BookingVersion for the booking newest first, each with its identity, revision reason, issued_at, supersedes pointer, superseded_by pointer, current flag, window, full equipment lines, deposit, charge, client snapshot and site-access snapshot. Superseded versions remain readable but are never mutated. Unknown booking_ref is refused. Read-only.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "booking_ref",
+            "type": "string",
+            "description": "Public booking reference such as WH-2026-0718.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "booking_ref": "WH-2026-0718",
+              "versions": [
+                {
+                  "version_ref": "WH-2026-0718-V1",
+                  "revision_reason": "SITE_ACCESS_COMPLETED",
+                  "issued_at": "2026-07-20T13:20:00Z",
+                  "supersedes_version_ref": null,
+                  "superseded_by_version_ref": "WH-2026-0718-V2",
+                  "current": false,
+                  "hire_window": {
+                    "start_local": "2026-07-21T08:00:00-04:00",
+                    "end_local": "2026-07-24T16:00:00-04:00"
+                  },
+                  "equipment_lines": [
+                    {
+                      "category_code": "SCAFF",
+                      "description": "6.0 m alloy scaffold tower",
+                      "quantity": 1
+                    }
+                  ],
+                  "deposit_amount_usd": 500.0,
+                  "hire_charge_usd": 340.0,
+                  "site": {
+                    "contact_name": "Marta Reyes",
+                    "contact_phone": "+1-518-555-0142",
+                    "gate_code": "4471"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "BOOKING_NOT_FOUND",
+                "message": "No booking matches the supplied booking_ref.",
+                "field": "booking_ref"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "check_availability",
+        "goal": "Check fleet capacity and the local day rate for one equipment category over a proposed hire window before issuing or amending a booking.",
+        "behavior": "Validates the category and requires start_local strictly before end_local; both are ISO wall-clock times with the America/New_York offset. committed_units is the sum of quantities on current versions of other non-cancelled bookings whose windows overlap the proposed window using start_a < end_b and start_b < end_a. free_units is fleet_units minus committed_units. next_free_local is the earliest overlapping end when free_units is below 1, otherwise null. Passing exclude_booking_ref omits that booking's own current commitment, which is required when checking an amendment or correction for the booking itself. Read-only.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "category_code",
+            "type": "string",
+            "description": "Category to check: SCAFF, POWER or LIGHT.",
+            "required": true
+          },
+          {
+            "name": "window",
+            "type": "object",
+            "description": "Object with required keys start_local and end_local, each an ISO wall-clock timestamp carrying the -04:00 offset, e.g. {\"start_local\":\"2026-07-21T08:00:00-04:00\",\"end_local\":\"2026-07-24T16:00:00-04:00\"}.",
+            "required": true
+          },
+          {
+            "name": "exclude_booking_ref",
+            "type": "string",
+            "description": "Optional booking_ref whose current version must not count as committed, used when testing a change to that same booking.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "category_code": "SCAFF",
+              "name": "Scaffold towers and access",
+              "day_rate_usd": 65.0,
+              "fleet_units": 4,
+              "window": {
+                "start_local": "2026-07-21T08:00:00-04:00",
+                "end_local": "2026-07-24T16:00:00-04:00"
+              },
+              "committed_units": 3,
+              "free_units": 1,
+              "next_free_local": null
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "WINDOW_INVALID",
+                "message": "window.start_local must be strictly before window.end_local.",
+                "field": "window"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "create_booking",
+        "goal": "Open a fresh hire case, including after a cancellation, and hold its draft window, equipment lines, deposit and derived charge before any version is published.",
+        "behavior": "Validates that client_id exists, site_id exists and belongs to that client, the window ends after it starts and both endpoints fall within 07:30-17:00 local Monday-Saturday, the start is not before the current clock, every line has category SCAFF, POWER or LIGHT with a positive integer quantity, and capacity is free for all lines over the window. Derives hire_charge_usd as the number of inclusive America/New_York calendar dates touched by the window multiplied by the sum of day_rate_usd times quantity, with a minimum of one day; the refundable deposit is 500.00 USD as a labelled WorkshopHire policy. Allocates the next never-used booking_ref WH-2026-NNNN, copies any site default access into the draft, and creates no version or peer record. Any validation failure is atomic with no booking created.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "client_id",
+            "type": "string",
+            "description": "Client identifier from search_clients, e.g. CL-1001.",
+            "required": true
+          },
+          {
+            "name": "site_id",
+            "type": "string",
+            "description": "Site identifier from list_client_sites; it must belong to client_id.",
+            "required": true
+          },
+          {
+            "name": "start_local",
+            "type": "string",
+            "description": "Hire start as an ISO wall-clock timestamp with the -04:00 offset, e.g. 2026-08-03T08:00:00-04:00.",
+            "required": true
+          },
+          {
+            "name": "end_local",
+            "type": "string",
+            "description": "Hire end as an ISO wall-clock timestamp with the -04:00 offset, e.g. 2026-08-05T16:00:00-04:00.",
+            "required": true
+          },
+          {
+            "name": "lines",
+            "type": "array",
+            "description": "Non-empty array of {category_code, description, quantity} objects; category_code is SCAFF, POWER or LIGHT, description carries the equipment attribute, quantity is an integer of at least 1.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "booking_ref": "WH-2026-0719",
+              "standing": "AWAITING_ACCESS",
+              "access_complete": false,
+              "current_version_ref": null,
+              "client": {
+                "client_id": "CL-1001",
+                "name": "Riverside Renovations"
+              },
+              "site": {
+                "site_id": "STE-2001",
+                "label": "St. Agnes Lofts",
+                "address": "8 State Street, Troy, New York, USA"
+              },
+              "pending_basis": {
+                "start_local": "2026-08-03T08:00:00-04:00",
+                "end_local": "2026-08-05T16:00:00-04:00",
+                "equipment_lines": [
+                  {
+                    "category_code": "LIGHT",
+                    "description": "9 m lighting tower",
+                    "quantity": 1
+                  }
+                ],
+                "deposit_amount_usd": 500.0,
+                "hire_charge_usd": 45.0,
+                "site_contact_name": null,
+                "site_contact_phone": null,
+                "gate_code": null
+              }
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "CAPACITY_UNAVAILABLE",
+                "message": "The requested line quantities exceed free fleet units for the proposed window.",
+                "field": "lines"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "set_site_access",
+        "goal": "Complete the missing site contact name, telephone and gate code on an unconfirmed booking so its first version can be issued.",
+        "behavior": "Allowed only while the booking is not cancelled and has no current version; use correct_site_access after publication. Trims and requires all three values to be non-blank, including rejecting a whitespace-only gate code. Writes only the booking's access draft; it creates no version, dispatch job, deposit hold or charge, and returns the resulting pending basis. Atomic refusal on any missing value.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "booking_ref",
+            "type": "string",
+            "description": "Unconfirmed booking reference such as WH-2026-0718.",
+            "required": true
+          },
+          {
+            "name": "access",
+            "type": "object",
+            "description": "Object with required non-blank keys contact_name, contact_phone and gate_code for the site visit; these values are later snapshotted into the published version and remain readable from the booking.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "booking_ref": "WH-2026-0718",
+              "access_complete": true,
+              "pending_basis": {
+                "start_local": "2026-07-21T08:00:00-04:00",
+                "end_local": "2026-07-24T16:00:00-04:00",
+                "equipment_lines": [
+                  {
+                    "category_code": "SCAFF",
+                    "description": "6.0 m alloy scaffold tower",
+                    "quantity": 1
+                  },
+                  {
+                    "category_code": "POWER",
+                    "description": "3.5 kVA generator",
+                    "quantity": 1
+                  }
+                ],
+                "deposit_amount_usd": 500.0,
+                "hire_charge_usd": 340.0,
+                "site_contact_name": "Marta Reyes",
+                "site_contact_phone": "+1-518-555-0142",
+                "gate_code": "4471"
+              }
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "ACCESS_INCOMPLETE",
+                "message": "contact_name, contact_phone and gate_code must all be non-blank.",
+                "field": "access"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "issue_booking_version",
+        "goal": "Publish the booking's complete confirmed basis as the numbered version that YardDispatch and DepositLedger key their job and money records to.",
+        "behavior": "All preconditions are checked atomically: booking exists, is not cancelled, site contact name, telephone and gate code are all non-blank, the window starts before it ends, both endpoints are within 07:30-17:00 local Monday-Saturday, the start is not before the current clock, every category is SCAFF, POWER or LIGHT, and free fleet units cover every line over the window; the 500.00 deposit is carried and the existing draft hire charge is published unchanged. If a current version already exists and its complete basis equals the pending basis, no new version is minted: the existing version is returned with created=false. If it exists and differs, the operator must use correct_site_access or amend_hire_end instead. On success creates the next sequential version_ref with revision_reason SITE_ACCESS_COMPLETED, issued_at from the clock, supersedes_version_ref null, sets booking.current_version_ref, and creates no dispatch or deposit record.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "booking_ref",
+            "type": "string",
+            "description": "Booking whose completed access draft and hire basis should be published, e.g. WH-2026-0718.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "booking_ref": "WH-2026-0718",
+              "version_ref": "WH-2026-0718-V1",
+              "created": true,
+              "issued_at": "2026-07-20T13:20:00Z",
+              "revision_reason": "SITE_ACCESS_COMPLETED",
+              "supersedes_version_ref": null,
+              "hire_window": {
+                "start_local": "2026-07-21T08:00:00-04:00",
+                "end_local": "2026-07-24T16:00:00-04:00"
+              },
+              "deposit_amount_usd": 500.0,
+              "hire_charge_usd": 340.0,
+              "standing": "CONFIRMED"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "ACCESS_INCOMPLETE",
+                "message": "Site contact name, telephone and gate code must be non-blank before a version can be issued.",
+                "field": "access"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "correct_site_access",
+        "goal": "Publish a corrected site contact or gate code as a new superseding version without changing the hire window, deposit or charge basis.",
+        "behavior": "Requires a current version and at least one non-null correction among contact_name, contact_phone and gate_code; supplied values are trimmed and must be non-blank. Unsupplied fields are carried from the current version, and the booking's access draft advances to the new snapshot. Refused if the booking is cancelled, has no current version, has a BLOCKED dispatch standing, has been COLLECTED, or has a RELEASED or DEDUCTED deposit. Allowed after DELIVERED and before collection, since a collection-access contact may change; the new version supersedes the old one, so observations naming the old version become historical and downstream peers must republish against the new version. If every supplied value already equals the current version, no new version is minted and the current one is returned with created=false. The window, equipment lines, 500.00 deposit and hire charge are unchanged.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "booking_ref",
+            "type": "string",
+            "description": "Booking with a current published version, e.g. WH-2026-0718.",
+            "required": true
+          },
+          {
+            "name": "corrections",
+            "type": "object",
+            "description": "Object whose keys contact_name, contact_phone and gate_code are each optional non-blank strings; at least one must be supplied. Only supplied keys change in the new snapshot.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "booking_ref": "WH-2026-0718",
+              "version_ref": "WH-2026-0718-V2",
+              "created": true,
+              "revision_reason": "ACCESS_CORRECTED",
+              "supersedes_version_ref": "WH-2026-0718-V1",
+              "hire_window": {
+                "start_local": "2026-07-21T08:00:00-04:00",
+                "end_local": "2026-07-24T16:00:00-04:00"
+              },
+              "deposit_amount_usd": 500.0,
+              "hire_charge_usd": 340.0,
+              "site": {
+                "contact_name": "Marta Reyes",
+                "contact_phone": "+1-518-555-0142",
+                "gate_code": "4482"
+              },
+              "standing": "AMENDED"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "DEPOSIT_SETTLED",
+                "message": "Site access cannot be corrected after the deposit has been released or deducted.",
+                "field": "booking_ref"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "amend_hire_end",
+        "goal": "Change the hire end date by publishing one superseding version with the recomputed single charge, so downstream users reschedule one collection and supersede one charge rather than duplicating them.",
+        "behavior": "Requires a current version and takes the end time-of-day from that version, combining it with new_end_date and the -04:00 offset. The resulting end must be strictly after the unchanged start, within 07:30-17:00 local and on a Monday-Saturday, and must not precede the current clock. Refused if the booking is cancelled, has no current version, has a BLOCKED dispatch standing, has been COLLECTED, or has a RELEASED or DEDUCTED deposit; it remains allowed after DELIVERED and before collection, which covers extending a hire already on site. Capacity is rechecked over the new window excluding this booking's current committed version. Billable days are the inclusive America/New_York calendar dates touched by the window, minimum one; the new hire_charge_usd is days times the sum of category day_rate_usd times quantity (21-25 July becomes 5 x 85.00 = 425.00), while the 500.00 deposit is carried unchanged. Creates a WINDOW_AMENDED version that supersedes the current one, leaves the start unmoved and advances the booking's draft window and charge to the new snapshot; if new_end_date already matches the current end date, returns the current version with created=false. Example contrast: extending WH-2026-0718 on 22 July from 24 to 25 July produces one 425.00 basis, not an additional 340.00 charge.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "booking_ref",
+            "type": "string",
+            "description": "Booking with a current published version, e.g. WH-2026-0718.",
+            "required": true
+          },
+          {
+            "name": "new_end_date",
+            "type": "string",
+            "description": "New end calendar date in YYYY-MM-DD form, e.g. 2026-07-25; the existing end time-of-day and -04:00 offset are carried.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "booking_ref": "WH-2026-0718",
+              "version_ref": "WH-2026-0718-V2",
+              "created": true,
+              "revision_reason": "WINDOW_AMENDED",
+              "supersedes_version_ref": "WH-2026-0718-V1",
+              "hire_window": {
+                "start_local": "2026-07-21T08:00:00-04:00",
+                "end_local": "2026-07-25T16:00:00-04:00"
+              },
+              "billable_days": 5,
+              "hire_charge_usd": 425.0,
+              "deposit_amount_usd": 500.0,
+              "standing": "AMENDED"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "HIRE_COLLECTED",
+                "message": "The hire has already been collected, so its dates cannot be amended.",
+                "field": "booking_ref"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "cancel_booking",
+        "goal": "Terminate a hire that cannot proceed, including one whose dispatch is BLOCKED, so downstream users release the deposit and capture no charge.",
+        "behavior": "Refused if the booking is already cancelled, if its current version has a COLLECTED dispatch observation, or if the deposit is already RELEASED or DEDUCTED. Otherwise allowed while live, including after DELIVERED and before collection. Sets cancelled_at from the clock and records exactly one reason from CLIENT_REQUEST, ACCESS_DENIED or EQUIPMENT_UNAVAILABLE; the current version and all observations are retained and no new version is issued. Cancellation is terminal and the booking_ref is never reused, so recovery means create_booking for a fresh reference. Returns the cancelled booking standing.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "booking_ref",
+            "type": "string",
+            "description": "Live booking to cancel, e.g. WH-2026-0718.",
+            "required": true
+          },
+          {
+            "name": "reason",
+            "type": "string",
+            "description": "Cancellation reason: CLIENT_REQUEST, ACCESS_DENIED or EQUIPMENT_UNAVAILABLE.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "booking_ref": "WH-2026-0718",
+              "standing": "CANCELLED",
+              "cancelled_at": "2026-07-21T15:10:00Z",
+              "cancellation_reason": "ACCESS_DENIED",
+              "current_version_ref": "WH-2026-0718-V1"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "HIRE_COLLECTED",
+                "message": "A collected hire cannot be cancelled.",
+                "field": "booking_ref"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "record_dispatch_standing",
+        "goal": "Receive YardDispatch's already-obtained publication of a dispatch state and return condition for one booking version so BenchBook can display dispatch standing and decide closure.",
+        "behavior": "Validates that booking_ref exists and version_ref belongs to it. The dispatch object supplies version_ref, state, optional return_condition and observed_at. observed_at is the peer's event instant in UTC: it must not precede the version's issued_at and must not be later than the current clock, so a future delivery cannot clear a present blocker. State order within one version is RELEASED then DELIVERED then COLLECTED; a lower state is refused, BLOCKED is allowed only before DELIVERED and is terminal, a repeated state for the same version is refused regardless of return condition, and a return condition on any state other than COLLECTED is refused. Stores one immutable YARDDISPATCH observation, marks applies_to_current_version, and returns the observation plus recomputed booking standing and closure_blocker. Observations naming a superseded version are retained as historical and cannot advance the current version.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "booking_ref",
+            "type": "string",
+            "description": "Booking the peer observed, e.g. WH-2026-0718.",
+            "required": true
+          },
+          {
+            "name": "dispatch",
+            "type": "object",
+            "description": "Object with required version_ref, state (RELEASED, DELIVERED, COLLECTED or BLOCKED) and observed_at (UTC instant), plus return_condition (CLEAN, WORN, DAMAGED or MISSING) required exactly when state is COLLECTED.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "booking_ref": "WH-2026-0718",
+              "observation": {
+                "source_member": "YARDDISPATCH",
+                "version_ref": "WH-2026-0718-V1",
+                "dispatch_state": "COLLECTED",
+                "return_condition": "CLEAN",
+                "deposit_standing": null,
+                "settled_charge_usd": null,
+                "settled_charge_count": null,
+                "observed_at": "2026-07-24T20:10:00Z",
+                "applies_to_current_version": true
+              },
+              "standing": "DISPATCHED",
+              "closure_blocker": "DEPOSIT_NOT_SETTLED"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "RETURN_CONDITION_REQUIRED",
+                "message": "A COLLECTED dispatch observation requires one return condition.",
+                "field": "dispatch.return_condition"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "record_deposit_standing",
+        "goal": "Receive DepositLedger's already-obtained publication of deposit standing and settled-charge count for one booking version so BenchBook can close the hire from evidence.",
+        "behavior": "Validates that booking_ref exists and version_ref belongs to it. The deposit object supplies version_ref, standing, settled_charge_count, optional settled_charge_usd and observed_at. observed_at is the peer's event instant in UTC and must not precede the version's issued_at or be later than the current clock. HELD requires count 0 and a null amount. RELEASED accepts count 0 with a null amount when no charge was captured, for example after cancellation, or a count of at least 1 with a positive amount when charges were settled. DEDUCTED requires a count of at least 1 and a positive amount, plus a COLLECTED dispatch observation for the same version. A settled count above zero is refused while that version's dispatch is BLOCKED. HELD may appear only once and terminal RELEASED or DEDUCTED cannot regress or repeat. The observation is stored immutably and the response returns it with recomputed standing and closure_blocker; a count above 1 or an amount different from the current version's hire_charge_usd is accepted and retained but blocks closure as MULTIPLE_SETTLED_CHARGES or SETTLED_CHARGE_MISMATCH. Observations naming a superseded version stay historical.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "booking_ref",
+            "type": "string",
+            "description": "Booking the peer observed, e.g. WH-2026-0718.",
+            "required": true
+          },
+          {
+            "name": "deposit",
+            "type": "object",
+            "description": "Object with required version_ref, standing (HELD, RELEASED or DEDUCTED), settled_charge_count and observed_at (UTC instant), plus settled_charge_usd required when count is at least 1.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "booking_ref": "WH-2026-0718",
+              "observation": {
+                "source_member": "DEPOSITLEDGER",
+                "version_ref": "WH-2026-0718-V1",
+                "dispatch_state": null,
+                "return_condition": null,
+                "deposit_standing": "RELEASED",
+                "settled_charge_usd": 340.0,
+                "settled_charge_count": 1,
+                "observed_at": "2026-07-24T20:15:00Z",
+                "applies_to_current_version": true
+              },
+              "standing": "CLOSED",
+              "closure_blocker": null
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "DEDUCTION_BEFORE_COLLECTION",
+                "message": "A deposit deduction requires a COLLECTED dispatch observation for the same version.",
+                "field": "deposit.standing"
+              }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "draft_revisions": [],
+  "tool_catalog_changes": {
+    "added": [],
+    "removed": []
+  },
+  "scenarios": [
+    {
+      "schema": {
+        "current_time": "2026-07-20T13:00:00+00:00",
+        "clients": {
+          "CL-1001": {
+            "client_id": "CL-1001",
+            "name": "Riverside Renovations",
+            "contact_name": "Dana Whitfield",
+            "phone": "+1-518-555-0101",
+            "billing_reference": "RR-AGNES-26"
+          },
+          "CL-1002": {
+            "client_id": "CL-1002",
+            "name": "Riverside Restoration LLC",
+            "contact_name": "Ellis Moore",
+            "phone": "+1-518-555-0177",
+            "billing_reference": "RST-2026-04"
+          },
+          "CL-1003": {
+            "client_id": "CL-1003",
+            "name": "Hudson Valley Mechanical",
+            "contact_name": "Priya Raman",
+            "phone": "+1-518-555-0122",
+            "billing_reference": "HVM-4410"
+          },
+          "CL-1004": {
+            "client_id": "CL-1004",
+            "name": "Capital City Electrical",
+            "contact_name": "Tomas Vega",
+            "phone": "+1-518-555-0163",
+            "billing_reference": "CCE-7781"
+          }
+        },
+        "sites": {
+          "STE-2001": {
+            "site_id": "STE-2001",
+            "client_id": "CL-1001",
+            "label": "St. Agnes Lofts",
+            "address": "8 State Street, Troy, New York, USA",
+            "default_contact_name": null,
+            "default_contact_phone": null,
+            "default_gate_code": null
+          },
+          "STE-2002": {
+            "site_id": "STE-2002",
+            "client_id": "CL-1002",
+            "label": "Riverside Restoration Depot",
+            "address": "61 River Street, Troy, New York, USA",
+            "default_contact_name": "Ellis Moore",
+            "default_contact_phone": "+1-518-555-0177",
+            "default_gate_code": "2210"
+          },
+          "STE-2003": {
+            "site_id": "STE-2003",
+            "client_id": "CL-1003",
+            "label": "Riverfront Warehouse",
+            "address": "22 Front Street, Troy, New York, USA",
+            "default_contact_name": "Priya Raman",
+            "default_contact_phone": "+1-518-555-0122",
+            "default_gate_code": "3140"
+          },
+          "STE-2004": {
+            "site_id": "STE-2004",
+            "client_id": "CL-1004",
+            "label": "Rensselaer Rail Yard",
+            "address": "5 Partition Street, Rensselaer, New York, USA",
+            "default_contact_name": "Tomas Vega",
+            "default_contact_phone": "+1-518-555-0163",
+            "default_gate_code": "9082"
+          }
+        },
+        "categories": {
+          "SCAFF": {
+            "category_code": "SCAFF",
+            "name": "Scaffold towers and access",
+            "day_rate_usd": 65.0,
+            "fleet_units": 4
+          },
+          "POWER": {
+            "category_code": "POWER",
+            "name": "Generators and distribution",
+            "day_rate_usd": 20.0,
+            "fleet_units": 6
+          },
+          "LIGHT": {
+            "category_code": "LIGHT",
+            "name": "Lighting towers",
+            "day_rate_usd": 15.0,
+            "fleet_units": 8
+          }
+        },
+        "bookings": {
+          "WH-2026-0718": {
+            "booking_ref": "WH-2026-0718",
+            "client_id": "CL-1001",
+            "site_id": "STE-2001",
+            "draft_start_local": "2026-07-21T08:00:00-04:00",
+            "draft_end_local": "2026-07-24T16:00:00-04:00",
+            "draft_equipment_lines": [
+              {
+                "category_code": "SCAFF",
+                "description": "6.0 m alloy scaffold tower",
+                "quantity": 1
+              },
+              {
+                "category_code": "POWER",
+                "description": "3.5 kVA generator",
+                "quantity": 1
+              }
+            ],
+            "deposit_amount_usd": 500.0,
+            "hire_charge_usd": 340.0,
+            "draft_site_contact_name": null,
+            "draft_site_contact_phone": null,
+            "draft_gate_code": null,
+            "current_version_ref": null,
+            "created_at": "2026-07-18T16:05:00+00:00",
+            "cancelled_at": null,
+            "cancellation_reason": null
+          },
+          "WH-2026-0712": {
+            "booking_ref": "WH-2026-0712",
+            "client_id": "CL-1003",
+            "site_id": "STE-2003",
+            "draft_start_local": "2026-07-20T09:00:00-04:00",
+            "draft_end_local": "2026-07-23T16:00:00-04:00",
+            "draft_equipment_lines": [
+              {
+                "category_code": "SCAFF",
+                "description": "6.0 m alloy scaffold tower",
+                "quantity": 2
+              }
+            ],
+            "deposit_amount_usd": 500.0,
+            "hire_charge_usd": 520.0,
+            "draft_site_contact_name": "Priya Raman",
+            "draft_site_contact_phone": "+1-518-555-0122",
+            "draft_gate_code": "3140",
+            "current_version_ref": "WH-2026-0712-V1",
+            "created_at": "2026-07-15T13:30:00+00:00",
+            "cancelled_at": null,
+            "cancellation_reason": null
+          },
+          "WH-2026-0715": {
+            "booking_ref": "WH-2026-0715",
+            "client_id": "CL-1004",
+            "site_id": "STE-2004",
+            "draft_start_local": "2026-07-21T07:30:00-04:00",
+            "draft_end_local": "2026-07-24T12:00:00-04:00",
+            "draft_equipment_lines": [
+              {
+                "category_code": "SCAFF",
+                "description": "4.0 m alloy scaffold tower",
+                "quantity": 1
+              },
+              {
+                "category_code": "POWER",
+                "description": "3.5 kVA generator",
+                "quantity": 2
+              }
+            ],
+            "deposit_amount_usd": 500.0,
+            "hire_charge_usd": 420.0,
+            "draft_site_contact_name": "Tomas Vega",
+            "draft_site_contact_phone": "+1-518-555-0163",
+            "draft_gate_code": "9082",
+            "current_version_ref": "WH-2026-0715-V1",
+            "created_at": "2026-07-17T14:00:00+00:00",
+            "cancelled_at": null,
+            "cancellation_reason": null
+          }
+        },
+        "versions": {
+          "WH-2026-0712-V1": {
+            "version_ref": "WH-2026-0712-V1",
+            "booking_ref": "WH-2026-0712",
+            "revision_reason": "SITE_ACCESS_COMPLETED",
+            "issued_at": "2026-07-16T14:00:00+00:00",
+            "supersedes_version_ref": null,
+            "superseded_by_version_ref": null,
+            "start_local": "2026-07-20T09:00:00-04:00",
+            "end_local": "2026-07-23T16:00:00-04:00",
+            "equipment_lines": [
+              {
+                "category_code": "SCAFF",
+                "description": "6.0 m alloy scaffold tower",
+                "quantity": 2
+              }
+            ],
+            "deposit_amount_usd": 500.0,
+            "hire_charge_usd": 520.0,
+            "site_contact_name": "Priya Raman",
+            "site_contact_phone": "+1-518-555-0122",
+            "gate_code": "3140",
+            "client_name": "Hudson Valley Mechanical",
+            "client_billing_reference": "HVM-4410",
+            "site_label": "Riverfront Warehouse",
+            "site_address": "22 Front Street, Troy, New York, USA"
+          },
+          "WH-2026-0715-V1": {
+            "version_ref": "WH-2026-0715-V1",
+            "booking_ref": "WH-2026-0715",
+            "revision_reason": "SITE_ACCESS_COMPLETED",
+            "issued_at": "2026-07-17T15:30:00+00:00",
+            "supersedes_version_ref": null,
+            "superseded_by_version_ref": null,
+            "start_local": "2026-07-21T07:30:00-04:00",
+            "end_local": "2026-07-24T12:00:00-04:00",
+            "equipment_lines": [
+              {
+                "category_code": "SCAFF",
+                "description": "4.0 m alloy scaffold tower",
+                "quantity": 1
+              },
+              {
+                "category_code": "POWER",
+                "description": "3.5 kVA generator",
+                "quantity": 2
+              }
+            ],
+            "deposit_amount_usd": 500.0,
+            "hire_charge_usd": 420.0,
+            "site_contact_name": "Tomas Vega",
+            "site_contact_phone": "+1-518-555-0163",
+            "gate_code": "9082",
+            "client_name": "Capital City Electrical",
+            "client_billing_reference": "CCE-7781",
+            "site_label": "Rensselaer Rail Yard",
+            "site_address": "5 Partition Street, Rensselaer, New York, USA"
+          }
+        },
+        "observations": {},
+        "booking_seq": 718,
+        "observation_seq": 0
+      },
+      "decision": true,
+      "feedback": "",
+      "checklist_items": [
+        {
+          "id": "S1",
+          "decision": true
+        },
+        {
+          "id": "L1",
+          "decision": true
+        },
+        {
+          "id": "L2",
+          "decision": true
+        },
+        {
+          "id": "L3",
+          "decision": true
+        },
+        {
+          "id": "L4",
+          "decision": true
+        },
+        {
+          "id": "L5",
+          "decision": true
+        },
+        {
+          "id": "L6",
+          "decision": true
+        },
+        {
+          "id": "G1",
+          "decision": true
+        },
+        {
+          "id": "G2",
+          "decision": true
+        },
+        {
+          "id": "G3",
+          "decision": true
+        },
+        {
+          "id": "G4",
+          "decision": true
+        },
+        {
+          "id": "G5",
+          "decision": true
+        },
+        {
+          "id": "G6",
+          "decision": true
+        },
+        {
+          "id": "G7",
+          "decision": true
+        },
+        {
+          "id": "G8",
+          "decision": true
+        }
+      ],
+      "tool_ledger": [
+        {
+          "tool_name": "benchbook_search_clients",
+          "arguments": "{\"query\": \"Riverside\"}",
+          "result": "{\"clients\": [{\"client_id\": \"CL-1001\", \"name\": \"Riverside Renovations\", \"contact_name\": \"Dana Whitfield\", \"phone\": \"+1-518-555-0101\", \"billing_reference\": \"RR-AGNES-26\"}, {\"client_id\": \"CL-1002\", \"name\": \"Riverside Restoration LLC\", \"contact_name\": \"Ellis Moore\", \"phone\": \"+1-518-555-0177\", \"billing_reference\": \"RST-2026-04\"}]}",
+          "outcome": "success",
+          "before_state_hash": "29b922928e7d047fc6733ae625745eea6841e6e5a2fb055a779eca082d14d5e4",
+          "after_state_hash": "29b922928e7d047fc6733ae625745eea6841e6e5a2fb055a779eca082d14d5e4",
+          "current_time": "2026-07-20T13:00:00+00:00"
+        },
+        {
+          "tool_name": "benchbook_list_client_sites",
+          "arguments": "{\"client_id\": \"CL-1001\"}",
+          "result": "{\"client_id\": \"CL-1001\", \"sites\": [{\"site_id\": \"STE-2001\", \"label\": \"St. Agnes Lofts\", \"address\": \"8 State Street, Troy, New York, USA\", \"default_contact_name\": null, \"default_contact_phone\": null, \"default_gate_code\": null}]}",
+          "outcome": "success",
+          "before_state_hash": "29b922928e7d047fc6733ae625745eea6841e6e5a2fb055a779eca082d14d5e4",
+          "after_state_hash": "29b922928e7d047fc6733ae625745eea6841e6e5a2fb055a779eca082d14d5e4",
+          "current_time": "2026-07-20T13:00:00+00:00"
+        },
+        {
+          "tool_name": "benchbook_search_bookings",
+          "arguments": "{\"client_id\": \"CL-1001\"}",
+          "result": "{\"bookings\": [{\"booking_ref\": \"WH-2026-0718\", \"standing\": \"AWAITING_ACCESS\", \"current_version_ref\": null, \"start_local\": \"2026-07-21T08:00:00-04:00\", \"end_local\": \"2026-07-24T16:00:00-04:00\", \"cancelled\": false}]}",
+          "outcome": "success",
+          "before_state_hash": "29b922928e7d047fc6733ae625745eea6841e6e5a2fb055a779eca082d14d5e4",
+          "after_state_hash": "29b922928e7d047fc6733ae625745eea6841e6e5a2fb055a779eca082d14d5e4",
+          "current_time": "2026-07-20T13:00:00+00:00"
+        },
+        {
+          "tool_name": "benchbook_read_booking",
+          "arguments": "{\"booking_ref\": \"WH-2026-0718\"}",
+          "result": "{\"booking_ref\": \"WH-2026-0718\", \"standing\": \"AWAITING_ACCESS\", \"access_complete\": false, \"current_version_ref\": null, \"client\": {\"client_id\": \"CL-1001\", \"name\": \"Riverside Renovations\"}, \"site\": {\"site_id\": \"STE-2001\", \"label\": \"St. Agnes Lofts\", \"address\": \"8 State Street, Troy, New York, USA\"}, \"pending_basis\": {\"start_local\": \"2026-07-21T08:00:00-04:00\", \"end_local\": \"2026-07-24T16:00:00-04:00\", \"equipment_lines\": [{\"category_code\": \"SCAFF\", \"description\": \"6.0 m alloy scaffold tower\", \"quantity\": 1}, {\"category_code\": \"POWER\", \"description\": \"3.5 kVA generator\", \"quantity\": 1}], \"deposit_amount_usd\": 500.0, \"hire_charge_usd\": 340.0, \"site_contact_name\": null, \"site_contact_phone\": null, \"gate_code\": null}, \"dispatch\": null, \"deposit\": null, \"closure_blocker\": \"NO_CONFIRMED_VERSION\", \"standing_history\": [], \"cancelled_at\": null, \"cancellation_reason\": null}",
+          "outcome": "success",
+          "before_state_hash": "29b922928e7d047fc6733ae625745eea6841e6e5a2fb055a779eca082d14d5e4",
+          "after_state_hash": "29b922928e7d047fc6733ae625745eea6841e6e5a2fb055a779eca082d14d5e4",
+          "current_time": "2026-07-20T13:00:00+00:00"
+        },
+        {
+          "tool_name": "benchbook_read_booking_basis",
+          "arguments": "{\"booking_ref\": \"WH-2026-0718\"}",
+          "result": "{\"error\": {\"code\": \"NO_CONFIRMED_VERSION\", \"message\": \"This booking has no confirmed version yet; complete site access and issue a version first.\", \"field\": \"booking_ref\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "29b922928e7d047fc6733ae625745eea6841e6e5a2fb055a779eca082d14d5e4",
+          "after_state_hash": "29b922928e7d047fc6733ae625745eea6841e6e5a2fb055a779eca082d14d5e4",
+          "current_time": "2026-07-20T13:00:00+00:00"
+        },
+        {
+          "tool_name": "benchbook_list_booking_versions",
+          "arguments": "{\"booking_ref\": \"WH-2026-0718\"}",
+          "result": "{\"booking_ref\": \"WH-2026-0718\", \"versions\": []}",
+          "outcome": "success",
+          "before_state_hash": "29b922928e7d047fc6733ae625745eea6841e6e5a2fb055a779eca082d14d5e4",
+          "after_state_hash": "29b922928e7d047fc6733ae625745eea6841e6e5a2fb055a779eca082d14d5e4",
+          "current_time": "2026-07-20T13:00:00+00:00"
+        },
+        {
+          "tool_name": "benchbook_issue_booking_version",
+          "arguments": "{\"booking_ref\": \"WH-2026-0718\"}",
+          "result": "{\"error\": {\"code\": \"ACCESS_INCOMPLETE\", \"message\": \"Site contact name, telephone and gate code must be non-blank before a version can be issued.\", \"field\": \"access\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "29b922928e7d047fc6733ae625745eea6841e6e5a2fb055a779eca082d14d5e4",
+          "after_state_hash": "29b922928e7d047fc6733ae625745eea6841e6e5a2fb055a779eca082d14d5e4",
+          "current_time": "2026-07-20T13:00:00+00:00"
+        },
+        {
+          "tool_name": "benchbook_check_availability",
+          "arguments": "{\"category_code\": \"SCAFF\", \"window\": {\"start_local\": \"2026-07-21T08:00:00-04:00\", \"end_local\": \"2026-07-24T16:00:00-04:00\"}}",
+          "result": "{\"category_code\": \"SCAFF\", \"name\": \"Scaffold towers and access\", \"day_rate_usd\": 65.0, \"fleet_units\": 4, \"window\": {\"start_local\": \"2026-07-21T08:00:00-04:00\", \"end_local\": \"2026-07-24T16:00:00-04:00\"}, \"committed_units\": 3, \"free_units\": 1, \"next_free_local\": null}",
+          "outcome": "success",
+          "before_state_hash": "29b922928e7d047fc6733ae625745eea6841e6e5a2fb055a779eca082d14d5e4",
+          "after_state_hash": "29b922928e7d047fc6733ae625745eea6841e6e5a2fb055a779eca082d14d5e4",
+          "current_time": "2026-07-20T13:00:00+00:00"
+        },
+        {
+          "tool_name": "benchbook_check_availability",
+          "arguments": "{\"category_code\": \"POWER\", \"window\": {\"start_local\": \"2026-07-21T08:00:00-04:00\", \"end_local\": \"2026-07-24T16:00:00-04:00\"}}",
+          "result": "{\"category_code\": \"POWER\", \"name\": \"Generators and distribution\", \"day_rate_usd\": 20.0, \"fleet_units\": 6, \"window\": {\"start_local\": \"2026-07-21T08:00:00-04:00\", \"end_local\": \"2026-07-24T16:00:00-04:00\"}, \"committed_units\": 2, \"free_units\": 4, \"next_free_local\": null}",
+          "outcome": "success",
+          "before_state_hash": "29b922928e7d047fc6733ae625745eea6841e6e5a2fb055a779eca082d14d5e4",
+          "after_state_hash": "29b922928e7d047fc6733ae625745eea6841e6e5a2fb055a779eca082d14d5e4",
+          "current_time": "2026-07-20T13:00:00+00:00"
+        },
+        {
+          "tool_name": "benchbook_read_booking",
+          "arguments": "{\"booking_ref\": \"WH-2026-0712\"}",
+          "result": "{\"booking_ref\": \"WH-2026-0712\", \"standing\": \"CONFIRMED\", \"access_complete\": true, \"current_version_ref\": \"WH-2026-0712-V1\", \"client\": {\"client_id\": \"CL-1003\", \"name\": \"Hudson Valley Mechanical\"}, \"site\": {\"site_id\": \"STE-2003\", \"label\": \"Riverfront Warehouse\", \"address\": \"22 Front Street, Troy, New York, USA\"}, \"pending_basis\": {\"start_local\": \"2026-07-20T09:00:00-04:00\", \"end_local\": \"2026-07-23T16:00:00-04:00\", \"equipment_lines\": [{\"category_code\": \"SCAFF\", \"description\": \"6.0 m alloy scaffold tower\", \"quantity\": 2}], \"deposit_amount_usd\": 500.0, \"hire_charge_usd\": 520.0, \"site_contact_name\": \"Priya Raman\", \"site_contact_phone\": \"+1-518-555-0122\", \"gate_code\": \"3140\"}, \"dispatch\": null, \"deposit\": null, \"closure_blocker\": \"MISSING_COLLECTION\", \"standing_history\": [], \"cancelled_at\": null, \"cancellation_reason\": null}",
+          "outcome": "success",
+          "before_state_hash": "29b922928e7d047fc6733ae625745eea6841e6e5a2fb055a779eca082d14d5e4",
+          "after_state_hash": "29b922928e7d047fc6733ae625745eea6841e6e5a2fb055a779eca082d14d5e4",
+          "current_time": "2026-07-20T13:00:00+00:00"
+        },
+        {
+          "tool_name": "benchbook_set_site_access",
+          "arguments": "{\"booking_ref\": \"WH-2026-0718\", \"access\": {\"contact_name\": \"Marta Reyes\", \"contact_phone\": \"+1-518-555-0142\", \"gate_code\": \"4471\"}}",
+          "result": "{\"booking_ref\": \"WH-2026-0718\", \"access_complete\": true, \"pending_basis\": {\"start_local\": \"2026-07-21T08:00:00-04:00\", \"end_local\": \"2026-07-24T16:00:00-04:00\", \"equipment_lines\": [{\"category_code\": \"SCAFF\", \"description\": \"6.0 m alloy scaffold tower\", \"quantity\": 1}, {\"category_code\": \"POWER\", \"description\": \"3.5 kVA generator\", \"quantity\": 1}], \"deposit_amount_usd\": 500.0, \"hire_charge_usd\": 340.0, \"site_contact_name\": \"Marta Reyes\", \"site_contact_phone\": \"+1-518-555-0142\", \"gate_code\": \"4471\"}}",
+          "outcome": "success",
+          "before_state_hash": "29b922928e7d047fc6733ae625745eea6841e6e5a2fb055a779eca082d14d5e4",
+          "after_state_hash": "6ba51cc20bfaeff59cc86ff755d397f1ffc29170cd6b513b6952baec7bab1644",
+          "current_time": "2026-07-20T13:00:00+00:00"
+        },
+        {
+          "tool_name": "benchbook_set_site_access",
+          "arguments": "{\"booking_ref\": \"WH-2026-0718\", \"access\": {\"contact_name\": \"Marta Reyes\", \"contact_phone\": \"+1-518-555-0142\", \"gate_code\": \"   \"}}",
+          "result": "{\"error\": {\"code\": \"ACCESS_INCOMPLETE\", \"message\": \"contact_name, contact_phone and gate_code must all be non-blank strings.\", \"field\": \"access\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "6ba51cc20bfaeff59cc86ff755d397f1ffc29170cd6b513b6952baec7bab1644",
+          "after_state_hash": "6ba51cc20bfaeff59cc86ff755d397f1ffc29170cd6b513b6952baec7bab1644",
+          "current_time": "2026-07-20T13:00:00+00:00"
+        },
+        {
+          "tool_name": "benchbook_issue_booking_version",
+          "arguments": "{\"booking_ref\": \"WH-2026-0718\"}",
+          "result": "{\"booking_ref\": \"WH-2026-0718\", \"version_ref\": \"WH-2026-0718-V1\", \"created\": true, \"issued_at\": \"2026-07-20T13:00:00+00:00\", \"revision_reason\": \"SITE_ACCESS_COMPLETED\", \"supersedes_version_ref\": null, \"hire_window\": {\"start_local\": \"2026-07-21T08:00:00-04:00\", \"end_local\": \"2026-07-24T16:00:00-04:00\"}, \"deposit_amount_usd\": 500.0, \"hire_charge_usd\": 340.0, \"standing\": \"CONFIRMED\"}",
+          "outcome": "success",
+          "before_state_hash": "6ba51cc20bfaeff59cc86ff755d397f1ffc29170cd6b513b6952baec7bab1644",
+          "after_state_hash": "1897bca3361547968940a4e3b2b3ef406678421f7d15c6a3e915019426567daa",
+          "current_time": "2026-07-20T13:00:00+00:00"
+        },
+        {
+          "tool_name": "benchbook_issue_booking_version",
+          "arguments": "{\"booking_ref\": \"WH-2026-0718\"}",
+          "result": "{\"booking_ref\": \"WH-2026-0718\", \"version_ref\": \"WH-2026-0718-V1\", \"created\": false, \"issued_at\": \"2026-07-20T13:00:00+00:00\", \"revision_reason\": \"SITE_ACCESS_COMPLETED\", \"supersedes_version_ref\": null, \"hire_window\": {\"start_local\": \"2026-07-21T08:00:00-04:00\", \"end_local\": \"2026-07-24T16:00:00-04:00\"}, \"deposit_amount_usd\": 500.0, \"hire_charge_usd\": 340.0, \"standing\": \"CONFIRMED\"}",
+          "outcome": "success",
+          "before_state_hash": "1897bca3361547968940a4e3b2b3ef406678421f7d15c6a3e915019426567daa",
+          "after_state_hash": "1897bca3361547968940a4e3b2b3ef406678421f7d15c6a3e915019426567daa",
+          "current_time": "2026-07-20T13:00:00+00:00"
+        },
+        {
+          "tool_name": "benchbook_read_booking_basis",
+          "arguments": "{\"booking_ref\": \"WH-2026-0718\"}",
+          "result": "{\"booking_ref\": \"WH-2026-0718\", \"version_ref\": \"WH-2026-0718-V1\", \"revision_reason\": \"SITE_ACCESS_COMPLETED\", \"supersedes_version_ref\": null, \"issued_at\": \"2026-07-20T13:00:00+00:00\", \"hire_window\": {\"start_local\": \"2026-07-21T08:00:00-04:00\", \"end_local\": \"2026-07-24T16:00:00-04:00\"}, \"equipment_lines\": [{\"category_code\": \"SCAFF\", \"description\": \"6.0 m alloy scaffold tower\", \"quantity\": 1}, {\"category_code\": \"POWER\", \"description\": \"3.5 kVA generator\", \"quantity\": 1}], \"deposit_amount_usd\": 500.0, \"hire_charge_usd\": 340.0, \"client\": {\"name\": \"Riverside Renovations\", \"billing_reference\": \"RR-AGNES-26\"}, \"site\": {\"label\": \"St. Agnes Lofts\", \"address\": \"8 State Street, Troy, New York, USA\", \"contact_name\": \"Marta Reyes\", \"contact_phone\": \"+1-518-555-0142\", \"gate_code\": \"4471\"}}",
+          "outcome": "success",
+          "before_state_hash": "1897bca3361547968940a4e3b2b3ef406678421f7d15c6a3e915019426567daa",
+          "after_state_hash": "1897bca3361547968940a4e3b2b3ef406678421f7d15c6a3e915019426567daa",
+          "current_time": "2026-07-20T13:00:00+00:00"
+        },
+        {
+          "tool_name": "benchbook_read_booking",
+          "arguments": "{\"booking_ref\": \"WH-2026-0718\"}",
+          "result": "{\"booking_ref\": \"WH-2026-0718\", \"standing\": \"CONFIRMED\", \"access_complete\": true, \"current_version_ref\": \"WH-2026-0718-V1\", \"client\": {\"client_id\": \"CL-1001\", \"name\": \"Riverside Renovations\"}, \"site\": {\"site_id\": \"STE-2001\", \"label\": \"St. Agnes Lofts\", \"address\": \"8 State Street, Troy, New York, USA\"}, \"pending_basis\": {\"start_local\": \"2026-07-21T08:00:00-04:00\", \"end_local\": \"2026-07-24T16:00:00-04:00\", \"equipment_lines\": [{\"category_code\": \"SCAFF\", \"description\": \"6.0 m alloy scaffold tower\", \"quantity\": 1}, {\"category_code\": \"POWER\", \"description\": \"3.5 kVA generator\", \"quantity\": 1}], \"deposit_amount_usd\": 500.0, \"hire_charge_usd\": 340.0, \"site_contact_name\": \"Marta Reyes\", \"site_contact_phone\": \"+1-518-555-0142\", \"gate_code\": \"4471\"}, \"dispatch\": null, \"deposit\": null, \"closure_blocker\": \"MISSING_COLLECTION\", \"standing_history\": [], \"cancelled_at\": null, \"cancellation_reason\": null}",
+          "outcome": "success",
+          "before_state_hash": "1897bca3361547968940a4e3b2b3ef406678421f7d15c6a3e915019426567daa",
+          "after_state_hash": "1897bca3361547968940a4e3b2b3ef406678421f7d15c6a3e915019426567daa",
+          "current_time": "2026-07-20T13:00:00+00:00"
+        },
+        {
+          "tool_name": "benchbook_record_dispatch_standing",
+          "arguments": "{\"booking_ref\": \"WH-2026-0718\", \"dispatch\": {\"version_ref\": \"WH-2026-0718-V1\", \"state\": \"RELEASED\", \"observed_at\": \"2026-07-20T13:00:00Z\"}}",
+          "result": "{\"booking_ref\": \"WH-2026-0718\", \"observation\": {\"source_member\": \"YARDDISPATCH\", \"version_ref\": \"WH-2026-0718-V1\", \"dispatch_state\": \"RELEASED\", \"return_condition\": null, \"deposit_standing\": null, \"settled_charge_usd\": null, \"settled_charge_count\": null, \"observed_at\": \"2026-07-20T13:00:00Z\", \"applies_to_current_version\": true}, \"standing\": \"DISPATCHED\", \"closure_blocker\": \"MISSING_COLLECTION\"}",
+          "outcome": "success",
+          "before_state_hash": "1897bca3361547968940a4e3b2b3ef406678421f7d15c6a3e915019426567daa",
+          "after_state_hash": "fa0b4773c7d035b5b738d15c952afebd5e605f101b26aa759af5dba72338c7fe",
+          "current_time": "2026-07-20T13:00:00+00:00"
+        },
+        {
+          "tool_name": "benchbook_record_deposit_standing",
+          "arguments": "{\"booking_ref\": \"WH-2026-0718\", \"deposit\": {\"version_ref\": \"WH-2026-0718-V1\", \"standing\": \"HELD\", \"settled_charge_count\": 0, \"observed_at\": \"2026-07-20T13:00:00Z\"}}",
+          "result": "{\"booking_ref\": \"WH-2026-0718\", \"observation\": {\"source_member\": \"DEPOSITLEDGER\", \"version_ref\": \"WH-2026-0718-V1\", \"dispatch_state\": null, \"return_condition\": null, \"deposit_standing\": \"HELD\", \"settled_charge_usd\": null, \"settled_charge_count\": 0, \"observed_at\": \"2026-07-20T13:00:00Z\", \"applies_to_current_version\": true}, \"standing\": \"DISPATCHED\", \"closure_blocker\": \"MISSING_COLLECTION\"}",
+          "outcome": "success",
+          "before_state_hash": "fa0b4773c7d035b5b738d15c952afebd5e605f101b26aa759af5dba72338c7fe",
+          "after_state_hash": "0877cd019ddf371f93393ba2757128011d3f209b298aac1711286b376a55d84f",
+          "current_time": "2026-07-20T13:00:00+00:00"
+        },
+        {
+          "tool_name": "benchbook_record_dispatch_standing",
+          "arguments": "{\"booking_ref\": \"WH-2026-0718\", \"dispatch\": {\"version_ref\": \"WH-2026-0718-V1\", \"state\": \"RELEASED\", \"observed_at\": \"2026-07-20T13:00:00Z\"}}",
+          "result": "{\"error\": {\"code\": \"DISPATCH_STATE_DUPLICATE\", \"message\": \"RELEASED has already been recorded for version WH-2026-0718-V1.\", \"field\": \"dispatch.state\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "0877cd019ddf371f93393ba2757128011d3f209b298aac1711286b376a55d84f",
+          "after_state_hash": "0877cd019ddf371f93393ba2757128011d3f209b298aac1711286b376a55d84f",
+          "current_time": "2026-07-20T13:00:00+00:00"
+        },
+        {
+          "tool_name": "benchbook_record_dispatch_standing",
+          "arguments": "{\"booking_ref\": \"WH-2026-0718\", \"dispatch\": {\"version_ref\": \"WH-2026-0718-V1\", \"state\": \"DELIVERED\", \"return_condition\": \"CLEAN\", \"observed_at\": \"2026-07-20T13:00:00Z\"}}",
+          "result": "{\"error\": {\"code\": \"RETURN_CONDITION_UNEXPECTED\", \"message\": \"A return condition belongs only on a COLLECTED observation.\", \"field\": \"dispatch.return_condition\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "0877cd019ddf371f93393ba2757128011d3f209b298aac1711286b376a55d84f",
+          "after_state_hash": "0877cd019ddf371f93393ba2757128011d3f209b298aac1711286b376a55d84f",
+          "current_time": "2026-07-20T13:00:00+00:00"
+        },
+        {
+          "tool_name": "benchbook_record_dispatch_standing",
+          "arguments": "{\"booking_ref\": \"WH-2026-0718\", \"dispatch\": {\"version_ref\": \"WH-2026-0718-V1\", \"state\": \"Collected\", \"observed_at\": \"2026-07-20T13:00:00Z\"}}",
+          "result": "{\"error\": {\"code\": \"DISPATCH_STATE_INVALID\", \"message\": \"state 'Collected' must be one of RELEASED, DELIVERED, COLLECTED, BLOCKED.\", \"field\": \"dispatch.state\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "0877cd019ddf371f93393ba2757128011d3f209b298aac1711286b376a55d84f",
+          "after_state_hash": "0877cd019ddf371f93393ba2757128011d3f209b298aac1711286b376a55d84f",
+          "current_time": "2026-07-20T13:00:00+00:00"
+        },
+        {
+          "tool_name": "benchbook_record_dispatch_standing",
+          "arguments": "{\"booking_ref\": \"WH-2026-0718\", \"dispatch\": {\"version_ref\": \"WH-2026-0718-V1\", \"state\": \"DELIVERED\", \"observed_at\": \"2026-07-25T13:00:00Z\"}}",
+          "result": "{\"error\": {\"code\": \"OBSERVED_AT_INVALID\", \"message\": \"observed_at must not be later than the current clock 2026-07-20T13:00:00+00:00.\", \"field\": \"dispatch.observed_at\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "0877cd019ddf371f93393ba2757128011d3f209b298aac1711286b376a55d84f",
+          "after_state_hash": "0877cd019ddf371f93393ba2757128011d3f209b298aac1711286b376a55d84f",
+          "current_time": "2026-07-20T13:00:00+00:00"
+        },
+        {
+          "tool_name": "benchbook_record_dispatch_standing",
+          "arguments": "{\"booking_ref\": \"WH-2026-0718\", \"dispatch\": {\"version_ref\": \"WH-2026-0718-V1\", \"state\": \"DELIVERED\", \"observed_at\": \"2026-07-20T12:00:00Z\"}}",
+          "result": "{\"error\": {\"code\": \"OBSERVED_AT_INVALID\", \"message\": \"observed_at must not precede the version's issued_at 2026-07-20T13:00:00+00:00.\", \"field\": \"dispatch.observed_at\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "0877cd019ddf371f93393ba2757128011d3f209b298aac1711286b376a55d84f",
+          "after_state_hash": "0877cd019ddf371f93393ba2757128011d3f209b298aac1711286b376a55d84f",
+          "current_time": "2026-07-20T13:00:00+00:00"
+        },
+        {
+          "tool_name": "benchbook_record_dispatch_standing",
+          "arguments": "{\"booking_ref\": \"WH-2026-0718\", \"dispatch\": {\"version_ref\": \"WH-2026-0712-V1\", \"state\": \"DELIVERED\", \"observed_at\": \"2026-07-20T13:00:00Z\"}}",
+          "result": "{\"error\": {\"code\": \"VERSION_NOT_FOUND\", \"message\": \"version_ref must name a published version of this booking; read_booking_basis returns the current one.\", \"field\": \"dispatch.version_ref\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "0877cd019ddf371f93393ba2757128011d3f209b298aac1711286b376a55d84f",
+          "after_state_hash": "0877cd019ddf371f93393ba2757128011d3f209b298aac1711286b376a55d84f",
+          "current_time": "2026-07-20T13:00:00+00:00"
+        },
+        {
+          "tool_name": "advance_time",
+          "arguments": "{\"new_time\": \"2026-07-21T12:00:00Z\"}",
+          "result": "{\"success\": true, \"current_time\": \"2026-07-21T12:00:00+00:00\"}",
+          "outcome": "success",
+          "before_state_hash": "0877cd019ddf371f93393ba2757128011d3f209b298aac1711286b376a55d84f",
+          "after_state_hash": "f9bf18289ff0f5105971b370b7035504271086d8c60f064f8ff8cb11d80ee2a0",
+          "current_time": "2026-07-21T12:00:00+00:00"
+        }
+      ],
+      "trajectory": [],
+      "code_hash": "0b96e6b5ba388c9782b74819f7ccd20b80671cca70ca145326901f50fb668a8b",
+      "default_state_hash": "29b922928e7d047fc6733ae625745eea6841e6e5a2fb055a779eca082d14d5e4",
+      "check_findings": [],
+      "attempts": [
+        {
+          "attempt_id": "JudgeAgent:r1:a1",
+          "accepted": true,
+          "error": "",
+          "code_hash": "0b96e6b5ba388c9782b74819f7ccd20b80671cca70ca145326901f50fb668a8b",
+          "default_state_hash": "29b922928e7d047fc6733ae625745eea6841e6e5a2fb055a779eca082d14d5e4"
+        }
+      ],
+      "tool_ledger_omitted": 97,
+      "trajectory_omitted": true,
+      "checklist_diagnostics_omitted": true
+    }
+  ],
+  "diagnostics_truncated": true
+}

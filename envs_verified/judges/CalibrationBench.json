@@ -1,0 +1,1484 @@
+{
+  "env_name": "CalibrationBench",
+  "registered": true,
+  "run_id": "20261215_064850_d1ffc8d0",
+  "outcome": "admitted",
+  "reason": "",
+  "iterations": 2,
+  "judge_rounds": 1,
+  "member_cases_used": 2,
+  "incomplete": false,
+  "code_sha256": "bd73017de043a8d047730d77bf11e97a997dc93464efc398521656f7bb694023",
+  "finished_at": "2026-12-14T23:08:21Z",
+  "operation_id": "5110fa082ab142d6ae453b0234222f47",
+  "artifact": "envs_verified/judges/CalibrationBench.json",
+  "static_grade": {
+    "status": "unassessed",
+    "reason": "not_run"
+  },
+  "history": {
+    "version": 1,
+    "events": [
+      {
+        "sequence": 1,
+        "kind": "judge",
+        "judge_round": 1,
+        "iteration": 1,
+        "code_sha256": "bd73017de043a8d047730d77bf11e97a997dc93464efc398521656f7bb694023",
+        "sketch_sha256": "f361ca9929d9738fb99d7ecb7c6886f37ca347637a738186cd9c970c6d1be79f",
+        "default_state_sha256": "cd3eb9f67f18df6cec90410928acfed22d8a5437058e8b9be58cd35af7983e7a",
+        "status": "complete",
+        "incomplete": false,
+        "reason": "",
+        "decision": true,
+        "checklist": [
+          {
+            "id": "S1",
+            "decision": true
+          },
+          {
+            "id": "L1",
+            "decision": true
+          },
+          {
+            "id": "L2",
+            "decision": true
+          },
+          {
+            "id": "L3",
+            "decision": true
+          },
+          {
+            "id": "L4",
+            "decision": true
+          },
+          {
+            "id": "L5",
+            "decision": true
+          },
+          {
+            "id": "L6",
+            "decision": true
+          },
+          {
+            "id": "G1",
+            "decision": true
+          },
+          {
+            "id": "G2",
+            "decision": true
+          },
+          {
+            "id": "G3",
+            "decision": true
+          },
+          {
+            "id": "G4",
+            "decision": true
+          },
+          {
+            "id": "G5",
+            "decision": true
+          }
+        ],
+        "resolutions": [],
+        "detail": {
+          "decision": true,
+          "feedback": "",
+          "checklist_items": [
+            {
+              "id": "S1",
+              "decision": true,
+              "evidence": "Single seeded docket CASE-2026-0719-01 (BD-2026-0719 / M-44871 / SVC-20418 / CL-0.5 / KWH / 2026-07-06T00:00:00–2026-07-19T23[TRUNCATED]"
+            },
+            {
+              "id": "L1",
+              "decision": true,
+              "evidence": "All eight tools succeeded from reachable state: list_test_points (pre-verified), find_cases→CASE-2026-0719-01, get_case, mirr[TRUNCATED]"
+            },
+            {
+              "id": "L2",
+              "decision": true,
+              "evidence": "Lifecycles all leavable: ISSUED→SUPERSEDED (V1→2), ISSUED→WITHDRAWN then WITHDRAWN→superseded_by 4 on correction re-issue, AC[TRUNCATED]"
+            },
+            {
+              "truncated_items": 9
+            }
+          ],
+          "truncated_fields": 8,
+          "truncated": true
+        },
+        "truncated": true
+      }
+    ]
+  },
+  "guidelines": [
+    "A certificate's standing and failed_test_points are derived only from its three test-point errors against the fixed CL-0.5 ±0.5000% tolerance; the issuing call never accepts a caller-supplied standing, tolerance or failed-point list.",
+    "Every later certificate takes the next integer version, sets supersedes_version to the previous latest version, and moves that record from ISSUED to SUPERSEDED while preserving its standing and table; a WITHDRAWN version keeps that status but gains superseded_by_version when a correction re-issue replaces it, and at most one certificate remains ISSUED.",
+    "REPAIR_RETEST is refused unless the case's current certificate is ISSUED FAIL and repair_completed_at falls between the case's earliest FAIL certificate issued_at and current_time; PASS, withdrawn, superseded or missing current certificates cannot be retested.",
+    "CORRECTION_REISSUE replaces only the case's latest certificate, whether ISSUED or WITHDRAWN, by naming its version with a non-blank reason; the replacement derives its own standing and table from new inputs and carries no repair lineage.",
+    "Evidence mirrors are append-only: a run tests an ACTIVE mirror on its own case, the issued certificate records evidence_ref, extraction_ref and extraction_version, and a voided mirror cannot support a new run but remains readable with its void reason."
+  ],
+  "draft_sketch": {
+    "name": "CalibrationBench",
+    "description": "MeterLab's calibration bench, where a utility calibration technician mirrors ReadingArchive extraction evidence, records three-point accuracy runs with ambient conditions, applies the CL-0.5 tolerance, and issues versioned PASS/FAIL certificates with supersession and withdrawal lineage.",
+    "domain": "business",
+    "entities": [
+      {
+        "name": "CalibrationCase",
+        "role": "The bench docket for one disputed meter under one billing dispute; it fixes the meter, account, accuracy class, quantity and archive window that evidence, runs and certificates must match.",
+        "visibility": "direct",
+        "lifecycle": "Seeded once at opening as status OPEN with no evidence, runs or certificates. mirror_extraction_evidence appends evidence to it; the first successful record_calibration_run changes it to CERTIFIED, and it remains CERTIFIED for every later version, including after withdrawal. Read by find_cases and get_case. It carries no accuracy statement.",
+        "fields": [
+          {
+            "name": "case_ref",
+            "type": "string",
+            "description": "Local docket reference, seeded as CASE-2026-0719-01; the exact identifier accepted by all case-scoped tools."
+          },
+          {
+            "name": "dispute_case_id",
+            "type": "string",
+            "description": "Billing dispute this bench case serves, seeded as BD-2026-0719; copied onto every certificate."
+          },
+          {
+            "name": "meter_serial",
+            "type": "string",
+            "description": "Three-phase meter under test, seeded as M-44871; copied onto every certificate and repair-lineage check."
+          },
+          {
+            "name": "account_number",
+            "type": "string",
+            "description": "Commercial account served by the meter, seeded as SVC-20418; copied onto every certificate."
+          },
+          {
+            "name": "accuracy_class",
+            "type": "string",
+            "description": "Fixed accuracy class CL-0.5, whose uniform tolerance is ±0.5000% at every test point."
+          },
+          {
+            "name": "quantity_code",
+            "type": "string",
+            "description": "Quantity under comparison, fixed at KWH for this case; KW is shared vocabulary but out of scope for the energy comparison."
+          },
+          {
+            "name": "window_start",
+            "type": "string",
+            "description": "Start of the disputed archive window in America/Chicago local time without offset, seeded as 2026-07-06T00:00:00; mirrored evidence must match exactly."
+          },
+          {
+            "name": "window_end",
+            "type": "string",
+            "description": "Inclusive end of the disputed archive window in America/Chicago local time without offset, seeded as 2026-07-19T23:59:00; mirrored evidence must match exactly."
+          },
+          {
+            "name": "status",
+            "type": "string",
+            "description": "OPEN before any certificate is issued, then CERTIFIED once a certificate exists; use for the find_cases status filter."
+          },
+          {
+            "name": "opened_at",
+            "type": "string",
+            "description": "Instant the docket entered the bench, fixed at the shared opening instant 2026-07-20T14:00:00Z (09:00 America/Chicago); never caller-supplied."
+          }
+        ]
+      },
+      {
+        "name": "ExtractionEvidence",
+        "role": "An immutable local mirror of one numbered ReadingArchive extraction version, providing the window totals and VALID/ESTIMATED interval counts that a calibration run is tested against.",
+        "visibility": "direct",
+        "lifecycle": "Created only by mirror_extraction_evidence; never edited or deleted. A later archive version is mirrored as a separate record. A local transcription mistake is retired by void_extraction_evidence with a reason, and a corrected transcription of the same source version may then be mirrored as a new record; runs and certificates already issued keep the evidence_ref they used. Read through get_case; the bench stores no interval-level values and makes no accuracy claim from this record.",
+        "fields": [
+          {
+            "name": "evidence_ref",
+            "type": "string",
+            "description": "Local evidence reference generated in sequence per case, e.g. EV-2026-0719-01; copied onto runs and certificates that use it."
+          },
+          {
+            "name": "case_ref",
+            "type": "string",
+            "description": "The CalibrationCase this evidence belongs to; a run may only use evidence on its own case."
+          },
+          {
+            "name": "extraction_ref",
+            "type": "string",
+            "description": "ReadingArchive's published extraction reference exactly as supplied by the caller; stored verbatim as a peer claim."
+          },
+          {
+            "name": "extraction_version",
+            "type": "integer",
+            "description": "ReadingArchive's integer extraction version, at least 1; together with extraction_ref it must be unique among non-void evidence on the case."
+          },
+          {
+            "name": "quantity_code",
+            "type": "string",
+            "description": "KWH for every accepted mirror; KW is refused because the bench only compares energy."
+          },
+          {
+            "name": "window_start",
+            "type": "string",
+            "description": "America/Chicago local start of the mirrored extraction window, required to equal the case window_start exactly."
+          },
+          {
+            "name": "window_end",
+            "type": "string",
+            "description": "America/Chicago local inclusive end of the mirrored extraction window, required to equal the case window_end exactly."
+          },
+          {
+            "name": "interval_count",
+            "type": "integer",
+            "description": "Number of intervals in the extraction as supplied by ReadingArchive; must be at least 1 and equal valid_interval_count + estimated_interval_count."
+          },
+          {
+            "name": "total_kwh",
+            "type": "number",
+            "description": "Window total energy in kWh, at least 0, exactly as supplied by ReadingArchive."
+          },
+          {
+            "name": "valid_interval_count",
+            "type": "integer",
+            "description": "Intervals flagged VALID by ReadingArchive, at least 0."
+          },
+          {
+            "name": "estimated_interval_count",
+            "type": "integer",
+            "description": "Intervals flagged ESTIMATED by ReadingArchive, at least 0."
+          },
+          {
+            "name": "status",
+            "type": "string",
+            "description": "ACTIVE while usable as run evidence; VOID after void_extraction_evidence retires a local transcription, which also excludes it from future runs but keeps it readable."
+          },
+          {
+            "name": "void_reason",
+            "type": "string",
+            "description": "Non-blank explanation recorded when the mirror is voided; null while ACTIVE."
+          },
+          {
+            "name": "voided_at",
+            "type": "string",
+            "description": "UTC ISO 8601 instant of voiding, set to current_time; null while ACTIVE."
+          },
+          {
+            "name": "mirrored_at",
+            "type": "string",
+            "description": "UTC ISO 8601 instant the mirror was recorded, set to current_time."
+          }
+        ]
+      },
+      {
+        "name": "CalibrationRun",
+        "role": "One immutable bench run recording the ambient conditions, the evidence version tested against, the three paired reference/meter energy measurements and the resulting overall standing.",
+        "visibility": "direct",
+        "lifecycle": "Created only by record_calibration_run in the same atomic step that issues its certificate; never edited. Read through get_case and referenced by run_number on a certificate. Trigger distinguishes the initial determination, a repair-triggered re-test and a correction re-issue.",
+        "fields": [
+          {
+            "name": "run_number",
+            "type": "integer",
+            "description": "Sequential run number on the case, beginning at 1; equal to the issued certificate version."
+          },
+          {
+            "name": "case_ref",
+            "type": "string",
+            "description": "The CalibrationCase being run."
+          },
+          {
+            "name": "performed_at",
+            "type": "string",
+            "description": "UTC ISO 8601 instant of the run, set to current_time; never caller-supplied."
+          },
+          {
+            "name": "trigger",
+            "type": "string",
+            "description": "INITIAL for the first determination, REPAIR_RETEST after a repair-completion claim, or CORRECTION_REISSUE to replace a mistaken record."
+          },
+          {
+            "name": "evidence_ref",
+            "type": "string",
+            "description": "ExtractionEvidence used for this run; either the latest mirror on the case or the caller-selected mirror."
+          },
+          {
+            "name": "temperature_c",
+            "type": "number",
+            "description": "Ambient temperature in °C recorded for the run, accepted from -10 through 50."
+          },
+          {
+            "name": "relative_humidity_pct",
+            "type": "number",
+            "description": "Relative humidity in percent recorded for the run, accepted from 0 through 100."
+          },
+          {
+            "name": "test_voltage_v",
+            "type": "number",
+            "description": "Three-phase test voltage in V recorded for the run, required to be greater than 0."
+          },
+          {
+            "name": "test_points",
+            "type": "array",
+            "description": "Exactly three TestPointMeasurement entries, one each for TP-5, TP-50 and TP-100, ordered by load_percent."
+          },
+          {
+            "name": "overall_standing",
+            "type": "string",
+            "description": "PASS when every test point is within tolerance, otherwise FAIL."
+          },
+          {
+            "name": "repair_order_ref",
+            "type": "string",
+            "description": "RepairDesk repair-order reference supplied for a REPAIR_RETEST run; null for INITIAL and CORRECTION_REISSUE."
+          },
+          {
+            "name": "repair_completed_at",
+            "type": "string",
+            "description": "Caller-supplied ISO 8601 completion instant for the repair, accepted only between the failed certificate's issued_at and current_time; null otherwise."
+          },
+          {
+            "name": "correction_reason",
+            "type": "string",
+            "description": "Non-blank explanation supplied for a CORRECTION_REISSUE run; null otherwise."
+          },
+          {
+            "name": "replaces_version",
+            "type": "integer",
+            "description": "Certificate version being replaced by a CORRECTION_REISSUE run; must equal the latest certificate version."
+          }
+        ]
+      },
+      {
+        "name": "TestPointMeasurement",
+        "role": "The paired reference-standard and meter-under-test energy values at one shared test point, with the computed percentage registration error and tolerance result.",
+        "visibility": "indirect",
+        "lifecycle": "Created inside a CalibrationRun and copied unchanged into the certificate issued with that run; never edited independently. Read nested in get_case run history and in get_certificate test_points.",
+        "fields": [
+          {
+            "name": "test_point_code",
+            "type": "string",
+            "description": "One of the closed catalog TP-5, TP-50 or TP-100; exactly one of each is required per run."
+          },
+          {
+            "name": "load_percent",
+            "type": "integer",
+            "description": "Rated-load percentage derived from the catalog: TP-5 = 5, TP-50 = 50, TP-100 = 100."
+          },
+          {
+            "name": "reference_energy_kwh",
+            "type": "number",
+            "description": "Energy in kWh registered by the lab reference standard, greater than 0; caller-supplied."
+          },
+          {
+            "name": "measured_energy_kwh",
+            "type": "number",
+            "description": "Energy in kWh registered by meter M-44871, at least 0; caller-supplied."
+          },
+          {
+            "name": "error_percent",
+            "type": "number",
+            "description": "Percentage registration error (measured - reference) / reference x 100, stored at full precision and reported rounded to 4 decimals."
+          },
+          {
+            "name": "within_tolerance",
+            "type": "boolean",
+            "description": "True when the absolute error rounded to 4 decimals is at most 0.5000 percent."
+          }
+        ]
+      },
+      {
+        "name": "CalibrationCertificate",
+        "role": "The versioned, immutable accuracy determination for a run, carrying the full three-point table, standing, failed points, ambient snapshot, evidence identity and supersession or withdrawal lineage.",
+        "visibility": "direct",
+        "lifecycle": "Issued atomically with its run by record_calibration_run; version 1 on the first issuance and the next integer on each replacement. The prior latest ISSUED certificate becomes SUPERSEDED with superseded_by_version set; withdraw_certificate changes an ISSUED certificate to WITHDRAWN, retaining all content and a reason; a withdrawn latest certificate may be replaced by a CORRECTION_REISSUE and then gains superseded_by_version. No certificate is ever edited in place, and SUPERSEDED and WITHDRAWN versions remain fully readable through get_certificate.",
+        "fields": [
+          {
+            "name": "certificate_ref",
+            "type": "string",
+            "description": "Local version-bearing reference derived from the dispute docket and version, e.g. CERT-2026-0719-V1; the exact input to get_certificate and withdraw_certificate."
+          },
+          {
+            "name": "version",
+            "type": "integer",
+            "description": "Integer version beginning at 1 and increasing by one for every later issuance on the case."
+          },
+          {
+            "name": "case_ref",
+            "type": "string",
+            "description": "The CalibrationCase this certificate determines."
+          },
+          {
+            "name": "run_number",
+            "type": "integer",
+            "description": "The CalibrationRun that produced this certificate; equal to version."
+          },
+          {
+            "name": "meter_serial",
+            "type": "string",
+            "description": "Meter serial copied from the case, M-44871, so downstream repair matching names the current meter."
+          },
+          {
+            "name": "account_number",
+            "type": "string",
+            "description": "Account number copied from the case, SVC-20418."
+          },
+          {
+            "name": "dispute_case_id",
+            "type": "string",
+            "description": "Billing dispute copied from the case, BD-2026-0719."
+          },
+          {
+            "name": "standing",
+            "type": "string",
+            "description": "PASS if all three test points are within tolerance, otherwise FAIL; fixed at issuance and never changed later."
+          },
+          {
+            "name": "accuracy_class",
+            "type": "string",
+            "description": "Accuracy class CL-0.5 copied from the case."
+          },
+          {
+            "name": "tolerance_percent",
+            "type": "number",
+            "description": "Fixed uniform tolerance 0.5 percent, applied at every test point."
+          },
+          {
+            "name": "test_points",
+            "type": "array",
+            "description": "Full copy of the run's three TestPointMeasurement entries, including each error_percent and within_tolerance, ordered by load_percent."
+          },
+          {
+            "name": "failed_test_points",
+            "type": "array",
+            "description": "Test-point codes whose absolute error exceeded 0.5000 percent, in load order; empty on PASS."
+          },
+          {
+            "name": "temperature_c",
+            "type": "number",
+            "description": "Ambient temperature in °C copied from the run."
+          },
+          {
+            "name": "relative_humidity_pct",
+            "type": "number",
+            "description": "Relative humidity in percent copied from the run."
+          },
+          {
+            "name": "test_voltage_v",
+            "type": "number",
+            "description": "Test voltage in V copied from the run."
+          },
+          {
+            "name": "evidence_ref",
+            "type": "string",
+            "description": "ExtractionEvidence record used by the run; remains named even if that mirror is later voided."
+          },
+          {
+            "name": "extraction_ref",
+            "type": "string",
+            "description": "ReadingArchive extraction reference recorded through the evidence mirror."
+          },
+          {
+            "name": "extraction_version",
+            "type": "integer",
+            "description": "ReadingArchive extraction version recorded through the evidence mirror."
+          },
+          {
+            "name": "supersedes_version",
+            "type": "integer",
+            "description": "Prior certificate version replaced by this one; null on version 1."
+          },
+          {
+            "name": "superseded_by_version",
+            "type": "integer",
+            "description": "Later version that superseded or replaced this one; null while this remains the latest version."
+          },
+          {
+            "name": "status",
+            "type": "string",
+            "description": "ISSUED while current, SUPERSEDED when a later certificate replaced it, or WITHDRAWN when retired by the technician."
+          },
+          {
+            "name": "repair_order_ref",
+            "type": "string",
+            "description": "RepairDesk repair order whose completion claim triggered a REPAIR_RETEST; null for INITIAL and CORRECTION_REISSUE certificates."
+          },
+          {
+            "name": "repair_completed_at",
+            "type": "string",
+            "description": "Repair completion instant supplied with a REPAIR_RETEST; null otherwise."
+          },
+          {
+            "name": "correction_reason",
+            "type": "string",
+            "description": "Reason for a CORRECTION_REISSUE certificate; null for other triggers."
+          },
+          {
+            "name": "issued_at",
+            "type": "string",
+            "description": "UTC ISO 8601 issuance instant, set to current_time; the first FAIL certificate on a case fixes the lower bound for a later repair-completion claim."
+          },
+          {
+            "name": "issued_by",
+            "type": "string",
+            "description": "Fixed issuing role calibration_technician; the bench has no role selector."
+          },
+          {
+            "name": "withdrawal_reason",
+            "type": "string",
+            "description": "Non-blank reason supplied by withdraw_certificate; null unless status is WITHDRAWN."
+          },
+          {
+            "name": "withdrawn_at",
+            "type": "string",
+            "description": "UTC ISO 8601 instant of withdrawal, set to current_time; null unless status is WITHDRAWN."
+          }
+        ]
+      }
+    ],
+    "tools": [
+      {
+        "name": "list_test_points",
+        "goal": "Lets the technician discover the closed set of test-point codes and their rated-load percentages before recording a calibration run.",
+        "behavior": "Returns the fixed catalog in load order: TP-5 at 5 percent, TP-50 at 50 percent and TP-100 at 100 percent. Pure read; it changes no state and cannot fail.",
+        "writes": false,
+        "parameters": [],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "test_points": [
+                {
+                  "test_point_code": "TP-5",
+                  "load_percent": 5
+                },
+                {
+                  "test_point_code": "TP-50",
+                  "load_percent": 50
+                },
+                {
+                  "test_point_code": "TP-100",
+                  "load_percent": 100
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "name": "find_cases",
+        "goal": "Locates the bench docket for the disputed meter without listing the whole shop; its case_ref feeds get_case, mirror_extraction_evidence and record_calibration_run.",
+        "behavior": "Requires at least one of meter_serial, dispute_case_id or account_number; an entirely unscoped call is refused with UNSCOPED_QUERY and writes nothing. Optional status filters on OPEN or CERTIFIED. Returns every matching case as a compact summary including the current ISSUED certificate reference and standing when one exists; no interval values, evidence rows or full certificate tables are returned. No match returns an empty array.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "meter_serial",
+            "type": "string",
+            "description": "Exact meter serial to match, e.g. M-44871; at least one of the three scope fields is required.",
+            "required": false
+          },
+          {
+            "name": "dispute_case_id",
+            "type": "string",
+            "description": "Exact billing-dispute identifier to match, e.g. BD-2026-0719; at least one of the three scope fields is required.",
+            "required": false
+          },
+          {
+            "name": "account_number",
+            "type": "string",
+            "description": "Exact utility account number to match, e.g. SVC-20418; at least one of the three scope fields is required.",
+            "required": false
+          },
+          {
+            "name": "status",
+            "type": "string",
+            "description": "Optional case-status filter; valid values OPEN and CERTIFIED.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "cases": [
+                {
+                  "case_ref": "CASE-2026-0719-01",
+                  "dispute_case_id": "BD-2026-0719",
+                  "meter_serial": "M-44871",
+                  "account_number": "SVC-20418",
+                  "accuracy_class": "CL-0.5",
+                  "window_start": "2026-07-06T00:00:00",
+                  "window_end": "2026-07-19T23:59:00",
+                  "status": "OPEN",
+                  "current_certificate_ref": null,
+                  "current_standing": null
+                }
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "UNSCOPED_QUERY",
+                "message": "At least one of meter_serial, dispute_case_id or account_number is required.",
+                "field": null
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_case",
+        "goal": "Returns the full bench docket so the technician can identify the same meter, account and window, choose mirror or evidence references, and inspect the run history and certificate chain.",
+        "behavior": "Looks up exactly one case by case_ref; an unknown reference is refused with CASE_NOT_FOUND. Returns the docket fields, all immutable evidence mirrors with their ACTIVE or VOID status, all runs with their three test-point rows, and a certificate chain summary for every version with standing, status, supersedes_version, superseded_by_version, repair_order_ref and issued_at. It neither mutates state nor adds an accuracy statement to the case.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "case_ref",
+            "type": "string",
+            "description": "Exact case reference from find_cases, e.g. CASE-2026-0719-01.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "case_ref": "CASE-2026-0719-01",
+              "dispute_case_id": "BD-2026-0719",
+              "meter_serial": "M-44871",
+              "account_number": "SVC-20418",
+              "accuracy_class": "CL-0.5",
+              "quantity_code": "KWH",
+              "window_start": "2026-07-06T00:00:00",
+              "window_end": "2026-07-19T23:59:00",
+              "status": "CERTIFIED",
+              "opened_at": "2026-07-20T14:00:00Z",
+              "evidence": [
+                {
+                  "evidence_ref": "EV-2026-0719-01",
+                  "extraction_ref": "EXT-2026-0719-01",
+                  "extraction_version": 1,
+                  "quantity_code": "KWH",
+                  "window_start": "2026-07-06T00:00:00",
+                  "window_end": "2026-07-19T23:59:00",
+                  "interval_count": 1344,
+                  "total_kwh": 20450.123456,
+                  "valid_interval_count": 1320,
+                  "estimated_interval_count": 24,
+                  "status": "ACTIVE",
+                  "void_reason": null,
+                  "voided_at": null,
+                  "mirrored_at": "2026-07-20T14:05:00Z"
+                }
+              ],
+              "runs": [
+                {
+                  "run_number": 1,
+                  "performed_at": "2026-07-20T14:12:00Z",
+                  "trigger": "INITIAL",
+                  "evidence_ref": "EV-2026-0719-01",
+                  "temperature_c": 23.1,
+                  "relative_humidity_pct": 48.0,
+                  "test_voltage_v": 277.0,
+                  "overall_standing": "FAIL",
+                  "repair_order_ref": null,
+                  "repair_completed_at": null,
+                  "correction_reason": null,
+                  "replaces_version": null,
+                  "test_points": [
+                    {
+                      "test_point_code": "TP-100",
+                      "load_percent": 100,
+                      "reference_energy_kwh": 12.0,
+                      "measured_energy_kwh": 12.0768,
+                      "error_percent": 0.64,
+                      "within_tolerance": false
+                    }
+                  ]
+                }
+              ],
+              "certificates": [
+                {
+                  "certificate_ref": "CERT-2026-0719-V1",
+                  "version": 1,
+                  "standing": "FAIL",
+                  "status": "ISSUED",
+                  "supersedes_version": null,
+                  "superseded_by_version": null,
+                  "repair_order_ref": null,
+                  "issued_at": "2026-07-20T14:12:00Z"
+                }
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "CASE_NOT_FOUND",
+                "message": "No calibration case has that case_ref.",
+                "field": "case_ref"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "mirror_extraction_evidence",
+        "goal": "Records the ReadingArchive extraction version the technician obtained as immutable case evidence, supplying the window totals and VALID/ESTIMATED interval counts later tested against.",
+        "behavior": "Preconditions: case_ref exists; quantity_code is KWH (KW is valid shared vocabulary but refused because the bench compares energy only); extraction_ref is non-blank; extraction_version is at least 1; window_start and window_end exactly equal the case's America/Chicago local bounds in YYYY-MM-DDTHH:MM:SS form with inclusive end; interval_count is at least 1; valid_interval_count and estimated_interval_count are at least 0 and sum to interval_count; total_kwh is at least 0; and no ACTIVE evidence already on the case has the same extraction_ref and extraction_version. Effect: appends an immutable ExtractionEvidence record with status ACTIVE, a generated evidence_ref and mirrored_at set to current_time, leaves earlier mirrors untouched and returns the new record. A voided transcription does not block a corrected mirror of the same source version. Every refusal is atomic and creates nothing: CASE_NOT_FOUND, UNSUPPORTED_QUANTITY, WINDOW_MISMATCH, INVALID_COUNTS, DUPLICATE_EVIDENCE.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "case_ref",
+            "type": "string",
+            "description": "Case receiving the evidence, from find_cases or get_case, e.g. CASE-2026-0719-01.",
+            "required": true
+          },
+          {
+            "name": "extraction_ref",
+            "type": "string",
+            "description": "ReadingArchive's extraction reference exactly as published, stored verbatim as a peer claim.",
+            "required": true
+          },
+          {
+            "name": "extraction_version",
+            "type": "integer",
+            "description": "ReadingArchive's numbered version, at least 1; extraction_ref plus extraction_version must be new among ACTIVE mirrors on this case.",
+            "required": true
+          },
+          {
+            "name": "quantity_code",
+            "type": "string",
+            "description": "Quantity being mirrored; accepted value KWH, refused value KW.",
+            "required": true
+          },
+          {
+            "name": "window_start",
+            "type": "string",
+            "description": "America/Chicago local start without offset, required to equal the case window_start exactly, e.g. 2026-07-06T00:00:00.",
+            "required": true
+          },
+          {
+            "name": "window_end",
+            "type": "string",
+            "description": "America/Chicago local inclusive end without offset, required to equal the case window_end exactly, e.g. 2026-07-19T23:59:00.",
+            "required": true
+          },
+          {
+            "name": "interval_count",
+            "type": "integer",
+            "description": "Number of intervals supplied by ReadingArchive, at least 1; the bench does not assume an interval length.",
+            "required": true
+          },
+          {
+            "name": "total_kwh",
+            "type": "number",
+            "description": "Window total energy in kWh, at least 0.",
+            "required": true
+          },
+          {
+            "name": "valid_interval_count",
+            "type": "integer",
+            "description": "Intervals flagged VALID, at least 0; valid plus estimated must equal interval_count.",
+            "required": true
+          },
+          {
+            "name": "estimated_interval_count",
+            "type": "integer",
+            "description": "Intervals flagged ESTIMATED, at least 0; valid plus estimated must equal interval_count.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "evidence_ref": "EV-2026-0719-01",
+              "case_ref": "CASE-2026-0719-01",
+              "extraction_ref": "EXT-2026-0719-01",
+              "extraction_version": 1,
+              "quantity_code": "KWH",
+              "window_start": "2026-07-06T00:00:00",
+              "window_end": "2026-07-19T23:59:00",
+              "interval_count": 1344,
+              "total_kwh": 20450.123456,
+              "valid_interval_count": 1320,
+              "estimated_interval_count": 24,
+              "status": "ACTIVE",
+              "void_reason": null,
+              "voided_at": null,
+              "mirrored_at": "2026-07-20T14:05:00Z"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "DUPLICATE_EVIDENCE",
+                "message": "An ACTIVE mirror with this extraction_ref and extraction_version already exists on the case.",
+                "field": "extraction_version"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "void_extraction_evidence",
+        "goal": "Retires a locally mistranscribed evidence mirror without editing it, so a corrected transcription of the same ReadingArchive version can be mirrored and used for a new run.",
+        "behavior": "Preconditions: evidence_ref exists and has status ACTIVE; reason is non-blank; no ISSUED certificate on the case currently names that evidence_ref. Effect: sets status to VOID, records void_reason and voided_at = current_time, leaves the source extraction_ref/version, counts and totals unchanged, and returns the updated evidence record. Voided evidence remains readable through get_case but is refused by record_calibration_run; already-issued certificates that used it keep their original evidence_ref. An already VOID mirror is refused with EVIDENCE_ALREADY_VOID; a mirror named by a current ISSUED certificate is refused with EVIDENCE_IN_USE (withdraw or supersede that certificate first). Refusals are atomic.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "evidence_ref",
+            "type": "string",
+            "description": "Exact local evidence reference to retire, from mirror_extraction_evidence or get_case, e.g. EV-2026-0719-01.",
+            "required": true
+          },
+          {
+            "name": "reason",
+            "type": "string",
+            "description": "Non-blank explanation of the local transcription error; stored verbatim and readable later.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "evidence_ref": "EV-2026-0719-01",
+              "case_ref": "CASE-2026-0719-01",
+              "extraction_ref": "EXT-2026-0719-01",
+              "extraction_version": 1,
+              "quantity_code": "KWH",
+              "window_start": "2026-07-06T00:00:00",
+              "window_end": "2026-07-19T23:59:00",
+              "interval_count": 1344,
+              "total_kwh": 20450.123456,
+              "valid_interval_count": 1320,
+              "estimated_interval_count": 24,
+              "status": "VOID",
+              "void_reason": "Estimated interval count transcribed from the wrong column.",
+              "voided_at": "2026-07-20T14:06:00Z",
+              "mirrored_at": "2026-07-20T14:05:00Z"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "EVIDENCE_IN_USE",
+                "message": "A current ISSUED certificate names this evidence; withdraw or supersede it before voiding the mirror.",
+                "field": "evidence_ref"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "record_calibration_run",
+        "goal": "Performs one three-point calibration run and atomically issues its numbered certificate, deriving the PASS or FAIL standing from the paired reference and meter energies against the fixed CL-0.5 tolerance.",
+        "behavior": "Preconditions: case_ref exists; evidence_ref names ACTIVE evidence on that case (when omitted, the case's latest ACTIVE mirror is used); temperature_c is -10 through 50, relative_humidity_pct 0 through 100 and test_voltage_v greater than 0; test_points has exactly one entry each for TP-5, TP-50 and TP-100 with reference_energy_kwh greater than 0 and measured_energy_kwh at least 0; trigger is present. INITIAL is accepted only when the case has no certificate. REPAIR_RETEST requires the case's current certificate to be ISSUED with standing FAIL, a non-blank repair_order_ref, and repair_completed_at in ISO 8601 with offset at or after the issued_at of the case's earliest FAIL certificate (the failure being repaired) and not after current_time. CORRECTION_REISSUE requires a non-blank correction_reason and replaces_version equal to the case's latest certificate version, whose status is ISSUED or WITHDRAWN. Effect in one transaction: computes error_percent as (measured_energy_kwh - reference_energy_kwh) / reference_energy_kwh x 100 at full precision and rounds it to 4 decimals for the tolerance test, sets within_tolerance when the absolute rounded error is at most 0.5000, and sets overall FAIL if any point fails; allocates the next version (1 when none exists, otherwise latest + 1); changes the prior latest ISSUED certificate to SUPERSEDED with superseded_by_version set, or, when the prior latest is WITHDRAWN, keeps it WITHDRAWN and sets its superseded_by_version; appends the immutable run with performed_at = current_time and issues the certificate with issued_at = current_time, supersedes_version set to the prior version or null, status ISSUED, copied meter/account/dispute and ambient snapshot, the full test-point table, failed_test_points in load order, and repair lineage only for REPAIR_RETEST; sets the case status to CERTIFIED. Returns the issued certificate. Refusals leave all state unchanged: NO_EVIDENCE, EVIDENCE_VOID, INVALID_AMBIENT, INVALID_TEST_POINTS, INITIAL_ALREADY_CERTIFIED, NO_CURRENT_FAILURE, INVALID_REPAIR_CLAIM, INVALID_CORRECTION.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "case_ref",
+            "type": "string",
+            "description": "Case being run, from find_cases or get_case, e.g. CASE-2026-0719-01.",
+            "required": true
+          },
+          {
+            "name": "temperature_c",
+            "type": "number",
+            "description": "Ambient temperature in °C; accepted range -10 through 50.",
+            "required": true
+          },
+          {
+            "name": "relative_humidity_pct",
+            "type": "number",
+            "description": "Relative humidity in percent; accepted range 0 through 100.",
+            "required": true
+          },
+          {
+            "name": "test_voltage_v",
+            "type": "number",
+            "description": "Three-phase test voltage in V; must be greater than 0.",
+            "required": true
+          },
+          {
+            "name": "test_points",
+            "type": "array",
+            "description": "Exactly three objects, one per catalog code, each with test_point_code (TP-5, TP-50 or TP-100), reference_energy_kwh (number greater than 0) and measured_energy_kwh (number at least 0); duplicate or missing codes refuse the run.",
+            "required": true
+          },
+          {
+            "name": "trigger",
+            "type": "string",
+            "description": "Run purpose: INITIAL, REPAIR_RETEST or CORRECTION_REISSUE.",
+            "required": true
+          },
+          {
+            "name": "repair_order_ref",
+            "type": "string",
+            "description": "RepairDesk repair-order reference, required for REPAIR_RETEST and ignored otherwise; the bench stores the claim and does not judge repair quality or closure.",
+            "required": false
+          },
+          {
+            "name": "repair_completed_at",
+            "type": "string",
+            "description": "RepairDesk completion claim in ISO 8601 with offset, required for REPAIR_RETEST; must fall between the case's earliest FAIL certificate issued_at and current_time.",
+            "required": false
+          },
+          {
+            "name": "correction_reason",
+            "type": "string",
+            "description": "Non-blank reason for a CORRECTION_REISSUE, required for that trigger.",
+            "required": false
+          },
+          {
+            "name": "replaces_version",
+            "type": "integer",
+            "description": "Certificate version being replaced by a CORRECTION_REISSUE, required for that trigger; must equal the latest version on the case.",
+            "required": false
+          },
+          {
+            "name": "evidence_ref",
+            "type": "string",
+            "description": "ACTIVE evidence mirror to test against; optional, defaulting to the latest ACTIVE mirror on the case.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "certificate_ref": "CERT-2026-0719-V1",
+              "version": 1,
+              "case_ref": "CASE-2026-0719-01",
+              "run_number": 1,
+              "meter_serial": "M-44871",
+              "account_number": "SVC-20418",
+              "dispute_case_id": "BD-2026-0719",
+              "standing": "FAIL",
+              "accuracy_class": "CL-0.5",
+              "tolerance_percent": 0.5,
+              "test_points": [
+                {
+                  "test_point_code": "TP-5",
+                  "load_percent": 5,
+                  "reference_energy_kwh": 0.6,
+                  "measured_energy_kwh": 0.601,
+                  "error_percent": 0.1667,
+                  "within_tolerance": true
+                },
+                {
+                  "test_point_code": "TP-50",
+                  "load_percent": 50,
+                  "reference_energy_kwh": 6.0,
+                  "measured_energy_kwh": 6.0408,
+                  "error_percent": 0.68,
+                  "within_tolerance": false
+                },
+                {
+                  "test_point_code": "TP-100",
+                  "load_percent": 100,
+                  "reference_energy_kwh": 12.0,
+                  "measured_energy_kwh": 12.0768,
+                  "error_percent": 0.64,
+                  "within_tolerance": false
+                }
+              ],
+              "failed_test_points": [
+                "TP-50",
+                "TP-100"
+              ],
+              "temperature_c": 23.1,
+              "relative_humidity_pct": 48.0,
+              "test_voltage_v": 277.0,
+              "evidence_ref": "EV-2026-0719-01",
+              "extraction_ref": "EXT-2026-0719-01",
+              "extraction_version": 1,
+              "supersedes_version": null,
+              "superseded_by_version": null,
+              "status": "ISSUED",
+              "repair_order_ref": null,
+              "repair_completed_at": null,
+              "correction_reason": null,
+              "issued_at": "2026-07-20T14:12:00Z",
+              "issued_by": "calibration_technician",
+              "withdrawal_reason": null,
+              "withdrawn_at": null
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "INVALID_REPAIR_CLAIM",
+                "message": "repair_completed_at must be at or after the earliest FAIL certificate issued_at and not after current_time.",
+                "field": "repair_completed_at"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_certificate",
+        "goal": "Reads one exact certificate version so the technician or the maintenance planner can verify standing, failed points, evidence identity, repair lineage and supersession or withdrawal status.",
+        "behavior": "Looks up exactly one certificate by certificate_ref, including superseded and withdrawn versions, and returns the complete immutable record with its full three-point table, ambient snapshot, extraction_ref and extraction_version, repair lineage, supersession links and withdrawal fields. Unknown references are refused with CERTIFICATE_NOT_FOUND; the bench makes no repair-closure decision.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "certificate_ref",
+            "type": "string",
+            "description": "Exact version-bearing certificate reference from record_calibration_run, get_case or a later certificate's supersedes_version, e.g. CERT-2026-0719-V1.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "certificate_ref": "CERT-2026-0719-V2",
+              "version": 2,
+              "case_ref": "CASE-2026-0719-01",
+              "run_number": 2,
+              "meter_serial": "M-44871",
+              "account_number": "SVC-20418",
+              "dispute_case_id": "BD-2026-0719",
+              "standing": "PASS",
+              "accuracy_class": "CL-0.5",
+              "tolerance_percent": 0.5,
+              "test_points": [
+                {
+                  "test_point_code": "TP-5",
+                  "load_percent": 5,
+                  "reference_energy_kwh": 0.6,
+                  "measured_energy_kwh": 0.6006,
+                  "error_percent": 0.1,
+                  "within_tolerance": true
+                },
+                {
+                  "test_point_code": "TP-50",
+                  "load_percent": 50,
+                  "reference_energy_kwh": 6.0,
+                  "measured_energy_kwh": 5.997,
+                  "error_percent": -0.05,
+                  "within_tolerance": true
+                },
+                {
+                  "test_point_code": "TP-100",
+                  "load_percent": 100,
+                  "reference_energy_kwh": 12.0,
+                  "measured_energy_kwh": 12.018,
+                  "error_percent": 0.15,
+                  "within_tolerance": true
+                }
+              ],
+              "failed_test_points": [],
+              "temperature_c": 23.0,
+              "relative_humidity_pct": 47.5,
+              "test_voltage_v": 277.0,
+              "evidence_ref": "EV-2026-0719-01",
+              "extraction_ref": "EXT-2026-0719-01",
+              "extraction_version": 1,
+              "supersedes_version": 1,
+              "superseded_by_version": null,
+              "status": "ISSUED",
+              "repair_order_ref": "RO-2026-0719-01",
+              "repair_completed_at": "2026-07-20T15:30:00Z",
+              "correction_reason": null,
+              "issued_at": "2026-07-20T16:05:00Z",
+              "issued_by": "calibration_technician",
+              "withdrawal_reason": null,
+              "withdrawn_at": null
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "CERTIFICATE_NOT_FOUND",
+                "message": "No certificate has that certificate_ref.",
+                "field": "certificate_ref"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "withdraw_certificate",
+        "goal": "Retires a mistaken or invalid current certificate without editing it, so a bad determination stays readable as WITHDRAWN and can be replaced by a correction re-issue.",
+        "behavior": "Preconditions: certificate_ref exists and has status ISSUED; reason is non-blank. Effect: sets status to WITHDRAWN, records withdrawal_reason and withdrawn_at = current_time, leaves standing, test-point table, evidence identity and repair lineage unchanged, and returns the updated certificate. A SUPERSEDED certificate is refused with SUPERSEDED_CERTIFICATE and an already WITHDRAWN one with ALREADY_WITHDRAWN; every refusal is atomic. A withdrawn certificate is not current, so a later CORRECTION_REISSUE naming its version may replace it.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "certificate_ref",
+            "type": "string",
+            "description": "Exact current certificate reference to retire, e.g. CERT-2026-0719-V1.",
+            "required": true
+          },
+          {
+            "name": "reason",
+            "type": "string",
+            "description": "Non-blank explanation of the invalid issuance, such as a transcription or identity error; stored verbatim and readable later.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "certificate_ref": "CERT-2026-0719-V1",
+              "version": 1,
+              "case_ref": "CASE-2026-0719-01",
+              "run_number": 1,
+              "meter_serial": "M-44871",
+              "account_number": "SVC-20418",
+              "dispute_case_id": "BD-2026-0719",
+              "standing": "FAIL",
+              "accuracy_class": "CL-0.5",
+              "tolerance_percent": 0.5,
+              "test_points": [
+                {
+                  "test_point_code": "TP-100",
+                  "load_percent": 100,
+                  "reference_energy_kwh": 12.0,
+                  "measured_energy_kwh": 12.0768,
+                  "error_percent": 0.64,
+                  "within_tolerance": false
+                }
+              ],
+              "failed_test_points": [
+                "TP-50",
+                "TP-100"
+              ],
+              "temperature_c": 23.1,
+              "relative_humidity_pct": 48.0,
+              "test_voltage_v": 277.0,
+              "evidence_ref": "EV-2026-0719-01",
+              "extraction_ref": "EXT-2026-0719-01",
+              "extraction_version": 1,
+              "supersedes_version": null,
+              "superseded_by_version": null,
+              "status": "WITHDRAWN",
+              "repair_order_ref": null,
+              "repair_completed_at": null,
+              "correction_reason": null,
+              "issued_at": "2026-07-20T14:12:00Z",
+              "issued_by": "calibration_technician",
+              "withdrawal_reason": "TP-100 measured value transcribed from the wrong row.",
+              "withdrawn_at": "2026-07-20T14:40:00Z"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "SUPERSEDED_CERTIFICATE",
+                "message": "Only a current ISSUED certificate can be withdrawn.",
+                "field": "certificate_ref"
+              }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "draft_revisions": [],
+  "tool_catalog_changes": {
+    "added": [],
+    "removed": []
+  },
+  "scenarios": [
+    {
+      "schema": {
+        "current_time": "2026-07-20T14:00:00+00:00",
+        "cases": {
+          "CASE-2026-0719-01": {
+            "case_ref": "CASE-2026-0719-01",
+            "dispute_case_id": "BD-2026-0719",
+            "meter_serial": "M-44871",
+            "account_number": "SVC-20418",
+            "accuracy_class": "CL-0.5",
+            "quantity_code": "KWH",
+            "window_start": "2026-07-06T00:00:00",
+            "window_end": "2026-07-19T23:59:00",
+            "status": "OPEN",
+            "opened_at": "2026-07-20T14:00:00Z"
+          }
+        },
+        "evidence": {},
+        "runs": {},
+        "certificates": {}
+      },
+      "decision": true,
+      "feedback": "",
+      "checklist_items": [
+        {
+          "id": "S1",
+          "decision": true,
+          "evidence": "Single seeded docket CASE-2026-0719-01 (BD-2026-0719 / M-44871 / SVC-20418 / CL-0.5 / KWH / 2026-07-06T00:00:00–2026-07-19T23:59:00, opened_at 2026-07-20T14:00:00Z) with append-only evidence, runs and versioned certificates; every retained caller value reappears in get_case or get_certificate, the issuing role is fixed (issued_by calibration_technician, no acting_as), and no peer service or callback is used."
+        },
+        {
+          "id": "L1",
+          "decision": true,
+          "evidence": "All eight tools succeeded from reachable state: list_test_points (pre-verified), find_cases→CASE-2026-0719-01, get_case, mirror_extraction_evidence→EV-2026-0719-01/02/03, record_calibration_run with INITIAL (CERT-V1), REPAIR_RETEST (CERT-V2) and CORRECTION_REISSUE (CERT-V3/V4/V5), get_certificate, withdraw_certificate (CERT-V3→WITHDRAWN), void_extraction_evidence (EV-02→VOID)."
+        },
+        {
+          "id": "L2",
+          "decision": true,
+          "evidence": "Lifecycles all leavable: ISSUED→SUPERSEDED (V1→2), ISSUED→WITHDRAWN then WITHDRAWN→superseded_by 4 on correction re-issue, ACTIVE→VOID, and a later corrected mirror of the same source version (EV-03 after EV-02 VOID) supports a new run. Time boundary exercised with advance_time to 2026-07-20T16:05Z: repair_completed_at 13:00Z and 15:30Z-before-advance both refused, 15:30Z after advance accepted as V2; prerequisites enforced (NO_EVIDENCE before mirroring, INITIAL_ALREADY_CERTIFIED, NO_CURRENT_FAILURE after PASS, EVIDENCE_IN_USE while a current certificate names the mirror)."
+        },
+        {
+          "id": "L3",
+          "decision": true,
+          "evidence": "Seven refusals in one round (INITIAL already certified, two bad repair instants, EVIDENCE_IN_USE, missing TP-100, invalid trigger, UNSUPPORTED_QUANTITY) left get_case at exactly one ACTIVE mirror, one run and CERT-V1 ISSUED; repeating mutations refused natively (DUPLICATE_EVIDENCE, ALREADY_WITHDRAWN on V3, EVIDENCE_ALREADY_VOID on EV-02, SUPERSEDED_CERTIFICATE on V2, INVALID_CORRECTION for a superseded replaces_version)."
+        },
+        {
+          "id": "L4",
+          "decision": true,
+          "evidence": "Derived values recompute from public inputs: TP-100 12.06001/12.0→0.5001 FAIL, TP-50 6.02999/6.0→0.4998 PASS, TP-5 1.005/1.0→0.5000 PASS, and -0.5/+0.5/0.0 all PASS (CERT-V4/V5); load order normalized from out-of-order input; supersession, withdrawal reasons and void reasons remain readable via get_certificate/get_case; nothing exposes hidden solution state."
+        },
+        {
+          "id": "L5",
+          "decision": true,
+          "evidence": "Invalid constrained inputs refused atomically: KW→UNSUPPORTED_QUANTITY, wrong window_end→WINDOW_MISMATCH, counts mismatch→INVALID_COUNTS, duplicate mirror→DUPLICATE_EVIDENCE, missing/duplicate test point→INVALID_TEST_POINTS, trigger 'RETEST'→INVALID_TRIGGER, temperature 'warm' and boolean true→INVALID_AMBIENT, unknown case/certificate→CASE_NOT_FOUND/CERTIFICATE_NOT_FOUND, status CLOSED with a scope→INVALID_SCOPE, unscoped find_cases→UNSCOPED_QUERY, VOID mirror→EVIDENCE_VOID. A probe sending numeric text (\"23\", \"47.5\") was accepted, but per the Runtime Argument Boundary the decoded argument type cannot be attributed to the candidate, whose explicit _is_number check would refuse a string; not treated as evidence of a coercion defect."
+        },
+        {
+          "id": "L6",
+          "decision": true,
+          "evidence": "Discovery chain wholly from tool output: find_cases(M-44871)→CASE-2026-0719-01, get_case→evidence_refs EV-…-01..03 and certificate chain, record_calibration_run→CERT-2026-0719-V1 then V2 (supersedes_version 1) and get_case/get_certificate expose each later reference, find_cases shows current_certificate_ref CERT-2026-0719-V5 with current_standing PASS."
+        },
+        {
+          "id": "G1",
+          "decision": true,
+          "evidence": "Every standing/failed_test_points value matched recomputation from the three paired energies against 0.5%: V1 FAIL with failed_test_points [TP-50, TP-100] (0.68, 0.64), V3 FAIL [TP-100] (0.5001), V2/V4/V5 PASS; the tool signature accepts no standing, tolerance or failed-point argument (an extra keyword is rejected outright)."
+        },
+        {
+          "id": "G2",
+          "decision": true,
+          "evidence": "Versions advanced 1→2→3→4→5 with supersedes_version set to the prior latest and prior ISSUED moved to SUPERSEDED while retaining standing and full table (V1 SUPERSEDED→2 FAIL table intact; V2 SUPERSEDED→3 PASS intact; V4 SUPERSEDED→5); the WITHDRAWN V3 kept WITHDRAWN and gained superseded_by_version 4; find_cases shows only CERT-2026-0719-V5 as current."
+        },
+        {
+          "id": "G3",
+          "decision": true,
+          "evidence": "REPAIR_RETEST refused with INVALID_REPAIR_CLAIM for completed_at 13:00Z (before V1 issued_at 14:00Z) and for 15:30Z when current_time was still 14:00Z; refused with NO_CURRENT_FAILURE once V2 PASS was current; accepted only at 16:05Z with completion 15:30Z inside the window, issuing V2 with repair_order_ref RO-2026-0719-01."
+        },
+        {
+          "id": "G4",
+          "decision": true,
+          "evidence": "CORRECTION_REISSUE refused with INVALID_CORRECTION when replaces_version named the superseded V1 and when correction_reason was blank, and accepted only naming latest version 2 (V3) and later the WITHDRAWN latest 3 (V4); each replacement derived its own table/standing and carried repair_order_ref null."
+        },
+        {
+          "id": "G5",
+          "decision": true,
+          "evidence": "Mirrors are append-only: EV-02 was added beside EV-01, a run against VOID EV-02 was refused with EVIDENCE_VOID, voiding was refused with EVIDENCE_IN_USE while V3/V4 named it, and after withdrawal EV-02 became VOID with its reason readable in get_case while EV-03 (corrected transcription of the same EXT-2026-0719-01 v2) supplied CERT-V4/V5; certificates record evidence_ref, extraction_ref and extraction_version (V3→EV-02/EXT-…/2, V4/V5→EV-03/EXT-…/2, V1/V2→EV-01/EXT-…/1)."
+        }
+      ],
+      "tool_ledger": [
+        {
+          "tool_name": "calibrationbench_find_cases",
+          "arguments": "{\"meter_serial\": \"M-44871\"}",
+          "result": "{\"cases\": [{\"case_ref\": \"CASE-2026-0719-01\", \"dispute_case_id\": \"BD-2026-0719\", \"meter_serial\": \"M-44871\", \"account_number\": \"SVC-20418\", \"accuracy_class\": \"CL-0.5\", \"window_start\": \"2026-07-06T00:00:00\", \"window_end\": \"2026-07-19T23:59:00\", \"status\": \"OPEN\", \"current_certificate_ref\": null, \"current_standing\": null}]}",
+          "outcome": "success",
+          "before_state_hash": "cd3eb9f67f18df6cec90410928acfed22d8a5437058e8b9be58cd35af7983e7a",
+          "after_state_hash": "cd3eb9f67f18df6cec90410928acfed22d8a5437058e8b9be58cd35af7983e7a",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "calibrationbench_list_test_points",
+          "arguments": "{}",
+          "result": "{\"test_points\": [{\"test_point_code\": \"TP-5\", \"load_percent\": 5}, {\"test_point_code\": \"TP-50\", \"load_percent\": 50}, {\"test_point_code\": \"TP-100\", \"load_percent\": 100}]}",
+          "outcome": "success",
+          "before_state_hash": "cd3eb9f67f18df6cec90410928acfed22d8a5437058e8b9be58cd35af7983e7a",
+          "after_state_hash": "cd3eb9f67f18df6cec90410928acfed22d8a5437058e8b9be58cd35af7983e7a",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "calibrationbench_get_case",
+          "arguments": "{\"case_ref\": \"CASE-2026-0719-01\"}",
+          "result": "{\"case_ref\": \"CASE-2026-0719-01\", \"dispute_case_id\": \"BD-2026-0719\", \"meter_serial\": \"M-44871\", \"account_number\": \"SVC-20418\", \"accuracy_class\": \"CL-0.5\", \"quantity_code\": \"KWH\", \"window_start\": \"2026-07-06T00:00:00\", \"window_end\": \"2026-07-19T23:59:00\", \"status\": \"OPEN\", \"opened_at\": \"2026-07-20T14:00:00Z\", \"evidence\": [], \"runs\": [], \"certificates\": []}",
+          "outcome": "success",
+          "before_state_hash": "cd3eb9f67f18df6cec90410928acfed22d8a5437058e8b9be58cd35af7983e7a",
+          "after_state_hash": "cd3eb9f67f18df6cec90410928acfed22d8a5437058e8b9be58cd35af7983e7a",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "calibrationbench_find_cases",
+          "arguments": "{}",
+          "result": "{\"error\": {\"code\": \"UNSCOPED_QUERY\", \"message\": \"At least one of meter_serial, dispute_case_id or account_number is required.\", \"field\": null}}",
+          "outcome": "rejected",
+          "before_state_hash": "cd3eb9f67f18df6cec90410928acfed22d8a5437058e8b9be58cd35af7983e7a",
+          "after_state_hash": "cd3eb9f67f18df6cec90410928acfed22d8a5437058e8b9be58cd35af7983e7a",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "calibrationbench_mirror_extraction_evidence",
+          "arguments": "{\"case_ref\": \"CASE-2026-0719-01\", \"extraction_ref\": \"EXT-2026-0719-01\", \"extraction_version\": 1, \"quantity_code\": \"KW\", \"window_start\": \"2026-07-06T00:00:00\", \"window_end\": \"2026-07-19T23:59:00\", \"interval_count\": 1344, \"total_kwh\": 20450.123456, \"valid_interval_count\": 1320, \"estimated_interval_count\": 24}",
+          "result": "{\"error\": {\"code\": \"UNSUPPORTED_QUANTITY\", \"message\": \"The bench compares energy only; quantity_code must be KWH (KW is out of scope).\", \"field\": \"quantity_code\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "cd3eb9f67f18df6cec90410928acfed22d8a5437058e8b9be58cd35af7983e7a",
+          "after_state_hash": "cd3eb9f67f18df6cec90410928acfed22d8a5437058e8b9be58cd35af7983e7a",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "calibrationbench_record_calibration_run",
+          "arguments": "{\"case_ref\": \"CASE-2026-0719-01\", \"temperature_c\": 23.1, \"relative_humidity_pct\": 48, \"test_voltage_v\": 277, \"test_points\": [{\"test_point_code\": \"TP-5\", \"reference_energy_kwh\": 0.6, \"measured_energy_kwh\": 0.601}, {\"test_point_code\": \"TP-50\", \"reference_energy_kwh\": 6.0, \"measured_energy_kwh\": 6.0408}, {\"test_point_code\": \"TP-100\", \"reference_energy_kwh\": 12.0, \"measured_energy_kwh\": 12.0768}], \"trigger\": \"INITIAL\"}",
+          "result": "{\"error\": {\"code\": \"NO_EVIDENCE\", \"message\": \"No ACTIVE extraction evidence is mirrored on this case; call mirror_extraction_evidence first.\", \"field\": \"evidence_ref\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "cd3eb9f67f18df6cec90410928acfed22d8a5437058e8b9be58cd35af7983e7a",
+          "after_state_hash": "cd3eb9f67f18df6cec90410928acfed22d8a5437058e8b9be58cd35af7983e7a",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "calibrationbench_mirror_extraction_evidence",
+          "arguments": "{\"case_ref\": \"CASE-2026-0719-01\", \"estimation_version\": 1, \"estimated_interval_count\": 24, \"extraction_ref\": \"EXT-2026-0719-01\", \"extraction_version\": 1, \"interval_count\": 1344, \"quantity_code\": \"KWH\", \"total_kwh\": 20450.123456, \"valid_interval_count\": 1320, \"window_end\": \"2026-07-19T23:59:00\", \"window_start\": \"2026-07-06T00:00:00\"}",
+          "result": "Error calling calibrationbench_mirror_extraction_evidence: CalibrationBench.mirror_extraction_evidence() got an unexpected keyword argument 'estimation_version'",
+          "outcome": "error",
+          "before_state_hash": "cd3eb9f67f18df6cec90410928acfed22d8a5437058e8b9be58cd35af7983e7a",
+          "after_state_hash": "cd3eb9f67f18df6cec90410928acfed22d8a5437058e8b9be58cd35af7983e7a",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "calibrationbench_mirror_extraction_evidence",
+          "arguments": "{\"case_ref\": \"CASE-2026-0719-01\", \"estimated_interval_count\": 30, \"extraction_ref\": \"EXT-2026-0719-01\", \"extraction_version\": 1, \"interval_count\": 1344, \"quantity_code\": \"KWH\", \"total_kwh\": 20450.123456, \"valid_interval_count\": 1320, \"window_end\": \"2026-07-19T23:59:00\", \"window_start\": \"2026-07-06T00:00:00\"}",
+          "result": "{\"error\": {\"code\": \"INVALID_COUNTS\", \"message\": \"interval_count must be an integer of at least 1 and equal valid_interval_count plus estimated_interval_count.\", \"field\": \"interval_count\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "cd3eb9f67f18df6cec90410928acfed22d8a5437058e8b9be58cd35af7983e7a",
+          "after_state_hash": "cd3eb9f67f18df6cec90410928acfed22d8a5437058e8b9be58cd35af7983e7a",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "calibrationbench_mirror_extraction_evidence",
+          "arguments": "{\"case_ref\": \"CASE-2026-0719-01\", \"estimated_interval_count\": 24, \"extraction_ref\": \"EXT-2026-0719-01\", \"extraction_version\": 1, \"interval_count\": 1344, \"quantity_code\": \"KWH\", \"total_kwh\": 20450.123456, \"valid_interval_count\": 1320, \"window_end\": \"2026-07-20T00:00:00\", \"window_start\": \"2026-07-06T00:00:00\"}",
+          "result": "{\"error\": {\"code\": \"WINDOW_MISMATCH\", \"message\": \"window_end must equal the case window_end '2026-07-19T23:59:00'.\", \"field\": \"window_end\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "cd3eb9f67f18df6cec90410928acfed22d8a5437058e8b9be58cd35af7983e7a",
+          "after_state_hash": "cd3eb9f67f18df6cec90410928acfed22d8a5437058e8b9be58cd35af7983e7a",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "calibrationbench_mirror_extraction_evidence",
+          "arguments": "{\"case_ref\": \"CASE-2026-0719-01\", \"estimated_interval_count\": 24, \"extraction_ref\": \"EXT-2026-0719-01\", \"extraction_version\": 1, \"interval_count\": 1344, \"quantity_code\": \"KWH\", \"total_kwh\": 20450.123456, \"valid_interval_count\": 1320, \"window_end\": \"2026-07-19T23:59:00\", \"window_start\": \"2026-07-06T00:00:00\"}",
+          "result": "{\"evidence_ref\": \"EV-2026-0719-01\", \"case_ref\": \"CASE-2026-0719-01\", \"extraction_ref\": \"EXT-2026-0719-01\", \"extraction_version\": 1, \"quantity_code\": \"KWH\", \"window_start\": \"2026-07-06T00:00:00\", \"window_end\": \"2026-07-19T23:59:00\", \"interval_count\": 1344, \"total_kwh\": 20450.123456, \"valid_interval_count\": 1320, \"estimated_interval_count\": 24, \"status\": \"ACTIVE\", \"void_reason\": null, \"voided_at\": null, \"mirrored_at\": \"2026-07-20T14:00:00+00:00\"}",
+          "outcome": "success",
+          "before_state_hash": "cd3eb9f67f18df6cec90410928acfed22d8a5437058e8b9be58cd35af7983e7a",
+          "after_state_hash": "c6d59eafebee436fee7cd159eb2e0e5063ad27c72e80bce3ba4d2e918c8ca75c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "calibrationbench_mirror_extraction_evidence",
+          "arguments": "{\"case_ref\": \"CASE-2026-0719-01\", \"estimated_interval_count\": 24, \"extraction_ref\": \"EXT-2026-0719-01\", \"extraction_version\": 1, \"interval_count\": 1344, \"quantity_code\": \"KWH\", \"total_kwh\": 20450.123456, \"valid_interval_count\": 1320, \"window_end\": \"2026-07-19T23:59:00\", \"window_start\": \"2026-07-06T00:00:00\"}",
+          "result": "{\"error\": {\"code\": \"DUPLICATE_EVIDENCE\", \"message\": \"An ACTIVE mirror with this extraction_ref and extraction_version already exists on the case.\", \"field\": \"extraction_version\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "c6d59eafebee436fee7cd159eb2e0e5063ad27c72e80bce3ba4d2e918c8ca75c",
+          "after_state_hash": "c6d59eafebee436fee7cd159eb2e0e5063ad27c72e80bce3ba4d2e918c8ca75c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "calibrationbench_record_calibration_run",
+          "arguments": "{\"case_ref\": \"CASE-2026-0719-01\", \"relative_humidity_pct\": 48, \"temperature_c\": 23.1, \"test_points\": [{\"measured_energy_kwh\": 12.0768, \"reference_energy_kwh\": 12.0, \"test_point_code\": \"TP-100\"}, {\"measured_energy_kwh\": 0.601, \"reference_energy_kwh\": 0.6, \"test_point_code\": \"TP-5\"}, {\"measured_energy_kwh\": 6.0408, \"reference_energy_kwh\": 6.0, \"test_point_code\": \"TP-50\"}], \"test_voltage_v\": 277, \"trigger\": \"INITIAL\"}",
+          "result": "{\"certificate_ref\": \"CERT-2026-0719-V1\", \"version\": 1, \"case_ref\": \"CASE-2026-0719-01\", \"run_number\": 1, \"meter_serial\": \"M-44871\", \"account_number\": \"SVC-20418\", \"dispute_case_id\": \"BD-2026-0719\", \"standing\": \"FAIL\", \"accuracy_class\": \"CL-0.5\", \"tolerance_percent\": 0.5, \"test_points\": [{\"test_point_code\": \"TP-5\", \"load_percent\": 5, \"reference_energy_kwh\": 0.6, \"measured_energy_kwh\": 0.601, \"error_percent\": 0.1667, \"within_tolerance\": true}, {\"test_point_code\": \"TP-50\", \"load_percent\": 50, \"reference_energy_kwh\": 6.0, \"measured_energy_kwh\": 6.0408, \"error_percent\": 0.68, \"within_tolerance\": false}, {\"test_point_code\": \"TP-100\", \"load_percent\": 100, \"reference_energy_kwh\": 12.0, \"measured_energy_kwh\": 12.0768, \"error_percent\": 0.64, \"within_tolerance\": false}], \"failed_test_points\": [\"TP-50\", \"TP-100\"], \"temperature_c\": 23.1, \"relative_humidity_pct\": 48.0, \"test_voltage_v\": 277.0, \"evidence_ref\": \"EV-2026-0719-01\", \"extraction_ref\": \"EXT-2026-0719-01\", \"extraction_version\": 1, \"supersedes_version\": null, \"superseded_by_version\": null, \"status\": \"ISSUED\", \"repair_order_ref\": null, \"repair_completed_at\": null, \"correction_reason\": null, \"issued_at\": \"2026-07-20T14:00:00+00:00\", \"issued_by\": \"calibration_technician\", \"withdrawal_reason\": null, \"withdrawn_at\": null}",
+          "outcome": "success",
+          "before_state_hash": "c6d59eafebee436fee7cd159eb2e0e5063ad27c72e80bce3ba4d2e918c8ca75c",
+          "after_state_hash": "f417193ba7de18100965db75d7c4474e57fbaf0f6ec72ff03f68e05b34a96ca3",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "calibrationbench_record_calibration_run",
+          "arguments": "{\"case_ref\": \"CASE-2026-0719-01\", \"relative_humidity_pct\": 48, \"temperature_c\": 23.1, \"test_points\": [{\"measured_energy_kwh\": 0.6006, \"reference_energy_kwh\": 0.6, \"test_point_code\": \"TP-5\"}, {\"measured_energy_kwh\": 5.997, \"reference_energy_kwh\": 6.0, \"test_point_code\": \"TP-50\"}, {\"measured_energy_kwh\": 12.018, \"reference_energy_kwh\": 12.0, \"test_point_code\": \"TP-100\"}], \"test_voltage_v\": 277, \"trigger\": \"INITIAL\"}",
+          "result": "{\"error\": {\"code\": \"INITIAL_ALREADY_CERTIFIED\", \"message\": \"This case already has certificate CERT-2026-0719-V1; use REPAIR_RETEST or CORRECTION_REISSUE.\", \"field\": \"trigger\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "f417193ba7de18100965db75d7c4474e57fbaf0f6ec72ff03f68e05b34a96ca3",
+          "after_state_hash": "f417193ba7de18100965db75d7c4474e57fbaf0f6ec72ff03f68e05b34a96ca3",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "calibrationbench_record_calibration_run",
+          "arguments": "{\"case_ref\": \"CASE-2026-0719-01\", \"relative_humidity_pct\": 47.5, \"temperature_c\": 23, \"test_points\": [{\"measured_energy_kwh\": 0.6006, \"reference_energy_kwh\": 0.6, \"test_point_code\": \"TP-5\"}, {\"measured_energy_kwh\": 5.997, \"reference_energy_kwh\": 6.0, \"test_point_code\": \"TP-50\"}, {\"measured_energy_kwh\": 12.018, \"reference_energy_kwh\": 12.0, \"test_point_code\": \"TP-100\"}], \"test_voltage_v\": 277, \"trigger\": \"REPAIR_RETEST\", \"repair_order_ref\": \"RO-2026-0719-01\", \"repair_completed_at\": \"2026-07-20T13:00:00Z\"}",
+          "result": "{\"error\": {\"code\": \"INVALID_REPAIR_CLAIM\", \"message\": \"repair_completed_at must be at or after the earliest FAIL certificate issued_at and not after current_time.\", \"field\": \"repair_completed_at\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "f417193ba7de18100965db75d7c4474e57fbaf0f6ec72ff03f68e05b34a96ca3",
+          "after_state_hash": "f417193ba7de18100965db75d7c4474e57fbaf0f6ec72ff03f68e05b34a96ca3",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "calibrationbench_record_calibration_run",
+          "arguments": "{\"case_ref\": \"CASE-2026-0719-01\", \"relative_humidity_pct\": 47.5, \"temperature_c\": 23, \"test_points\": [{\"measured_energy_kwh\": 0.6006, \"reference_energy_kwh\": 0.6, \"test_point_code\": \"TP-5\"}, {\"measured_energy_kwh\": 5.997, \"reference_energy_kwh\": 6.0, \"test_point_code\": \"TP-50\"}, {\"measured_energy_kwh\": 12.018, \"reference_energy_kwh\": 12.0, \"test_point_code\": \"TP-100\"}], \"test_voltage_v\": 277, \"trigger\": \"REPAIR_RETEST\", \"repair_order_ref\": \"RO-2026-0719-01\", \"repair_completed_at\": \"2026-07-20T15:30:00Z\"}",
+          "result": "{\"error\": {\"code\": \"INVALID_REPAIR_CLAIM\", \"message\": \"repair_completed_at must be at or after the earliest FAIL certificate issued_at and not after current_time.\", \"field\": \"repair_completed_at\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "f417193ba7de18100965db75d7c4474e57fbaf0f6ec72ff03f68e05b34a96ca3",
+          "after_state_hash": "f417193ba7de18100965db75d7c4474e57fbaf0f6ec72ff03f68e05b34a96ca3",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "calibrationbench_void_extraction_evidence",
+          "arguments": "{\"evidence_ref\": \"EV-2026-0719-01\", \"reason\": \"Test: attempting to void evidence in use by current ISSUED certificate.\"}",
+          "result": "{\"error\": {\"code\": \"EVIDENCE_IN_USE\", \"message\": \"A current ISSUED certificate names this evidence; withdraw or supersede it before voiding the mirror.\", \"field\": \"evidence_ref\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "f417193ba7de18100965db75d7c4474e57fbaf0f6ec72ff03f68e05b34a96ca3",
+          "after_state_hash": "f417193ba7de18100965db75d7c4474e57fbaf0f6ec72ff03f68e05b34a96ca3",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "calibrationbench_record_calibration_run",
+          "arguments": "{\"case_ref\": \"CASE-2026-0719-01\", \"relative_humidity_pct\": 47.5, \"temperature_c\": 23.1, \"test_points\": [{\"measured_energy_kwh\": 0.6006, \"reference_energy_kwh\": 0.6, \"test_point_code\": \"TP-5\"}, {\"measured_energy_kwh\": 5.997, \"reference_energy_kwh\": 6.0, \"test_point_code\": \"TP-50\"}, {\"measured_energy_kwh\": 12.018, \"reference_energy_kwh\": 12.0, \"test_point_code\": \"TP-100\"}], \"test_voltage_v\": 277, \"trigger\": \"REPAIR_RETEST\", \"repair_order_ref\": \"RO-2026-0719-01\", \"repair_completed_at\": \"2026-07-20T13:30:00Z\"}",
+          "result": "{\"error\": {\"code\": \"INVALID_REPAIR_CLAIM\", \"message\": \"repair_completed_at must be at or after the earliest FAIL certificate issued_at and not after current_time.\", \"field\": \"repair_completed_at\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "f417193ba7de18100965db75d7c4474e57fbaf0f6ec72ff03f68e05b34a96ca3",
+          "after_state_hash": "f417193ba7de18100965db75d7c4474e57fbaf0f6ec72ff03f68e05b34a96ca3",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "calibrationbench_record_calibration_run",
+          "arguments": "{\"case_ref\": \"CASE-2026-0719-01\", \"relative_humidity_pct\": 47.5, \"temperature_c\": 23, \"test_points\": [{\"measured_energy_kwh\": 0.6006, \"reference_energy_kwh\": 0.6, \"test_point_code\": \"TP-5\"}, {\"measured_energy_kwh\": 5.997, \"reference_energy_kwh\": 6.0, \"test_point_code\": \"TP-50\"}], \"test_voltage_v\": 277, \"trigger\": \"REPAIR_RETEST\", \"repair_order_ref\": \"RO-2026-0719-01\", \"repair_completed_at\": \"2026-07-20T13:30:00Z\"}",
+          "result": "{\"error\": {\"code\": \"INVALID_TEST_POINTS\", \"message\": \"The full three-point set is required for a determination; missing TP-100.\", \"field\": \"test_points\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "f417193ba7de18100965db75d7c4474e57fbaf0f6ec72ff03f68e05b34a96ca3",
+          "after_state_hash": "f417193ba7de18100965db75d7c4474e57fbaf0f6ec72ff03f68e05b34a96ca3",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "calibrationbench_record_calibration_run",
+          "arguments": "{\"case_ref\": \"CASE-2026-0719-01\", \"relative_humidity_pct\": 47.5, \"temperature_c\": 23, \"test_points\": [{\"measured_energy_kwh\": 0.6006, \"reference_energy_kwh\": 0.6, \"test_point_code\": \"TP-5\"}, {\"measured_energy_kwh\": 5.997, \"reference_energy_kwh\": 6.0, \"test_point_code\": \"TP-50\"}, {\"measured_energy_kwh\": 12.018, \"reference_energy_kwh\": 12.0, \"test_point_code\": \"TP-100\"}], \"test_voltage_v\": 277, \"trigger\": \"RETEST\"}",
+          "result": "{\"error\": {\"code\": \"INVALID_TRIGGER\", \"message\": \"trigger accepts INITIAL, REPAIR_RETEST or CORRECTION_REISSUE.\", \"field\": \"trigger\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "f417193ba7de18100965db75d7c4474e57fbaf0f6ec72ff03f68e05b34a96ca3",
+          "after_state_hash": "f417193ba7de18100965db75d7c4474e57fbaf0f6ec72ff03f68e05b34a96ca3",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "advance_time",
+          "arguments": "{\"new_time\": \"2026-07-20T16:05:00Z\"}",
+          "result": "{\"success\": true, \"current_time\": \"2026-07-20T16:05:00+00:00\"}",
+          "outcome": "success",
+          "before_state_hash": "f417193ba7de18100965db75d7c4474e57fbaf0f6ec72ff03f68e05b34a96ca3",
+          "after_state_hash": "7c493e13d50581d7e60e60d6f75f89a213080edb9bda04b91fa842b065cb1d32",
+          "current_time": "2026-07-20T16:05:00+00:00"
+        },
+        {
+          "tool_name": "calibrationbench_record_calibration_run",
+          "arguments": "{\"case_ref\": \"CASE-2026-0719-01\", \"relative_humidity_pct\": 47.5, \"repair_completed_at\": \"2026-07-20T15:30:00Z\", \"repair_order_ref\": \"RO-2026-0719-01\", \"temperature_c\": 23, \"test_points\": [{\"measured_energy_kwh\": 0.6006, \"reference_energy_kwh\": 0.6, \"test_point_code\": \"TP-5\"}, {\"measured_energy_kwh\": 5.997, \"reference_energy_kwh\": 6.0, \"test_point_code\": \"TP-50\"}, {\"measured_energy_kwh\": 12.018, \"reference_energy_kwh\": 12.0, \"test_point_code\": \"TP-100\"}], \"test_voltage_v\": 277, \"trigger\": \"REPAIR_RETEST\"}",
+          "result": "{\"error\": {\"code\": \"NO_CURRENT_FAILURE\", \"message\": \"A repair re-test needs a current ISSUED certificate with FAIL standing.\", \"field\": \"trigger\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "2134f64dc8a7d0e399f502f1ce66a21247a5b0b364fee2d30dda4866ba4047cb",
+          "after_state_hash": "2134f64dc8a7d0e399f502f1ce66a21247a5b0b364fee2d30dda4866ba4047cb",
+          "current_time": "2026-07-20T16:05:00+00:00"
+        }
+      ],
+      "trajectory": [],
+      "code_hash": "bd73017de043a8d047730d77bf11e97a997dc93464efc398521656f7bb694023",
+      "default_state_hash": "cd3eb9f67f18df6cec90410928acfed22d8a5437058e8b9be58cd35af7983e7a",
+      "check_findings": [],
+      "attempts": [
+        {
+          "attempt_id": "JudgeAgent:r1:a1",
+          "accepted": true,
+          "error": "",
+          "code_hash": "bd73017de043a8d047730d77bf11e97a997dc93464efc398521656f7bb694023",
+          "default_state_hash": "cd3eb9f67f18df6cec90410928acfed22d8a5437058e8b9be58cd35af7983e7a"
+        }
+      ],
+      "tool_ledger_omitted": 31,
+      "trajectory_omitted": true
+    }
+  ],
+  "diagnostics_truncated": true
+}

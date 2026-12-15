@@ -1,0 +1,857 @@
+{
+  "name": "ProjectGrid",
+  "description": "ProjectGrid is Ridgeline Project Office's engagement plan grid for the delivery coordinator: one grid per engagement, plan rows keyed by engagement code plus task key carrying plan values, transcribed evidence citations and a change-note channel thread, and numbered row versions written only under a required base version, so a stale base is refused without changing a column and stays visible in the row history.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "PlanGrid",
+      "role": "Container that scopes plan rows to one client engagement; because the office keeps a grid per engagement, a row is identified by engagement code plus task key and never by task key alone.",
+      "visibility": "direct",
+      "lifecycle": "Fixed opening fixtures: grid_mp_2026 named \"MP-2026 Delivery\" for engagement MP-2026, holding plan row MP-148 at row_version 3 and row MP-151 at row_version 1; grid_cr_2026 named \"CR-2026 Delivery\" for engagement CR-2026, holding row CR-210. No row for MP-148 exists under any other engagement. Read by list_grids, echoed by list_rows and get_row; row_count follows the rows. No row-creation or delete operation exists in this member, so grids change only through apply_row_update.",
+      "fields": [
+        {
+          "name": "grid_id",
+          "type": "string",
+          "description": "Opaque grid identifier (e.g. \"grid_mp_2026\") returned by list_grids and echoed on every row read."
+        },
+        {
+          "name": "engagement_code",
+          "type": "string",
+          "description": "Shared engagement handle carried in from client mail or board readback (e.g. \"MP-2026\"); scopes every row read and write and is stored as given, never re-derived from a client name."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Grid display name (e.g. \"MP-2026 Delivery\") that list_grids matches on name fragments."
+        },
+        {
+          "name": "row_count",
+          "type": "integer",
+          "description": "Number of plan rows currently on the grid, reported by list_grids so the coordinator can tell an engagement grid apart."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 UTC instant when the grid was set up (fixture value), rendered in America/Denver when displayed."
+        }
+      ]
+    },
+    {
+      "name": "PlanRow",
+      "role": "Current state of one planned task: the plan-of-record values, the transcribed evidence citations and the channel thread where its change note belongs, plus the row's own current version number.",
+      "visibility": "direct",
+      "lifecycle": "Rows exist as fixtures (MP-148 at version 3, MP-151 and CR-210 at version 1) and are read by list_rows and get_row. They are mutated only by apply_row_update, which replaces the whole snapshot and raises row_version by exactly one under a required base version. plan_status moves ACTIVE to SUSPENDED and back only through apply_row_update. ProjectGrid never moves a card, files a document, changes a decision standing, posts a message or deletes a row.",
+      "fields": [
+        {
+          "name": "engagement_code",
+          "type": "string",
+          "description": "Engagement handle that, together with task_key, identifies the row; copied from the caller and required on every read and write."
+        },
+        {
+          "name": "task_key",
+          "type": "string",
+          "description": "Board task key carried in from the TaskBoard readback or client mail (e.g. \"MP-148\", \"CR-210\"); unique only inside its engagement."
+        },
+        {
+          "name": "grid_id",
+          "type": "string",
+          "description": "Grid the row belongs to, echoed on reads so the caller confirms the engagement scope."
+        },
+        {
+          "name": "row_version",
+          "type": "integer",
+          "description": "Current ProjectGrid version number for this row (3 at opening); incremented by exactly one per applied update and returned to a caller whose base version was refused. Never a TaskBoard activity entry or a WikiSpace page version."
+        },
+        {
+          "name": "workstream",
+          "type": "string",
+          "description": "Closed shared set METER / BILL / PORTAL, transcribed by the coordinator; MP-148 stays METER."
+        },
+        {
+          "name": "list_name",
+          "type": "string",
+          "description": "Board list name carried verbatim (Intake, Sprint 11, Sprint 12, Client review, Done); ProjectGrid does not own or remap the board list catalogue."
+        },
+        {
+          "name": "planned_due_date",
+          "type": "string",
+          "description": "America/Denver calendar date as YYYY-MM-DD (2026-07-24 at opening, 2026-07-31 after the change); a date, never an instant and never timezone-shifted."
+        },
+        {
+          "name": "client_impact",
+          "type": "string",
+          "description": "Closed shared set High / Medium / Low; MP-148 stays High."
+        },
+        {
+          "name": "plan_status",
+          "type": "string",
+          "description": "Local plan status, only ACTIVE or SUSPENDED; independent of ChannelDesk decision states APPROVED / SUSPENDED / WITHDRAWN, which are never copied in."
+        },
+        {
+          "name": "change_note",
+          "type": "string",
+          "description": "Short operator text describing the change recorded in the current version; supplied on every update and never empty."
+        },
+        {
+          "name": "citations",
+          "type": "object",
+          "description": "Transcribed claims, each null until first recorded: decision_reference (opaque ChannelDesk string, e.g. \"D-7\"), decision_date (America/Denver date), document_reference (opaque FileRoom document reference string), document_version (integer FileRoom document version, 1 for the filed TAM-SC-014), board_readback (object with task_key, list_name, planned_due_date, decision_reference, document_reference copied from the TaskBoard card). Stored, never verified, and never proof that a peer authorised anything."
+        },
+        {
+          "name": "change_note_thread",
+          "type": "object",
+          "description": "Object {channel_id, thread_parent_message_ts} naming the channel and the parent message (the D-7 decision message's own timestamp) under which the team lead must post the change note; a stored destination only — ProjectGrid never posts. Null until set."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 UTC instant the row was first created (fixture value)."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "ISO 8601 UTC instant of the current version; unchanged by a refused update."
+        }
+      ]
+    },
+    {
+      "name": "PlanRowVersion",
+      "role": "Immutable numbered snapshot of a plan row, so a peer can cite an exact row version (version 4) and earlier versions stay readable after later writes.",
+      "visibility": "direct",
+      "lifecycle": "Opening fixtures: MP-148 v1 (change_type ROW_CREATED, list Intake, due 2026-07-24, METER, High, ACTIVE, recorded 2026-07-08T16:10:00Z), v2 (VALUE_CHANGE to list Sprint 11, recorded 2026-07-16T17:30:00Z — the version the client printed on Friday), v3 (NOTE_ONLY change to change_note, recorded 2026-07-17T22:22:00Z, 16:22 MDT); v1 to v3 carry no citations and no change_note_thread. MP-151 and CR-210 have one version each. Every applied update appends exactly one new snapshot; snapshots are never edited or deleted and remain readable through get_row_version after later versions exist.",
+      "fields": [
+        {
+          "name": "engagement_code",
+          "type": "string",
+          "description": "Engagement handle of the row this snapshot belongs to."
+        },
+        {
+          "name": "task_key",
+          "type": "string",
+          "description": "Task key of the row this snapshot belongs to."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "Monotonic per-row version, 1..n, incremented by exactly one per applied update; the number peers quote in the channel reply."
+        },
+        {
+          "name": "change_type",
+          "type": "string",
+          "description": "ROW_CREATED for the first snapshot, NOTE_ONLY when change_note is the only difference from the base snapshot, VALUE_CHANGE otherwise; derived internally, never caller-supplied."
+        },
+        {
+          "name": "workstream",
+          "type": "string",
+          "description": "METER / BILL / PORTAL as frozen in this snapshot."
+        },
+        {
+          "name": "list_name",
+          "type": "string",
+          "description": "Board list name frozen in this snapshot."
+        },
+        {
+          "name": "planned_due_date",
+          "type": "string",
+          "description": "America/Denver calendar date YYYY-MM-DD frozen in this snapshot."
+        },
+        {
+          "name": "client_impact",
+          "type": "string",
+          "description": "High / Medium / Low frozen in this snapshot."
+        },
+        {
+          "name": "plan_status",
+          "type": "string",
+          "description": "ACTIVE or SUSPENDED frozen in this snapshot."
+        },
+        {
+          "name": "change_note",
+          "type": "string",
+          "description": "The change note recorded with this snapshot."
+        },
+        {
+          "name": "citations",
+          "type": "object",
+          "description": "Frozen copy of the row's citations object (decision_reference, decision_date, document_reference, document_version, board_readback) at this version, null where nothing had been recorded."
+        },
+        {
+          "name": "change_note_thread",
+          "type": "object",
+          "description": "Frozen copy of {channel_id, thread_parent_message_ts} at this version, null where no destination had been recorded."
+        },
+        {
+          "name": "author",
+          "type": "string",
+          "description": "Identity of the signed-in delivery coordinator who applied the version."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "ISO 8601 UTC instant the version was written; rendered in America/Denver on display."
+        }
+      ]
+    },
+    {
+      "name": "RowHistoryEvent",
+      "role": "Append-only per-row trail that makes a stale-base refusal visible next to the successful writes, and keeps the applied version sequence auditable.",
+      "visibility": "direct",
+      "lifecycle": "Appended by apply_row_update on every applied write (ROW_CREATED for version 1, VERSION_APPLIED for later versions) and on every stale-base attempt (UPDATE_REFUSED); read by list_row_history and summarised in get_row's recent_refusals. A refused attempt consumes no version number; unknown-row and invalid-value errors are not events because they leave no row to record against. Opening fixture: three events for MP-148 (versions 1 to 3), no refusal event.",
+      "fields": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Opaque event identifier (e.g. \"evt_mp148_0004\") used when a refusal is quoted."
+        },
+        {
+          "name": "engagement_code",
+          "type": "string",
+          "description": "Engagement handle of the row the event belongs to."
+        },
+        {
+          "name": "task_key",
+          "type": "string",
+          "description": "Task key of the row the event belongs to."
+        },
+        {
+          "name": "event_type",
+          "type": "string",
+          "description": "ROW_CREATED, VERSION_APPLIED or UPDATE_REFUSED."
+        },
+        {
+          "name": "occurred_at",
+          "type": "string",
+          "description": "ISO 8601 UTC instant of the attempt; ordering key for the trail."
+        },
+        {
+          "name": "actor",
+          "type": "string",
+          "description": "Identity of the signed-in delivery coordinator at the time of the event."
+        },
+        {
+          "name": "attempted_base_version",
+          "type": "integer",
+          "description": "The base_version the caller supplied; null for ROW_CREATED, set for VERSION_APPLIED and UPDATE_REFUSED."
+        },
+        {
+          "name": "current_version_at_event",
+          "type": "integer",
+          "description": "The row's current version when the event occurred, so a stale attempt can be read against what the grid actually held."
+        },
+        {
+          "name": "refusal_reason",
+          "type": "string",
+          "description": "STALE_BASE_VERSION on an UPDATE_REFUSED event, null otherwise."
+        },
+        {
+          "name": "resulting_version_number",
+          "type": "integer",
+          "description": "Version the event wrote (1 for ROW_CREATED, base+1 for VERSION_APPLIED), null when the attempt was refused."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "apply_row_update",
+      "goal": "Write one new numbered row version carrying the plan values and the evidence the coordinator transcribed from the client note, TaskBoard readback, FileRoom document and ChannelDesk decision, guarded by the base version she last read, so a stale base such as the client's quoted v2 is refused without changing a column.",
+      "behavior": "Preconditions: engagement_code plus task_key must resolve to an existing row (else ROW_NOT_FOUND); base_version must equal the row's current row_version at commit time; workstream must be METER, BILL or PORTAL, client_impact High, Medium or Low, plan_status ACTIVE or SUSPENDED, and planned_due_date a real YYYY-MM-DD America/Denver calendar date (future plan dates are legitimate, a date with a time or zone component is refused); change_note must be non-empty; any breach is refused with INVALID_VALUE and leaves state untouched. On success it writes exactly one new snapshot at base_version+1, makes it the row's current values, sets updated_at to the current instant, appends a VERSION_APPLIED event (change_type NOTE_ONLY when change_note is the only difference from the base snapshot, otherwise VALUE_CHANGE) and returns outcome APPLIED with the full new row and version. If base_version does not equal the current version — lower, higher, a replay of an already-applied base, the client-quoted version, or a wiki page version typed in — the call changes no column and consumes no version number, appends exactly one UPDATE_REFUSED event recording attempted_base_version and current_version_at_event, and returns outcome STALE_BASE_VERSION with the unchanged current row and that event. Omitted citation and change_note_thread fields carry the base version's values forward; an explicit null clears one. It never moves a card, files a document, alters a decision standing or posts a message.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Engagement handle that scopes the row (e.g. \"MP-2026\").",
+          "name": "engagement_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Task key of the row inside that engagement (e.g. \"MP-148\").",
+          "name": "task_key",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The row's current row_version you last read (3 to go from v3 to v4); there is no force or latest-time option.",
+          "name": "base_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "METER, BILL or PORTAL; the full plan values are supplied on every write.",
+          "name": "workstream",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Board list name carried verbatim, e.g. \"Sprint 12\"; ProjectGrid never remaps it.",
+          "name": "list_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/Denver calendar date as YYYY-MM-DD, e.g. \"2026-07-31\".",
+          "name": "planned_due_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "High, Medium or Low.",
+          "name": "client_impact",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACTIVE or SUSPENDED; never a ChannelDesk decision state.",
+          "name": "plan_status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Short non-empty operator text describing this change.",
+          "name": "change_note",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opaque ChannelDesk decision reference, e.g. \"D-7\"; omit to carry the base version's value forward, pass null to clear it.",
+          "nullable": true,
+          "name": "decision_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "America/Denver calendar date the decision was posted, e.g. \"2026-07-16\"; omit to carry forward, null to clear.",
+          "nullable": true,
+          "name": "decision_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opaque FileRoom document reference for the filed letter, stored verbatim; omit to carry forward, null to clear.",
+          "nullable": true,
+          "name": "document_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Integer FileRoom document version of that letter (1 for the filed TAM-SC-014); omit to carry forward, null to clear.",
+          "nullable": true,
+          "name": "document_version",
+          "required": false
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "TaskBoard card state you read, with keys task_key, list_name, planned_due_date, decision_reference, document_reference; stored as a claim, never proof of the move. Omit to carry forward, null to clear.",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "board_readback",
+          "required": false
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Destination the note belongs under, with keys channel_id and thread_parent_message_ts (the decision message's own timestamp). Stored only; ProjectGrid never posts. Omit to carry forward, null to clear.",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "change_note_thread",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "outcome": "APPLIED",
+            "previous_version": 3,
+            "row": {
+              "engagement_code": "MP-2026",
+              "task_key": "MP-148",
+              "grid_id": "grid_mp_2026",
+              "row_version": 4,
+              "workstream": "METER",
+              "list_name": "Sprint 12",
+              "planned_due_date": "2026-07-31",
+              "client_impact": "High",
+              "plan_status": "ACTIVE",
+              "change_note": "Re-dated to 31 July per D-7 and the filed scope-change letter",
+              "citations": {
+                "decision_reference": "D-7",
+                "decision_date": "2026-07-16",
+                "document_reference": "doc_tam_sc_014",
+                "document_version": 1,
+                "board_readback": {
+                  "task_key": "MP-148",
+                  "list_name": "Sprint 12",
+                  "planned_due_date": "2026-07-31",
+                  "decision_reference": "D-7",
+                  "document_reference": "doc_tam_sc_014"
+                }
+              },
+              "change_note_thread": {
+                "channel_id": "chan_tamarack_meter_portal",
+                "thread_parent_message_ts": "2026-07-16T16:05:00-06:00"
+              },
+              "created_at": "2026-07-08T16:10:00Z",
+              "updated_at": "2026-07-20T15:12:00Z"
+            },
+            "version": {
+              "version_number": 4,
+              "change_type": "VALUE_CHANGE",
+              "author": "Nia Okafor",
+              "recorded_at": "2026-07-20T15:12:00Z"
+            }
+          }
+        },
+        {
+          "label": "stale_base_version",
+          "writes": true,
+          "return": {
+            "outcome": "STALE_BASE_VERSION",
+            "applied": false,
+            "attempted_base_version": 2,
+            "current_version": 3,
+            "row": {
+              "engagement_code": "MP-2026",
+              "task_key": "MP-148",
+              "grid_id": "grid_mp_2026",
+              "row_version": 3,
+              "workstream": "METER",
+              "list_name": "Sprint 11",
+              "planned_due_date": "2026-07-24",
+              "client_impact": "High",
+              "plan_status": "ACTIVE",
+              "change_note": "Note-only correction to the migration window wording",
+              "citations": {
+                "decision_reference": null,
+                "decision_date": null,
+                "document_reference": null,
+                "document_version": null,
+                "board_readback": null
+              },
+              "change_note_thread": null,
+              "created_at": "2026-07-08T16:10:00Z",
+              "updated_at": "2026-07-17T22:22:00Z"
+            },
+            "history_event": {
+              "event_id": "evt_mp148_0004",
+              "event_type": "UPDATE_REFUSED",
+              "occurred_at": "2026-07-20T15:04:00Z",
+              "actor": "Nia Okafor",
+              "attempted_base_version": 2,
+              "current_version_at_event": 3,
+              "refusal_reason": "STALE_BASE_VERSION",
+              "resulting_version_number": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_VALUE",
+              "message": "plan_status must be ACTIVE or SUSPENDED",
+              "field": "plan_status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_row",
+      "goal": "Read one plan row in full — current row version, plan values, citations and change-note destination — plus its readable version index and latest refusal events; this is the readback the coordinator bases a write on, the value the team lead's channel reply quotes, and the check after a refused or applied update.",
+      "behavior": "Both identifiers are mandatory and the pair must match a row; a bare task key, or MP-148 under another engagement, is refused with ROW_NOT_FOUND and no fallback lookup by task key alone is attempted. Returns the row object (engagement_code, task_key, grid_id, row_version, workstream, list_name, planned_due_date, client_impact, plan_status, change_note, citations, change_note_thread, created_at, updated_at), versions newest first (version_number, change_type, recorded_at) and recent_refusals, the up-to-five latest UPDATE_REFUSED events with event_id, occurred_at, attempted_base_version, current_version_at_event and refusal_reason. Read-only: it never persists expiry, re-reads or refusals.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Engagement handle that scopes the row (e.g. \"MP-2026\").",
+          "name": "engagement_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Task key of the row inside that engagement (e.g. \"MP-148\"); a bare task key, or a key held by another engagement, is refused.",
+          "name": "task_key",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "row": {
+              "engagement_code": "MP-2026",
+              "task_key": "MP-148",
+              "grid_id": "grid_mp_2026",
+              "row_version": 3,
+              "workstream": "METER",
+              "list_name": "Sprint 11",
+              "planned_due_date": "2026-07-24",
+              "client_impact": "High",
+              "plan_status": "ACTIVE",
+              "change_note": "Note-only correction to the migration window wording",
+              "citations": {
+                "decision_reference": null,
+                "decision_date": null,
+                "document_reference": null,
+                "document_version": null,
+                "board_readback": null
+              },
+              "change_note_thread": null,
+              "created_at": "2026-07-08T16:10:00Z",
+              "updated_at": "2026-07-17T22:22:00Z"
+            },
+            "versions": [
+              {
+                "version_number": 3,
+                "change_type": "NOTE_ONLY",
+                "recorded_at": "2026-07-17T22:22:00Z"
+              },
+              {
+                "version_number": 2,
+                "change_type": "VALUE_CHANGE",
+                "recorded_at": "2026-07-16T17:30:00Z"
+              },
+              {
+                "version_number": 1,
+                "change_type": "ROW_CREATED",
+                "recorded_at": "2026-07-08T16:10:00Z"
+              }
+            ],
+            "recent_refusals": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ROW_NOT_FOUND",
+              "message": "No plan row for engagement_code MP-2026 and task_key MP-999",
+              "field": "task_key"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_row_version",
+      "goal": "Read the frozen snapshot of a specific row version — the client's quoted v2 printout, the note-only v3, or the applied v4 — so earlier evidence stays readable after later writes.",
+      "behavior": "engagement_code, task_key and version_number are all required and must resolve to an existing snapshot; an unknown engagement/task pair is refused with ROW_NOT_FOUND and a version number absent for an existing row (including 0 or a number above the current version) with VERSION_NOT_FOUND, changing nothing. Returns engagement_code, task_key, version_number, change_type, the frozen plan values (workstream, list_name, planned_due_date, client_impact, plan_status), change_note, citations, change_note_thread, author and recorded_at. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Engagement handle that scopes the row (e.g. \"MP-2026\").",
+          "name": "engagement_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Task key of the row inside that engagement (e.g. \"MP-148\").",
+          "name": "task_key",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "ProjectGrid row version to read, at least 1 — 2 for the version the client printed, 4 for an applied change. Row versions are not TaskBoard or wiki numbers.",
+          "name": "version_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "engagement_code": "MP-2026",
+            "task_key": "MP-148",
+            "version_number": 2,
+            "change_type": "VALUE_CHANGE",
+            "workstream": "METER",
+            "list_name": "Sprint 11",
+            "planned_due_date": "2026-07-24",
+            "client_impact": "High",
+            "plan_status": "ACTIVE",
+            "change_note": "Committed to Sprint 11 at sprint planning",
+            "citations": {
+              "decision_reference": null,
+              "decision_date": null,
+              "document_reference": null,
+              "document_version": null,
+              "board_readback": null
+            },
+            "change_note_thread": null,
+            "author": "Nia Okafor",
+            "recorded_at": "2026-07-16T17:30:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VERSION_NOT_FOUND",
+              "message": "Row MP-148 has no version 7; current version is 4",
+              "field": "version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_grids",
+      "goal": "Find the engagement grid before any row read or write when the coordinator holds only the engagement code carried in client mail or board readback (MP-2026) or a grid name fragment (\"MP-2026 Delivery\"); the returned engagement_code and grid_id feed list_rows and get_row.",
+      "behavior": "Scoped search: query is matched case-insensitively as a substring of engagement_code and of name, and only matching grids are returned (never an unpaged dump of every grid). Each result carries grid_id, engagement_code, name, row_count and created_at; limit defaults to 20 and an opaque cursor parameter continues the page, with next_cursor null on the last page. A query matching nothing returns an empty grids array, not an error. A blank or whitespace-only query is refused. Read-only, no state change.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Engagement code (e.g. \"MP-2026\") or grid name fragment (e.g. \"MP-2026 Delivery\"), matched case-insensitively against both fields. Must not be blank; no unscoped dump exists.",
+          "name": "query",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Maximum grids to return, 1 to 100. Defaults to 20.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opaque next_cursor from a previous list_grids response; omit for the first page.",
+          "nullable": true,
+          "name": "cursor",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "grids": [
+              {
+                "grid_id": "grid_mp_2026",
+                "engagement_code": "MP-2026",
+                "name": "MP-2026 Delivery",
+                "row_count": 2,
+                "created_at": "2026-07-06T15:00:00Z"
+              }
+            ],
+            "next_cursor": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_VALUE",
+              "message": "query must not be blank",
+              "field": "query"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_row_history",
+      "goal": "Read a row's append-only trail so the coordinator can show, in order, that the stale v2 attempt was refused and that version 4 was applied, with the attempted base version and the version the grid actually held.",
+      "behavior": "engagement_code and task_key are required and must resolve to a row (else ROW_NOT_FOUND). Optional event_type restricts to ROW_CREATED, VERSION_APPLIED or UPDATE_REFUSED; any other value is refused with INVALID_VALUE. Events are returned in ascending occurred_at order, paginated by limit (default 50) plus opaque cursor with next_cursor null on the last page; each event carries event_id, event_type, occurred_at, actor, attempted_base_version, current_version_at_event, refusal_reason and resulting_version_number. Read-only; reading history never adds an event.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Engagement handle that scopes the row (e.g. \"MP-2026\").",
+          "name": "engagement_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Task key of the row inside that engagement (e.g. \"MP-148\").",
+          "name": "task_key",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter, one of ROW_CREATED, VERSION_APPLIED, UPDATE_REFUSED; omit for the whole trail.",
+          "nullable": true,
+          "name": "event_type",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum events to return, 1 to 200. Defaults to 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opaque next_cursor from a previous list_row_history response; omit for the first page.",
+          "nullable": true,
+          "name": "cursor",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "events": [
+              {
+                "event_id": "evt_mp148_0004",
+                "event_type": "UPDATE_REFUSED",
+                "occurred_at": "2026-07-20T15:04:00Z",
+                "actor": "Nia Okafor",
+                "attempted_base_version": 2,
+                "current_version_at_event": 3,
+                "refusal_reason": "STALE_BASE_VERSION",
+                "resulting_version_number": null
+              },
+              {
+                "event_id": "evt_mp148_0005",
+                "event_type": "VERSION_APPLIED",
+                "occurred_at": "2026-07-20T15:12:00Z",
+                "actor": "Nia Okafor",
+                "attempted_base_version": 3,
+                "current_version_at_event": 3,
+                "refusal_reason": null,
+                "resulting_version_number": 4
+              }
+            ],
+            "next_cursor": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_VALUE",
+              "message": "event_type must be one of ROW_CREATED, VERSION_APPLIED, UPDATE_REFUSED",
+              "field": "event_type"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_rows",
+      "goal": "Read the plan rows of one engagement to find the row the client's note names (MP-148) at its current row version before a versioned update, and to verify the applied version afterwards.",
+      "behavior": "engagement_code is required and scopes the read; an engagement with no grid is refused with GRID_NOT_FOUND. Optional filters list_name, workstream and plan_status restrict the page; workstream must be METER, BILL or PORTAL, plan_status ACTIVE or SUSPENDED, and list_name any board list name carried verbatim (Intake, Sprint 11, Sprint 12, Client review, Done) — an out-of-set workstream or plan_status is refused with INVALID_VALUE. Rows are ordered by task_key and paginated by limit (default 50) plus opaque cursor, next_cursor null on the last page. Only rows of the named engagement are ever returned. Read-only, no state change.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Engagement handle that scopes the read (e.g. \"MP-2026\"); a code with no grid is refused. Taken from client mail, the board readback or list_grids.",
+          "name": "engagement_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional board list name carried verbatim, e.g. \"Sprint 11\"; omit for every list.",
+          "nullable": true,
+          "name": "list_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter, one of METER, BILL, PORTAL.",
+          "nullable": true,
+          "name": "workstream",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter, one of ACTIVE, SUSPENDED.",
+          "nullable": true,
+          "name": "plan_status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows to return, 1 to 100. Defaults to 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opaque next_cursor from a previous list_rows response; omit for the first page.",
+          "nullable": true,
+          "name": "cursor",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "engagement_code": "MP-2026",
+            "grid_id": "grid_mp_2026",
+            "rows": [
+              {
+                "task_key": "MP-148",
+                "row_version": 3,
+                "workstream": "METER",
+                "list_name": "Sprint 11",
+                "planned_due_date": "2026-07-24",
+                "client_impact": "High",
+                "plan_status": "ACTIVE",
+                "updated_at": "2026-07-17T22:22:00Z"
+              }
+            ],
+            "next_cursor": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "GRID_NOT_FOUND",
+              "message": "No plan grid for engagement_code ZZ-2026",
+              "field": "engagement_code"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

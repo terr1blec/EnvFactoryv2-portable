@@ -1,0 +1,489 @@
+{
+  "name": "CrewMail",
+  "description": "CrewMail is Kestrel Ridge Outdoor School's internal notice console for the communications coordinator. It mirrors StaffAtlas contact claims and RosterGrid roster versions, sends assignment, late-change, final-assignment, escalation and correction notices to exact staff references, and records provider delivery events, accept/decline responses with overtime acknowledgement, and notice closure.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "ContactAuthorization"
+    },
+    {
+      "name": "RosterPublicationCitation"
+    },
+    {
+      "name": "Notice"
+    },
+    {
+      "name": "DeliveryAttempt"
+    },
+    {
+      "name": "DeliveryEvent"
+    },
+    {
+      "name": "RecipientResponse"
+    }
+  ],
+  "tools": [
+    {
+      "name": "close_notice",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Notice to close, for example the late-change notice or the final assignment confirmation.",
+          "name": "notice_reference",
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "create_notice_draft",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "'ASSIGNMENT', 'LATE_CHANGE', 'FINAL_ASSIGNMENT', 'ESCALATION' or 'CORRECTION'.",
+          "enum": [
+            "ASSIGNMENT",
+            "LATE_CHANGE",
+            "FINAL_ASSIGNMENT",
+            "ESCALATION",
+            "CORRECTION"
+          ],
+          "name": "kind",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Opaque case identifier shared by notices about one roster line change.",
+          "name": "case_key",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact staff reference such as 'JR-231'; for ESCALATION the internal escalation reference 'DUTY-DESK'.",
+          "name": "recipient_staff_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Recorded roster version such as 'AD-2026-v4'.",
+          "name": "cited_version_id",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Line keys in the form 'effective_date|shift|role|site' from that citation.",
+          "items": {
+            "type": "string"
+          },
+          "name": "cited_lines",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Required for CORRECTION; the earlier sent notice it replaces.",
+          "nullable": true,
+          "name": "correction_of",
+          "required": false
+        }
+      ]
+    },
+    {
+      "name": "get_contact_authorization",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact opaque StaffAtlas reference such as 'JR-104' or 'JR-207'.",
+          "name": "staff_reference",
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "get_notice",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Notice reference returned by create_notice_draft.",
+          "name": "notice_reference",
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "get_roster_citation",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Roster version such as 'AD-2026-v4'.",
+          "name": "version_id",
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "list_citations_by_line",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Derived line key in the form 'effective_date|shift|role|site', for example '2026-10-16|NIGHT|HEALTH|Main Campus'.",
+          "name": "line_key",
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "list_notices_by_case",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Opaque case identifier shared by the notices about one roster line change.",
+          "name": "case_key",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Page size from 1 to 100; defaults to 20.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Zero-based index into the ordered list; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ]
+    },
+    {
+      "name": "list_notices_by_staff",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact opaque StaffAtlas reference such as 'JR-207'.",
+          "name": "staff_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Page size from 1 to 100; defaults to 20.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Zero-based index into the ordered list; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ]
+    },
+    {
+      "name": "record_contact_authorization",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact opaque StaffAtlas reference such as 'JR-207'.",
+          "name": "staff_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Display name exactly as claimed by StaffAtlas; informational only.",
+          "name": "display_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Delivery channel, 'SMS' or 'EMAIL'.",
+          "enum": [
+            "SMS",
+            "EMAIL"
+          ],
+          "name": "channel",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "E.164 number (+1XXXXXXXXXX) for SMS, RFC 5322 address for EMAIL.",
+          "name": "destination",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "'GRANTED' or 'WITHDRAWN'; only the current version with GRANTED enables a send.",
+          "enum": [
+            "GRANTED",
+            "WITHDRAWN"
+          ],
+          "name": "consent",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Claimed StaffAtlas status 'ACTIVE', 'LEAVE' or 'INACTIVE'; informational, never gates a send.",
+          "enum": [
+            "ACTIVE",
+            "LEAVE",
+            "INACTIVE"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local date (YYYY-MM-DD) the claimed status takes effect.",
+          "name": "status_effective_from",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Opaque StaffAtlas record version this claim was read from.",
+          "name": "source_record_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Instant the claim was read, ISO-8601 with offset.",
+          "name": "observed_at",
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "record_delivery_event",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Provider status 'QUEUED', 'SENT', 'DELIVERED', 'UNDELIVERED' or 'FAILED'.",
+          "enum": [
+            "QUEUED",
+            "SENT",
+            "DELIVERED",
+            "UNDELIVERED",
+            "FAILED"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Provider-reported instant, ISO-8601 with offset, not before the send.",
+          "name": "occurred_at",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "CrewMail attempt reference; use instead of or with the message id.",
+          "nullable": true,
+          "name": "attempt_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Provider message id from the attempt.",
+          "nullable": true,
+          "name": "provider_message_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional provider error code such as '30003' for a failed or undelivered status.",
+          "nullable": true,
+          "name": "error_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional provider event id; a repeat of it is a no-op.",
+          "nullable": true,
+          "name": "event_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "'STATUS_CALLBACK' or 'EVENT_WEBHOOK'; defaults from the attempt channel.",
+          "enum": [
+            "STATUS_CALLBACK",
+            "EVENT_WEBHOOK",
+            null
+          ],
+          "nullable": true,
+          "name": "source",
+          "required": false
+        }
+      ]
+    },
+    {
+      "name": "record_recipient_response",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Notice being answered.",
+          "name": "notice_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Attempt the reply came through, from send_notice.",
+          "name": "attempt_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "'ACCEPTED' or 'DECLINED'.",
+          "enum": [
+            "ACCEPTED",
+            "DECLINED"
+          ],
+          "name": "decision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Instant the reply arrived, ISO-8601 with offset, not before the send.",
+          "name": "responded_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Transcribed reply or inbound message reference.",
+          "name": "evidence_text",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "True only when the reply explicitly acknowledged OVERTIME.",
+          "name": "overtime_acknowledged",
+          "required": false
+        }
+      ]
+    },
+    {
+      "name": "record_roster_citation",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Roster version such as 'AD-2026-v4'; CrewMail never mints versions.",
+          "name": "version_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "'CANDIDATE', 'PUBLISHED', 'FINAL' or 'VACANCY' as read from the handoff.",
+          "enum": [
+            "CANDIDATE",
+            "PUBLISHED",
+            "FINAL",
+            "VACANCY"
+          ],
+          "name": "state",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Instant the version was published, ISO-8601 with offset.",
+          "name": "published_at",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Objects with effective_date, shift_code, role_code, site and optional line_key, starts_at, ends_at, staff_reference (omit or null for VACANT), proposed_replacement_reference, exception_reason, overtime_cost_usd.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "nullable": true
+            }
+          },
+          "name": "lines",
+          "required": true
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Optional ApprovalGate claim with decision_reference, decision, named_version_id, decided_at.",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "approval",
+          "required": false
+        }
+      ]
+    },
+    {
+      "name": "send_notice",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Notice reference from create_notice_draft.",
+          "name": "notice_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "'SMS' or 'EMAIL'; must match a current granted claim for the recipient.",
+          "enum": [
+            "SMS",
+            "EMAIL"
+          ],
+          "name": "channel",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Set true to send again after the only prior attempt terminally failed.",
+          "name": "retry",
+          "required": false
+        }
+      ]
+    },
+    {
+      "name": "void_notice",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The DRAFT notice to retire.",
+          "name": "notice_reference",
+          "required": true
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,820 @@
+{
+  "name": "StaffAtlas",
+  "description": "StaffAtlas is Kestrel Ridge Outdoor School's people-operations master-data desk. The coordinator resolves namesake staff by exact reference, reads effective-dated role, credential and leave status for the 12–23 October 2026 session, supplies consented contact routes for notices, and versions leave corrections, including corrections to leave already in effect.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "StaffRecord",
+      "role": "Authoritative identity and employment master for one person; the only source of staff_reference, display name and source employment status that every other StaffAtlas read keys on.",
+      "visibility": "direct",
+      "lifecycle": "Seeded from people-operations records before opening; read by find_staff_candidates and read_staff_record, and its record_version/updated_at advance when replace_leave_interval writes a leave version for that reference. Opening records include JR-104 (Jordan Reyes, FIELD), JR-207 (Jordan Reyes, HEALTH), SO-311 (Sam Okafor, HEALTH) and MR-118 (Marta Ruiz, FIELD, INACTIVE from 2026-09-30). No tool renames, merges or deletes a record.",
+      "fields": [
+        {
+          "name": "staff_reference",
+          "type": "string",
+          "description": "Immutable unique cross-system key, format two uppercase letters, a hyphen, and three digits (JR-104, JR-207, SO-311); the only identity other systems may cite."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Human display name; duplicates are expected ('Jordan Reyes' is held by both JR-104 and JR-207) and never used as a key."
+        },
+        {
+          "name": "given_name",
+          "type": "string",
+          "description": "Legal given name as recorded by people operations."
+        },
+        {
+          "name": "family_name",
+          "type": "string",
+          "description": "Legal family name as recorded by people operations."
+        },
+        {
+          "name": "preferred_name",
+          "type": "string",
+          "description": "Optional name used in notices; null when none is recorded."
+        },
+        {
+          "name": "job_title",
+          "type": "string",
+          "description": "Current job title shown to resolution callers, e.g. Health Aide or Field Instructor."
+        },
+        {
+          "name": "department",
+          "type": "string",
+          "description": "Owning department, e.g. Program."
+        },
+        {
+          "name": "site_code",
+          "type": "string",
+          "description": "Home site code; MAIN_CAMPUS is the only configured site."
+        },
+        {
+          "name": "site_name",
+          "type": "string",
+          "description": "Readable site name, Main Campus."
+        },
+        {
+          "name": "employment_status",
+          "type": "string",
+          "description": "Source employment status from the HR record: ACTIVE or INACTIVE. LEAVE is never stored here; it is derived per local date."
+        },
+        {
+          "name": "hire_date",
+          "type": "string",
+          "description": "Local hire date (America/Los_Angeles calendar date)."
+        },
+        {
+          "name": "termination_date",
+          "type": "string",
+          "description": "Local termination date or null; a date on or before an evaluated date makes derived status INACTIVE."
+        },
+        {
+          "name": "record_version",
+          "type": "integer",
+          "description": "Increments whenever a leave version is written for this reference; lets a reader see that the staff's owned evidence changed."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "UTC timestamp of the last change to this record or its owned leave evidence."
+        }
+      ]
+    },
+    {
+      "name": "RoleAssignment",
+      "role": "Effective-dated role a person holds at a site; supplies the role_code that makes a staff member eligible for roster lines, and whose absence blocks a namesake.",
+      "visibility": "direct",
+      "lifecycle": "Seeded per staff; read as active-on-date by read_staff_record and per local date by check_role_eligibility. An assignment contributes nothing outside its inclusive effective window. No tool creates or edits assignments.",
+      "fields": [
+        {
+          "name": "role_assignment_id",
+          "type": "string",
+          "description": "Identifier cited as the supporting assignment in eligibility segments, e.g. RA-207-HEALTH."
+        },
+        {
+          "name": "staff_reference",
+          "type": "string",
+          "description": "Owning staff reference."
+        },
+        {
+          "name": "role_code",
+          "type": "string",
+          "description": "Closed vocabulary: LEAD, FIELD, HEALTH, KITCHEN, MAINT."
+        },
+        {
+          "name": "site_code",
+          "type": "string",
+          "description": "Site the role is held at; MAIN_CAMPUS in all opening data."
+        },
+        {
+          "name": "effective_from",
+          "type": "string",
+          "description": "Inclusive local date the role starts."
+        },
+        {
+          "name": "effective_to",
+          "type": "string",
+          "description": "Inclusive local end date, or null for open-ended; never precedes effective_from."
+        }
+      ]
+    },
+    {
+      "name": "Credential",
+      "role": "Verified certification evidence with an inclusive expiry date, consumed per local date by eligibility checks according to the role's required credential types.",
+      "visibility": "direct",
+      "lifecycle": "Seeded per staff and returned with the staff record; check_role_eligibility tests verification_status and expires_on on every evaluated date and reports CREDENTIAL_MISSING, CREDENTIAL_EXPIRED or CREDENTIAL_REVOKED. Not writable by any tool.",
+      "fields": [
+        {
+          "name": "credential_id",
+          "type": "string",
+          "description": "Identifier cited in eligibility segments when a credential fails or when listing a staff's evidence."
+        },
+        {
+          "name": "staff_reference",
+          "type": "string",
+          "description": "Owning staff reference."
+        },
+        {
+          "name": "credential_type",
+          "type": "string",
+          "description": "WFR (Wilderness First Responder) or FOOD_HANDLER (Food Handler Card)."
+        },
+        {
+          "name": "credential_number",
+          "type": "string",
+          "description": "External certificate number, or null when none was recorded."
+        },
+        {
+          "name": "issued_on",
+          "type": "string",
+          "description": "Local issue date."
+        },
+        {
+          "name": "expires_on",
+          "type": "string",
+          "description": "Inclusive local expiry date; the credential stays valid through the end of that local date and fails from the next date."
+        },
+        {
+          "name": "verification_status",
+          "type": "string",
+          "description": "VERIFIED, EXPIRED, REVOKED or PENDING; only VERIFIED with a future-or-equal expiry satisfies a role requirement."
+        },
+        {
+          "name": "verified_at",
+          "type": "string",
+          "description": "UTC timestamp of the last verification."
+        },
+        {
+          "name": "evidence_reference",
+          "type": "string",
+          "description": "Reference to the certificate evidence held by people operations."
+        }
+      ]
+    },
+    {
+      "name": "LeaveInterval",
+      "role": "Versioned leave evidence that makes derived status LEAVE on the local dates it covers, and the record corrected or withdrawn by replace_leave_interval.",
+      "visibility": "direct",
+      "lifecycle": "Each version is its own record. replace_leave_interval marks the current APPROVED version SUPERSEDED and writes a successor with version+1, a new leave_id and supersedes_leave_id naming the prior version. The successor is APPROVED for a date replacement or CANCELLED for a withdrawal; only a current APPROVED version contributes to derived status and eligibility. A current APPROVED interval remains correctable whether its starts_on is in the future or already on or before the current local date, so crossing midnight does not close the correction or withdrawal path. SUPERSEDED and CANCELLED versions remain readable and never count. Opening chain for JR-207: TO-88017 v1 (14-18 October 2026, SUPERSEDED, recorded 2026-09-28T17:12:00Z) then TO-88231 v2 (14-23 October 2026, APPROVED, recorded 2026-10-05T14:40:00Z, reason EFFECTIVE_DATE_ERROR).",
+      "fields": [
+        {
+          "name": "leave_id",
+          "type": "string",
+          "description": "Identifier of this version, e.g. TO-88231; a correction writes a new id and names the old one in supersedes_leave_id."
+        },
+        {
+          "name": "staff_reference",
+          "type": "string",
+          "description": "Owning staff reference; immutable, a leave can never be reattributed to another reference."
+        },
+        {
+          "name": "leave_type",
+          "type": "string",
+          "description": "UNPAID_LEAVE, MEDICAL_LEAVE or TRAINING_LEAVE."
+        },
+        {
+          "name": "starts_on",
+          "type": "string",
+          "description": "Inclusive local start date; leave applies from 00:00 local on this date."
+        },
+        {
+          "name": "ends_on",
+          "type": "string",
+          "description": "Inclusive local end date; leave applies to the end of this local date and status returns to ACTIVE the next date."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "APPROVED, PENDING, CANCELLED or SUPERSEDED; only a current APPROVED version affects derived status."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Version number within the supersession chain, starting at 1 and incremented by each correction; callers must cite it as expected_version."
+        },
+        {
+          "name": "supersedes_leave_id",
+          "type": "string",
+          "description": "leave_id of the version this record replaced, or null for the first version."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "Correction reason retained from replace_leave_interval: EFFECTIVE_DATE_ERROR, EMPLOYEE_MISMATCH or OTHER; null on seeded first versions."
+        },
+        {
+          "name": "evidence_reference",
+          "type": "string",
+          "description": "Evidence cited for the interval or its correction."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "UTC timestamp the version was recorded; replacements use the clock time of the correction."
+        }
+      ]
+    },
+    {
+      "name": "ContactRoute",
+      "role": "Purpose-scoped consented delivery channel so CrewMail never sends to a namesake, a withdrawn consent or a lapsed channel.",
+      "visibility": "direct",
+      "lifecycle": "Seeded per staff and notice purpose and read by read_contact_route at an as-of timestamp. Deliverability is computed at read time from consent, consent dating, validity and route status. No tool writes, expires or transfers routes, and derived leave status does not suppress a route.",
+      "fields": [
+        {
+          "name": "route_id",
+          "type": "string",
+          "description": "Identifier returned with a deliverable route and cited as a blocking route when none is deliverable."
+        },
+        {
+          "name": "staff_reference",
+          "type": "string",
+          "description": "Owning staff reference; a route is never shared with a namesake."
+        },
+        {
+          "name": "channel_type",
+          "type": "string",
+          "description": "EMAIL or SMS."
+        },
+        {
+          "name": "destination",
+          "type": "string",
+          "description": "Email address or E.164-style phone number; personal data returned only to the signed-in operator on a deliverable read."
+        },
+        {
+          "name": "notice_purpose",
+          "type": "string",
+          "description": "ASSIGNMENT_NOTICE or LATE_CHANGE_NOTICE; consent for one purpose never authorizes the other."
+        },
+        {
+          "name": "consent_status",
+          "type": "string",
+          "description": "GRANTED or WITHDRAWN."
+        },
+        {
+          "name": "consent_effective_from",
+          "type": "string",
+          "description": "Local date consent takes effect; a route is not deliverable before it."
+        },
+        {
+          "name": "valid_through",
+          "type": "string",
+          "description": "Inclusive local date the channel may be used; after it the route is stale."
+        },
+        {
+          "name": "verified_at",
+          "type": "string",
+          "description": "UTC timestamp the channel was last verified."
+        },
+        {
+          "name": "route_status",
+          "type": "string",
+          "description": "CURRENT or STALE; only CURRENT routes can be deliverable."
+        }
+      ]
+    },
+    {
+      "name": "RoleRequirement",
+      "role": "Static policy table naming the credentials a role needs at a site, consumed by check_role_eligibility to decide credential reason codes and the required_credential_types readback.",
+      "visibility": "internal",
+      "lifecycle": "Fixed configuration shipped with the environment: LEAD, FIELD and HEALTH require WFR, KITCHEN requires FOOD_HANDLER, MAINT requires none, all scoped to MAIN_CAMPUS. Never written at runtime.",
+      "fields": [
+        {
+          "name": "role_code",
+          "type": "string",
+          "description": "LEAD, FIELD, HEALTH, KITCHEN or MAINT."
+        },
+        {
+          "name": "required_credential_types",
+          "type": "array",
+          "description": "Credential types that must each be VERIFIED and unexpired on a date for the role to be eligible; empty for MAINT."
+        },
+        {
+          "name": "site_scope",
+          "type": "string",
+          "description": "Site the requirement applies to, MAIN_CAMPUS."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "check_role_eligibility",
+      "goal": "Evaluate one exact staff reference's eligibility for a role and site over up to 31 local dates, exposing leave blockers, missing roles and credential failures for roster decisions.",
+      "behavior": "Requires staff_reference, role_code, site_code, start_date and end_date. role_code must be LEAD, FIELD, HEALTH, KITCHEN or MAINT; site_code must be MAIN_CAMPUS; start_date must be on or before end_date and the inclusive range must not exceed 31 days. Returns overall_eligible true only when every date is eligible, required_credential_types from RoleRequirement, and contiguous local-date segments with from, to, derived_status, eligible, reason_codes, the supporting role_assignment_id, the blocking leave_id/leave_version when applicable, credential_ids considered, and blocking_credential_ids when a credential fails. Reason codes are ROLE_NOT_HELD (no active assignment for the role at any site), SITE_NOT_ASSIGNED (the role exists at another site but not the requested site), STATUS_LEAVE, STATUS_INACTIVE, CREDENTIAL_MISSING, CREDENTIAL_EXPIRED and CREDENTIAL_REVOKED. JR-104 plus HEALTH returns ROLE_NOT_HELD every date even though its WFR is valid; JR-207 plus HEALTH is eligible 12-13 October 2026 and STATUS_LEAVE from 14 through 23 October 2026; SO-311 plus HEALTH is eligible 16-17 October 2026. Refuses unknown staff STAFF_NOT_FOUND, display-name input EXACT_STAFF_REFERENCE_REQUIRED, invalid role INVALID_ROLE_CODE, invalid site INVALID_SITE, inverted dates INVALID_DATE_RANGE, and a range over 31 days DATE_RANGE_TOO_LONG.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact reference returned by find_staff_candidates.",
+          "name": "staff_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "LEAD, FIELD, HEALTH, KITCHEN or MAINT.",
+          "enum": [
+            "LEAD",
+            "FIELD",
+            "HEALTH",
+            "KITCHEN",
+            "MAINT"
+          ],
+          "name": "role_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "MAIN_CAMPUS.",
+          "enum": [
+            "MAIN_CAMPUS"
+          ],
+          "name": "site_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inclusive local date YYYY-MM-DD.",
+          "name": "start_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inclusive local date YYYY-MM-DD, on or after start_date, at most 31 days later.",
+          "name": "end_date",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "staff_reference": "JR-207",
+            "role_code": "HEALTH",
+            "site_code": "MAIN_CAMPUS",
+            "start_date": "2026-10-12",
+            "end_date": "2026-10-23",
+            "required_credential_types": [
+              "WFR"
+            ],
+            "overall_eligible": false,
+            "segments": [
+              {
+                "from": "2026-10-12",
+                "to": "2026-10-13",
+                "derived_status": "ACTIVE",
+                "eligible": true,
+                "reason_codes": [],
+                "role_assignment_id": "RA-207-HEALTH",
+                "leave_id": null,
+                "leave_version": null,
+                "credential_ids": [
+                  "CR-207-WFR"
+                ],
+                "blocking_credential_ids": []
+              },
+              {
+                "from": "2026-10-14",
+                "to": "2026-10-23",
+                "derived_status": "LEAVE",
+                "eligible": false,
+                "reason_codes": [
+                  "STATUS_LEAVE"
+                ],
+                "role_assignment_id": "RA-207-HEALTH",
+                "leave_id": "TO-88231",
+                "leave_version": 2,
+                "credential_ids": [
+                  "CR-207-WFR"
+                ],
+                "blocking_credential_ids": []
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "INVALID_DATE_RANGE",
+              "message": "start_date must be on or before end_date.",
+              "field": "end_date"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "find_staff_candidates",
+      "goal": "Resolve a display name to exact staff references before any exact-reference read, keeping the two 'Jordan Reyes' records distinct rather than merging or guessing.",
+      "behavior": "Requires display_name of at least 3 nonblank characters; matching is exact after trimming and case-folding. Optional site_code narrows to MAIN_CAMPUS; an unknown site refuses UNKNOWN_SITE. Returns up to 20 candidates ordered by staff_reference, each with staff_reference, display_name, job_title, role_codes active on the current local date, site_code, and derived_status on the current local date. Sets ambiguous true when match_count exceeds 1; a zero-match query returns candidates [] and ambiguous false. Never returns contact destinations. Blank or short display_name refuses QUERY_TOO_BROAD; more than 20 matches refuses TOO_MANY_CANDIDATES. No substring, fuzzy, alias or display-name selection.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Full display name exactly as recorded, trimmed and case-insensitive (for example 'Jordan Reyes'); at least 3 characters.",
+          "name": "display_name",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional site code to narrow the search; MAIN_CAMPUS only.",
+          "nullable": true,
+          "name": "site_code",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "query": {
+              "display_name": "Jordan Reyes",
+              "site_code": "MAIN_CAMPUS"
+            },
+            "candidates": [
+              {
+                "staff_reference": "JR-104",
+                "display_name": "Jordan Reyes",
+                "job_title": "Field Instructor",
+                "role_codes": [
+                  "FIELD"
+                ],
+                "site_code": "MAIN_CAMPUS",
+                "derived_status": "ACTIVE"
+              },
+              {
+                "staff_reference": "JR-207",
+                "display_name": "Jordan Reyes",
+                "job_title": "Health Aide",
+                "role_codes": [
+                  "HEALTH"
+                ],
+                "site_code": "MAIN_CAMPUS",
+                "derived_status": "ACTIVE"
+              }
+            ],
+            "match_count": 2,
+            "ambiguous": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "QUERY_TOO_BROAD",
+              "message": "display_name must contain at least 3 characters.",
+              "field": "display_name"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_contact_route",
+      "goal": "Return the one consented delivery route for an exact staff reference and notice purpose at a timestamp, so CrewMail never sends to a namesake, a stale channel or a withdrawn consent.",
+      "behavior": "Requires exact staff_reference and notice_purpose (ASSIGNMENT_NOTICE or LATE_CHANGE_NOTICE). Optional as_of is an ISO 8601 timestamp with offset and defaults to current_time. Evaluates the route at the local America/Los_Angeles date of as_of. A route is deliverable only when the staff matches, the purpose matches, consent_status is GRANTED, consent_effective_from is on or before that local date, valid_through is on or after that local date, route_status is CURRENT, and exactly one such route exists. Returns deliverable true with the route, or deliverable false with reason_code NO_CONSENTED_ROUTE, CONSENT_WITHDRAWN, STALE_CHANNEL or ROUTE_CONFLICT and route null. Leave status never suppresses a route. No fallback to another channel, another purpose or a namesake. Unknown staff refuses STAFF_NOT_FOUND; an invalid purpose refuses INVALID_NOTICE_PURPOSE; a malformed as_of refuses INVALID_TIMESTAMP.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact reference returned by find_staff_candidates.",
+          "name": "staff_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ASSIGNMENT_NOTICE or LATE_CHANGE_NOTICE; consent for one purpose never authorizes the other.",
+          "enum": [
+            "ASSIGNMENT_NOTICE",
+            "LATE_CHANGE_NOTICE"
+          ],
+          "name": "notice_purpose",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional ISO-8601 instant with offset, e.g. 2026-10-05T16:00:00Z; defaults to the current state time (09:00 local on 5 October 2026 at opening).",
+          "format": "date-time",
+          "nullable": true,
+          "name": "as_of",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success_deliverable",
+          "return": {
+            "staff_reference": "JR-207",
+            "notice_purpose": "LATE_CHANGE_NOTICE",
+            "as_of": "2026-10-05T16:00:00Z",
+            "deliverable": true,
+            "route": {
+              "route_id": "CRT-207-LATE",
+              "channel_type": "EMAIL",
+              "destination": "j.reyes207@kestrelridge.example",
+              "consent_status": "GRANTED",
+              "consent_effective_from": "2026-09-01",
+              "valid_through": "2026-12-31",
+              "verified_at": "2026-09-15T15:30:00Z",
+              "route_status": "CURRENT"
+            }
+          }
+        },
+        {
+          "label": "success_no_route",
+          "return": {
+            "staff_reference": "JR-207",
+            "notice_purpose": "ASSIGNMENT_NOTICE",
+            "as_of": "2026-10-05T16:00:00Z",
+            "deliverable": false,
+            "reason_code": "NO_CONSENTED_ROUTE",
+            "route": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "INVALID_NOTICE_PURPOSE",
+              "message": "notice_purpose must be ASSIGNMENT_NOTICE or LATE_CHANGE_NOTICE.",
+              "field": "notice_purpose"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_staff_record",
+      "goal": "Read one exact staff reference's identity, effective-dated role status, credentials and leave-version evidence so namesakes and late corrections resolve without using a display name.",
+      "behavior": "Requires staff_reference matching two uppercase letters, a hyphen and three digits. Optional as_of local date defaults to the current local date (opening 2026-10-05). Returns identity fields, source employment_status, derived_status on as_of, hire_date, termination_date, record_version, updated_at, role_assignments active on as_of, all credentials with verification fields, and leave_intervals whose [starts_on, ends_on] overlaps the 30-day window beginning at as_of, including SUPERSEDED and CANCELLED versions so correction evidence remains visible. Derivation: INACTIVE if employment_status is INACTIVE or termination_date is on or before as_of; else LEAVE if a current APPROVED leave interval covers as_of; else ACTIVE. A display-name input refuses EXACT_STAFF_REFERENCE_REQUIRED; any other malformed reference refuses INVALID_STAFF_REFERENCE; an unknown exact reference refuses STAFF_NOT_FOUND; an invalid as_of refuses INVALID_DATE.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact reference returned by find_staff_candidates (JR-104, JR-207, ...).",
+          "name": "staff_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional local America/Los_Angeles date YYYY-MM-DD; defaults to the current local date (2026-10-05 at opening).",
+          "nullable": true,
+          "name": "as_of",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "staff_reference": "JR-207",
+            "display_name": "Jordan Reyes",
+            "given_name": "Jordan",
+            "family_name": "Reyes",
+            "preferred_name": null,
+            "job_title": "Health Aide",
+            "department": "Program",
+            "site_code": "MAIN_CAMPUS",
+            "site_name": "Main Campus",
+            "employment_status": "ACTIVE",
+            "derived_status": "LEAVE",
+            "hire_date": "2024-06-03",
+            "termination_date": null,
+            "as_of": "2026-10-14",
+            "record_version": 2,
+            "updated_at": "2026-10-05T14:40:00Z",
+            "role_assignments": [
+              {
+                "role_assignment_id": "RA-207-HEALTH",
+                "role_code": "HEALTH",
+                "site_code": "MAIN_CAMPUS",
+                "effective_from": "2025-01-01",
+                "effective_to": null
+              }
+            ],
+            "credentials": [
+              {
+                "credential_id": "CR-207-WFR",
+                "credential_type": "WFR",
+                "credential_number": "WFR-88231",
+                "issued_on": "2025-11-01",
+                "expires_on": "2026-10-31",
+                "verification_status": "VERIFIED",
+                "verified_at": "2026-09-20T17:00:00Z",
+                "evidence_reference": "HR-CERT-207-WFR"
+              }
+            ],
+            "leave_intervals": [
+              {
+                "leave_id": "TO-88017",
+                "leave_type": "UNPAID_LEAVE",
+                "starts_on": "2026-10-14",
+                "ends_on": "2026-10-18",
+                "status": "SUPERSEDED",
+                "version": 1,
+                "supersedes_leave_id": null,
+                "reason_code": null,
+                "evidence_reference": "HR-TO-88017",
+                "recorded_at": "2026-09-28T17:12:00Z"
+              },
+              {
+                "leave_id": "TO-88231",
+                "leave_type": "UNPAID_LEAVE",
+                "starts_on": "2026-10-14",
+                "ends_on": "2026-10-23",
+                "status": "APPROVED",
+                "version": 2,
+                "supersedes_leave_id": "TO-88017",
+                "reason_code": "EFFECTIVE_DATE_ERROR",
+                "evidence_reference": "HR-TO-88231",
+                "recorded_at": "2026-10-05T14:40:00Z"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "STAFF_NOT_FOUND",
+              "message": "No staff record exists for the supplied staff reference.",
+              "field": "staff_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "replace_leave_interval",
+      "goal": "Correct or withdraw the current APPROVED leave version for an exact staff reference, including leave already in effect, while preserving every prior version as readable evidence.",
+      "behavior": "Requires exact staff_reference, leave_id, expected_version, reason_code (EFFECTIVE_DATE_ERROR, EMPLOYEE_MISMATCH or OTHER), evidence_reference and cancellation_requested. When cancellation_requested is false, replacement_starts_on and replacement_ends_on are required; when true they must be omitted. The referenced leave must belong to the staff reference, expected_version must equal its current version, and the current version must be APPROVED. A current APPROVED interval remains correctable whether starts_on is future, today, or already past; crossing midnight does not block correction or withdrawal. On replacement, the old version becomes SUPERSEDED and a new APPROVED version with version+1, a new leave_id, supersedes_leave_id=old leave_id, the same staff_reference and leave_type, the caller's replacement dates, reason_code, evidence_reference and recorded_at=current_time is written. On cancellation, the old version becomes SUPERSEDED and a new CANCELLED version is written with the old interval's starts_on/ends_on, version+1, a new leave_id, supersedes_leave_id=old leave_id, reason_code, evidence_reference and recorded_at=current_time. StaffRecord.record_version and updated_at advance. Derived status and eligibility are recomputed from the successor: only a current APPROVED version contributes, and a CANCELLED successor contributes nothing. All validation happens before mutation. Refuses unknown staff STAFF_NOT_FOUND; leave not owned by that reference LEAVE_NOT_FOUND_FOR_STAFF; a current version that is not APPROVED LEAVE_NOT_CURRENT; a stale expected_version VERSION_CONFLICT; replacement dates before hire_date, after termination_date, inverted or otherwise invalid INVALID_DATE_RANGE; overlap with another current APPROVED leave LEAVE_OVERLAP; missing or blank evidence EVIDENCE_REQUIRED; invalid reason_code INVALID_REASON_CODE; identical replacement dates NO_CHANGE; and inconsistent cancellation_requested dates INVALID_REQUEST. A refusal leaves all versions and staff state unchanged. No notice is sent.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact reference that owns the leave.",
+          "name": "staff_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Current APPROVED leave version id from read_staff_record.",
+          "name": "leave_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version last read; a stale value is refused.",
+          "name": "expected_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "EFFECTIVE_DATE_ERROR, EMPLOYEE_MISMATCH or OTHER.",
+          "enum": [
+            "EFFECTIVE_DATE_ERROR",
+            "EMPLOYEE_MISMATCH",
+            "OTHER"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Nonblank evidence reference for the correction.",
+          "name": "evidence_reference",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "True withdraws the interval by writing a CANCELLED successor and requires the replacement dates to be omitted; false writes an APPROVED replacement and requires both replacement dates.",
+          "name": "cancellation_requested",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement inclusive start date YYYY-MM-DD.",
+          "nullable": true,
+          "name": "replacement_starts_on",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement inclusive end date YYYY-MM-DD.",
+          "nullable": true,
+          "name": "replacement_ends_on",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success_in_effect_replacement",
+          "return": {
+            "staff_reference": "JR-207",
+            "previous_leave": {
+              "leave_id": "TO-88231",
+              "version": 2,
+              "status": "SUPERSEDED",
+              "starts_on": "2026-10-14",
+              "ends_on": "2026-10-23"
+            },
+            "leave_interval": {
+              "leave_id": "TO-88302",
+              "staff_reference": "JR-207",
+              "leave_type": "UNPAID_LEAVE",
+              "starts_on": "2026-10-14",
+              "ends_on": "2026-10-20",
+              "status": "APPROVED",
+              "version": 3,
+              "supersedes_leave_id": "TO-88231",
+              "reason_code": "EFFECTIVE_DATE_ERROR",
+              "evidence_reference": "HR-TO-88302",
+              "recorded_at": "2026-10-16T18:05:00Z"
+            },
+            "staff_record_version": 3,
+            "derived_status_on_recorded_local_date": "LEAVE"
+          }
+        },
+        {
+          "label": "success_cancellation",
+          "return": {
+            "staff_reference": "JR-207",
+            "previous_leave": {
+              "leave_id": "TO-88231",
+              "version": 2,
+              "status": "SUPERSEDED",
+              "starts_on": "2026-10-14",
+              "ends_on": "2026-10-23"
+            },
+            "leave_interval": {
+              "leave_id": "TO-88232",
+              "staff_reference": "JR-207",
+              "leave_type": "UNPAID_LEAVE",
+              "starts_on": "2026-10-14",
+              "ends_on": "2026-10-23",
+              "status": "CANCELLED",
+              "version": 3,
+              "supersedes_leave_id": "TO-88231",
+              "reason_code": "OTHER",
+              "evidence_reference": "HR-TO-88232",
+              "recorded_at": "2026-10-05T16:00:00Z"
+            },
+            "staff_record_version": 3,
+            "derived_status_on_recorded_local_date": "ACTIVE"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "VERSION_CONFLICT",
+              "message": "expected_version does not match the current leave version.",
+              "field": "expected_version"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

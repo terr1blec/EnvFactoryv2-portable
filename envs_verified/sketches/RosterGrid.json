@@ -1,0 +1,1513 @@
+{
+  "name": "RosterGrid",
+  "description": "RosterGrid is the program scheduler's versioned duty-roster workspace for Kestrel Ridge Outdoor School. It builds numbered roster versions from exact StaffAtlas citations, records vacancies and overtime exceptions, mirrors CrewMail receipts and ApprovalGate decisions, and publishes the Autumn Discovery Session final roster.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Roster",
+      "role": "Aggregate record for the Autumn Discovery Session duty roster; owns the coverage window, publication deadline, and pointers to the current draft, latest published version, and final version.",
+      "visibility": "direct",
+      "lifecycle": "Seeded as AD-2026 for 12-23 October 2026. get_roster reads it; create_roster_version advances current_draft_version_label and version_counter; publish_roster_version advances latest_published_version_label; finalize_roster_version or finalize_vacancy_version sets final_version_label.",
+      "fields": [
+        {
+          "name": "roster_id",
+          "type": "string",
+          "description": "Roster identity; fixed as AD-2026 for this session."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Human title: Autumn Discovery Session duty roster."
+        },
+        {
+          "name": "site",
+          "type": "object",
+          "description": "Site descriptor with code MAIN, name Main Campus, locality Bend, Oregon, USA."
+        },
+        {
+          "name": "time_zone",
+          "type": "string",
+          "description": "IANA zone America/Los_Angeles; all duty dates are local dates in this zone."
+        },
+        {
+          "name": "coverage_start",
+          "type": "string",
+          "description": "First local duty date, 2026-10-12."
+        },
+        {
+          "name": "coverage_end",
+          "type": "string",
+          "description": "Last local duty date, 2026-10-23."
+        },
+        {
+          "name": "final_publish_deadline",
+          "type": "string",
+          "description": "Final publication deadline, 2026-10-12T07:00:00-07:00 (2026-10-12T14:00:00Z)."
+        },
+        {
+          "name": "current_draft_version_label",
+          "type": "string",
+          "description": "Label of the editable draft, or null when none is open; AD-2026-v3 at opening."
+        },
+        {
+          "name": "latest_published_version_label",
+          "type": "string",
+          "description": "Most recently published immutable version, or null before the first publication."
+        },
+        {
+          "name": "final_version_label",
+          "type": "string",
+          "description": "Final published version, or null while the roster is not final."
+        },
+        {
+          "name": "version_counter",
+          "type": "integer",
+          "description": "Highest version number allocated; starts at 3 and increments once per create_roster_version call."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Money unit for exception cost estimates; USD."
+        }
+      ]
+    },
+    {
+      "name": "RosterVersion",
+      "role": "Numbered snapshot of the duty roster and the carrier of lines, exceptions, submission state, and approval standing; the citable artifact for StaffAtlas references, CrewMail notices, and ApprovalGate decisions.",
+      "visibility": "direct",
+      "lifecycle": "AD-2026-v3 is the opening DRAFT. create_roster_version copies it into a new numbered DRAFT and marks the old draft SUPERSEDED. publish_roster_version freezes a DRAFT as PUBLISHED and supersedes the previous published version. submit_roster_version moves the latest PUBLISHED version to SUBMITTED. finalize_roster_version moves an approved SUBMITTED version to FINAL; finalize_vacancy_version moves a vacancy path version to FINAL. PUBLISHED, SUBMITTED, and FINAL versions are never edited.",
+      "fields": [
+        {
+          "name": "roster_id",
+          "type": "string",
+          "description": "Parent roster identity, AD-2026."
+        },
+        {
+          "name": "version_label",
+          "type": "string",
+          "description": "Label in the form AD-2026-vN; ordering is by the integer N, never reused."
+        },
+        {
+          "name": "version_no",
+          "type": "integer",
+          "description": "Integer suffix of version_label; monotonic within the roster."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "One of DRAFT, PUBLISHED, SUBMITTED, FINAL, SUPERSEDED."
+        },
+        {
+          "name": "parent_version_label",
+          "type": "string",
+          "description": "Version copied to create this one, or null for the opening v3."
+        },
+        {
+          "name": "superseded_by_version_label",
+          "type": "string",
+          "description": "Later version that replaced this one, or null while current."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Instant the version label was allocated; RFC 3339 UTC."
+        },
+        {
+          "name": "published_at",
+          "type": "string",
+          "description": "Instant the version was frozen as PUBLISHED, or null."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "Instant the version was submitted to ApprovalGate, or null."
+        },
+        {
+          "name": "finalized_at",
+          "type": "string",
+          "description": "Instant the version became FINAL, or null."
+        },
+        {
+          "name": "change_summary",
+          "type": "string",
+          "description": "Caller-supplied summary of what changed from the parent; read in version history."
+        },
+        {
+          "name": "approval_submission_ref",
+          "type": "string",
+          "description": "RosterGrid-generated submission reference returned by submit_roster_version, or null."
+        },
+        {
+          "name": "submission_reason",
+          "type": "string",
+          "description": "Approval reason supplied with the submission; OVERTIME for this workflow, or null."
+        }
+      ]
+    },
+    {
+      "name": "RosterLine",
+      "role": "One duty position on one shift; holds the exact staff reference or the vacancy proposal that determines whether the line can be published or must remain open.",
+      "visibility": "direct",
+      "lifecycle": "Seeded in AD-2026-v3. The opening draft includes NIGHT HEALTH lines on 12, 13, 14, and 16 October 2026 with name_hint Jordan Reyes, staff_ref null, assignment_state ASSIGNED, and no citation, plus representative LEAD/FIELD/KITCHEN/MAINT lines already carrying exact legacy staff_ref values. Draft lines are edited by bind_line_staff or vacate_line; create_roster_version copies them forward; published and later versions are read-only. Re-binding a line in a later draft appends a new citation and records the previous citation on the line.",
+      "fields": [
+        {
+          "name": "line_id",
+          "type": "string",
+          "description": "Stable line identity within the roster. Core opening health lines are LN-20261012-NIGHT-HEALTH, LN-20261013-NIGHT-HEALTH, LN-20261014-NIGHT-HEALTH, and LN-20261016-NIGHT-HEALTH; all ids are returned by get_roster_version."
+        },
+        {
+          "name": "line_no",
+          "type": "integer",
+          "description": "Display order within the version."
+        },
+        {
+          "name": "duty_date",
+          "type": "string",
+          "description": "Local start date of the shift, YYYY-MM-DD in America/Los_Angeles; coverage of a NIGHT shift runs into the next local date."
+        },
+        {
+          "name": "role_code",
+          "type": "string",
+          "description": "One of LEAD, FIELD, HEALTH, KITCHEN, MAINT."
+        },
+        {
+          "name": "shift_code",
+          "type": "string",
+          "description": "One of AM (07:00-15:00), PM (15:00-23:00), NIGHT (23:00 duty_date to 07:00 duty_date+1), all local."
+        },
+        {
+          "name": "site_code",
+          "type": "string",
+          "description": "Site code, MAIN for this roster."
+        },
+        {
+          "name": "staff_ref",
+          "type": "string",
+          "description": "Exact StaffAtlas reference such as JR-104, JR-207, or SO-318 (the local fixture reference for Sam Okafor); null on a VACANT line or on an unresolved ASSIGNED name-only line."
+        },
+        {
+          "name": "name_hint",
+          "type": "string",
+          "description": "Legacy display name, such as Jordan Reyes; never authoritative and never satisfies the exact-reference rule."
+        },
+        {
+          "name": "assignment_state",
+          "type": "string",
+          "description": "ASSIGNED or VACANT. ASSIGNED with staff_ref null is an unresolved name-only line and blocks publication."
+        },
+        {
+          "name": "vacancy_reason",
+          "type": "string",
+          "description": "Required business reason when vacate_line is used, e.g. StaffAtlas LEAVE effective 2026-10-14; null on assigned lines."
+        },
+        {
+          "name": "proposed_staff_ref",
+          "type": "string",
+          "description": "Exact StaffAtlas reference proposed to fill a vacancy, or null; when set, bind_line_staff may fill the line only with this reference."
+        },
+        {
+          "name": "exception_id",
+          "type": "string",
+          "description": "OVERTIME exception linked to this vacant/proposed line, or null."
+        },
+        {
+          "name": "citation_id",
+          "type": "string",
+          "description": "Active StaffCitation authorising the current staff_ref binding, or null for legacy or name-only lines."
+        },
+        {
+          "name": "previous_citation_id",
+          "type": "string",
+          "description": "Citation replaced by the latest re-binding in the same draft, or null; supports correction of a mistaken staff reference."
+        },
+        {
+          "name": "coverage_start",
+          "type": "string",
+          "description": "Derived local start instant of the shift, e.g. 2026-10-16T23:00:00-07:00."
+        },
+        {
+          "name": "coverage_end",
+          "type": "string",
+          "description": "Derived local end instant of the shift, e.g. 2026-10-17T07:00:00-07:00."
+        }
+      ]
+    },
+    {
+      "name": "StaffCitation",
+      "role": "Immutable record of what StaffAtlas reported for one exact staff reference; supplies the authoritative role eligibility and effective-dated status used to bind or vacate a line.",
+      "visibility": "indirect",
+      "lifecycle": "Created by record_staff_citation from a StaffAtlas read and never mutated. Referenced by RosterLine.citation_id, RosterException.basis_citation_refs, and ApprovalMirror.checked_citation_refs; get_roster_version returns all citations for the roster so every stored read remains available.",
+      "fields": [
+        {
+          "name": "citation_id",
+          "type": "string",
+          "description": "RosterGrid citation identity returned by record_staff_citation."
+        },
+        {
+          "name": "roster_id",
+          "type": "string",
+          "description": "Roster the citation belongs to, AD-2026."
+        },
+        {
+          "name": "staff_ref",
+          "type": "string",
+          "description": "Exact StaffAtlas reference in two-uppercase-letter plus three-digit form, e.g. JR-207 or SO-318 (the local fixture reference for Sam Okafor)."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Display name as read from StaffAtlas; is not an identity and may duplicate Jordan Reyes."
+        },
+        {
+          "name": "role_eligibility",
+          "type": "object",
+          "description": "Map of every shared role code LEAD, FIELD, HEALTH, KITCHEN, MAINT to boolean eligibility; HEALTH false for JR-104."
+        },
+        {
+          "name": "status_claim",
+          "type": "object",
+          "description": "Effective-dated StaffAtlas status: status ACTIVE/LEAVE/INACTIVE, effective_from local date, effective_to local date or null."
+        },
+        {
+          "name": "source_system",
+          "type": "string",
+          "description": "Always StaffAtlas."
+        },
+        {
+          "name": "source_record_version",
+          "type": "string",
+          "description": "StaffAtlas record version or read identifier supplied by the caller; retained for source traceability."
+        },
+        {
+          "name": "read_at",
+          "type": "string",
+          "description": "Instant RosterGrid recorded the citation; derived from current_time."
+        }
+      ]
+    },
+    {
+      "name": "RosterException",
+      "role": "Version-linked OVERTIME case created when a line is vacated with a proposed replacement; carries the proposed staff reference, cost estimate, citations, approval standing, and exception status.",
+      "visibility": "indirect",
+      "lifecycle": "Created OPEN by vacate_line. bind_line_staff changes it to READY when the proposed replacement is assigned with accepted correspondence. submit_roster_version requires READY; record_approval sets APPROVED or REFUSED; finalize_vacancy_version sets WITHDRAWN. create_roster_version copies it to the new version with a new exception_id, carried_from_exception_id, status OPEN, and no approval_ref, so approval and acceptance evidence stay scoped to the prior version and must be renewed where required.",
+      "fields": [
+        {
+          "name": "exception_id",
+          "type": "string",
+          "description": "Version-scoped exception identity returned by vacate_line or get_roster_version."
+        },
+        {
+          "name": "version_label",
+          "type": "string",
+          "description": "Roster version carrying this exception."
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "OVERTIME for this workflow; shared codes CERT_EXPIRY and NAMESAKE_CORRECTION remain outside this selected scope."
+        },
+        {
+          "name": "target_line_ids",
+          "type": "array",
+          "description": "RosterLine.line_id values covered by the exception."
+        },
+        {
+          "name": "proposed_staff_ref",
+          "type": "string",
+          "description": "Exact StaffAtlas reference proposed to fill the vacancy; SO-318 is the local fixture reference for Sam Okafor."
+        },
+        {
+          "name": "estimated_overtime_cost_usd",
+          "type": "number",
+          "description": "Operator-supplied USD estimate or null; RosterGrid performs no payroll or rate calculation."
+        },
+        {
+          "name": "basis_citation_refs",
+          "type": "array",
+          "description": "StaffCitation.citation_id values supporting the proposed staff reference's eligibility and effective-dated status."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "One of OPEN, READY, APPROVED, REFUSED, WITHDRAWN."
+        },
+        {
+          "name": "carried_from_exception_id",
+          "type": "string",
+          "description": "Prior version's exception identity when copied by create_roster_version, or null."
+        },
+        {
+          "name": "approval_ref",
+          "type": "string",
+          "description": "ApprovalMirror.approval_ref standing for this exception on this version, or null before a decision or after copying to a new version."
+        }
+      ]
+    },
+    {
+      "name": "CorrespondenceMirror",
+      "role": "Roster-level mirror of a CrewMail notice claim and its delivery/response evidence; links the published roster version cited by CrewMail to the candidate version whose case it supports.",
+      "visibility": "indirect",
+      "lifecycle": "Created by record_correspondence and never edited. Used by bind_line_staff, submit_roster_version, and finalize_vacancy_version to test delivered acceptance or decline. get_roster_version returns notices whose target_version_label matches the requested version; get_completion_status returns outstanding notices.",
+      "fields": [
+        {
+          "name": "notice_ref",
+          "type": "string",
+          "description": "CrewMail notice identity supplied by the caller; unique within the roster."
+        },
+        {
+          "name": "target_version_label",
+          "type": "string",
+          "description": "Roster version whose case this mirror supports, e.g. AD-2026-v5."
+        },
+        {
+          "name": "notice_roster_version_label",
+          "type": "string",
+          "description": "Published roster version cited in the CrewMail notice, e.g. AD-2026-v4."
+        },
+        {
+          "name": "notice_kind",
+          "type": "string",
+          "description": "ASSIGNMENT, LATE_CHANGE, FINAL_ASSIGNMENT, or ESCALATION; treated as opaque CrewMail vocabulary."
+        },
+        {
+          "name": "staff_ref",
+          "type": "string",
+          "description": "Exact staff reference addressed by the notice, or null only for an ESCALATION not addressed to one staff member."
+        },
+        {
+          "name": "line_ids",
+          "type": "array",
+          "description": "RosterLine.line_id values cited by the notice in the notice roster version."
+        },
+        {
+          "name": "sent_at",
+          "type": "string",
+          "description": "Instant CrewMail reports sending the notice; RFC 3339 UTC."
+        },
+        {
+          "name": "delivery_status",
+          "type": "string",
+          "description": "PENDING, DELIVERED, or FAILED."
+        },
+        {
+          "name": "delivered_at",
+          "type": "string",
+          "description": "Instant of successful delivery, or null."
+        },
+        {
+          "name": "response_value",
+          "type": "string",
+          "description": "ACCEPTED, DECLINED, or null until the staff member responds."
+        },
+        {
+          "name": "responded_at",
+          "type": "string",
+          "description": "Instant of the response, or null."
+        },
+        {
+          "name": "overtime_acknowledged",
+          "type": "boolean",
+          "description": "Whether the staff member acknowledged overtime; null when unanswered or not applicable."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Instant RosterGrid mirrored the claim; derived from current_time."
+        }
+      ]
+    },
+    {
+      "name": "ApprovalMirror",
+      "role": "RosterGrid's record of ApprovalGate's decision standing for one exact submitted roster version; the only evidence that permits final publication or triggers the vacancy alternative.",
+      "visibility": "indirect",
+      "lifecycle": "Created by record_approval on a SUBMITTED version. It remains attached to that version only and is read in get_roster_version and get_completion_status. A later version or a different version label cannot use this standing.",
+      "fields": [
+        {
+          "name": "approval_ref",
+          "type": "string",
+          "description": "ApprovalGate decision identity supplied by the caller; unique within the roster."
+        },
+        {
+          "name": "version_label",
+          "type": "string",
+          "description": "Exact submitted roster version named by the decision."
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "OVERTIME; must equal RosterVersion.submission_reason."
+        },
+        {
+          "name": "decision",
+          "type": "string",
+          "description": "APPROVED or REFUSED."
+        },
+        {
+          "name": "decided_at",
+          "type": "string",
+          "description": "ApprovalGate decision instant; must be at or after submitted_at and no later than current_time."
+        },
+        {
+          "name": "checked_citation_refs",
+          "type": "array",
+          "description": "StaffCitation.citation_id values the program director checked before deciding; must include the exception's basis citations."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Instant RosterGrid mirrored the standing; derived from current_time."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "bind_line_staff",
+      "goal": "Bind one or more draft roster lines to one exact StaffAtlas reference, using a stored citation to resolve a namesake or fill an accepted proposed replacement.",
+      "behavior": "Requires the version to be the editable DRAFT. Requires unique existing line_ids, an existing citation whose staff_ref matches staff_ref, role_eligibility true for each line's role_code, and a status claim that does not restrict the line's duty_date. For LEAVE or INACTIVE claims, a line is allowed only while effective_from is later than duty_date; an ACTIVE claim must have effective_from on or before duty_date and effective_to null or on/after duty_date. A VACANT line with proposed_staff_ref may be bound only to that exact reference, only while its linked exception is OPEN or READY, and only when this version has a DELIVERED, ACCEPTED correspondence mirror for the same staff_ref with overtime_acknowledged true and a published ancestor notice version. Re-binding an already ASSIGNED line is allowed in a draft, stores the prior citation in previous_citation_id, and appends the new citation trail. Refuses role-ineligible references such as JR-104 on HEALTH, references on effective leave for the duty date, unresolved display names, missing acceptance, a different proposed reference, an ineligible proposed reference, a closed REFUSED or WITHDRAWN exception, a duplicate assigned slot, or a non-draft version.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Roster identity; AD-2026.",
+          "name": "roster_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Current editable draft label, e.g. AD-2026-v3.",
+          "name": "version_label",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Line ids from get_roster_version; all must exist in the draft.",
+          "items": {
+            "type": "string"
+          },
+          "name": "line_ids",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact StaffAtlas reference to bind, e.g. JR-207 or SO-318.",
+          "name": "staff_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Citation id returned by record_staff_citation for that same reference.",
+          "name": "citation_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "roster_id": "AD-2026",
+            "version_label": "AD-2026-v3",
+            "updated_lines": [
+              {
+                "line_id": "LN-20261012-NIGHT-HEALTH",
+                "staff_ref": "JR-207",
+                "assignment_state": "ASSIGNED",
+                "name_hint": "Jordan Reyes",
+                "citation_id": "CIT-0002",
+                "previous_citation_id": null,
+                "proposed_staff_ref": null,
+                "exception_id": null
+              }
+            ],
+            "exception": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "STAFF_ROLE_INELIGIBLE",
+              "message": "The cited StaffAtlas reference is not eligible for the line role.",
+              "field": "staff_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_roster_version",
+      "goal": "Create the next numbered DRAFT from the current draft or the latest published version so a correction can be made without mutating a published, submitted, or final snapshot.",
+      "behavior": "Requires parent_version_label to be the current draft or, when no draft is open, the latest published version. Allocates the next AD-2026-vN label, increments version_counter, copies all lines, and copies exceptions with new exception_ids linked by carried_from_exception_id, status reset to OPEN, and approval_ref cleared. The new version starts with no approval standing and points current_draft_version_label at the new label. A parent draft becomes SUPERSEDED; a parent published or submitted version remains in its current state until the new version is published. Refuses a stale parent, a missing parent, or any parent other than the current draft/latest published version.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Roster identity; AD-2026.",
+          "name": "roster_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Current draft label, or the latest published label when no draft is open.",
+          "name": "parent_version_label",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Short description of the correction or replacement carried into this version.",
+          "name": "change_summary",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "roster_id": "AD-2026",
+            "version_label": "AD-2026-v4",
+            "version_no": 4,
+            "state": "DRAFT",
+            "parent_version_label": "AD-2026-v3",
+            "superseded_by_version_label": null,
+            "created_at": "2026-10-05T16:00:00Z",
+            "current_draft_version_label": "AD-2026-v4",
+            "line_count": 12,
+            "exception_count": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "STALE_PARENT_VERSION",
+              "message": "parent_version_label is not the current editable parent.",
+              "field": "parent_version_label"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "finalize_roster_version",
+      "goal": "Publish the exact approved version as the final duty roster before the session deadline.",
+      "behavior": "Requires version_label to be the latest SUBMITTED version with an APPROVED ApprovalMirror naming that exact version and reason OVERTIME, all exceptions on the version APPROVED, every ASSIGNED line carrying an exact staff_ref, no unresolved name-only lines, no duplicate assigned slot, and current_time strictly before 2026-10-12T14:00:00Z. Sets state FINAL, finalized_at to current_time, roster.final_version_label to this version, and returns the final header with its approval and critical line. Refuses a version without an exact version-scoped approval, a refused exception, an unresolved line, a later version, or a missed deadline.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Roster identity; AD-2026.",
+          "name": "roster_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Approved submitted version label, e.g. AD-2026-v5.",
+          "name": "version_label",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "roster_id": "AD-2026",
+            "version_label": "AD-2026-v5",
+            "state": "FINAL",
+            "finalized_at": "2026-10-05T18:05:00Z",
+            "final_version_label": "AD-2026-v5",
+            "approval": {
+              "approval_ref": "APG-2026-0001",
+              "decision": "APPROVED",
+              "reason": "OVERTIME"
+            },
+            "line_2026_10_16_night_health": {
+              "line_id": "LN-20261016-NIGHT-HEALTH",
+              "staff_ref": "SO-318",
+              "assignment_state": "ASSIGNED"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "APPROVAL_REQUIRED",
+              "message": "No APPROVED standing names this exact version.",
+              "field": "version_label"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "finalize_vacancy_version",
+      "goal": "Finalize the alternate outcome when the replacement declines or ApprovalGate refuses overtime, leaving the 16 October NIGHT HEALTH line open and withdrawing the overtime exception.",
+      "behavior": "Requires version_label to be the latest PUBLISHED or SUBMITTED version, the 16 October NIGHT HEALTH line to remain VACANT, all other ASSIGNED lines to carry exact staff_ref values, and current_time strictly before 2026-10-12T14:00:00Z. The critical line's exception or a carried ancestor exception must have a REFUSED decision, or the version (or an ancestor in the same carried chain) must have a DECLINED correspondence for the proposed staff_ref; a merely open exception without decline or refusal cannot use this path. Sets state FINAL, finalized_at to current_time, roster.final_version_label to this version, and the linked exception status WITHDRAWN. Returns the final header with the open critical line and no approval standing. Refuses a version whose critical line is assigned, without refusal/decline evidence, with unresolved name-only lines, with a later version, or after the deadline.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Roster identity; AD-2026.",
+          "name": "roster_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Latest published or submitted vacancy-path version label.",
+          "name": "version_label",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "roster_id": "AD-2026",
+            "version_label": "AD-2026-v5",
+            "state": "FINAL",
+            "finalized_at": "2026-10-05T18:05:00Z",
+            "final_version_label": "AD-2026-v5",
+            "approval": null,
+            "line_2026_10_16_night_health": {
+              "line_id": "LN-20261016-NIGHT-HEALTH",
+              "staff_ref": null,
+              "assignment_state": "VACANT",
+              "proposed_staff_ref": "SO-318",
+              "exception_status": "WITHDRAWN"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VACANCY_EVIDENCE_REQUIRED",
+              "message": "The vacancy path requires a refusal or a declined replacement.",
+              "field": "version_label"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_completion_status",
+      "goal": "Read the closing state of the roster in one bounded view: final label, the 16 October NIGHT HEALTH line, exact-version approval standing, unresolved name-only lines, open shifts, and outstanding notices.",
+      "behavior": "Evaluates the final version when one exists, otherwise the latest published version, otherwise the current draft. Returns the evaluated and final labels, the 16 October NIGHT HEALTH line with its staff_ref/proposed_staff_ref/assignment_state/exception_status, the ApprovalMirror standing for that exact evaluated version (or null), the count of ASSIGNED lines with null staff_ref, the open VACANT line count, and notices for that version or its ancestors whose delivery is PENDING or FAILED or whose ASSIGNMENT offer response is still absent. FINAL_ASSIGNMENT delivery receipts are reported but a missing confirmation response is not outstanding. Pure read; it does not alter expiry or state.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Roster identity; AD-2026.",
+          "name": "roster_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "roster_id": "AD-2026",
+            "evaluated_version_label": "AD-2026-v5",
+            "final_version_label": "AD-2026-v5",
+            "line_2026_10_16_night_health": {
+              "line_id": "LN-20261016-NIGHT-HEALTH",
+              "staff_ref": "SO-318",
+              "assignment_state": "ASSIGNED",
+              "proposed_staff_ref": "SO-318",
+              "exception_status": "APPROVED"
+            },
+            "approval_standing": {
+              "approval_ref": "APG-2026-0001",
+              "version_label": "AD-2026-v5",
+              "decision": "APPROVED",
+              "reason": "OVERTIME"
+            },
+            "unresolved_name_only_line_count": 0,
+            "open_vacant_line_count": 0,
+            "outstanding_correspondence": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ROSTER_NOT_FOUND",
+              "message": "No roster matches roster_id.",
+              "field": "roster_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_roster",
+      "goal": "Read the AD-2026 roster aggregate so the scheduler can discover the current draft, latest published version, final version, coverage window, and final-publication deadline.",
+      "behavior": "Returns the single roster identified by roster_id. Refuses an unknown roster with ROSTER_NOT_FOUND. This is a pure read and persists nothing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Roster identity; AD-2026 for this session.",
+          "name": "roster_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "roster_id": "AD-2026",
+            "title": "Autumn Discovery Session duty roster",
+            "site": {
+              "code": "MAIN",
+              "name": "Main Campus",
+              "locality": "Bend, Oregon, USA"
+            },
+            "time_zone": "America/Los_Angeles",
+            "coverage_start": "2026-10-12",
+            "coverage_end": "2026-10-23",
+            "final_publish_deadline": "2026-10-12T07:00:00-07:00",
+            "current_draft_version_label": "AD-2026-v3",
+            "latest_published_version_label": null,
+            "final_version_label": null,
+            "version_counter": 3,
+            "currency": "USD"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ROSTER_NOT_FOUND",
+              "message": "No roster matches roster_id.",
+              "field": "roster_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_roster_version",
+      "goal": "Read one exact numbered roster version and its full evidence so the scheduler can identify namesake-heavy health lines, line IDs, exceptions, citations, mirrored CrewMail notices, and ApprovalGate standing.",
+      "behavior": "Returns the version header, all RosterLine records, all version-scoped RosterException records, all StaffCitation records for the roster so every stored read is later readable, CorrespondenceMirror records whose target_version_label is this version or an ancestor in its version chain, and ApprovalMirror records naming this version. A published, submitted, or final version is returned as stored; the read never changes expiry or state. Refuses an unknown roster/version pair with VERSION_NOT_FOUND.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Roster identity; AD-2026.",
+          "name": "roster_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact version label such as AD-2026-v3, AD-2026-v4 or AD-2026-v5.",
+          "name": "version_label",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "roster_id": "AD-2026",
+            "version_label": "AD-2026-v3",
+            "version_no": 3,
+            "state": "DRAFT",
+            "parent_version_label": null,
+            "superseded_by_version_label": null,
+            "created_at": "2026-10-04T18:00:00Z",
+            "published_at": null,
+            "submitted_at": null,
+            "finalized_at": null,
+            "change_summary": "Opening draft copied from prior session planning",
+            "approval_submission_ref": null,
+            "submission_reason": null,
+            "lines": [
+              {
+                "line_id": "LN-20261016-NIGHT-HEALTH",
+                "line_no": 16,
+                "duty_date": "2026-10-16",
+                "role_code": "HEALTH",
+                "shift_code": "NIGHT",
+                "site_code": "MAIN",
+                "staff_ref": null,
+                "name_hint": "Jordan Reyes",
+                "assignment_state": "ASSIGNED",
+                "vacancy_reason": null,
+                "proposed_staff_ref": null,
+                "exception_id": null,
+                "citation_id": null,
+                "previous_citation_id": null,
+                "coverage_start": "2026-10-16T23:00:00-07:00",
+                "coverage_end": "2026-10-17T07:00:00-07:00"
+              }
+            ],
+            "exceptions": [],
+            "citations": [],
+            "correspondence": [],
+            "approvals": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VERSION_NOT_FOUND",
+              "message": "No version matches roster_id and version_label.",
+              "field": "version_label"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_version_history",
+      "goal": "Read a bounded newest-first version chain so the scheduler can see what is draft, published, submitted, superseded, or final and choose the correct parent for a correction.",
+      "behavior": "Returns up to limit versions for the roster, ordered by version_no descending, each with labels, state, parent/superseded pointers, timestamps, change summary, exception count, and the latest approval decision for that version. Limit defaults to 10 and must be between 1 and 50; out-of-range values are refused. Pure read.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Roster identity; AD-2026.",
+          "name": "roster_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Maximum versions to return, 1-50; defaults to 10.",
+          "name": "limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "roster_id": "AD-2026",
+            "limit": 10,
+            "versions": [
+              {
+                "version_label": "AD-2026-v3",
+                "version_no": 3,
+                "state": "DRAFT",
+                "parent_version_label": null,
+                "superseded_by_version_label": null,
+                "created_at": "2026-10-04T18:00:00Z",
+                "published_at": null,
+                "submitted_at": null,
+                "finalized_at": null,
+                "change_summary": "Opening draft copied from prior session planning",
+                "exception_count": 0,
+                "approval_decision": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_LIMIT",
+              "message": "limit must be between 1 and 50.",
+              "field": "limit"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "publish_roster_version",
+      "goal": "Freeze the current draft as the next immutable PUBLISHED version so CrewMail and ApprovalGate can cite one exact roster snapshot.",
+      "behavior": "Requires version_label to be the current draft and every ASSIGNED line to carry an exact non-null staff_ref; an ASSIGNED line with only name_hint is unresolved and blocks publication. Requires at most one ASSIGNED line per duty_date/shift_code/role_code/site_code slot. Sets state PUBLISHED, published_at to current_time, latest_published_version_label to this version, clears current_draft_version_label, and marks the previously published version SUPERSEDED with superseded_by_version_label. Vacant lines are allowed; interim publication is not deadline-bound. Returns the published version header. Refuses a non-draft version, an unresolved name-only line, or a duplicate assigned slot.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Roster identity; AD-2026.",
+          "name": "roster_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Current draft label from get_roster, e.g. AD-2026-v4.",
+          "name": "version_label",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "roster_id": "AD-2026",
+            "version_label": "AD-2026-v4",
+            "state": "PUBLISHED",
+            "published_at": "2026-10-05T16:00:00Z",
+            "latest_published_version_label": "AD-2026-v4",
+            "superseded_version_label": null,
+            "current_draft_version_label": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "UNRESOLVED_NAME_ONLY_LINE",
+              "message": "An ASSIGNED line has no exact staff_ref and cannot be published.",
+              "field": "version_label"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_approval",
+      "goal": "Mirror ApprovalGate's decision for the exact submitted version so the scheduler can see whether final assignment or the vacancy alternative is permitted.",
+      "behavior": "Requires version_label to be the latest SUBMITTED version with no newer draft, reason to equal that version's submission_reason, and approval_ref to be unique. decided_at must be at or after submitted_at and no later than current_time. checked_citation_refs must be non-empty, unique, existing StaffCitation ids, and must include every basis citation of the submitted exceptions. Appends an ApprovalMirror, sets the matching exception status to APPROVED or REFUSED, and stores approval_ref on the exception. Refuses a stale or non-submitted version, a reason mismatch, a future or pre-submission decision, unknown citations, or a duplicate approval reference.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Roster identity; AD-2026.",
+          "name": "roster_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact submitted version label named by the decision, e.g. AD-2026-v5.",
+          "name": "version_label",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ApprovalGate decision identity, unique within the roster.",
+          "name": "approval_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Approval reason; must match the submission, OVERTIME in this scope.",
+          "enum": [
+            "OVERTIME",
+            "CERT_EXPIRY",
+            "NAMESAKE_CORRECTION"
+          ],
+          "name": "reason",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "APPROVED or REFUSED.",
+          "enum": [
+            "APPROVED",
+            "REFUSED"
+          ],
+          "name": "decision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Decision instant, RFC 3339 with offset, not in the future.",
+          "name": "decided_at",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Citation ids the program director checked, including the exception basis.",
+          "items": {
+            "type": "string"
+          },
+          "name": "checked_citation_refs",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "approval_ref": "APG-2026-0001",
+            "version_label": "AD-2026-v5",
+            "reason": "OVERTIME",
+            "decision": "APPROVED",
+            "decided_at": "2026-10-05T18:00:00Z",
+            "checked_citation_refs": [
+              "CIT-0003"
+            ],
+            "recorded_at": "2026-10-05T18:00:00Z",
+            "exception_status": "APPROVED"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VERSION_NOT_SUBMITTED",
+              "message": "The version is not the latest submitted version.",
+              "field": "version_label"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_correspondence",
+      "goal": "Mirror a CrewMail notice, delivery receipt, and staff response so RosterGrid can prove acceptance, decline, or outstanding communication for one candidate version.",
+      "behavior": "Requires target_version_label to exist and notice_roster_version_label to be a published-or-once-published ancestor with version_no no greater than the target. Requires line_ids to exist in the notice version. ASSIGNMENT notices must address a line whose staff_ref or proposed_staff_ref matches staff_ref; FINAL_ASSIGNMENT notices must address a line assigned to staff_ref in the final target; LATE_CHANGE notices may address a cited staff_ref that was removed from the notice version; ESCALATION may have staff_ref null. sent_at must be at or after the notice version's published_at and no later than current_time; FINAL_ASSIGNMENT also requires the target to be FINAL and sent_at at or after finalized_at. PENDING and FAILED deliveries have no delivered_at, response, or overtime acknowledgement. DELIVERED requires delivered_at at or after sent_at. A response requires DELIVERED delivery and responded_at at or after delivered_at; DECLINED must have overtime_acknowledged null, while ACCEPTED may record true or false. Notice_ref is unique. Appends an immutable mirror and returns it.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Roster identity; AD-2026.",
+          "name": "roster_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Version whose case this notice supports, e.g. AD-2026-v5.",
+          "name": "target_version_label",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CrewMail notice identity, unique within the roster, e.g. CM-AD2026-0007.",
+          "name": "notice_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ASSIGNMENT, LATE_CHANGE, FINAL_ASSIGNMENT or ESCALATION.",
+          "enum": [
+            "ASSIGNMENT",
+            "LATE_CHANGE",
+            "FINAL_ASSIGNMENT",
+            "ESCALATION"
+          ],
+          "name": "notice_kind",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Published version the notice cited, e.g. AD-2026-v4.",
+          "name": "notice_roster_version_label",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact staff reference addressed, or null only for an unaddressed escalation.",
+          "nullable": true,
+          "name": "staff_ref",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Line ids cited by the notice, as they appear in the cited version.",
+          "items": {
+            "type": "string"
+          },
+          "name": "line_ids",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Instant CrewMail reports sending the notice, RFC 3339 with offset.",
+          "name": "sent_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PENDING, DELIVERED or FAILED.",
+          "enum": [
+            "PENDING",
+            "DELIVERED",
+            "FAILED"
+          ],
+          "name": "delivery_status",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Delivery instant; required when delivery_status is DELIVERED.",
+          "nullable": true,
+          "name": "delivered_at",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ACCEPTED or DECLINED once the staff member answers, else null.",
+          "enum": [
+            "ACCEPTED",
+            "DECLINED",
+            null
+          ],
+          "nullable": true,
+          "name": "response_value",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Response instant; required whenever response_value is set.",
+          "nullable": true,
+          "name": "responded_at",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "true/false for an ACCEPTED response, otherwise null.",
+          "nullable": true,
+          "name": "overtime_acknowledged",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notice_ref": "CM-AD2026-0007",
+            "target_version_label": "AD-2026-v5",
+            "notice_roster_version_label": "AD-2026-v4",
+            "notice_kind": "ASSIGNMENT",
+            "staff_ref": "SO-318",
+            "line_ids": [
+              "LN-20261014-NIGHT-HEALTH",
+              "LN-20261016-NIGHT-HEALTH"
+            ],
+            "sent_at": "2026-10-05T16:05:00Z",
+            "delivery_status": "DELIVERED",
+            "delivered_at": "2026-10-05T16:06:00Z",
+            "response_value": "ACCEPTED",
+            "responded_at": "2026-10-05T16:10:00Z",
+            "overtime_acknowledged": true,
+            "recorded_at": "2026-10-05T16:10:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NOTICE_VERSION_MISMATCH",
+              "message": "The cited line or staff reference does not belong to the notice roster version.",
+              "field": "notice_roster_version_label"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_staff_citation",
+      "goal": "Receive and store an exact StaffAtlas read as an immutable citation before a scheduler binds a line, proposes a replacement, or submits an overtime exception.",
+      "behavior": "Validates staff_ref in two-uppercase-letter plus three-digit form, requires role_eligibility to contain all five shared role keys with boolean values, and requires status ACTIVE/LEAVE/INACTIVE with effective_from and optional effective_to. effective_to may not precede effective_from. Appends a new StaffCitation with source_system StaffAtlas and read_at set to current_time; existing citations are never changed. Returns the stored citation. Refuses malformed references, incomplete role maps, or invalid effective-date ranges.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Roster the citation supports; AD-2026.",
+          "name": "roster_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact StaffAtlas reference in two-uppercase-letter plus three-digit form, e.g. JR-207.",
+          "name": "staff_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Display name as read from StaffAtlas; retained as evidence only, never as identity.",
+          "name": "display_name",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Object with all five keys LEAD, FIELD, HEALTH, KITCHEN, MAINT mapped to booleans.",
+          "additionalProperties": {
+            "type": "boolean"
+          },
+          "name": "role_eligibility",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Status claim as read: ACTIVE, LEAVE or INACTIVE.",
+          "enum": [
+            "ACTIVE",
+            "LEAVE",
+            "INACTIVE"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local date the claim begins, YYYY-MM-DD.",
+          "name": "effective_from",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "StaffAtlas record version or read identifier for traceability.",
+          "name": "source_record_version",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Local date the claim ends, YYYY-MM-DD, or null for open-ended.",
+          "nullable": true,
+          "name": "effective_to",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "citation_id": "CIT-0002",
+            "roster_id": "AD-2026",
+            "staff_ref": "JR-207",
+            "display_name": "Jordan Reyes",
+            "role_eligibility": {
+              "LEAD": false,
+              "FIELD": false,
+              "HEALTH": true,
+              "KITCHEN": false,
+              "MAINT": false
+            },
+            "status_claim": {
+              "status": "LEAVE",
+              "effective_from": "2026-10-14",
+              "effective_to": null
+            },
+            "source_system": "StaffAtlas",
+            "source_record_version": "SA-JR-207-2026-10-05T15:55:00Z",
+            "read_at": "2026-10-05T16:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_STAFF_REFERENCE",
+              "message": "staff_ref must use two uppercase letters, a hyphen, and three digits.",
+              "field": "staff_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "submit_roster_version",
+      "goal": "Submit the latest published roster version and its OVERTIME exceptions to ApprovalGate after CrewMail has delivered the replacement offer and the proposed staff member has accepted.",
+      "behavior": "Requires version_label to be the latest PUBLISHED version with no newer draft, and not already submitted. exception_ids must be unique and present on that version; each must have reason OVERTIME, status READY, and every target line assigned to the exception's proposed_staff_ref. Every exception basis citation must exist, and this version must have an ASSIGNMENT correspondence mirror for the proposed staff_ref with DELIVERED delivery, ACCEPTED response, and overtime_acknowledged true. Sets state SUBMITTED, submitted_at to current_time, submission_reason to reason, and allocates approval_submission_ref. Returns the submitted version header and exceptions. Refuses a non-published or stale version, a repeated submission, an unresolved exception, missing citations, mismatched reason, or missing delivered acceptance.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Roster identity; AD-2026.",
+          "name": "roster_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Latest published version label from get_roster, e.g. AD-2026-v5.",
+          "name": "version_label",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Approval reason for this scope; must be OVERTIME.",
+          "enum": [
+            "OVERTIME",
+            "CERT_EXPIRY",
+            "NAMESAKE_CORRECTION"
+          ],
+          "name": "reason",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Exception ids from get_roster_version that carry the overtime case.",
+          "items": {
+            "type": "string"
+          },
+          "name": "exception_ids",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "roster_id": "AD-2026",
+            "version_label": "AD-2026-v5",
+            "state": "SUBMITTED",
+            "submitted_at": "2026-10-05T17:00:00Z",
+            "approval_submission_ref": "SUB-AD-2026-v5-001",
+            "submission_reason": "OVERTIME",
+            "exceptions": [
+              {
+                "exception_id": "EXC-0004",
+                "reason": "OVERTIME",
+                "status": "READY",
+                "target_line_ids": [
+                  "LN-20261014-NIGHT-HEALTH",
+                  "LN-20261016-NIGHT-HEALTH"
+                ],
+                "proposed_staff_ref": "SO-318"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ACCEPTANCE_REQUIRED",
+              "message": "The proposed replacement lacks delivered, acknowledged acceptance on this version.",
+              "field": "exception_ids"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "vacate_line",
+      "goal": "Remove a staff reference from one or more draft lines and, when a replacement is proposed, create the OVERTIME exception that will be sent to CrewMail and ApprovalGate.",
+      "behavior": "Requires the version to be the editable DRAFT and each line to exist. With proposed_staff_ref, proposed_citation_id is required, must match that exact reference, must show role eligibility for every target line, and must not restrict any target duty_date. Creates one OPEN OVERTIME RosterException targeting all line_ids, stores the citation as its basis, and records optional non-negative estimated_overtime_cost_usd. Without proposed_staff_ref, exception_reason, proposed_citation_id, and cost must be absent; the lines become plain vacancies. Vacating a line that carries an existing exception without a new proposal leaves that exception linked and marks it WITHDRAWN, which is the post-refusal vacancy path. Refuses a non-draft version, unknown lines, a proposed reference without a valid citation, an ineligible or unavailable proposed reference, an OVERTIME exception without a proposed reference, or an attempt to attach a second proposal exception to a line.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Roster identity; AD-2026.",
+          "name": "roster_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Current editable draft label, e.g. AD-2026-v3.",
+          "name": "version_label",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Line ids from get_roster_version; at least one and all in the draft.",
+          "items": {
+            "type": "string"
+          },
+          "name": "line_ids",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Business reason, e.g. StaffAtlas LEAVE effective 2026-10-14.",
+          "name": "vacancy_reason",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact StaffAtlas reference proposed as replacement, or null.",
+          "nullable": true,
+          "name": "proposed_staff_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Citation id for proposed_staff_ref; required with a proposal.",
+          "nullable": true,
+          "name": "proposed_citation_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "OVERTIME when a replacement is proposed; null without a proposal.",
+          "enum": [
+            "OVERTIME",
+            "CERT_EXPIRY",
+            "NAMESAKE_CORRECTION",
+            null
+          ],
+          "nullable": true,
+          "name": "exception_reason",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Operator-supplied USD estimate, or null; no payroll calculation.",
+          "nullable": true,
+          "name": "estimated_overtime_cost_usd",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "roster_id": "AD-2026",
+            "version_label": "AD-2026-v3",
+            "updated_lines": [
+              {
+                "line_id": "LN-20261016-NIGHT-HEALTH",
+                "staff_ref": null,
+                "assignment_state": "VACANT",
+                "vacancy_reason": "StaffAtlas LEAVE effective 2026-10-14",
+                "proposed_staff_ref": "SO-318",
+                "exception_id": "EXC-0001"
+              }
+            ],
+            "exception": {
+              "exception_id": "EXC-0001",
+              "reason": "OVERTIME",
+              "target_line_ids": [
+                "LN-20261014-NIGHT-HEALTH",
+                "LN-20261016-NIGHT-HEALTH"
+              ],
+              "proposed_staff_ref": "SO-318",
+              "estimated_overtime_cost_usd": null,
+              "basis_citation_refs": [
+                "CIT-0003"
+              ],
+              "status": "OPEN"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "PROPOSED_CITATION_REQUIRED",
+              "message": "A proposed replacement requires a matching StaffAtlas citation.",
+              "field": "proposed_citation_id"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
