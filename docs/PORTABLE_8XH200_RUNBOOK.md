@@ -28,7 +28,7 @@ Requirements:
 ## 1. Clone Public Repository
 
 ```bash
-git clone https://github.com/terr1blec/EnvFactoryv2.git
+git clone https://github.com/terr1blec/EnvFactoryv2-portable.git EnvFactoryv2
 cd EnvFactoryv2
 ```
 
