@@ -77,15 +77,15 @@ async def test_fixed_spec_stops_before_proposal(deadline):
 
 
 def test_review_prompt_and_negative_index_feedback():
-    assert '"rows": "all" | [int]' in REVIEW_AGENT_PROMPT.split("# Output")[-1]
-    assert 'NEVER use negative row indexes such as "row": -1' in REVIEW_AGENT_PROMPT
+    assert '"request_gaps"' in REVIEW_AGENT_PROMPT.split("# Output")[-1]
+    assert 'do not return a per-cell ledger or source indexes' in REVIEW_AGENT_PROMPT
     with pytest.raises(ModelOutputValidationError, match='rows must be "all".*never negative indexes like -1'):
         value_grounding_feedback([item(row=-1)], evidence())
 
 
 def test_truncated_review_suggests_grouping():
-    with pytest.raises(ModelOutputValidationError, match='appears truncated.*"rows": "all".*concise sentence'):
-        review.parse_review('{"value_grounding": [{"check_id": "a"', None, "", {})
+    with pytest.raises(ModelOutputValidationError, match='valid JSON.*concise finding.*complete <review> JSON'):
+        review.parse_review('{"checks": [{"check_id": "a"', None, "", {})
 
 
 @pytest.fixture
@@ -112,8 +112,9 @@ async def test_forward_rejection_skips_remaining_judges(judges):
     result = await execute.judge_candidate(gen, context, task)
     assert (result["route"], result["reason"]) == ("propose", "defect")
     assert result["feedback"] == [dict(judge="forward", owner="propose", check_id="tool_calls", evidence="private input")]
-    assert task.construction["judges"]["review"] == {"status": "skipped", "accepted": False, "feedback": []}
-    for job in (review_job, backward, noop):
+    assert task.construction["judges"]["review"]["accepted"] is True
+    review_job.assert_awaited_once()
+    for job in (backward, noop):
         job.assert_not_awaited()
 
 
@@ -132,7 +133,7 @@ async def test_forward_pass_requires_all_judges(judges):
 
     forward.side_effect, review_job.side_effect = check_forward, check_review
     assert (await execute.judge_candidate(gen, context, task))["accepted"]
-    assert order == ["forward finished", "review started"]
+    assert order == ["review started", "forward finished"]
     for job in (forward, review_job, backward, noop):
         job.assert_awaited_once()
 
@@ -144,28 +145,28 @@ async def test_unverified_forward_does_not_mask_review(judges):
         dict(owner="design", check_id="refund", problem="unreachable", suggestion="replace")]}
     result = await execute.judge_candidate(gen, context, task)
     assert result["route"] == "design"
-    assert {f["owner"] for f in result["feedback"]} == {"design", "infrastructure"}
+    assert {f["owner"] for f in result["feedback"]} == {"design"}
+    forward.assert_not_awaited()
     backward.assert_not_awaited()
     noop.assert_not_awaited()
 
 
-async def test_default_gate_keeps_sibling_concurrency(judges):
+async def test_default_gate_finishes_review_before_forward(judges):
     gen, context, task, review_job, forward, _, _ = judges
     gen.config.enable_tiered_routing = False
-    started, rejected = asyncio.Event(), asyncio.Event()
+    finished = asyncio.Event()
 
     async def slow_review(*args, **kwargs):
-        started.set()
-        await rejected.wait()
+        await asyncio.sleep(0)
+        finished.set()
         return review_job.return_value
 
     async def reject(*args, **kwargs):
-        await started.wait()
-        rejected.set()
+        assert finished.is_set()
         return {"decision": False, "evidence": "private input"}
 
     forward.side_effect, review_job.side_effect = reject, slow_review
-    result = await asyncio.wait_for(execute.judge_candidate(gen, context, task), timeout=1)
+    result = await execute.judge_candidate(gen, context, task)
     assert result["route"] == "propose"
 
 

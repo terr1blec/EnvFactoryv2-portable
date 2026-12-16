@@ -110,7 +110,7 @@ async def test_batches_are_flat_fresh_and_local_even_when_evolution_disabled(run
     # Recovery runs once, before the pool loads the library.
     assert len(runner.recovered) == 1
     assert len({id(gen) for gen in runner.created}) == 3
-    assert [gen.config.seed for gen in runner.created] == list(range(30, 33))
+    assert [gen.config.seed for gen in runner.created] == [run_gen._batch_seed(30, i) for i in range(3)]
     for folder, gen in zip(folders, runner.created):
         assert folder.name.startswith("20261015_offline_process_")
         assert gen.config.log_folder == folder / "logs" / "ScenGen"
@@ -121,6 +121,53 @@ async def test_batches_are_flat_fresh_and_local_even_when_evolution_disabled(run
         assert (folder / "phase_0").is_dir() and (folder / "phase_1").is_dir()
     assert {path.name for path in runner.root.iterdir()} == {"envs_verified", "task", "registry.json"}
     assert not list((runner.root / "task").rglob("batches"))
+
+
+def test_batch_seeds_are_repeatable_and_disjoint_between_adjacent_run_seeds():
+    first = [run_gen._batch_seed(1301, i) for i in range(60)]
+    second = [run_gen._batch_seed(1302, i) for i in range(60)]
+    assert len(set(first)) == len(set(second)) == 60
+    assert set(first).isdisjoint(second)
+    assert first == [run_gen._batch_seed(1301, i) for i in range(60)]
+
+
+@pytest.mark.asyncio
+async def test_runner_preserves_configured_compaction_and_final_pipeline_stage(runner):
+    folder, failure = await run_gen._generate(0, EnvGenConfig(evolve=False), runner.args)
+    assert failure is None
+    assert runner.created[0].query_config.enable_propose_compaction is True
+    assert read(folder / "run.json")["pipeline_stage"] == "done"
+
+
+@pytest.mark.asyncio
+async def test_no_yield_is_blocked_in_both_status_and_run_record(runner, monkeypatch):
+    async def blocked(gen):
+        gen.last_batch_summary = {"valid_tasks": 0, "qualified_graders": 0,
+                                  "chains": [{"outcome": "blocked"}]}
+        save_status(gen.folder, stage="query", outcome="blocked", reason_code="budget")
+
+    monkeypatch.setattr(runner.fake_scengen, "gen", blocked)
+    folder, failure = await run_gen._generate(0, EnvGenConfig(evolve=False), runner.args)
+    assert isinstance(failure, run_gen.NoYield)
+    assert read(folder / "run.json")["outcome"] == "blocked"
+    assert read(folder / "status.json")["outcome"] == "blocked"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", [None, RuntimeError("failed")])
+async def test_main_closes_litellm_clients_even_on_failure(monkeypatch, failure):
+    monkeypatch.setattr(run_gen, "generation_startup", lambda *_a: None)
+    monkeypatch.setattr(run_gen.signal, "signal", lambda *_a: None)
+    monkeypatch.setattr(run_gen, "run_scengen", AsyncMock(side_effect=failure))
+    close = AsyncMock()
+    monkeypatch.setattr(run_gen.litellm, "close_litellm_async_clients", close)
+    args = run_gen.parser().parse_args([])
+    if failure:
+        with pytest.raises(RuntimeError, match="failed"):
+            await run_gen.main(args)
+    else:
+        await run_gen.main(args)
+    close.assert_awaited_once()
 
 
 @dataclass
@@ -678,7 +725,7 @@ async def test_ordinary_blocked_chain_remains_yield_or_partial_not_infrastructur
     record = read(first / "run.json")
     assert record["generation_outcome"] == "blocked"
     assert record["valid_tasks"] == valid_tasks and "error_type" not in record
-    assert record["outcome"] == ("partial" if valid_tasks else "failed")
+    assert record["outcome"] == ("partial" if valid_tasks else "blocked")
     assert read(first / "status.json")["reason_code"] == "construction_budget_exhausted"
 
 

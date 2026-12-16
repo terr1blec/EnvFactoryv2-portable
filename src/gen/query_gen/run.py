@@ -20,7 +20,7 @@ from src.gen.task_contract import TaskSpec
 from src.gen.grade_gen import GradeGen, GradeGenConfig
 from src.gen.grade_gen.prompts import CONTRAST_AGENT_PROMPT
 from src.tools.tool_manager import BUILTIN_ENVS, ToolManager
-from src.utils.decorator import ContextOverflowError, ModelOutputError, provider_failure_kind
+from src.utils.decorator import ContextOverflowError, ModelOutputError, ModelOutputValidationError, provider_failure_kind
 from src.utils.parser import truncate
 from src.utils.query_sample import load_query_sample
 from src.gen.query_gen.instructions import (
@@ -85,6 +85,26 @@ class HardBlock:
     action: str = "avoid_reexploration"
 
 
+def _same_repair_spec(parent: Task, candidate: Task) -> bool:
+    """Ignore only host-recorded no-op relabels, not edits to the frozen Design obligations."""
+    if parent.spec == candidate.spec:
+        return True
+    relabeled = set(candidate.construction.get("relabeled_preservation") or ())
+    noop = candidate.construction.get("noop_check_results") or {}
+    if not relabeled or parent.spec is None or candidate.spec is None:
+        return False
+    original = {check.id: check for check in parent.spec.checks}
+    normalized = []
+    for check in candidate.spec.checks:
+        before = original.get(check.id)
+        if (check.id in relabeled and noop.get(check.id) is True and before is not None
+                and before.kind == "subgoal" and before.evidence_kind == "state"
+                and check.kind == "constraint" and check.evidence_kind == "preservation"):
+            check = replace(check, kind=before.kind, evidence_kind=before.evidence_kind)
+        normalized.append(check)
+    return replace(candidate.spec, checks=normalized) == parent.spec
+
+
 def _early_route_stop(gen, task: Task, *, category: str, reason: str, count: int,
                       scope: str, action: str) -> None:
     event = {
@@ -111,7 +131,7 @@ class QueryGenConfig(GenConfig):
     # Construction budget
     max_designs: int = 3 # Design drafts per phase; each gets one Propose plus max_repairs repairs
     max_repairs: int = 2 # Propose repairs per Design before it is redesigned
-    max_contract_repairs: Optional[int] = None # Post-valid Grade contract binding repairs; None falls back to max_repairs
+    max_contract_repairs: Optional[int] = 1 # Lightweight post-valid binding repair; explicit None uses max_repairs
 
     # Task evolution before GradeGen: each round evolves the last accepted child
     max_task_evolve: Optional[int] = None # Resolved by difficulty tier; 0 disables evolution
@@ -318,6 +338,11 @@ class QueryGen(Gen):
         *,
         batch_folder: Optional[str | Path] = None,
     ):
+        if grade_gen_config.audit_mode != "always":
+            raise ValueError(
+                "QueryGen requires grade_gen.audit_mode='always': task qualification needs "
+                "an admitted Audit case for the final grader."
+            )
         registry = config.environment_config_path
         self.tool_manager = tool_manager or ToolManager(
             str(registry), require_snapshot_hashes=Path(registry).name == "lifecycle.json",
@@ -521,7 +546,7 @@ class QueryGen(Gen):
                     )
                     repairs = 0
                     extra_repaired = False
-                except ModelOutputError as exc:
+                except (ModelOutputError, ModelOutputValidationError) as exc:
                     pending = context.current_scenario.pending_phases
                     task = Task(
                         candidate_index=len(turn.tasks),
@@ -596,7 +621,7 @@ class QueryGen(Gen):
                     "and read only the records the plan needs."
                 )
                 self._reject(task, "unverified", failure)
-            except ModelOutputError as exc:
+            except (ModelOutputError, ModelOutputValidationError) as exc:
                 proposal = None
                 failure = f"Propose produced no valid packet: {exc}"
                 self._reject(task, "unverified", failure)
@@ -697,9 +722,6 @@ class QueryGen(Gen):
                 else:
                     # Provider failures come back as an infrastructure route, never as an exception
                     review_result = await execute.judge_candidate(self, context, task)
-                    if review_result.get("leaks_only") and repairs >= self.config.max_repairs:
-                        task.construction["lever_leaks"] = review_result["feedback"]
-                        review_result["accepted"] = True
                     if review_result["accepted"]:
                         if getattr(self.config, "blind_collision_samples", 0) > 0:
                             collision = await self._run_live_blind_collision(context, task)
@@ -764,7 +786,10 @@ class QueryGen(Gen):
                             if fixed:
                                 return None
                             self._discard_turn(
-                                context, task, "judge_infrastructure_failure", failure,
+                                context, task,
+                                "judge_output_failure" if review_result.get("failure_kind") == "output"
+                                else "judge_infrastructure_failure",
+                                failure,
                             )
                             return None
                         fixable = True
@@ -1247,6 +1272,7 @@ class QueryGen(Gen):
                     "schema_exporter_version": SCHEMA_EXPORTER_VERSION,
                     "tool_calls": deepcopy(task.construction["tool_calls"]),
                     "reference_reply": task.construction["reference_reply"],
+                    "execution": deepcopy(task.construction.get("execution", {})),
                     "contract_repair": {
                         "parent": task.candidate_index, "round": repair + 1,
                         "feedback": deepcopy(findings),
@@ -1285,17 +1311,20 @@ class QueryGen(Gen):
                 if "rejection" in packet:
                     rejection = packet["rejection"]
                     self._reject(candidate, rejection["reason"], rejection["evidence"])
-                    break
+                    previous_rejection = deepcopy(candidate.construction["rejection"])
+                    continue
                 if (
                     packet["task"]["request"] != task.query
                     or packet["task"]["reference_reply"] != task.construction["reference_reply"]
                     or sha256_json(packet["tool_calls"]) != sha256_json(task.construction["tool_calls"])
                 ):
                     self._reject(candidate, "contract_repair_drift", "A binding repair must preserve the request and reference calls.")
-                    break
+                    previous_rejection = deepcopy(candidate.construction["rejection"])
+                    continue
                 if sha256_json(packet["evidence"]) == sha256_json(task.construction["evidence"]):
                     self._reject(candidate, "contract_repair_unchanged", "The audit defect received no binding change.")
-                    break
+                    previous_rejection = deepcopy(candidate.construction["rejection"])
+                    continue
                 candidate.construction["evidence"] = packet["evidence"]
                 reviewed = await execute.judge_candidate(self, context, candidate)
                 if not reviewed["accepted"]:
@@ -1310,11 +1339,12 @@ class QueryGen(Gen):
                         break
                     previous_rejection = deepcopy(candidate.construction["rejection"])
                     continue
-                if candidate.spec != task.spec:
+                if not _same_repair_spec(task, candidate):
                     self._reject(candidate, "contract_repair_drift", "A binding repair must preserve every Design check.")
-                    break
+                    previous_rejection = deepcopy(candidate.construction["rejection"])
+                    continue
                 candidate.validity_status = "valid"
-                candidate.validity_evidence = "Binding repair accepted by Review, both Judges and the no-op gate."
+                candidate.validity_evidence = "Binding repair accepted by Review, Backward Judge and the no-op gate; parent plan reused."
                 await self._qualify_grade(context, candidate)
                 if candidate.grade_trustworthy is True and not evolve.repaired_witness(context, candidate):
                     self._reject(candidate, "evolution_witness_drift", "The repaired bindings no longer preserve the parent's W2 witness.")
@@ -1324,8 +1354,15 @@ class QueryGen(Gen):
                 previous_rejection = None
             except TimeoutError:
                 raise
+            except (ModelOutputError, ModelOutputValidationError) as exc:
+                candidate.construction["contract_repair"]["error"] = f"{type(exc).__name__}: {exc}"
+                self._reject(candidate, "unverified", str(exc))
+                previous_rejection = deepcopy(candidate.construction["rejection"])
+                self.logger.logger.warning("⚠️ Contract binding repair output failed: %s", exc)
+                continue
             except Exception as exc:
                 candidate.construction["contract_repair"]["error"] = f"{type(exc).__name__}: {exc}"
+                self._reject(candidate, "unverified", candidate.construction["contract_repair"]["error"])
                 if failure_kind := provider_failure_kind(exc):
                     task.grade_status = "infra_error"
                     task.grade_error = candidate.construction["contract_repair"]["error"]
@@ -1809,6 +1846,8 @@ class QueryGen(Gen):
         }
         if context.plan:
             sample["plan"] = deepcopy(context.plan)
+            if context.plan.get("ecosystem"):
+                sample["ecosystem"] = context.plan["ecosystem"]
         if context.qualification_checkpoint:
             # Audit and repairs may have mutated the live task before cancellation.
             # Only persist the frozen pre-gate turn alongside its stage receipt.

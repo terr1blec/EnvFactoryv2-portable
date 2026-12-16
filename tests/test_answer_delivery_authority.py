@@ -17,7 +17,9 @@ def test_review_rejects_answer_facts_for_an_action_that_asks_for_no_reply_fields
         "fields": {"order_reference": "id", "household_reference": "id"},
     }]
     evidence = validate_evidence(evidence, SPEC, REQUEST, require_bindings=True, tools=TOOLS)
-    result = parse_review(_review(REQUESTED), SPEC, REQUEST, evidence)
+    payload = _review()
+    payload["checks"][0].update(verdict="propose", problem="The action enforces unrequested reply fields.")
+    result = parse_review(payload, SPEC, REQUEST, evidence)
     assert result["accepted"] is False
     assert any("unrequested reply fields" in finding["problem"] and finding["check_id"] == "relink"
                for finding in result["feedback"])
@@ -25,11 +27,7 @@ def test_review_rejects_answer_facts_for_an_action_that_asks_for_no_reply_fields
 
 def test_review_combines_requested_answer_fields_across_sentences():
     evidence = validate_evidence(raw_evidence(), SPEC, REQUEST, require_bindings=True, tools=TOOLS)
-    review = _review(deepcopy(REQUESTED))
-    row_fields = review["clauses"][1]["answer_fields"]["worksheet"]["worksheet_rows"]
-    row_fields.remove("order_reference")
-    review["clauses"][0]["answer_fields"] = {"worksheet": {"worksheet_rows": ["order_reference"]}}
-    assert parse_review(review, SPEC, REQUEST, evidence)["accepted"] is True
+    assert parse_review(_review(), SPEC, REQUEST, evidence)["accepted"] is True
 
 
 def test_unknown_row_cannot_supply_a_requested_rows_facts():

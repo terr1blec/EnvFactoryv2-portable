@@ -14,7 +14,7 @@ For read-only recovery of saved scores, use [saved score reconciliation](<SCORE_
 | `runtime/` | Solver backends, isolated tool sessions and rollout |
 | `evaluation/` | Grade functions, LLM judging and metrics |
 | `ui/` | Terminal progress and trajectory display |
-| `configs/eval/` | Two general presets: `eval_api.yaml` and `eval_sglang.yaml` |
+| `configs/eval/` | General presets for DeepSeek 4.1 and Qwen 9B |
 | `src/app/eval_viewer/` | React viewer for saved results |
 | `outputs/eval/runs/` | Generated runs and frozen evidence |
 | `data/eval/toolagent/` | Optional imported evaluation datasets |
@@ -38,9 +38,17 @@ TOOLAGENT_ROOT="$PWD/data/slime_rl" python -m src.eval.toolagent \
 TOOLAGENT_ROOT="$PWD/data/slime_rl" python -m src.eval.toolagent \
   --input data/slime_rl/train.jsonl --backend sglang
 
-# Custom configuration.
-python -m src.eval.toolagent --config configs/eval/eval_api.yaml \
+# Qwen 9B via API.
+python -m src.eval.toolagent --config configs/eval/eval_qwen9b.yaml \
   --input data/slime_rl/train.jsonl --samples 4
+
+# Task bundles: require a current standalone passed grade and save metrics in phase/eval/.
+python -m src.eval.toolagent --task-dir ../ToolAgent-data/tasks \
+  --config configs/eval/eval_ds41.yaml --require-grade --judge-mode grade
+
+# Bind an existing run without running a solver or grader.
+python -m src.eval.toolagent bind --run-dir /path/to/existing/run \
+  --task-root ../ToolAgent-data/tasks --judge-mode grade
 
 # QueryGen checkpoint: committed phase openings, LLM Judge by default.
 python -m src.eval.toolagent --query-json path/to/query_checkpoint.json
@@ -52,11 +60,13 @@ qualified `grade_fcn`. Use `--row` for one RL record, `--judge-mode llm|grade|bo
 to select judges, and `--display normal|full|quiet|progress` for terminal output.
 Shared runtime defaults are bundled in
 [core/runtime_defaults.yaml](core/runtime_defaults.yaml); custom YAML can override them.
-The API preset reuses its solver and runtime for QueryGen inputs, with the
-checkpoint-specific sampling and judging settings in `query_defaults`.
+Both presets use `query_defaults` for checkpoint sampling and judging.
 Set `EVAL_DEEPSEEK_MODEL`, `DEEPSEEK_OFFICIAL_BASE_URL` and
-`DEEPSEEK_OFFICIAL_API_KEY` for the API solver and judge. The SGLang preset also
-requires `QWEN_CHECKPOINT` and `QWEN_ENDPOINT` for its existing local service.
+`DEEPSEEK_OFFICIAL_API_KEY` for the DS41 solver and the LLM judge.
+Qwen 9B via API uses `QWEN_BASE_URL` and `QWEN_API_KEY`.
+The `--backend sglang` shortcut selects the Qwen preset's local solver using
+`QWEN_CHECKPOINT` and `QWEN_ENDPOINT`. For pass@8 with only the frozen grader,
+use `--samples 8 --judge-mode grade`.
 
 The same runner is available to async pipelines without changing their working directory:
 
@@ -97,6 +107,48 @@ evidence without loading a backend or environment. Changed inputs or settings
 require a new run directory; changed judging settings require a new judge ID.
 For bundled RL environments, set `TOOLAGENT_ROOT` to the dataset directory before
 preparing the run.
+
+## Task-local evaluation and grading compatibility
+
+Task bundles accept roots, cohort folders, batches or committed phase folders.
+By default the loader skips phases marked excluded or review; `--require-grade`
+also requires a current `grade.json` with `status: passed`, `eval_grade_safe: true`,
+and matching input/reward hashes. `--ignore-grade` is an explicit diagnostic bypass
+of selection, not a waiver of Grade's qualification checks. These flags are mutually
+exclusive. A standalone safe audit can qualify a legacy grader without a trust flag;
+freezing verifies its actual prompt, opening and environment. An explicit
+`grade_trustworthy: false` or an existing qualification blocker remains unsafe under
+the original Task Grade policy; a semantic pass alone does not override it.
+
+Attempts and judgments are stored in `phase/eval/`. Matching runtime and solver
+fingerprints permit rollout reuse across runs; a changed grader does not force a
+new rollout, but its old score is never reused as a new judgment. Session mismatches
+invalidate judgments and cached solver metrics. Each solver report uses planned
+sample denominators; `summary.json` combines only compatible fingerprints. Optional
+`--student-solver` and `--teacher-solver` select routing diagnostics and do not export
+training data. `--no-bind-tasks` disables both task-local reuse and writes.
+QueryGen checkpoints with saved lifecycle and phase IDs can also bind through
+`--task-root`, even when the checkpoint is outside its task bundle.
+
+Saved attempts are immutable within a session. If you manually change a trajectory,
+state or reply, create a new attempt session and rejudge it; session matching cannot
+detect an edited record that keeps its old session ID. Boolean verdict completeness
+and raw reward coverage are separate: missing or non-finite rewards keep reward
+aggregates null, even when valid boolean verdicts complete pass@k. Use trusted local
+task trees; path checks do not sandbox hostile symlinks inside evidence directories.
+
+Existing `phase/eval/summary.json` is not updated merely by upgrading the code.
+Run `bind` on the corresponding saved evaluation run to rebuild summaries without
+model calls or executing a grader. Rejudging is a separate `judge` action. This
+restoration does not change existing reward files, judge records or GradeGen policy:
+legacy rewards retain state/tool scoring, while graders with a host-frozen answer
+contract retain the current delivery check. In particular, the source diff in
+`src/gen/grade_gen/grade.py` describes generation/binding, not a replacement for each
+saved phase's `reward.py`. Record the runtime revision when comparing regrades.
+Task Grade retains the historical tool/state reference precheck for legacy graders;
+independent solver grading also supplies the closing reply. A non-host legacy grader
+that directly requires reply text can therefore fail the Task Grade precheck while
+passing independent grading. Host-frozen answer-delivery contracts are checked in both.
 
 Grade preserves the original grader's reward and errors. Strict success also
 requires normal rollout completion. LLM Judge evaluates the same saved evidence

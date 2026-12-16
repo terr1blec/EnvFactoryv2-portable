@@ -463,7 +463,7 @@ class GenConfig:
     max_tokens: int = 131072
     max_tokens_cap: Optional[int] = None  # Completion ceiling, including per-agent overrides
     effort_cap: Optional[str] = None  # Serving limit: higher configured efforts run at this one
-    request_timeout: float = 900.0  # Total cap per request, floor of max_tokens / 15
+    request_timeout: float = 900.0  # Pre-header deadline; total response cap is raised to max_tokens / 15
     idle_timeout: float = 300.0  # Longest silence between streamed chunks
     connection_retry_delay: float = 10.0
     connection_max_retries: int = 5
@@ -721,6 +721,7 @@ class Gen(ABC):
             )
             loaded.hpc4_sse = model_name == "deepseek-hpc4"
         loaded.idle_timeout = self.config.idle_timeout
+        loaded.request_timeout = self.config.request_timeout
         self.logger.track_model(loaded)
         return loaded
 
@@ -1109,6 +1110,14 @@ class Gen(ABC):
         def fill_bare(output, output_json: dict) -> None:
             # An alternate outcome must be deliberate, not a repaired tag mention in prose.
             raw = strip_code_fences(str(getattr(output, "final_output", "") or "")).strip()
+            object_pairs_hook = None
+            if bare_json_tag == "review":
+                # Review must validate original tagged and bare JSON before duplicate
+                # keys are lost by the generic logging parser. Import lazily: the
+                # task contract itself imports parser utilities.
+                from src.gen.task_contract import unique_json_keys
+                object_pairs_hook = unique_json_keys
+                output_json.update(parse_structured_output(raw, object_pairs_hook=object_pairs_hook))
             if alternative_tag and not re.fullmatch(
                 rf"<{re.escape(alternative_tag)}>.*?</{re.escape(alternative_tag)}>", raw, re.DOTALL,
             ):
@@ -1125,7 +1134,7 @@ class Gen(ABC):
             ):
                 try:
                     bare = strip_code_fences(output.final_output.strip()) # A ```json fence is still bare JSON
-                    bare_payload = parse_bare_json(bare, bare_json_tag)
+                    bare_payload = parse_bare_json(bare, bare_json_tag, object_pairs_hook=object_pairs_hook)
                 except json.JSONDecodeError as exc:
                     if bare.startswith("{"):
                         raise AssertionError(
@@ -1371,7 +1380,7 @@ class Gen(ABC):
         if id not in self.logger.logs:
             return None
         suffix = () if id in self.logger.task_logs else (f"id{id[:8]}",)
-        name = "_".join((datetime.now().strftime("%Y%m%d_%H%M%S"), *tags, *suffix)) + ".json"
+        name = "_".join((datetime.now().strftime("%Y%m%d_%H%M%S_%f"), *tags, *suffix)) + ".json"
         await self.logger.dump_log(id, name)
         self.logger.logger.info("💾 Logs dumped to %s", name)
         return name

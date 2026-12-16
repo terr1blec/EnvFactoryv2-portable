@@ -1,12 +1,10 @@
 from src.gen.grade_gen.helpers import _gg_match_predicate, same_records
-from src.gen.grade_gen.helpers import faithful_mirror_claims, _gg_claims, _gg_unclaimed
 from src.gen.grade_gen.bindings import validate_binding
 import pytest
 import asyncio
 from types import SimpleNamespace
 from unittest.mock import Mock
 from src.gen.grade_gen import contrast
-from src.gen.grade_gen.receipts import receipt_variation
 
 
 def test_reference_boundary():
@@ -35,24 +33,8 @@ def test_unresolved_blocks_freeze():
     validate_binding(binding, "Save")
 
 
-@pytest.mark.parametrize("mutation", [None, "wire", "forbidden", "extra"])
-def test_mirror_claims(mutation):
-    wire = {"id": "x", "weight": 5}
-    incoming = {**wire, "weight": 6} if mutation == "wire" else dict(wire)
-    trajectory = [{"name": "sender_export_offer", "arguments": {}, "result": wire, "ok": True},
-                  {"name": "Receiver_import_offer", "arguments": incoming, "result": incoming, "ok": True}]
-    initial = {"Receiver": {"offers": {}}}
-    final = {"Receiver": {"offers": {"x": dict(incoming)}}}
-    if mutation == "extra":
-        final["Receiver"]["offers"]["x"]["published"] = True
-    claims = faithful_mirror_claims(trajectory, initial, final,
-                                    forbidden_envs=["Receiver"] if mutation == "forbidden" else [])
-    assert bool(claims) == (mutation is None)
-    assert bool(_gg_unclaimed(_gg_claims(claims), {}, initial, final)) == (mutation is not None)
-
-
-@pytest.mark.parametrize("mode", ["declared", "explicit", "external"])
-def test_independent_receipt_slots(monkeypatch, mode):
+@pytest.mark.parametrize("mode", ["declared", "external"])
+def test_authored_variation_slots_are_not_expanded_by_receipts(monkeypatch, mode):
     wire = {"id": "x"}
     event = {"name": "a_export_offer", "arguments": {}, "result": wire, "ok": True}
     reference = {"id": "reference", "provenance": "reference", "trajectory": [event], "judge_decision": True,
@@ -81,15 +63,7 @@ def test_independent_receipt_slots(monkeypatch, mode):
     monkeypatch.setattr(contrast.evidence, "reference_trial", lambda *args: reference)
     monkeypatch.setattr(contrast, "plan_edits", edits)
     monkeypatch.setattr(contrast, "execute_contrast_case", execute)
-    kwargs = {"dedicated_receipt_slot": True} if mode == "explicit" else {"external_witnesses": []} if mode == "external" else {}
+    kwargs = {"external_witnesses": []} if mode == "external" else {}
     asyncio.run(contrast.build_contrast_cases(gen, context, task, **kwargs))
-    assert len([edit for edit in planned if "claim" in edit]) == 4
+    assert len([edit for edit in planned if "claim" in edit]) == 3
     assert not task.construction.get("variation_rejections")
-
-
-def test_declared_mirror_nomination():
-    plan = [{"id": "s", "tool": "a_ship", "arguments": {}}]
-    event = {"name": "a_ship", "arguments": {}, "result": {"id": "x"}, "ok": True}
-    tools = [{"function": {"name": "b_accept", "parameters": {"properties": {"id": {}}}}}]
-    edit = receipt_variation(plan, [event], tools, "Done", mirror_pairs=[("a_ship", "b_accept")])
-    assert edit["tool_calls"][-1]["tool"] == "b_accept"

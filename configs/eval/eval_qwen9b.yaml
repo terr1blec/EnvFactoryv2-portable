@@ -1,10 +1,38 @@
-# Existing SGLang service and local tokenizer only; nothing is downloaded.
+# Qwen3.5-9B evaluation via API or an existing SGLang service.
 tasks:
 - rl_jsonl: ${EVAL_RL_DATA}
 sampling:
   n_samples: 8
+query_defaults:
+  sampling:
+    n_samples: 4
+  judge_modes: [llm]
+  metrics:
+    pass_k: [1, 4]
 solvers:
-- name: qwen
+- name: qwen9b
+  backend: api
+  model: Qwen3.5-9B-base-TP1
+  endpoint: ${QWEN_BASE_URL}
+  api_key_env: QWEN_API_KEY
+  concurrency: 2
+  timeout_seconds: 900
+  max_request_retries: 5
+  request_retry_delay_seconds: 10
+  generation:
+    max_tokens: 65536
+    temperature: 1.0
+    top_p: 1.0
+    extra_headers:
+      Accept-Encoding: identity
+      Content-Encoding: identity
+    extra_body:
+      chat_template_kwargs:
+        enable_thinking: true
+  tool_format: qwen3_coder
+# Selected by --backend sglang. Uses an existing service and local tokenizer.
+sglang_solver:
+  name: qwen
   backend: sglang
   model: ${QWEN_CHECKPOINT}
   tokenizer_path: ${QWEN_CHECKPOINT}

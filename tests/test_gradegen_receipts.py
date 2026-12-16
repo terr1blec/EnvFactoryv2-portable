@@ -8,7 +8,6 @@ import pytest
 
 from src.gen.grade_gen import contrast
 from src.gen.grade_gen.grade import CheckSpec, GradeSpec, bind_grade_spec, compile_grade_fcn
-from src.gen.grade_gen.receipts import RECEIPT_POLICY, faithful_pairs, receipt_variation
 from src.gen.query_gen.query import Attempt, Judge
 
 
@@ -28,44 +27,8 @@ TOOLS = [{"type": "function", "function": {"name": RECEIVE, "parameters": {
 INITIAL = {"NorthfieldGrocers": {"offer_versions": {}}, "HarvestBendFoodBank": {"donation_offers": {}, "cases": {}}}
 
 
-def test_receipt_edit_uses_exact_reference_dependencies_without_mutating_plan():
-    edit = receipt_variation(PLAN, [EVENT], TOOLS, "Exported.")
-    assert len(edit["tool_calls"]) == 2
-    assert edit["tool_calls"][1]["tool"] == RECEIVE
-    assert edit["tool_calls"][1]["arguments"] == {
-        key: {"$from": {"call": "export", "path": [key]}} for key in WIRE}
-    assert PLAN == [{"id": "export", "tool": EXPORT, "arguments": EVENT["arguments"]}]
-    assert not receipt_variation(PLAN, [{**EVENT, "ok": False}], TOOLS, "")
-    assert not receipt_variation(PLAN, [EVENT], [*TOOLS, {"function": {
-        **TOOLS[0]["function"], "name": "otherbank_import_donation_offer"}}], "")
-
-
-@pytest.mark.parametrize("mutation", ["tampered", "before_export", "failed", "same_member"])
-def test_only_exact_ordered_successful_cross_member_pairs(mutation):
-    receive = {"call_id": "receive", "name": RECEIVE, "arguments": deepcopy(WIRE), "result": WIRE, "ok": True}
-    trajectory = [EVENT, receive]
-    if mutation == "tampered":
-        receive["arguments"]["estimated_pounds"] = 640
-    elif mutation == "before_export":
-        trajectory.reverse()
-    elif mutation == "failed":
-        receive["ok"] = False
-    else:
-        receive["name"] = "northfieldgrocers_import_donation_offer"
-    assert not faithful_pairs(trajectory)
-
-
-def test_report_receive_settlement_and_already_received_reference():
-    exported = {**EVENT, "name": "settledesk_report_refund_settlement"}
-    received = {"call_id": "receive", "name": "willowshop_receive_refund_settlement",
-                "arguments": WIRE, "result": {"settlement": WIRE}, "ok": True}
-    assert len(faithful_pairs([exported, received])) == 1
-    plan = [PLAN[0], {"id": "receive", "tool": RECEIVE, "arguments": WIRE}]
-    assert receipt_variation(plan, [EVENT, {**received, "name": RECEIVE}], TOOLS, "") is None
-
-
 @pytest.mark.parametrize("receipt_context", [True, False])
-def test_contrast_reserves_existing_slot_even_without_declared_variation(monkeypatch, receipt_context):
+def test_contrast_keeps_all_authored_slots_without_synthetic_receipts(monkeypatch, receipt_context):
     reference = {"id": "reference", "trajectory": [EVENT], "judge_decision": True,
                  "request_satisfied": True, "check_results": {"offer": True}}
     task = SimpleNamespace(spec=SimpleNamespace(checks=[SimpleNamespace(id="offer")]),
@@ -98,12 +61,8 @@ def test_contrast_reserves_existing_slot_even_without_declared_variation(monkeyp
     asyncio.run(contrast.build_contrast_cases(gen, context, task))
     alternatives = [edit for edit in planned if "claim" in edit]
     assert len(alternatives) == 3
-    if receipt_context:
-        assert alternatives[0]["tool_calls"][-1]["tool"] == RECEIVE
-        assert task.construction["variation_rejections"][0]["id"] == "receipt_budget"
-    else:
-        assert alternatives[0]["claim"] == "authored 0"
-        assert "variation_rejections" not in task.construction
+    assert [edit["claim"] for edit in alternatives] == [f"authored {i}" for i in range(3)]
+    assert "variation_rejections" not in task.construction
 
 
 def _grader(receipt_scope=False, reserved=False):
@@ -155,7 +114,7 @@ def test_receipt_scope_repairs_reproduced_collateral_without_waiving_bad_writes(
 
 
 @pytest.mark.parametrize("permitted", [True, False])
-def test_receipt_judge_policy_is_isolated_and_preserves_contract_gap(monkeypatch, permitted):
+def test_legacy_receipt_marker_cannot_override_judge_authority(monkeypatch, permitted):
     class Agent:
         name = "Judge"
         instructions = "Original request and frozen checks remain authoritative."
@@ -173,14 +132,14 @@ def test_receipt_judge_policy_is_isolated_and_preserves_contract_gap(monkeypatch
                            spec=SimpleNamespace(checks=[SimpleNamespace(id="offer")]),
                            construction={"tool_calls": PLAN})
     attempt = Attempt(trajectory=[], final_state={}, termination_reason="assistant_final")
-    edit = receipt_variation(PLAN, [EVENT], TOOLS, "Exported.")
+    edit = {"receipt_challenge": True, "tool_calls": PLAN, "reply": "Exported."}
     monkeypatch.setattr(contrast.execute, "execute_calls", lambda *args: (attempt, ""))
     seen = []
 
     async def judge(judge_gen, *args, attempt, **kwargs):
         seen.append(judge_gen)
-        assert judge_gen is not gen
-        assert judge_gen.backward_judge_agent.instructions(None, None) == agent.instructions + "\n# Counterpart receipt policy\n" + RECEIPT_POLICY
+        assert judge_gen is gen
+        assert judge_gen.backward_judge_agent.instructions == agent.instructions
         attempt.judge = Judge(decision=False, request_satisfied=permitted, check_results={"offer": False},
                               termination_reason="assistant_final")
 

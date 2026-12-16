@@ -47,8 +47,8 @@ def parser():
     return p
 
 
-def pair_errors(messages, mask):
-    """Swift flattened batches pair by position. Never unmask past phases or ambiguous batches."""
+def pair_errors(messages):
+    """Count errors before masking and verify positional call/response pairing."""
     start = sft.current_phase_start(messages)
     errors = calls = supervised_errors = 0
     valid = True
@@ -70,11 +70,9 @@ def pair_errors(messages, mask):
         if mid - first != len(flags):
             valid = False
         else:
-            repair_batch = mask and any(flags)
-            for call, failed in zip(messages[first:mid], flags):
-                supervised_errors += failed and call.get("loss") is not False
-                if repair_batch:
-                    call["loss"] = not failed
+            supervised_errors += sum(
+                failed and call.get("loss") is not False for call, failed in zip(messages[first:mid], flags)
+            )
     return errors, calls, valid, supervised_errors
 
 
@@ -204,9 +202,11 @@ def clean(args):
                 for pat in sft.LEAK_PATTERNS
             )
             metrics = sft.apply_null_policy(msgs, schemas, args.null_policy)
-            errors, calls, paired, supervised_errors = pair_errors(msgs, args.error_policy == "mask")
+            errors, calls, paired, supervised_errors = pair_errors(msgs)
             metrics.update(clean_tool_turns(msgs, strip_tool_turn_text=args.strip_tool_turn_text,
                                             mask_all_error_turn_think=args.mask_all_error_turn_think))
+            metrics["masked_all_error_turn_thinks"] += sft.mask_swift_tool_batches(
+                msgs, mask_errors=args.error_policy == "mask")
             metrics.update(dict(meta_gaming_rows=int(raw_meta), max_think_gt12k_rows=int(raw_longest > 12000),
                                 error_calls=errors, supervised_error_calls=supervised_errors,
                                 current_phase_calls=calls, no_think_rows=int(not raw_blocks),

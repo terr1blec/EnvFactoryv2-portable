@@ -1,11 +1,26 @@
 """Semantic comparison regressions and the frozen producer/evidence boundary."""
+import json
 from copy import deepcopy
+
 import pytest
 
-from src.gen.grade_gen.bindings import clause_binding_problems, validate_binding, validate_binding_paths
+from src.gen.grade_gen.bindings import clause_binding_problems, format_undisposed_choices, validate_binding, validate_binding_paths
 from src.gen.grade_gen.grade import CheckSpec, GradeSpec, bind_grade_spec, compile_grade_fcn
 from src.gen.grade_gen.helpers import _gg_preserved
 from src.utils.decorator import ModelOutputValidationError
+
+
+def test_undisposed_choice_feedback_surfaces_distinct_paths():
+    choices = [
+        {"field": "Dispatch.orders.status", "record": f"order-{i}", "value": "scheduled"}
+        for i in range(30)
+    ]
+    choices.append({"field": "Carrier.receipts.version", "record": "receipt-1", "value": 2})
+
+    assert json.loads(format_undisposed_choices(choices, limit=2)) == {
+        "Dispatch.orders.status": {"order-0": "scheduled", "order-1": "scheduled"},
+        "Carrier.receipts.version": {"receipt-1": 2},
+    }
 
 
 def binding(op="rows_equal"):
@@ -382,12 +397,15 @@ def test_reference_choices_must_be_compared_or_declared_unbound():
         {"name": "Env_create", "arguments": {"destination": "Will-call counter", "qty": 3}},
     ]}]
     evidence = {"close": {"binding": _unbound_binding({})}}
-    # The status is compared; generated ids, unchosen values, timestamps and logs are not choices
+    # Names alone cannot exempt authored business values stored in audit-like objects.
     assert undisposed_choices(evidence, opening, final, trajectory) == [
+        {"field": "Env.audit.message", "record": "0", "value": "Will-call counter"},
         {"field": "Env.orders.qty", "record": "o2", "value": 3},
         {"field": "Env.orders.ship_to", "record": "o2", "value": "Will-call counter"},
     ]
-    evidence["close"]["binding"]["unbound_fields"] = {"Env.orders.ship_to": "any pickup point", "Env.orders.qty": "x"}
+    evidence["close"]["binding"]["unbound_fields"] = {
+        "Env.orders.ship_to": "any pickup point", "Env.orders.qty": "x",
+        "Env.audit.message": "Copy of the freely chosen pickup point"}
     assert undisposed_choices(evidence, opening, final, trajectory) == []
 
 

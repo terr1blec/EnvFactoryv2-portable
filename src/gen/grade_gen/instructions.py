@@ -114,7 +114,13 @@ collection or uninspected siblings to silence collateral failures. For verified 
 self-correction drafts (e.g. voided/superseded/cancelled), attach inactive_claims(rows,
 status_field=..., allowed=..., check=...) instead of claiming active siblings. Check the current
 version's inactivity and subject, not an old inactive version. Reading a record does not authorize
-changing it.
+changing it. For an expected=[] assertion, verified claims may be returned separately as an
+exact {"@record": [claim_ref, ...]} row alongside any actual violation rows. The host ignores
+only that exact claim-only shape in fact comparison, not rows missing some business fields.
+Use initial_rows=table(initial_state, ...) in inactive_claims for deleted opening drafts only
+when their opening status and scope already permit deletion. Never claim deleted active work.
+Passing unchanged assertions automatically cover only ignored-field updates on their exact
+protected records; they do not authorize added/deleted siblings or unrelated fields.
 The host fails unclaimed added/changed/deleted records. Compare each required value on its
 actual subject, including nulls, supplied identities and complete nested children; declare only
 genuinely arbitrary fields unbound. Correct dynamic mismatch predicates may return no rows.

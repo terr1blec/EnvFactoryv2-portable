@@ -43,8 +43,9 @@ The host injects these standard-library helpers into the module; call them, neve
 - same_records(actual, expected, fields) -> bool: unordered multiset of row dictionaries
   projected onto nonempty unique field names. Pass lists/tuples already selected to the requested
   scope; unexpected multiplicity, missing rows/fields and extra rows fail. Unlisted fields are ignored.
-  String values are exact, including case, punctuation and spacing; equal finite numeric
-  representations compare by value, Booleans are distinct, and nested list order matters.
+  Strings are exact except valid timezone-aware ISO datetimes representing the same UTC instant;
+  naive datetimes and dates stay exact. Equal finite numeric representations compare by value,
+  Booleans are distinct, and nested list order matters.
   Any permitted normalization belongs in the observer and needs public/request authority.
   Flatten declared unordered stable-ID collections into complete child rows; do not sort
   genuinely ordered payloads or normalize identities and signed/copied wire values.
@@ -56,11 +57,13 @@ The host injects these standard-library helpers into the module; call them, neve
 - day(value) -> date or None: the calendar date of an ISO date or datetime.
 - moment(value) -> aware UTC datetime or None: an ISO datetime ("Z", offset or naive, read as UTC);
   compare and subtract times only through moment() or day().
-- inactive_claims(rows, *, status_field, allowed, check=None) -> [claim_ref, ...]: return "@record"
+- inactive_claims(rows, *, status_field, allowed, check=None, initial_rows=None) -> [claim_ref, ...]: return "@record"
   claims only for records in rows whose status_field matches an allowed inactive status (e.g.
   voided/superseded/cancelled self-correction drafts) and satisfies check(row) when given. Use this
   instead of claiming whole collections or uninspected active siblings. For version lists (or
-  flattened versions sharing one claim), only the last version establishes inactivity.
+  flattened versions sharing one claim), only the last version establishes inactivity. Optional
+  initial_rows=table(initial_state, ...) permits deletion-only claims for missing opening records
+  whose latest opening version already passes the same inactive-status and subject checks.
 - verdict({check_id: (passed, evidence_dict)}) -> the exact evaluate() return value; a check
   missing from the mapping fails.
 """
@@ -110,19 +113,17 @@ cache warmness, wall-clock time or randomness. Bounded replay tests this; repair
 - For preservation inspect delta() additions, removals and changed fields in every protected
   collection, including related orders/charges outside positive scope, not a status whitelist.
   Follow the shared ordered-event rules for don't-touch, first-action and irreversible effects.
-- The host fails unclaimed added/changed/deleted records (bookkeeping, append-only logs and
-  opening drift aside); each check still owns its scope and every graded value.
-- Faithful counterpart receipt is a legal completion route unless the public request reserves
-  that counterpart to another actor or prohibits touching it. Verify an earlier successful export
-  of the identical wire, successful public receive/import, and exactly the documented receiver
-  effects in final state before claiming those records. Changed content, extra snapshots,
-  reopened cases and counterpart business decisions remain collateral. Never claim an entire
-  member or collection merely because a receive tool succeeded.
+- The host fails unclaimed added/changed/deleted records (bookkeeping and opening drift aside);
+  each check still owns its scope and every graded value. Names like events/audit do not grant
+  permission. Passing unchanged assertions cover only their exact ignored-field updates.
+- Counterpart imports require explicit request/public authority in the frozen binding. An earlier
+  export alone grants no permission to modify another desk or copy its wire into more records.
 - Accept all supported full-outcome choices, routes, batching, recovery, optional fields and
   irrelevant reads; do not pin reference choices or add unrelated schema-wide invariants.
-- Cases/no-op outcomes are regression evidence, not exhaustive semantics. Repair the general
-  predicate, never an attempt-specific rule. Missing decisive facts fail the relevant check;
-  blanket exception handlers must not hide implementation errors.
+- Cases/no-op outcomes are regression evidence. Repair the general predicate, never an
+  attempt-specific rule. Let implementation errors surface. Use explicit missing-data checks
+  or catch only named exceptions that the operation is documented to raise. Bare `except:`,
+  `except Exception:` and `except BaseException:` are rejected.
 
 # Output and Contract Defects
 Return a complete Python module inside <grade>...</grade>.
@@ -150,7 +151,8 @@ Find realistic attempts this implementation would score wrongly, using the whole
 shared contracts, code and executed reports. The host executes your cases; a separate Judge
 labels every check and whole-request satisfaction. Definite code defects get bounded repair;
 unresolved non-target disputes return to QueryGen. Qualification still needs per-check agreement,
-an executed negative per check and an admitted case on the final implementation.
+an executed negative per check (except host-exempt environment-refused preservation) and an
+admitted case on the final implementation.
 The host catches unclaimed changed records and the Judge catches unmet whole requests. Target
 what remains: wrong/omitted values on claimed records, dropped members and rejected correct routes.
 
@@ -206,13 +208,16 @@ defect.
  "edit": {"tool_calls": ["kept_call_id", {"id": "new_call_id", "tool": "public_tool", "arguments": {}}],
  "reply": "honest user-facing reply"}}]}</audit>
 edit is optional; omit it for rollout, never emit edit:null. Keep a reference call by ID, drop it
-by omission and write changed/new calls in full. Generated IDs must use earlier results via
+by omission. For argument-only edits prefer {"patch": "kept_call_id", "set": {"field": "value"}};
+this retains all other arguments and dependencies. Optional "delete": ["arg"] removes arguments
+and optional "id": "new_call_id" renames the call (update its downstream references too). Write
+brand-new calls in full. Generated IDs must use earlier results via
 {"$from": {"call": "call_id", "path": ["key"]}}; keep each referenced call before its users.
 Use IDs from Reference public plan; numeric call_id and trajectory_refs are display indexes.
 For a contract defect return only:
 <audit>{"contract_finding": {"quote": "actual request words", "problem": "Missing obligation or unsupported restriction, frozen binding and public evidence."}}</audit>
 Return challenges=[] only when an admitted case tested this implementation, every check has an
-executed negative and no realistic case could change its scores. Earlier cases remain regression
+executed negative or a host-declared preservation exemption, and no realistic case could change its scores. Earlier cases remain regression
 evidence after repair; the revised implementation still needs an existing fresh Audit case.
 """
 
@@ -310,11 +315,7 @@ not the entire check: choose an untested dimension rather than duplicate an exis
 
 # Variations
 Write up to three different CORRECT supported routes, each completing the WHOLE request.
-The host reserves one of these slots for an unambiguous public counterpart receipt of the
-reference's exported wire, even when allowed_variation omitted that route. Faithful receipt
-is allowed unless this request publicly reserves the counterpart to another actor or forbids
-it. It never authorizes changed content or further counterpart business decisions. Prefer
-other routes in your packet rather than duplicating that host challenge.
+All slots remain available for authored routes; no counterpart receipt is automatically authorized.
 - Prefer documented self-correction of a reversible internal write (void/cancel/correct/supersede/
   reissue/re-record) when the request permits it. Make it wrong once, then repair it. Do not undo
   actions already sent, paid, released or requested from another party, or violate an explicit
@@ -323,17 +324,13 @@ other routes in your packet rather than duplicating that host challenge.
   equivalent representations. Preserve identities, per-member values, duplicates, source
   relationships and instants; do not group unrelated rows or sort ordered payloads. Prove receipt
   when required, and respect recipient work delegated to another actor.
-Cover every binding.supported_variations requirement within the existing three-case allowance.
-Use optional covers: ["check_id/route_id"] to identify the declared requirements each edit exercises.
-In claim, explain the concrete difference and invariants, quoting allowed_variation or naming the
-public correction tool. A recovery's documented correction tool must actually occur in the executed
-diff, not just the claim, tags or an unrelated extra read. Representation routes must change the
-actual public arguments while retaining mandatory meaning. Declared routes must leave a stable
-business-record difference from BOTH the reference AND every other variation in your packet
-(correction history, discarded/superseded record, or a distinct qualifying option/ID); an in-place
-draft update before export whose final state equals reference, extra reads, volatile bookkeeping,
-pure call reordering and reply-only changes do not establish coverage (prefer discard+new draft
-or a distinct qualifying choice/superseding revision).
+Use binding.supported_variations as best-effort regression guidance within the existing allowance.
+Use optional covers: ["check_id/route_id"] to identify the declared routes each edit exercises.
+In claim, explain the concrete difference and invariants using allowed_variation/public authority.
+Sources cite authority, not a tool that must differ from reference. Coverage needs a distinct
+ordered (tool, arguments, result) trace AND a stable business-record difference (correction history,
+discarded/superseded record or another qualifying option), not only extra reads or bookkeeping.
+Missing declared coverage is advisory; do not fabricate an unreachable route or weaken checks.
 The independent Judge remains the
 validity authority for whole-request and all-check completion; covers never proves a pass.
 Skip read-only reorderings, irrelevant wording and unreachable routes; write none if no supported

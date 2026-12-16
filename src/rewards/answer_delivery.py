@@ -1,8 +1,9 @@
 """Host grading of requested answer facts in an attempt's final reply.
 
 A bound grader may carry a host-frozen delivery contract: rows of facts the user explicitly asked
-to be told (identifiers, statuses, money amounts, instants), copied from literal expected rows of
-existing assertions. The generated observer never sees the reply; this module alone compares it.
+to be told, copied from literal expected rows of existing assertions. New authoring uses IDs, amounts and unit-bearing quantities; legacy status,
+reason, instant and bare-number contracts remain enforced, never silently dropped. The generated
+observer never sees the reply; this module alone compares it.
 
 A row's facts are read near its key, never from another row's text:
 - A line holding one row key: that line. When the line is a list item holding only the key, the
@@ -813,8 +814,19 @@ def _unit_pattern(unit: str) -> str:
     return r"(?:" + re.escape(unit) + r"|" + re.escape(stem) + r"s?)(?![A-Za-z])"
 
 
+# Bare numbers survive only for frozen legacy contracts. Dates and clocks are
+# distinct types, but a unit-bearing quantity may be the requested legacy value.
+# Keep competing quantities ambiguous rather than guessing their metric authority.
+_NUMBER_CONTEXT = re.compile(
+    r"(?<!\d)\d{4}-\d{2}-\d{2}(?!\d)"
+    r"|(?<!\d)\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:\s*[ap]\.?m\.?)?(?!\d)",
+    re.IGNORECASE,
+)
+
+
 def _numbers(text: str, unit: str | None) -> list[Decimal]:
     if unit is None:
+        text = _NUMBER_CONTEXT.sub(lambda match: " " * len(match.group()), text)
         out = []
         for match in _SIGNED_NUMBER.finditer(text):
             if match["pnum"] is not None:
@@ -930,9 +942,9 @@ def _match_nearest_scope(scopes: list[tuple], kind: str, expected, entry: dict, 
                     record(decimal_text(v) for v in found)
                 return passed
             continue
-        marked = _amounts(masked)
+        marked = [(code, value) for code, value in _amounts(masked) if code == qualifier]
         if marked:
-            passed = {value for code, value in marked if code == qualifier} == {Decimal(str(expected))}
+            passed = {value for _, value in marked} == {Decimal(str(expected))}
             if not passed and observed is not None:
                 record(f"{decimal_text(v)} {code}" for code, v in marked)
             return passed

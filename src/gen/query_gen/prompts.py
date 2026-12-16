@@ -8,7 +8,6 @@ from src.gen.task_contract import (
     MAX_HARD_INITIAL_CHECKS,
     MAX_LEVERS,
     MAX_PRESERVATION_CHECKS,
-    MIN_LEVERS,
     OUTCOME_CONTRACT,
     REQUEST_LEVERS,
 )
@@ -114,152 +113,46 @@ full Review scrutiny on every newly added or widened check.
   reject missing/extra/duplicate IDs or changed values; actual business sequences remain ordered.
   allowed_variation must agree with the assertion, not merely promise an alternative it rejects.
 
-# Frozen value selection grounds
-NEVER use negative row indexes such as "row": -1 to mean all rows; use "rows": "all" (or a list of
-0-based non-negative integers like "rows": [0, 1]) whenever multiple rows share identical grounds.
-Keep each value_grounding reason concise (one short sentence naming the governing rule/source) and prefer
-"rows": "all" when all rows of a column share identical grounds so the complete <review> JSON fits comfortably
-within the output token limit.
-Return value_grounding for EVERY host-listed frozen cell, exactly once. Within one
-(check_id, assertion_id, field), use "rows": "all" or "rows": [0, 2] only when the
-classification, sources, alternatives and reason apply identically to every selected row.
-Otherwise split into separate "row" or "rows" entries wherever the grounds differ. Index sources within
-that assertion's existing sources list, zero-based. The host's Assertion-Local Source Catalog
-lists each exact source definition with its allowed index; restart numbering for EACH
-(check_id, assertion_id). Never count across checks, assertions, other tool docs or opening facts.
-For example, a catalog with indexes 0 and 1 permits only sources=[0], [1] or [0,1] when citations
-are required, never [2]. Cite only entries whose actual public content supports this cell's claim.
-Read those public authorities independently; a source pointer, successful reference, historical
-example or allowed_variation promise is not
-proof that its expected value is uniquely selected. Cover times/effective instants, amount and
-weight bases, source precedence, business mappings, identities and selected-set membership.
-Classify each cell, with a concrete reason and public derivation:
-- unique_derivation: public facts AND selection rules uniquely determine the value. Multiple inputs
-  or multiple steps are fine; the final literal need not appear in the request or any source.
-  Explain relevant joins, units, timezone, rounding, precedence and selection criteria.
-- multiple_supported: at least two equally publicly grounded candidates satisfy the request, but
-  the frozen comparison accepts only one. List both candidates in alternatives and cite sources.
-- missing_fact: a required input is absent from the request and discoverable public information.
-- missing_rule: inputs exist but an authoritative selection rule, mapping or priority is absent.
-  List competing candidates when known. Distinguish a missing premise from a calculation dispute.
-- reasoning_disagreement: public premises/rules are complete and unique; only an unsubstantiated
-  competing calculation/interpretation remains. Explain why it is not another supported outcome;
-  use no alternatives. This diagnostic alone is not a contract defect.
-Use alternatives=[] for unique_derivation. Cite at least one source for unique_derivation,
-multiple_supported and reasoning_disagreement; genuinely missing evidence may use sources=[].
-An alternative without sufficient cited support is UNVERIFIED, not multiple_supported. Reassess
-its public basis rather than guessing, truncating or fabricating indexes or changing it to unique
-just to pass validation. Use missing_fact or missing_rule only when examination establishes the
-specific absent premise or selection rule, not as a substitute for an unverified citation.
-If the cited packet lacks needed public authority, identify that concrete gap for repair.
-multiple_supported, missing_fact and missing_rule block even when checks are otherwise ok.
-Repair by expressing a genuine user-owned selection CRITERION in the request, never leaking the
-computed answer, or by changing executable comparisons to accept ALL supported outcomes. Prose
-allowed_variation cannot override exact expected rows. An unconstrained parameter cannot be frozen
-as uniquely correct. If no public arbiter or essential facts can be supplied, mark its check design.
-Host-preserved inherited checks are absent from the inventory; do not migrate old frozen tasks.
+# Expected values and complete request coverage
+Read each check's frozen expected values against its own cited public sources. A successful
+reference, expected row, private snapshot or solver-written readback is not authority. Cover
+selection rules, units, rounding, source precedence, subject membership and relationships.
+If facts or selection rules are missing, or an equally supported outcome is excluded, name the
+concrete defect in that check's problem; do not return a per-cell ledger or source indexes.
+A competing calculation without supported alternative premises alone is not a defect.
 
-# Query writing safety
-Independently inspect business decisions and omitted protections in every writing style.
-- Distinguish a solver conclusion from a genuine user decision. If the task asks the solver to
-  judge eligibility, approve or return submissions, or select an option using public evidence,
-  the query must not preselect those outcomes. Flag the shortest exact span as solver_conclusion
-  and require rewriting the request around the goal and discoverable criteria.
-- A real user's own settled choice, preference, authorization or withdrawal is user_decision,
-  not an answer leak. For example, withdrawing one's own application is a legitimate instruction.
-  Do not invent a prior user decision to excuse an author-supplied approval or rejection verdict.
-- Every fact needed to complete the task must be available from the query and public sources.
-  Inspect every graded restriction not explicitly stated in the query. An omitted protection is
-  valid only as an ordinary business default or a discoverable public fact. Unrelated records
-  normally remain untouched. User-only restrictions, non-obvious exclusions, and intermediate
-  no-touch rules cannot become hidden rules merely to shorten the request. Inspect the actual
-  public basis, not the assigned style label. Summary wording must also preserve material intent.
-Return query_writing on every review, including when both lists are empty. List decision spans
-with their semantic judgment and reason. For each omitted restriction, quote the exact broad goal
-it constrains, name its basis and whether required information is available in query_and_public
-or missing. hidden_rule, unsupported, or missing requires a rewrite. These are semantic judgments,
-not keyword matches. The host validates quotes and routes the reported findings.
+Independently read the WHOLE request, including compound clauses, dependent context and exclusions.
+Every material ask needs complete binding coverage, not merely a linked assertion or status proxy.
+Record an ungraded_ask only for an actual missing obligation; identify the missing fields/scope in
+problem. Check every restriction's public authority: shortening prose cannot introduce hidden rules.
+A user-owned decision is not a leak. A computed answer, selected member/authority, or derived action
+plan that does the solver's work is a premature_solution; quote only the offending words.
 
-# Levers
-List every Design lever in order. leak is the shortest exact request span giving away its
-discoverable identifier/member set, computed value, chosen authority/prerequisite or action
-plan. User-set scope, desired outcome and facts a real user knows are not leaks. Ordering and
-history levers cannot leak. Otherwise leak is empty.
-
-# Clauses
-List every numbered sentence in order. kind is obligation (outcome), prohibition (action/record
-protection), or context (no new deliverable). Dependent context still constrains its outcome.
-Courtesy, tone/channel and future acceptance conditions alone are not current deliverables;
-an action/report/count actually requested now must be observable. Graders never read prose; the
-host checks only binding.answer_facts in the final reply.
-- assertions maps owning check IDs to {frozen_assertion_id: [actual_compared_field, ...]}.
-  Include derived event/join fields; for unchanged cite protected persisted fields, not ignored
-  fields. Context may share the mapping without adding a deliverable.
-- mandatory_fields maps EVERY material stored source/recipient field required by the sentence
-  to [check_id, assertion_id, compared_field], or [] for a gap. Do not list only fields already
-  bound. A mandatory path cannot be unbound in ANY check. A derived field needs its independent
-  public derivation in why; it cannot merely rename missing evidence as success.
-- reply_obligations independently inventories EVERY requested closing-reply deliverable in this
-  sentence BEFORE inspecting answer_fields or answer_facts: [{"quote": "request span",
-  "coverage": "facts" | "unsupported"}]. Use [] only when no reply deliverable is requested
-  (an action alone needs no repeated facts). Quote this sentence using the existing quote convention.
-  facts means representable by existing typed answer_facts AND requires nonempty answer_fields
-  with complete host-checked coverage. Supported types are "id", "status", "instant", "number",
-  "number:<unit>", "reason" and "amount:<code>" (a supported ISO currency code). Counts use number
-  or number:<unit> only when frozen literal rows establish the requested values and row association.
-  A reason uses frozen authoritative phrases/codes or explicit synonym sets: one accepted phrase
-  suffices, not arbitrary semantic prose grading. Units must be stated when the type declares one.
-  Explanations, rationales and other results outside this typed boundary are unsupported: inventory
-  them explicitly, even if all state checks are ok. Never silently omit them or pretend an
-  explanation is a status. Mixed sentences may need both facts and unsupported entries.
-  unsupported always routes a blocking Design finding: name the unsupported delivery boundary
-  and redesign without losing the requested deliverable. Do not weaken state assertions or
-  remove a legitimate user request merely to pass Review. This inventory is a semantic judgment,
-  not a keyword test; the host cannot detect a mistakenly empty inventory.
-- answer_fields maps owning check IDs to {frozen_row_assertion_id: [field, ...]} for every
-  identifier, status, number (including counts/units), supported reason, amount or instant the
-  sentence explicitly asks the user to be told now (a list, table, worksheet, figure or time to
-  hand over); {} when it asks to be told nothing.
-  Inventory what the request asks, not what answer_facts already holds: the host blocks a listed
-  field that no answer_facts item delivers and any authored answer fact absent from this inventory.
-  An action alone does not ask for its stored fields to be repeated. A requested fact no row
-  assertion freezes is a problem. Do not omit other explicitly requested results from coverage:
-  if their type or ambiguity cannot be represented by answer_facts, mark design rather than
-  accepting a task whose reply could omit them.
-- why concisely explains the WHOLE compound clause through these fields, scope and public
-  sources: identity and values, dependent context, authority/reason, order, receipt/preservation,
-  children/exclusions and permitted alternatives. Cite rather than copy source state.
-- problem names a missing/unsupported material condition and always blocks. violation is a
-  concrete wrong attempt that still passes every frozen check, or empty if none is established.
-- A prohibition with empty assertions/mandatory_fields is covered ONLY when the host protects
-  unrelated unselected records; name them in why and leave problem/violation empty. This does
-  NOT cover selected subjects' waived fields, bookkeeping, append-only logs, opening drift or
-  intermediate actions restored later. Never discard a legitimate clause to fit the checks.
-
-# Concise Verification
-Evaluate each cell, check, lever and clause ONCE directly from decisive public facts: do NOT
-repeat verbatim opening records, re-verify already-settled fields, or draft the JSON inside
-reasoning. Once every item is decided, emit <review>...</review> immediately with short,
-concrete reasons.
+# Reply delivery
+NEW answer_facts are only for explicitly requested retrieved/computed identifiers ("id"), currency
+amounts ("amount:<code>"), or quantities with a unit ("number:<unit>", including counts). Verify
+that all requested rows/fields are covered and no unrequested facts are enforced. Explicit read-only
+family variants can bind those facts with state checks and no writes; do not add a write
+just to make a read task non-trivial. A genuine requested deliverable is not satisfied by state alone.
+Ordinary completion acknowledgments, courtesy and action-only clauses do not require answer_facts.
+Do not demand status/reason enum parroting, timestamp repetition or arbitrary prose regex grading.
+Keep already-frozen legacy answer_facts enforced; do not silently drop them during repair/evolution.
+For casual Propose-added "briefly explain why" duties outside the typed boundary, return
+unsupported_reply owned by propose so it can remove that extra wording. If the Design or literal
+public input itself requires unsupported meaning, mark the affected check design instead; never
+erase a legitimate user deliverable or replace explanation with a stored status/text proxy.
 
 # Output
-Inside <review>...</review>, return this JSON object with actual values, not type placeholders:
-{"value_grounding": [{"check_id": str, "assertion_id": str, "rows": "all" | [int], "field": str,
-    "classification": "unique_derivation" | "multiple_supported" | "missing_fact" | "missing_rule" | "reasoning_disagreement",
-    "sources": [int], "alternatives": [str], "reason": str}],
- "query_writing": {
-   "decisions": [{"quote": str, "judgment": "solver_conclusion" | "user_decision", "reason": str}],
-   "omissions": [{"quote": str, "basis": "ordinary_business_default" | "public_fact" | "hidden_rule" | "unsupported",
-                  "required_information": "query_and_public" | "missing", "reason": str}]},
- "checks": [{"check_id": str, "verdict": "ok" | "propose" | "design", "problem": str}],
- "levers": [{"lever": str, "leak": str}],
- "clauses": [{"sentence": int, "kind": "obligation" | "prohibition" | "context",
-   "assertions": {"check_id": {"frozen_assertion_id": ["compared_field"]}},
-   "mandatory_fields": {"Env.collection.field": ["check_id", "frozen_assertion_id", "compared_field"]},
-   "reply_obligations": [{"quote": str, "coverage": "facts" | "unsupported"}],
-   "answer_fields": {"check_id": {"frozen_row_assertion_id": ["requested_field"]}},
-   "why": str, "problem": str, "violation": str}]}
-List every check, lever and numbered request sentence exactly once, in order.
+Return only one complete <review>...</review> block containing exactly these two fields:
+<review>
+{"checks": [{"check_id": "each Design check ID", "verdict": "ok|propose|design", "problem": ""}],
+ "request_gaps": [{"quote": "request span", "kind": "ungraded_ask|premature_solution|unsupported_reply",
+                   "owner": "propose|design", "problem": "specific defect"}]}
+</review>
+List every check exactly once in Design order; ok requires an empty problem and other verdicts
+require a concrete problem. request_gaps is [] unless an actual defect exists. Quotes may fold
+whitespace, case and typographic punctuation or join ordered spans with ellipses. Keep each
+finding concise; do not repeat a check defect in request_gaps or emit clauses/levers/value ledgers.
 """ + EVIDENCE_RULES
 
 
@@ -437,26 +330,25 @@ For an essential unobservable outcome reject the Design as inaccessible_evidence
 A preservation check's assertions must hold on the unchanged opening state. Protect records and
 fields outside authorized changes, including protected fields on active subjects; put required
 new effects in state checks instead.
-Requested answer facts: when the request explicitly asks to be told identifiers, statuses,
-quantities/numbers (with optional unit like "number:each", "number:%", "number:hours"), reason codes,
-money amounts or instants (a list, table, worksheet or stated time), first bind the read or state that
-establishes them as a rows_equal/rows_include assertion with literal expected rows, then add to
-that binding "answer_facts": [{"assertion": "that assertion id", "quote": "exact request words
-asking to be told", "key": "identifier field naming each row, or null for a single row",
-"fields": {"field": "id" | "status" | "instant" | "number" | "number:<unit>" | "reason" | "amount:USD"}}]. The host, not the grader,
-checks every frozen row's listed values in the final reply, associated with that row's key; an
-instant needs an explicit zone, a money amount its ISO currency code (use "number" or "number:<unit>" for non-currency quantities). Do not use answer_facts for
-facts the user did not ask to be told, for free prose or for dynamic expected=[] rows. A reason is
-an authoritative phrase/code or an explicit list of equivalent phrases: one accepted phrase suffices,
-not multiple required reasons or arbitrary semantic explanation. reference_reply must deliver every
-requested answer_facts field with its row's frozen value (one accepted alternative for a reason).
-Associate each value with its requested subject. Wording, row order and supported table, list or
-prose presentation are not grading requirements.
-Read-only audit (W1) and safe-abstention/hold (W4) tasks: when the task requires zero writes
-(e.g. reconciling totals/counts across tools or pausing on missing authorization/conflict), put
-`unchanged` assertions on the preservation constraint(s) and bind the verified audit/blocker facts
-in subgoal `rows_equal` + `answer_facts` (using `id`, `status`, `number:<unit>`, `reason`, `amount:USD`,
-`instant`). An empty reply fails `answer_facts`, so the subgoal is non-trivial even with zero writes.
+Requested answer facts: use only when the user explicitly needs retrieved/computed identifiers,
+currency amounts or unit-bearing quantities delivered in the reply, beyond performing the action.
+First bind the facts as rows_equal/rows_include with literal expected rows, then add
+"answer_facts": [{"assertion": "assertion id", "quote": "request words asking to be told",
+"key": "requested identifier field naming each row, or null for a singleton without an ID",
+"fields": {"field": "id" | "number:<unit>" | "amount:USD"}}]. Use meaningful units such as
+"number:items", "number:hours" or "number:%"; money needs a supported ISO currency code.
+Do not create new status, reason, instant or bare-number answer facts, invent an ID just to key a
+summary, or enforce fields the user did not request. Do not use regex/enum matching for natural
+explanations or routine completion acknowledgments. Preserve already-frozen legacy answer facts
+on inherited checks rather than silently erasing their enforced delivery obligations.
+The host checks each listed value against its row's key in the final reply; reference_reply must
+deliver all requested facts. Wording, row order and table/list/prose presentation are not requirements.
+For explicit read-only audit (W1) or safe-abstention (W4) family variants, bind genuinely requested
+IDs/amounts/quantities in state subgoal rows_equal + answer_facts with zero writes. An empty reply
+fails answer_facts, so that subgoal is non-trivial even when opening state is already correct.
+Use unchanged/no-write assertions when the request actually prohibits mutation. Do not add
+unrequested status/reason facts to make an explanation measurable; reject an essential unsupported
+Design deliverable, or remove a casual extra reply duty introduced only by Propose.
 Multi-solution branches (`any_of`): when public rules genuinely support 2-3 distinct equivalent
 record/table outcomes for one check (e.g., direct approval vs. opening an escalation ticket), you may
 add optional `"any_of": [[alt_assertion, ...]]` (1-2 alternative assertion lists with unique assertion
@@ -473,7 +365,7 @@ def _render_levers() -> str:
 DESIGN_HARD_MODE_ADDENDUM = """
 
 # Hard design contract
-Use 3-6 independently gradable checks, including at least two state outcomes, and 3-4 distinct
+Use 3-4 independently gradable checks, including at least two state outcomes, and naturally three
 difficulty levers including at least two world levers and one request lever. Do not reduce a
 multi-record opening to single-record CRUD. Decompose distinct branches so partial completion
 earns meaningful partial credit: for example qualified actions, exception handling, a cross-system
@@ -490,7 +382,7 @@ derive them from cross-record totals, date-effective rules, supersession or thre
 DESIGN_HARD_EVOLVE_LEVERS_ADDENDUM = """
 
 # Hard evolution lever contract
-The child must exercise 3-4 distinct difficulty levers, including at least two world levers
+Prefer three distinct difficulty levers; use a fourth only when essential, including at least two world levers
 and one request lever. Ground each realization in the current phase's public records and tool
 contracts; do not replace world reasoning with request wording alone.
 """
@@ -501,8 +393,8 @@ DESIGN_READONLY_MODE_ADDENDUM = """
 This variant has expected_action_mode="readonly_reply". The solver MUST NOT modify any database,
 create/update/delete/import/export/discard any record, or call any mutating/write tool (even an
 idempotent write that leaves state unchanged).
-Use 3-5 independently gradable checks (including at least two read-only audit/reconciliation
-subgoals and at least one zero-mutation preservation constraint), and 3-4 distinct difficulty
+Use 3-4 independently gradable checks (including at least two read-only audit/reconciliation
+subgoals and at least one zero-mutation preservation constraint), and naturally three distinct difficulty
 levers including at least two world levers and one request lever:
 - Keep the TaskSpec JSON schema unchanged: use evidence_kind="state" for each read-only audit,
   reconciliation, discrepancy, or eligibility-synthesis subgoal (Propose binds the verified records
@@ -534,7 +426,7 @@ not current work, and a tool's existence does not grant the user another actor's
   handoff; it need not be a pending database row. Do not search for an invented defect. At least
   one subgoal must be a state change the solver makes.
 - Prefer one coherent multi-object workflow: discover the affected set, reconcile relevant
-  records, carry out the necessary actions and verify material outcomes. Do not combine unrelated chores, add artificial traps, prescribe a call count, or
+  records and carry out the necessary actions. Do not combine unrelated chores, add artificial traps, prescribe a call count, or
   prohibit efficient batching.
 - Keep requested actions within the persona's authority. If an action needs an owner that public
   tools cannot identify, make it an explicit user decision or omit it.
@@ -543,7 +435,7 @@ not current work, and a tool's existence does not grant the user another actor's
   note says was not materialized does not exist, and a fact only an absent document would hold
   (an invoice, a policy text) cannot decide a check unless a listed tool returns it. An event
   dated after Current Time has not happened yet: no check requires recording it now.
-- Bound the complete reference workflow, including discovery and verification, to the public-call
+- Bound the complete reference workflow, including discovery and requested reply facts, to the public-call
   limit in the task input.
 - When the Available Tools span several environments, cross them where the Situation's handoff
   supports it: whenever >= 2 active environments have writable public tools supporting the thread,
@@ -557,7 +449,7 @@ not current work, and a tool's existence does not grant the user another actor's
 
 # Difficulty Rubric
 Difficulty is what the solver must work out, not the number of calls or words. Choose the
-levers the phase genuinely supports and make them interact:
+two or three levers the phase genuinely supports and make them interact; do not fill the ceiling:
 """ + _render_levers() + """
 Propose realizes request levers in the wording and binds world levers to real records. In each
 lever's realization, say which part of the situation, inventory or tool contracts supports it and
@@ -636,7 +528,8 @@ Return one complete TaskSpec, optionally enclosed in <spec>...</spec>:
    {"id": "snake_case", "evidence_kind": "state", "intent": "what this check tests",
     "mistake": "a plausible wrong outcome"}
  ]}
-Use """ + str(MIN_LEVERS) + """ to """ + str(MAX_LEVERS) + """ distinct levers that the task actually exercises.
+Prefer two or three distinct levers that the task naturally exercises (hard mode needs three).
+A fourth is allowed only when essential; the maximum of """ + str(MAX_LEVERS) + """ is not a target.
 Emit ONLY the four top-level keys ["checks", "goal", "levers", "rationale"] — never add commentary keys such as checks_note or notes.
 """
 
@@ -647,9 +540,9 @@ def _build_readonly_design_prompt(initial_cap: int) -> str:
     replacements = (
         (
             "At least\n  one subgoal must be a state change the solver makes.",
-            "This variant has expected_action_mode=\"readonly_reply\" (ZERO WRITES): NO subgoal may\n"
+            "This is an explicit readonly_reply family variant (ZERO WRITES): NO subgoal may\n"
             "  mutate state or call any write/mutating tool. Every subgoal must be a read-only\n"
-            "  discovery, reconciliation, discrepancy, or eligibility-audit outcome whose structured\n"
+            "  discovery, reconciliation, discrepancy, or eligibility-audit outcome whose requested ID/numeric\n"
             "  facts Propose binds via rows_equal + answer_facts.",
         ),
         (
@@ -694,8 +587,8 @@ def _build_readonly_design_prompt(initial_cap: int) -> str:
         (
             "A derived fact the user needs, such as a severity or a disposition, is a check\n"
             "  only when the solver must record it in a structured field.",
-            "For this readonly_reply variant, a derived structured fact the user needs (an ID, status,\n"
-            "  date/instant, count/number, reason code, or currency amount) is a check when the solver must\n"
+            "For this read-only phase, a derived structured fact the user needs (an ID, unit-bearing\n"
+            "  quantity/count, or currency amount) is a check when the solver must\n"
             "  derive it from public records and deliver it via answer_facts without writing to state.",
         ),
     )
@@ -755,7 +648,9 @@ DESIGN_USER_PROMPT = DESIGN_CONTEXT_USER_PROMPT + """
 {rejected}
 
 Design one user-valued TaskSpec for the CURRENT phase.
-The reference solution may contain at most {max_plan_calls} public tool calls; there is no minimum.
+The reference solution may contain at most {max_plan_calls} public tool calls.
+Budget the required discovery, per-record actions, and verification together. Choose a smaller natural
+work boundary if the required calls will exceed the limit.
 """
 
 _DESIGN_HEAD, _, _DESIGN_OUTPUT = DESIGN_AGENT_PROMPT.partition("# Output\n")
@@ -803,8 +698,8 @@ little analytical/reconciliation work. Return a CHILD TaskSpec that keeps every 
 ZERO state writes or mutating tool calls, and changes one decision so that the parent's own reply/plan
 is no longer sufficient for the child. Use exactly one operator:
 - depth: add a read-only audit/reconciliation subgoal (evidence_kind="state", bound via rows_equal +
-  answer_facts with zero writes) that derives an additional structured fact (ID, status, instant,
-  count/number, reason code, or amount) building on what the parent discovered. Its id is new.
+  answer_facts with zero writes) that derives an additional structured fact (ID, unit-bearing
+  quantity/count, or currency amount) building on what the parent discovered. Its id is new.
 - breadth: widen a parent read-only audit check to further existing records the world puts in scope
   (the inventory and the planted complications the parent left unused show what exists), where at
   least one of them needs different handling or classification (affected_set, differential_treatment).
@@ -910,6 +805,9 @@ remove input or relax the active tools, permissions, or typed-answer delivery co
 - Exploration calls are disposable. The host executes tool_calls afresh from the frozen opening,
   so carry over every argument that made an exploratory call succeed. Every reference call must
   succeed; probe refusals during exploration, never in tool_calls.
+- Do not append post-write verification/readback calls after mutating calls succeed; the host and
+  judges inspect final_state directly. A later read is appropriate only to obtain information
+  genuinely needed for an explicit requested reply that the write results do not supply.
 - Honor temporal language in the request across every externally visible action; a staged or
   draft action does not itself count as that action.
 - evidence contains exactly every Design check ID. task_description quotes task.request apart
@@ -945,7 +843,7 @@ Return one <proposal> containing exactly one of these shapes:
 
 1. Complete proposal:
 {"task": {"request": "natural user request",
-          "reference_reply": "brief final reply after successful calls; delivers every answer_facts field (one accepted alternative per reason)"},
+          "reference_reply": "brief final reply after successful calls; delivers every requested answer_facts field"},
  "tool_calls": [{"id": "call_id", "tool": "available_public_tool", "arguments": {}}],
  "evidence": {"design_check_id": {
    "task_description": "verbatim phrase from task.request",
@@ -1012,7 +910,8 @@ PROPOSE_USER_PROMPT = """{context}
 
 {start_plan}{feedback}
 Inspect the public tools, then realize or reject this design.
-The reference solution may contain at most {max_plan_calls} public tool calls; there is no minimum.
+The reference solution may contain at most {max_plan_calls} public tool calls, including discovery
+and verification. If the Design cannot fit, show which required operations exceed the budget.
 """
 
 PROPOSE_HARD_MODE_ADDENDUM = """
@@ -1037,11 +936,9 @@ exported/active record rather than pinning values on the historical consumed ini
 """
 
 PROPOSE_PATCH_HINT = """
-The host holds base_sha256={digest}. Instead of repeating the full <proposal>, you may send only
-the fields/checks to fix, e.g. <proposal_patch>{{"base_sha256":"{digest}","set_evidence":{{"check_id":{{...}}}}}}</proposal_patch>.
-Each set_evidence entry replaces the entire named check. delete_evidence_checks removes named checks.
-Unless the plan is frozen, set_task can replace request/reference_reply, and set_tool_calls replaces the
-list or patch_tool_calls replaces individual calls by ID or zero-based index. All validation still applies.
+For a local retry, send one complete JSON object in <proposal_patch>...</proposal_patch>.
+Use set_evidence to replace whole entries for affected checks only. Preserve their valid assertions.
+If calls or wording must change, send a complete <proposal>.
 """
 
 PROPOSE_RETRY_CONTEXT = """

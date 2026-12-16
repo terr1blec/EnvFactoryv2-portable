@@ -31,7 +31,7 @@ BLOCKING_KINDS = {"evaluation_error", "reproducibility_mismatch", "check_mismatc
 CONTRAST_PROVENANCE = {"reference", "near_miss", "alternative"}
 MAX_AUDIT_CASES = 3 # Base Audit budget per task; each check without a near-miss adds one
 QUALIFICATION_POLICY_VERSION = 5 # Realized negatives, resolved vectors, admitted final-source Audit, CPU probes
-BOUND_POLICY_VERSION = 15
+BOUND_POLICY_VERSION = 16 # Advisory routes, host-preservation coverage, scoped claims and aware instants
 
 
 def development_trials(context: "GradeGenContext") -> list[dict]:
@@ -53,7 +53,7 @@ def noop_trial(context: "GradeGenContext") -> dict:
 
 
 def uncovered_checks(context: "GradeGenContext") -> list[str]:
-    """Checks without an admitted, Judge-labeled negative aimed at them."""
+    """Checks lacking aimed negative coverage or a safe host-only preservation exemption."""
     covered = {
         check_id
         for trial in development_trials(context)
@@ -61,6 +61,20 @@ def uncovered_checks(context: "GradeGenContext") -> list[str]:
         for check_id in trial.get("target_check_ids") or []
         if trial.get("check_results", {}).get(check_id) is False
     }
+    refused = set(getattr(context, "env_refused_checks", ()))
+    for check in context.spec.checks:
+        if check.id not in refused:
+            continue
+        binding = ((getattr(context, "evidence", None) or {}).get(check.id) or {}).get("binding") or {}
+        branches = [binding.get("assertions", []), *binding.get("any_of", [])]
+        # A public refusal is not negative evidence for an observer. Only deterministic,
+        # host-owned preservation with no dynamic/trajectory obligation can waive it.
+        if (check.kind == "constraint"
+                and context.noop_check_results.get(check.id) is True
+                and not binding.get("answer_facts")
+                and all(branch and all(a.get("op") == "unchanged" and not a.get("trajectory")
+                                       for a in branch) for branch in branches)):
+            covered.add(check.id)
     return [check.id for check in context.spec.checks if check.id not in covered]
 
 
@@ -80,7 +94,6 @@ def uncovered_variations(context: "GradeGenContext") -> list[str]:
 
 def diagnose_uncovered_variation_targets(spec, evidence, references, cases) -> dict[str, list[str]]:
     """Return concrete reasons why each uncovered declared supported_variation was not satisfied."""
-    from collections import Counter
     from src.gen.grade_gen.helpers import _gg_touched, _gg_added
     requirements = supported_variations(evidence)
     if not requirements:
@@ -90,9 +103,9 @@ def diagnose_uncovered_variation_targets(spec, evidence, references, cases) -> d
     diagnostics: dict[str, list[str]] = {target: [] for target in requirements}
 
     def actions(trial):
-        return Counter(json.dumps({"name": event.get("name"), "arguments": event.get("arguments")},
-                                  sort_keys=True) for event in normalize_trajectory(trial.get("trajectory", []))
-                       if event.get("name") != FINAL_REPLY)
+        return [json.dumps({key: event.get(key) for key in ("name", "arguments", "result")},
+                           sort_keys=True) for event in normalize_trajectory(trial.get("trajectory", []))
+                if event.get("name") != FINAL_REPLY]
 
     for trial in cases:
         if (trial.get("provenance") != "alternative" or trial.get("error")
@@ -131,20 +144,14 @@ def diagnose_uncovered_variation_targets(spec, evidence, references, cases) -> d
                     "leave a distinct stable final business record/ID (e.g. discard+new draft, superseding revision, or another qualifying option)."
                 )
             continue
-        deltas = [executed - actions(reference) for reference in references]
-        if any(not delta for delta in deltas):
+        if any(executed == actions(reference) for reference in references):
             for target in claimed:
-                diagnostics[target].append(f"{cid} executed no actions beyond reference.")
+                diagnostics[target].append(f"{cid} has the same ordered tool/arguments/result trace as reference.")
             continue
+        # Sources establish public authority, not which write must differ. Ordering and
+        # upstream results can realize a route even when the final call's arguments match.
         accepted.append(trial)
-        for target in claimed:
-            tools = {source["tool"] for source in requirements[target]["sources"] if source["kind"] == "tool"}
-            if tools and any(not any(json.loads(action)["name"] in tools for action in delta) for delta in deltas):
-                diagnostics[target].append(
-                    f"{cid} did not invoke any declared source tool ({sorted(tools)}) in its action diff from reference."
-                )
-                continue
-            covered.add(target)
+        covered.update(claimed)
     return {target: diagnostics[target] for target in requirements if target not in covered}
 
 
@@ -460,9 +467,27 @@ def _resolve_edit(edit: object, by_id: dict, plan: List[dict], tools: Set[str]) 
     return {"tool_calls": calls, "reply": reply.strip()}
 
 
+def _plan_signature(calls) -> str:
+    """Ordered plan identity, including dependency edges but not arbitrary call labels."""
+    indices = {step["id"]: index for index, step in enumerate(calls)}
+
+    def arguments(value):
+        if isinstance(value, dict):
+            if set(value) == {"$from"} and isinstance(value["$from"], dict):
+                ref = value["$from"]
+                return {"$from": {**ref, "call": indices.get(ref.get("call"), ref.get("call"))}}
+            return {key: arguments(item) for key, item in value.items()}
+        if isinstance(value, list):
+            return [arguments(item) for item in value]
+        return value
+
+    return json.dumps([{"tool": step["tool"], "arguments": arguments(step["arguments"])}
+                       for step in calls], sort_keys=True)
+
+
 def parse_audit(
     value: object, *, check_ids: List[str], remaining: int,
-    plan: List[dict] = (), tools: Set[str] = frozenset(),
+    plan: List[dict] = (), tools: Set[str] = frozenset(), trials=(),
 ) -> List[dict]:
     """Parse Audit's executable challenges."""
     tag = AUDIT_TAG
@@ -471,6 +496,16 @@ def parse_audit(
     assert isinstance(challenges, list) and len(challenges) <= remaining, (
         f"Your <{tag}>.challenges must be a list of at most {remaining} cases."
     )
+    seen_plans = {_plan_signature(plan)}
+    for trial in trials:
+        stored = trial.get("tool_calls")
+        if isinstance(stored, list):
+            seen_plans.add(_plan_signature(stored))
+        # Literal proposals can also be compared with previously resolved executions.
+        executed = [{"id": str(index), "tool": event["name"], "arguments": event["arguments"]}
+                    for index, event in enumerate(normalize_trajectory(trial.get("trajectory", [])))
+                    if event["name"] != FINAL_REPLY]
+        seen_plans.add(_plan_signature(executed))
     for challenge in challenges:
         assert isinstance(challenge, dict) and all(
             isinstance(challenge.get(key), str) and challenge[key].strip()
@@ -494,6 +529,10 @@ def parse_audit(
                     challenge["edit"]["tool_calls"] = parse_tool_calls(
                         calls, tool_names=tools, max_steps=len(calls),
                     )
+                signature = _plan_signature(challenge["edit"]["tool_calls"])
+                if signature in seen_plans:
+                    raise ValueError("duplicates a development case or another proposed Audit edit; choose a new plan")
+                seen_plans.add(signature)
             except ValueError as exc:
                 raise AssertionError(f"Your <{tag}> edit for {challenge['check_id']}: {exc}") from exc
     return challenges
@@ -772,7 +811,7 @@ def _build_rogue_row(
             row[key] = rogue_id
         elif key == "status" or key.endswith("_status"):
             row[key] = "active"
-        elif key.endswith("_id") and isinstance(val, str) and val in initial_tokens:
+        elif key.endswith(("_id", "_reference", "_code")) and isinstance(val, str) and val in initial_tokens:
             row[key] = val
         elif isinstance(val, bool):
             row[key] = not val
@@ -1202,6 +1241,7 @@ def evaluate_trials(context: "GradeGenContext", grade_fcn: GradeFCN) -> None:
         findings.extend(_check_mismatches(
             trial, report, trial_key(trial, index),
             confirmed=getattr(context, "confirmed_label_disputes", ()),
+            evidence=context.evidence, initial=context.initial_state,
         ))
         # An accepted solution's own changes must be claimed by the rows that observe them
         if judge and trial.get("request_satisfied") is not False and report.collateral.get("passed") is False:
@@ -1250,7 +1290,8 @@ def request_correct_route_gaps(context: "GradeGenContext", trials: list[dict]) -
 
 
 def _check_mismatches(trial: dict, report: GradeReport, key: str, *,
-                      confirmed: set[tuple[str, str]] | tuple = ()) -> list[dict]:
+                      confirmed: set[tuple[str, str]] | tuple = (),
+                      evidence: dict | None = None, initial: dict | None = None) -> list[dict]:
     """Compare the full reward vector; a negative's non-target subgoal label is a dispute, not an order."""
     if report.error:
         return []
@@ -1258,9 +1299,24 @@ def _check_mismatches(trial: dict, report: GradeReport, key: str, *,
     constraints = {item["id"] for item in report.constraints}
     targets = set(trial.get("target_check_ids") or [])
     actual = {item["id"]: item["passed"] for item in [*report.constraints, *report.subgoals]}
+
+    def host_rejects(check_id):
+        if (trial.get("judge_decision") is not True or trial.get("request_satisfied") is not True
+                or initial is None):
+            return False
+        from src.gen.grade_gen.helpers import _gg_preserved
+        binding = ((evidence or {}).get(check_id) or {}).get("binding") or {}
+        branches = [binding.get("assertions", []), *binding.get("any_of", [])]
+        # A failing observer in some other branch may still be repairable. Only route
+        # to rebinding when frozen host preservation itself excludes EVERY route.
+        return all(any(a.get("op") == "unchanged"
+                       and not _gg_preserved(a, initial, trial.get("final_state", {}))[0]
+                       for a in branch) for branch in branches)
+
     return [
         {
-            "kind": ("label_dispute" if trial.get("judge_decision") is False
+            "kind": ("contract_gap" if host_rejects(check_id) else
+                     "label_dispute" if trial.get("judge_decision") is False
                      and (key, check_id) not in confirmed
                      and check_id not in targets and check_id not in constraints else "check_mismatch"),
             "trial_id": key, "check_id": check_id,

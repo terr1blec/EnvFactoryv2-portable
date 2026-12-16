@@ -11,6 +11,7 @@ from dataclasses import replace
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence, Tuple
 
 from agents import Agent
+from jsonschema import Draft202012Validator
 
 from src.gen.patch import same_json
 from src.gen.task_contract import (
@@ -381,7 +382,7 @@ def _resolve_argument(value, results: dict, label: str):
                 return deepcopy(resolve_path(results[ref["call"]], ref["path"]))
             except (KeyError, ModelOutputValidationError) as exc:
                 raise ModelOutputValidationError(
-                    f"{label} cannot resolve {ref['call']}{ref['path']!r}: {exc}"
+                    f"$from resolution failed at {label}: cannot resolve {ref['call']}{ref['path']!r}: {exc}"
                 ) from exc
         return {
             key: _resolve_argument(item, results, f"{label}.{key}")
@@ -536,10 +537,20 @@ def execute_calls(
     initial_open_snapshots: Dict[str, object] = {}
     env_snapshots: Dict[str, object] = {}
     recorded_step_mutations: List[str] = []
+    schemas = {tool["function"]["name"]: tool["function"].get("parameters")
+               for tool in getattr(context, "assistant_tools", ())}
 
     try:
         for step in calls:
             arguments = _resolve_argument(step["arguments"], results, step["id"])
+            schema = schemas.get(step["tool"])
+            if schema is not None:
+                violation = next(Draft202012Validator(schema).iter_errors(arguments), None)
+                if violation is not None:
+                    raise ModelOutputValidationError(
+                        f"{step['id']} ({step['tool']}) arguments violate exported tool schema "
+                        f"at {violation.json_path}: {violation.message}"
+                    )
             step_env = None
             if track_step_mutations:
                 try:
@@ -1352,6 +1363,26 @@ def require_reference_delivery(evidence: dict, trajectory: list) -> None:
         )
 
 
+def _reuse_parent_forward(context: QueryGenContext, task: Task) -> dict | None:
+    """Only a byte-identical plan/reply on the verified parent's exact execution can skip Forward."""
+    repair = task.construction.get("contract_repair") or {}
+    if "parent" not in repair:
+        return None
+    siblings = getattr(getattr(context, "current_turn", None), "tasks", ())
+    parent = next((item for item in siblings if item is not task and item.candidate_index == repair["parent"]), None)
+    if (parent is None or parent.validity_status != "valid" or parent.reference is None
+            or task.reference is None or parent.query != task.query
+            or any(parent.construction.get(key) != task.construction.get(key)
+                   for key in ("tool_calls", "reference_reply"))
+            or parent.reference.trajectory != task.reference.trajectory
+            or parent.reference.final_state != task.reference.final_state
+            or parent.reference.termination_reason != "assistant_final"
+            or task.reference.termination_reason != "assistant_final"):
+        return None
+    return {"status": "reused", "decision": True,
+            "evidence": f"Unchanged request, reply and executed plan from verified candidate {parent.candidate_index}."}
+
+
 async def judge_candidate(
     gen,
     context: QueryGenContext,
@@ -1392,28 +1423,18 @@ async def judge_candidate(
             _raise_unless_unverified(exc)
             return exc
 
-    if getattr(getattr(gen, "config", None), "enable_tiered_routing", False):
-        forward = await verdict(forward_job())
-        if isinstance(forward, dict) and not forward["decision"]:
-            review_result = {"status": "skipped", "accepted": False, "feedback": []}
-        else:
-            review_result = await verdict(review_job())
-    else:
-        jobs = [asyncio.create_task(verdict(job)) for job in (review_job(), forward_job())]
-        try:
-            review_result, forward = await asyncio.gather(*jobs)
-        except BaseException:
-            for job in jobs:
-                job.cancel()
-            await asyncio.gather(*jobs, return_exceptions=True)
-            raise
-    backward_error = None
-    backward_ran = (
+    review_result = await verdict(review_job())
+    review_viable = (
         isinstance(review_result, dict)
-        and (review_result["accepted"] or bool(review_result["feedback"])
-             and all("lever" in item for item in review_result["feedback"]))
-        and isinstance(forward, dict) and forward["decision"]
+        and review_result["accepted"] is True
     )
+    forward = {"status": "skipped", "decision": None, "evidence": "Review did not pass."}
+    if review_viable:
+        forward = _reuse_parent_forward(context, task)
+        if forward is None:
+            forward = await verdict(forward_job())
+    backward_error = None
+    backward_ran = review_viable and isinstance(forward, dict) and forward["decision"] is True
     if backward_ran:
         try:
             await judge_backward(
@@ -1471,7 +1492,6 @@ async def judge_candidate(
             "judge": "review", "owner": item["owner"],
             "check_id": item["check_id"],
             "evidence": item["problem"], "suggestion": item["suggestion"],
-            **({"lever": item["lever"]} if "lever" in item else {}),
         } for item in review_result["feedback"])
     if isinstance(backward_error, Exception):
         findings.append({
@@ -1511,13 +1531,13 @@ async def judge_candidate(
             "judge": "forward", "owner": "infrastructure", "check_id": "",
             "evidence": f"{type(forward_error).__name__}: {forward_error}",
         })
-    elif not forward["decision"]:
+    elif forward["decision"] is False:
         findings.append({
             "judge": "forward", "owner": "propose", "check_id": "tool_calls",
             "evidence": forward["evidence"],
         })
-    if not all("lever" in item for item in findings):
-        noop = None # A rejected candidate needs no labels; only an accepted or leaks-only one reaches GradeGen
+    if findings:
+        noop = None # A rejected candidate needs no no-op labels.
     else:
         try:
             noop = await judge_noop(gen, context, task, sub_id=f"{gen.backward_judge_agent.name}:{prefix}:noop")
@@ -1616,16 +1636,20 @@ async def judge_candidate(
         "accepted": not findings,
         "content_status": "defect" if owners - {"infrastructure"} else "unknown" if findings else "passed",
         "verification_status": "unverified" if "infrastructure" in owners else "complete" if not findings else "partial",
-        # A leaked lever makes the task easier but not wrong: run.py accepts it once repairs run out
-        "leaks_only": bool(findings) and all("lever" in item for item in findings),
         "route": route,
         "reason": "unverified" if route == "infrastructure" else "defect" if findings else "",
         "feedback": findings,
     }
-    for error in (review_error, backward_error, forward_error, noop):
+    verification_errors = (review_error, backward_error, forward_error, noop)
+    for error in verification_errors:
         if failure_kind := provider_failure_kind(error):
             result["failure_kind"] = failure_kind
             break
+    else:
+        if any(isinstance(error, ModelOutputError) for error in verification_errors):
+            # Exhausted output/reasoning budgets are not provider/network outages.
+            # Keep the candidate unverified; only its diagnostic category changes.
+            result["failure_kind"] = "output"
     task.construction["review"] = result
     return result
 

@@ -3,7 +3,7 @@ from copy import deepcopy
 import pytest
 
 from src.gen.query_gen.review import parse_review, request_sentences
-from src.gen.query_gen.value_grounding import frozen_value_targets
+from src.gen.query_gen.value_grounding import frozen_value_targets, value_grounding_feedback
 from src.gen.task_contract import parse_task_spec
 from src.utils.decorator import ModelOutputValidationError
 
@@ -22,14 +22,7 @@ def packet(query, field, expected):
                         "sources": [{"kind": "request", "quote": query}]}],
         "allowed_variation": "Any publicly supported outcome",
     }}}
-    payload = {
-        "checks": [{"check_id": "outcome", "verdict": "ok", "problem": ""}],
-        "levers": [{"lever": lever["lever"], "leak": ""} for lever in spec.levers],
-        "clauses": [{"sentence": index, "kind": "obligation", "assertions": {"outcome": {"facts": [field]}},
-                     "mandatory_fields": {}, "answer_fields": {}, "reply_obligations": [],
-                     "why": "The assertion covers the outcome", "problem": "", "violation": ""}
-                    for index, _ in enumerate(request_sentences(query), 1)],
-    }
+    payload = {"checks": [{"check_id": "outcome", "verdict": "ok", "problem": ""}], "request_gaps": []}
     return spec, evidence, payload
 
 
@@ -55,11 +48,11 @@ def test_confirmed_ambiguities_previously_passed_now_require_selection_rule(task
     spec, evidence, payload = packet(query, field, expected)
     assert parse_review(payload, spec, query, evidence)["accepted"]
     payload["value_grounding"] = ground(evidence, "multiple_supported", reason, candidates)
-    result = parse_review(payload, spec, query, evidence, require_value_grounding=True)
-    assert not result["accepted"], task
-    assert result["feedback"][0]["category"] == "multiple_supported"
-    assert "selection rule" in result["feedback"][0]["suggestion"]
-    assert result["feedback"][0]["owner"] == "propose"
+    feedback = value_grounding_feedback(payload["value_grounding"], evidence)
+    assert feedback, task
+    assert feedback[0]["category"] == "multiple_supported"
+    assert "selection rule" in feedback[0]["suggestion"]
+    assert feedback[0]["owner"] == "propose"
 
 
 @pytest.mark.parametrize("query,field,expected,source,reason", [
@@ -78,7 +71,7 @@ def test_unique_multistep_values_need_not_occur_in_request(query, field, expecte
     payload["value_grounding"] = ground(evidence, reason=reason)
     payload["value_grounding"][0]["sources"] = [0, 1]
     assert str(expected) not in query
-    assert parse_review(payload, spec, query, evidence, require_value_grounding=True)["accepted"]
+    assert value_grounding_feedback(payload["value_grounding"], evidence) == []
 
 
 @pytest.mark.parametrize("classification,accepted", [
@@ -89,10 +82,10 @@ def test_distinct_diagnostics_do_not_turn_reasoning_disagreement_into_missing_pr
     query = "Apply the publicly determined outcome."
     spec, evidence, payload = packet(query, "value", 42)
     payload["value_grounding"] = ground(evidence, classification)
-    result = parse_review(payload, spec, query, evidence, require_value_grounding=True)
-    assert result["accepted"] is accepted
+    feedback = value_grounding_feedback(payload["value_grounding"], evidence)
+    assert (not feedback) is accepted
     if not accepted:
-        assert result["feedback"][0]["category"] == classification
+        assert feedback[0]["category"] == classification
 
 
 @pytest.mark.parametrize("change", [
@@ -117,15 +110,15 @@ def test_incomplete_or_invalid_inventory_retries_review(change):
     payload["value_grounding"] = ground(evidence)
     change(payload["value_grounding"])
     with pytest.raises(ModelOutputValidationError, match="Review.value_grounding"):
-        parse_review(payload, spec, query, evidence, require_value_grounding=True)
+        value_grounding_feedback(payload["value_grounding"], evidence)
 
 
-def test_legacy_packets_load_but_new_reviews_require_inventory():
+def test_compact_review_no_longer_requires_or_accepts_cell_inventory():
     query = "Complete the requested action."
     spec, evidence, payload = packet(query, "value", 42)
     assert parse_review(payload, spec, query, evidence)["accepted"]
-    with pytest.raises(ModelOutputValidationError, match="New reviews require structured Review.value_grounding"):
-        parse_review(payload, spec, query, evidence, require_value_grounding=True)
+    with pytest.raises(ModelOutputValidationError, match="exactly checks and request_gaps"):
+        parse_review({**payload, "value_grounding": []}, spec, query, evidence)
 
 
 def test_inventory_covers_every_row_and_nested_cell_without_mutating_bindings():
@@ -136,12 +129,11 @@ def test_inventory_covers_every_row_and_nested_cell_without_mutating_bindings():
     original = deepcopy(evidence)
     payload["value_grounding"] = ground(evidence)
     assert len(payload["value_grounding"]) == 2
-    assert parse_review(payload, spec, query, evidence, require_value_grounding=True)["accepted"]
+    assert value_grounding_feedback(payload["value_grounding"], evidence) == []
     assert evidence == original
     assert frozen_value_targets(evidence, ["outcome"]) == []
     payload["value_grounding"] = []
-    assert parse_review(payload, spec, query, evidence, require_value_grounding=True,
-                        preserved_check_ids=["outcome"])["accepted"]
+    assert value_grounding_feedback([], evidence, ["outcome"]) == []
     assertion["expected"] = []
     assert frozen_value_targets(evidence) == []
     assertion.update(op="unchanged")
@@ -159,10 +151,10 @@ def test_assertion_local_sources_and_include_cells_cannot_borrow_other_citations
     evidence["outcome"]["binding"]["assertions"].append(second)
     payload["value_grounding"] = ground(evidence)
     payload["value_grounding"][0]["sources"] = [1]
-    assert parse_review(payload, spec, query, evidence, require_value_grounding=True)["accepted"]
+    assert value_grounding_feedback(payload["value_grounding"], evidence) == []
     payload["value_grounding"][1]["sources"] = [1]
     with pytest.raises(ModelOutputValidationError, match="sources must index this frozen assertion"):
-        parse_review(payload, spec, query, evidence, require_value_grounding=True)
+        value_grounding_feedback(payload["value_grounding"], evidence)
 
 
 def test_genuine_user_selection_criterion_repairs_time_ambiguity_without_leaking_answer():
@@ -172,4 +164,4 @@ def test_genuine_user_selection_criterion_repairs_time_ambiguity_without_leaking
         evidence, reason="The user owns this selection criterion; convert the discovered receipt instant to UTC."
     )
     assert "13:12" not in query
-    assert parse_review(payload, spec, query, evidence, require_value_grounding=True)["accepted"]
+    assert value_grounding_feedback(payload["value_grounding"], evidence) == []

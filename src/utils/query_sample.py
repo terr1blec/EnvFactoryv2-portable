@@ -11,8 +11,8 @@ def _read(path: Path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def load_query_sample(path: str | Path) -> dict:
-    """Read a task folder, one of its phase folders, or a raw sample JSON."""
+def load_query_sample(path: str | Path, *, require_diagnostics: bool = True) -> dict:
+    """Read a task folder, phase or raw sample; evaluation may omit diagnostics."""
     path = Path(path)
     if path.is_file() and path.name in _BATCH_METADATA:
         raise ValueError(f"{path} is batch metadata, not a generated task or sample.")
@@ -21,13 +21,13 @@ def load_query_sample(path: str | Path) -> dict:
     if path.is_file():
         return _read(path)
     if (path / LIFECYCLE).is_file():
-        return _load_task(path)
+        return _load_task(path, require_diagnostics=require_diagnostics)
     if (path.parent / LIFECYCLE).is_file():
-        return _load_task(path.parent, phase=path.name)
+        return _load_task(path.parent, phase=path.name, require_diagnostics=require_diagnostics)
     raise ValueError(f"{path} is not a generated task, phase or sample.")
 
 
-def _load_task(folder: Path, phase: str | None = None) -> dict:
+def _load_task(folder: Path, phase: str | None = None, *, require_diagnostics: bool = True) -> dict:
     """The whole lifecycle, or the lifecycle as it stood when `phase` committed."""
     sample = _read(folder / LIFECYCLE)
     sample.pop("environment_bindings")
@@ -47,22 +47,26 @@ def _load_task(folder: Path, phase: str | None = None) -> dict:
                         later["status"] = "pending"
             elif "task_selection" in sample:
                 names = []
-        scenario["turns"] = [_load_phase(folder / name) for name in names]
+        scenario["turns"] = [_load_phase(folder / name, require_diagnostics=require_diagnostics) for name in names]
     if phase is not None and "task_selection" not in sample:
         raise ValueError(f"{phase} is not a committed phase of {folder}.")
     return sample
 
 
-def _load_phase(folder: Path) -> dict:
+def _load_phase(folder: Path, *, require_diagnostics: bool = True) -> dict:
     turn = _read(folder / "task.json")
+    turn["phase"] = folder.name  # The canonical folder, not a copied candidate's phase label.
     for key in ("task_id", "previous_phase"):
         turn.pop(key)
     turn.update(_read(folder / "state.json"))
-    diagnostics = _read(folder / "construction.json")
+    diagnostics_path = folder / "construction.json"
+    diagnostics = (_read(diagnostics_path) if require_diagnostics or diagnostics_path.exists()
+                   else {"construction": {}, "candidates": []})
     best = turn["best_task"]
     # Bytes, so the request and grader keep their exact line endings
     best["query"] = (folder / "task.md").read_bytes().decode("utf-8")
     reward = folder / "reward.py"
+    best["grade_fcn_is_draft"] = not reward.is_file()
     best["grade_fcn"] = (reward if reward.is_file() else folder / DRAFT_REWARD).read_bytes().decode("utf-8")
     best["construction"] = diagnostics["construction"]
     turn["tasks"] = sorted([*diagnostics["candidates"], deepcopy(best)],

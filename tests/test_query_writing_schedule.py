@@ -184,7 +184,7 @@ async def test_propose_entry_copies_repair_phase_and_resets_callback_without_cha
     repair = Task(covered=["old"])
     for task in (repair, Task(covered=["next"])):
         with pytest.raises(StopBeforeModel):
-            await module.propose.__wrapped__(gen, context, task, sub_id="propose")
+            await module.propose(gen, context, task, sub_id="propose")
     assert repair.construction["writing_style"] == style
     assert repair.construction["writing_style"] is not style
     assert render_writing_rules(style) in captured[0][0]

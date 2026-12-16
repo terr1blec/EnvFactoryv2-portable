@@ -825,12 +825,13 @@ def undisposed_choices(evidence: dict, initial: dict, final: dict, trajectory: l
 
 
 def format_undisposed_choices(choices: list[dict], *, limit: int = 24) -> str:
-    """Group undisposed choices by (Env, collection, record_id) for compact single-pass repair."""
+    """Show distinct field paths before spending the diagnostic budget on repeated records."""
     import json
-    grouped: dict[str, dict[str, object]] = {}
-    for item in choices[:limit]:
-        parts = item["field"].split(".", 2)
-        group_key = f"{parts[0]}.{parts[1]}[{item['record']}]" if len(parts) == 3 else f"[{item['record']}]"
-        grouped.setdefault(group_key, {})[item["field"]] = item["value"]
-    suffix = f" (+{len(choices) - limit} more)" if len(choices) > limit else ""
-    return json.dumps(grouped, ensure_ascii=False) + suffix
+    fields: dict[str, dict[str, object]] = {}
+    for item in choices:
+        examples = fields.setdefault(item["field"], {})
+        if len(examples) < 2:
+            examples[item["record"]] = item["value"]
+    shown = dict(list(fields.items())[:limit])
+    omitted = len(fields) - len(shown)
+    return json.dumps(shown, ensure_ascii=False) + (f" (+{omitted} more field paths)" if omitted else "")

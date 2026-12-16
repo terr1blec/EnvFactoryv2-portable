@@ -20,7 +20,7 @@ def test_tier_options():
         assert cls().difficulty_tier == "standard"
         with pytest.raises(ValueError, match="difficulty_tier"):
             cls(difficulty_tier="Hard")
-    assert run_gen.parser().parse_args([]).difficulty_tier == "standard"
+    assert run_gen.parser().parse_args([]).difficulty_tier is None  # No CLI override of the selected YAML tier.
     with pytest.raises(SystemExit):
         run_gen.parser().parse_args(["--difficulty-tier", "medium"])
 
@@ -96,7 +96,7 @@ def test_accepted_contracts(count):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("tier,count", [("hard", 1), ("hard", 3), ("hard", 6), ("hard", 7), ("standard", 1)])
+@pytest.mark.parametrize("tier,count", [("hard", 1), ("hard", 3), ("hard", 4), ("hard", 5), ("standard", 1)])
 async def test_design_contract(monkeypatch, tier, count):
     module = import_module("src.gen.query_gen.design")
     context = NS(id="test", start_turn=Mock(), turns=[], current_scenario=NS(seed_receipt={}, pending_phases=[1]))
@@ -107,7 +107,7 @@ async def test_design_contract(monkeypatch, tier, count):
         return {"spec": spec(MIX if count > 1 else MIX[:2], count, 0)}
     gen = NS(config=NS(difficulty_tier=tier), _prepare_context=Mock(), _run_stage=stage, design_agent=None, logger=Mock())
     call = module.design.__wrapped__(gen, context, sub_id="design")
-    if tier == "hard" and count not in range(3, 7):
+    if tier == "hard" and count not in range(3, 5):
         with pytest.raises(ModelOutputValidationError):
             await call
     else:

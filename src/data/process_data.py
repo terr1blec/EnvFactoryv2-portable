@@ -142,6 +142,51 @@ def unlocked_envs(phases: list, turn: dict, init_state: dict) -> list:
     return [env for env in init_state if env in active]
 
 
+def _task_contract_problem(task: dict) -> str | None:
+    """Known task defects are not the same as an unqualified Python grader.
+
+    Inspect only the selected candidate's current evidence, never rejected siblings
+    or historical repair feedback: a successfully repaired contract remains usable.
+    """
+    construction = task.get("construction") or {}
+    qualification = construction.get("qualification") or {}
+    if qualification.get("status") != "qualified":
+        errors = [task.get("grade_error"), qualification.get("error"),
+                  qualification.get("code"), qualification.get("reason")]
+        for error in errors:
+            text = str(error or "").lower().replace("_", " ")
+            if "needs querygen contract review" in text:
+                return "needs_querygen_contract_review"
+            if "overrestrictive contract" in text:
+                return "overrestrictive_contract"
+    for group in ("cases", "audit_cases"):
+        for trial in construction.get(group) or []:
+            if trial.get("request_satisfied") is True and trial.get("judge_decision") is False:
+                return "overrestrictive_contract"
+    return None
+
+
+def _standalone_grade_problem(sample: dict, turn: dict) -> str | None:
+    """A present standalone Grade is an RL veto unless its safe pass is fresh."""
+    from src.grade.admission import load_fresh_phase_grade
+
+    registry = Path(sample.get("environment_config_path") or "")
+    phase = turn.get("phase")
+    if registry.name != LIFECYCLE or not phase:
+        return None  # Raw checkpoints have no task-local Grade artifact.
+    registry = Path(resolve_data_path(str(registry)))
+    grade_path = registry.parent / phase / "grade.json"
+    if not grade_path.exists():
+        return None
+    grade = load_fresh_phase_grade(registry.parent, phase)
+    if grade is None:
+        return "standalone_grade_stale_or_invalid"
+    decision = grade.get("decision") or {}
+    if not isinstance(decision, dict) or decision.get("status") != "passed" or decision.get("eval_grade_safe") is not True:
+        return "standalone_grade_excluded"
+    return None
+
+
 def _task_and_attempts(
     turn: dict,
     *,
@@ -153,7 +198,22 @@ def _task_and_attempts(
     if not isinstance(task, dict):
         reject("no_task")
         return None
+    if problem := _task_contract_problem(task):
+        reject(problem)
+        return None
+    from src.gen.task_quality import quality_acceptance
+    from src.grade.admission import quarantined_reference
+
+    if quality_acceptance(task.get("construction"))["status"] == "waived":
+        reject("task_quality_waiver")
+        return None
+    if quarantined_reference(task.get("reference")):
+        reject("quarantined_reference")
+        return None
     if require_trust:
+        if task.get("grade_fcn_is_draft") is True:
+            reject("draft_grade_fcn")
+            return None
         if task.get("grade_trustworthy") is not True:
             reject("untrusted")
             return None
@@ -369,21 +429,28 @@ def _tool_batch_mask_reasons(calls: list, responses: list) -> list[str]:
 
 def _failed_tool_result(result) -> bool:
     """Inspect execution envelopes, never nested business records or keywords."""
+    prefixes = ("Error calling ", "Unknown function", "Invalid JSON", "Error:", "ERROR:")
     if isinstance(result, str):
-        if result.startswith(("Error calling ", "Unknown function", "Invalid JSON")):
+        if result.lstrip().startswith(prefixes):
             return True
         try:
             result = json.loads(result)
         except ValueError:
             return False
     if isinstance(result, str):
-        return result.startswith(("Error calling ", "Unknown function", "Invalid JSON"))
+        return result.lstrip().startswith(prefixes)
     if not isinstance(result, dict):
         return False
-    if (result.get("success") is False or bool(result.get("error")) or bool(result.get("error_code"))):
+    if result.get("success") is False or result.get("error") or result.get("error_code"):
         return True
-    # Canonical SFT responses wrap non-JSON execution text this way.
-    return set(result) == {"result"} and _failed_tool_result(result["result"])
+    envelope = result.keys() <= {"status", "ok", "success", "message", "detail", "error", "error_code"}
+    # Bare ok/status flags are ambiguous. An execution envelope also explains the failure.
+    if envelope and (result.get("message") or result.get("detail")) and (
+        result.get("ok") is False or str(result.get("status", "")).strip().lower() in {"error", "failed", "failure"}
+    ):
+        return True
+    # Swift wraps non-JSON execution text in a single result field.
+    return result.keys() == {"result"} and _failed_tool_result(result["result"])
 
 
 def _tool_call_failed(response: dict) -> bool:
@@ -406,7 +473,7 @@ def _sft_tool_response_content(response: dict) -> str:
     return json.dumps(result, ensure_ascii=False)
 
 
-def _tool_call_mask_plan(trajectory: list, *, strict_ra: bool = False) -> dict:
+def _tool_call_mask_plan(trajectory: list, *, strict_ra: bool = False, mask_errors: bool = True) -> dict:
     """Any masked call masks the contiguous canonical SFT tool-call batch.
 
     Duplicate detection follows saved executions and resets at user/phase
@@ -465,7 +532,7 @@ def _tool_call_mask_plan(trajectory: list, *, strict_ra: bool = False) -> dict:
             identity = None
             if not batch_reasons:
                 response = responses[call_index]
-                if _tool_call_failed(response):
+                if mask_errors and _tool_call_failed(response):
                     reasons.append("failed_tool_call")
                 try:
                     call_digest = tool_call_trajectory_sha256([{"role": "assistant", "tools": [call]}])
@@ -630,7 +697,7 @@ def validate_swift_row(row: dict, *, sft_schema: str = "legacy-action", reasonin
             if (not isinstance(call, dict) or not isinstance(call.get("name"), str)
                     or not isinstance(call.get("arguments"), dict)):
                 raise ValueError("Invalid SFT tool call structure")
-            if call["name"] not in names and (sft_schema != "reasoning-action" or message.get("loss") is True):
+            if call["name"] not in names and message.get("loss") is True:
                 raise ValueError(f"Invalid SFT tool call: {call['name']}")
             if sft_schema == "reasoning-action" and message.get("loss") is True:
                 if issue := _sft_call_schema_issue(call, tools):
@@ -661,6 +728,7 @@ def validate_swift_row(row: dict, *, sft_schema: str = "legacy-action", reasonin
 def _training_turns(sample: dict, *, require_trust: bool, tool_manager=None, log: ExportLog | None = None) -> list:
     """Each committed turn's selected task, with the history of earlier committed turns."""
     result = []
+    history_safe = True
     builtin = {name.lower() for name in BUILTIN_ENVS | set(getattr(tool_manager, "builtin_servers", ()))}
     for turn, phases in turns_with_phases(sample):
         if log is not None:
@@ -669,6 +737,10 @@ def _training_turns(sample: dict, *, require_trust: bool, tool_manager=None, log
         reject = ((lambda reason, diagnostic=None: log.reject(sample, turn, reason, diagnostic))
                   if log is not None else (lambda reason, diagnostic=None: None))
         admitted = _task_and_attempts(turn, require_trust=require_trust, reject=reject)
+        if admitted is not None and require_trust:
+            if problem := _standalone_grade_problem(sample, turn):
+                reject(problem)
+                admitted = None
         if admitted is not None and require_trust and log is not None:
             source = admitted[0]["construction"]["qualification"]["grade_fcn_sha256"]
             if source in log.source_exclusions:
@@ -694,6 +766,12 @@ def _training_turns(sample: dict, *, require_trust: bool, tool_manager=None, log
                 if name.lower().split("_", 1)[0] in builtin:
                     raise ValueError(f"Builtin tool {name} cannot be exported in training trajectories.")
         exportable = []
+        current_safe = admitted is not None
+        if require_trust and admitted is not None and not history_safe:
+            reject("unsafe_reference_history")
+            admitted = None
+        if require_trust and reference.get("trajectory"):
+            history_safe = history_safe and current_safe
         if admitted is not None:
             if selected:
                 exportable.append(admitted)
@@ -744,36 +822,38 @@ def load_raw_data(raw_data_folders) -> list:
     return [item for lifecycle in samples.values() for item in lifecycle.values()]
 
 
+def connected_split_groups(token_lists):
+    """Return a stable component key for each row, joining any shared split token."""
+    parent = {}
+
+    def root(key):
+        parent.setdefault(key, key)
+        while parent[key] != key:
+            parent[key] = parent[parent[key]]
+            key = parent[key]
+        return key
+
+    keys = []
+    for first, *rest in token_lists:
+        for token in rest:
+            left, right = sorted((root(first), root(token)))
+            parent[right] = left
+        keys.append(first)
+    return [root(key) for key in keys]
+
+
 def split_raw_data(samples: list, train_val_split_ratio: float = 1.0):
-    """Keep a lifecycle's task folders in the same train/val partition."""
+    """Keep a lifecycle and related families in the same train/val partition."""
     if not 0 <= train_val_split_ratio <= 1:
         raise ValueError("train_val_split_ratio must be between 0 and 1")
     samples = list(samples)
     if not samples:
         return [], []
-    # A hash of the lifecycle id, not folder order: sorted names put one domain's last folders in val
-    parent = {}
-    def root(key):
-        parent.setdefault(key, key)
-        while parent[key] != key:
-            key = parent[key]
-        return key
-    keys = []
-    for path, sample in samples:
-        tokens = []
-        for record in _family_records(sample):
-            tokens.extend("family:" + str(record[k]) for k in ("family_id", "split_group") if record.get(k))
-        legacy = sample.get("id") or path
-        if not tokens:
-            tokens = [legacy]
-        else:
-            tokens.append(legacy)
-        for token in tokens[1:]:
-            parent[root(token)] = root(tokens[0])
-        keys.append(tokens[0])
-    keys = [root(key) for key in keys]
-    groups = sorted(dict.fromkeys(keys),
-                    key=lambda group: sha256_text(str(group)))
+    keys = connected_split_groups(
+        [str(sample.get("id") or path), *_family_split_tokens(sample)] for path, sample in samples
+    )
+    # Hash group keys so folder ordering does not determine the partition.
+    groups = sorted(set(keys), key=sha256_text)
     train_ids = set(groups[:int(len(groups) * train_val_split_ratio)])
     train = [item for item, key in zip(samples, keys) if key in train_ids]
     val = [item for item, key in zip(samples, keys) if key not in train_ids]
@@ -817,6 +897,15 @@ def _family_records(record):
             yield from _family_records(child)
 
 
+def _family_split_tokens(record):
+    return [
+        "family:" + str(item[key])
+        for item in _family_records(record)
+        for key in ("family_id", "split_group", "contrastive_family_id")
+        if item.get(key)
+    ]
+
+
 def _family_metadata(*records):
     result = {}
     for source in records:
@@ -833,6 +922,7 @@ def _row_identity(sample: dict, turn: dict, task: dict) -> dict:
     return {
         "id": f"{sample.get('id')}:{phase_id}",
         "phase_id": phase_id,
+        **({"ecosystem": sample.get("ecosystem")} if "ecosystem" in sample else {}),
         "start_time": turn.get("start_time", ""),
         "grade_trustworthy": task["grade_trustworthy"],
         "qualification": dict(task["construction"]["qualification"]),
@@ -895,9 +985,16 @@ def _verified_export_turns(sample, training_turns, tool_manager, log):
     """Recompute immutable candidate inputs once, after the frozen import boundary."""
     verified = []
     previous = []
+    history_safe = True
     for turn, phases, exportable in training_turns:
         task = turn.get("best_task") or {}
-        if exportable:
+        if exportable and not history_safe:
+            if log is not None:
+                log.reject(sample, turn, "unsafe_reference_history")
+            exportable = []
+        # Even an unselected prior phase supplies solver-visible tool history.
+        # Authenticate its inputs rather than trusting receipt hashes alone.
+        if tool_manager is not None and _task_and_attempts(turn, require_trust=True) is not None:
             construction = task["construction"]
             stored = construction["input_identity"]
             identity = candidate_input_identity(
@@ -911,9 +1008,11 @@ def _verified_export_turns(sample, training_turns, tool_manager, log):
                 exporter_version=task_schema_exporter_version(task),
             )
             if identity != stored:
-                if log is not None:
+                if log is not None and exportable:
                     log.reject(sample, turn, "stale_input_identity")
                 exportable = []
+                if (task.get("reference") or {}).get("trajectory"):
+                    history_safe = False
         verified.append((turn, phases, exportable))
         reference = task.get("reference")
         previous.append(Turn(best_task=Task(

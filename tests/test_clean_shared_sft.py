@@ -58,10 +58,11 @@ def test_mask_pairing_and_history(tmp_path):
                  dict(role="user", content="current")]
     msgs[6]["loss"] = False
     msgs[7:7] = [call({"r": "sibling"}, loss=False), dict(role="tool_response", content='{"error":"bad"}')]
+    msgs[-1]["content"] = "<think>Report the result</think> done"
     kept, stats = run(tmp_path, [r], "--error-policy", "mask")
     assert stats["error_calls_before"] == stats["error_calls_after"] == 1
     assert stats["after"]["supervised_error_calls"] == 0
-    assert [m["loss"] for m in kept[0]["messages"] if m["role"] == "tool_call"] == [False, False, True]
+    assert [m["loss"] for m in kept[0]["messages"] if m["role"] == "tool_call"] == [False, False, False]
     assert kept[0]["messages"][-1] == msgs[-1]
     assert not run(tmp_path, [r])[0]
     assert run(tmp_path, [r], "--max-tool-errors", "1")[0]
@@ -88,20 +89,20 @@ def test_tool_turn_hygiene_at_phase_and_turn_boundaries(tmp_path):
     current = messages[len(history):]
     assert current[0] == dict(role="assistant", content="<think>one</think>\n<think>two</think>\n", loss=False)
     assert current[1]["role"] == "tool_call" and current[1]["loss"] is False
-    assert current[3] == partial and [m["loss"] for m in current[4:6]] == [False, True]
+    assert current[3] == dict(partial, loss=False) and [m["loss"] for m in current[4:6]] == [False, False]
     assert current[-1] == final
-    assert stats["masked_all_error_turn_thinks"] == 1 and stats["stripped_tool_turn_texts"] == 2
+    assert stats["masked_all_error_turn_thinks"] == 2 and stats["stripped_tool_turn_texts"] == 2
     assert stats["before"]["meta_gaming_rows"] == 1 and stats["after"]["meta_gaming_rows"] == 0
 
     kept, stats = run(tmp_path, [r], "--error-policy", "mask", "--keep-tool-turn-text", "--no-mask-all-error-turn-think")
-    assert kept[0]["messages"][len(history):][:2] == [inline, narration]
-    assert stats["masked_all_error_turn_thinks"] == stats["stripped_tool_turn_texts"] == 0
+    assert kept[0]["messages"][len(history):][:2] == [dict(inline, loss=False), narration]
+    assert stats["masked_all_error_turn_thinks"] == 2 and stats["stripped_tool_turn_texts"] == 0
 
 
 def test_drop_policy_masks_failed_turn_but_only_counts_reasoning(tmp_path):
     r = row()
     msgs = r["messages"]
-    msgs[4]["content"] = '{"ok":false}'
+    msgs[4]["content"] = '{"ok":false,"detail":"tool execution failed"}'
     msgs.insert(3, dict(role="assistant", content="Checking now."))
     msgs[-1]["content"] = "<think>review</think> Done."
     kept, stats = run(tmp_path, [r], "--error-policy", "drop", "--max-tool-errors", "1", "--keep-tool-turn-text")
@@ -111,14 +112,15 @@ def test_drop_policy_masks_failed_turn_but_only_counts_reasoning(tmp_path):
     assert stats["masked_all_error_turn_thinks"] == 1 and stats["stripped_tool_turn_texts"] == 0
 
 
-def test_cleaner_rejects_prestrip_leak_and_preserves_masked_success_think(tmp_path):
+def test_cleaner_rejects_prestrip_leak_and_masks_success_think_with_action(tmp_path):
     leaked = row()
     leaked["messages"].insert(3, dict(role="assistant", content="See reference_reply before calling."))
     masked_ok = row()
     masked_ok["messages"][3]["loss"] = False
+    masked_ok["messages"][-1]["content"] = "<think>Report the result</think> done"
     kept, stats = run(tmp_path, [leaked, masked_ok])
     assert len(kept) == 1 and stats["dropped"] == {"audit_failed": 1}
-    assert kept[0]["messages"][2].get("loss") is not False and stats["masked_all_error_turn_thinks"] == 0
+    assert kept[0]["messages"][2].get("loss") is False and stats["masked_all_error_turn_thinks"] == 1
 
 
 def test_hygiene_and_flags(tmp_path):
@@ -173,9 +175,9 @@ def test_unknown_or_uninspectable_never_bypasses_strict_policy(tmp_path):
     invalid = row()
     invalid["messages"][3]["content"] = "{"
     kept, stats = run(tmp_path, [unknown, invalid], "--keep-schema-errors", "--null-policy", "drop-any-null")
-    assert not kept and stats["dropped"]["null_policy"] == 2
-    kept, _ = run(tmp_path, [unknown])
-    assert json.loads(kept[0]["messages"][3]["content"])["arguments"] == {"r": None}
+    assert not kept and stats["dropped"]["null_policy"] == 1 and stats["dropped"]["missing_think"] == 1
+    kept, stats = run(tmp_path, [unknown])
+    assert not kept and stats["dropped"]["audit_failed"] == 1  # No advertised tools.
 
 
 def test_strict_checks_masked_history_and_encoded_arguments(tmp_path):

@@ -3,6 +3,7 @@
 from agents import RunContextWrapper, Agent
 
 from src.utils.agent_tools import web_enabled
+from src.gen.env_gen.profiles import render_profile_prompt, simulated_auth
 from src.gen.env_gen.prompts import (
     CONTRACT_CONFLICT_PROMPT,
     ENVIRONMENT_NAMING_PROMPT,
@@ -36,6 +37,7 @@ def get_research_agent_instructions(context: RunContextWrapper, agent: Agent) ->
         prompt = RESEARCH_AGENT_PROMPT_COMPLEX
     else:
         raise ValueError(f"Unknown mode: {mode}")
+    prompt = render_profile_prompt(prompt, ctx.config, "research")
     prompt += ENVIRONMENT_NAMING_PROMPT + CONTRACT_CONFLICT_PROMPT
     if getattr(ctx.config, "research_guidance", None):
         prompt += """
@@ -51,7 +53,8 @@ Distinguish observed simulator behavior from vendor API guarantees and required 
 adaptations. Unsupported or inaccessible details remain unknown. Scope retrieval to
 the selected environment and unresolved questions within the normal research budget.
 """
-    return prompt if web_enabled() and not getattr(ctx, "offline_research", False) else prompt + OFFLINE_RESEARCH_NOTE
+    online = not simulated_auth(ctx.config) and web_enabled() and not getattr(ctx, "offline_research", False)
+    return prompt if online else prompt + OFFLINE_RESEARCH_NOTE
 
 
 def get_draft_agent_instructions(context: RunContextWrapper, agent: Agent) -> str:
@@ -66,6 +69,7 @@ def get_draft_agent_instructions(context: RunContextWrapper, agent: Agent) -> st
         prompt = DRAFT_AGENT_PROMPT_COMPLEX
     else:
         raise ValueError(f"Unknown mode: {mode}")
+    prompt = render_profile_prompt(prompt, ctx.config, "draft")
     tool_limit = draft_tool_limit(ctx.config, getattr(ctx.config, "expected_name", None) or ctx.env_name)
     prompt += ("\nLet business needs determine the tool count; tool and entity limits are ceilings, not targets. "
                "Keep mandatory ecosystem wire endpoints and the operations needed to complete core workflows; "

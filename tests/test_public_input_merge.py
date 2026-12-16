@@ -72,7 +72,7 @@ async def test_real_propose_preserves_literal_after_parser(monkeypatch, authored
     packet = _bound_proposal()
     packet["task"]["request"] = request
     _transport(monkeypatch, packet)
-    result = await propose.propose.__wrapped__(gen, context, task, sub_id="raw")
+    result = await propose.propose(gen, context, task, sub_id="raw")
     expected = (request if LITERAL in request else request + "\n\nPublic input:\n" + LITERAL) if request.strip() else LITERAL
     assert result["task"]["request"] == expected
     assert LITERAL in propose.render_context(gen, context)
@@ -87,15 +87,14 @@ async def test_binding_only_exact_raw_request_survives_parser(monkeypatch, phase
     task.construction.update(contract_repair={"parent": 0}, reference_reply=packet["task"]["reference_reply"],
                              tool_calls=packet["tool_calls"], evidence=packet["evidence"])
     _transport(monkeypatch, lambda g, c, k: '<proposal_patch>' + json.dumps({
-        "base_sha256": sha256_json(c._propose_base_payloads[k["sub_id"]]),
         "set_evidence": packet["evidence"],
     }) + '</proposal_patch>', explore=False)
-    result = await propose.propose.__wrapped__(gen, context, task, sub_id="binding")
+    result = await propose.propose(gen, context, task, sub_id="binding")
     assert result["task"]["request"] == LITERAL
 
 
 @pytest.mark.parametrize("phase_input", ["Mark Alice done.", ""])
-async def test_binding_only_rejects_raw_whitespace_drift_before_parser(monkeypatch, phase_input):
+async def test_binding_only_restores_raw_parent_whitespace_before_parser(monkeypatch, phase_input):
     gen, context, task = _proposal_context(phase_input)
     packet = _bound_proposal()
     task.query = packet["task"]["request"]
@@ -104,8 +103,8 @@ async def test_binding_only_rejects_raw_whitespace_drift_before_parser(monkeypat
                              tool_calls=packet["tool_calls"], evidence=packet["evidence"])
     packet["task"]["request"] = " " + task.query
     _transport(monkeypatch, packet, explore=False)
-    with pytest.raises(ModelOutputValidationError, match="request"):
-        await propose.propose.__wrapped__(gen, context, task, sub_id="drift")
+    result = await propose.propose(gen, context, task, sub_id="drift")
+    assert result["task"]["request"] == task.query
 
 
 async def test_input_boundary_seeds_new_env_without_authoring_old_world():
@@ -177,7 +176,7 @@ async def test_input_task_identity_never_falls_back_to_pending(monkeypatch, cove
     loop = AsyncMock(side_effect=AssertionError("invalid covered phase must fail before transport"))
     monkeypatch.setattr(propose, "run_public_tool_loop", loop)
     with pytest.raises(ValueError, match="covered"):
-        await propose.propose.__wrapped__(gen, context, task, sub_id="wrong-phase")
+        await propose.propose(gen, context, task, sub_id="wrong-phase")
     loop.assert_not_awaited()
 
 
@@ -191,13 +190,13 @@ async def test_committed_phase_repair_uses_covered_not_pending_input(monkeypatch
     task.construction.update(contract_repair={"parent": 0}, reference_reply=packet["task"]["reference_reply"],
                              tool_calls=packet["tool_calls"], evidence=packet["evidence"])
     _transport(monkeypatch, packet, explore=False)
-    result = await propose.propose.__wrapped__(gen, context, task, sub_id="covered")
+    result = await propose.propose(gen, context, task, sub_id="covered")
     assert result["task"]["request"] == LITERAL
     rendered = propose.render_context(gen, context, task)
     assert LITERAL in rendered and "Do not deliver this phase yet." not in rendered
 
 
-async def test_format_patch_reattaches_literal_and_uses_composed_base_digest(monkeypatch):
+async def test_format_patch_reattaches_literal_to_local_base(monkeypatch):
     gen, context, task = _proposal_context()
     seen = []
 
@@ -210,19 +209,18 @@ async def test_format_patch_reattaches_literal_and_uses_composed_base_digest(mon
             invalid = deepcopy(_bound_proposal())
             invalid["evidence"] = {}
             return invalid
-        base = c._propose_base_payloads[sub_id]
-        assert LITERAL in base["task"]["request"]
-        seen.append(deepcopy(base))
-        return '<proposal_patch>' + json.dumps({"base_sha256": sha256_json(base),
+        assert not hasattr(c, "_propose_base_payloads")
+        seen.append("patch")
+        return '<proposal_patch>' + json.dumps({
             "set_task": {"request": "Mark Alice done."}, "set_evidence": _bound_proposal()["evidence"]}) + '</proposal_patch>'
 
     _transport(monkeypatch, response)
-    result = await propose.propose.__wrapped__(gen, context, task, sub_id="patch")
+    result = await propose.propose(gen, context, task, sub_id="patch")
     assert result["task"]["request"] == "Mark Alice done.\n\nPublic input:\n" + LITERAL
     assert len(seen) == 2 and task.construction["_binding_retries_used"] == 1
     assert propose._with_public_input(result["task"]["request"], LITERAL) == result["task"]["request"]
-    with pytest.raises(ModelOutputValidationError, match="base_sha256"):
-        propose.apply_proposal_patch(seen[-1], {"base_sha256": "stale", "set_task": {"request": LITERAL}})
+    patched = propose.apply_proposal_patch(result, {"base_sha256": "stale", "set_task": {"request": LITERAL}})
+    assert patched["task"]["request"] == LITERAL
 
 
 async def test_opening_seed_and_design_share_unprocessed_literal(seed_gen):
@@ -469,7 +467,7 @@ async def test_real_construction_review_rewrite_and_child_acceptance_retain_lite
         return value
 
     _transport(monkeypatch, packet)
-    monkeypatch.setattr(propose, "propose", propose.propose.__wrapped__)
+    monkeypatch.setattr(propose, "propose", propose.propose)
     monkeypatch.setattr(design, "design", AsyncMock(return_value=_design()))
     monkeypatch.setattr(propose, "_require_disposed_choices", lambda *args, **kwargs: Attempt(
         termination_reason="assistant_final", final_state=deepcopy(context.current_turn.init_state),
@@ -480,21 +478,9 @@ async def test_real_construction_review_rewrite_and_child_acceptance_retain_lite
     async def run_review(agent, *, context, **kwargs):
         reviewed.append(context.query)
         assert LITERAL in context.query
-        rows = []
-        for i, sentence in enumerate(review.request_sentences(context.query), 1):
-            label = sentence == "Public input:"
-            rows.append({"sentence": i, "kind": "context" if label else "obligation",
-                "assertions": {} if label else {"finish": {"done": ["name", "done"]}},
-                "mandatory_fields": {}, "answer_fields": {}, "reply_obligations": [],
-                "why": "Context label" if label else "Name and status establish the requested update.",
-                "problem": "", "violation": ""})
         return {"review": {"checks": [{"check_id": "finish", "verdict": "propose" if len(reviewed) == 1 else "ok",
             "problem": "Clarify the wrapper without dropping the input." if len(reviewed) == 1 else ""}],
-            "levers": [{"lever": v["lever"], "leak": ""} for v in context.spec.levers],
-            "clauses": rows, "query_writing": {"decisions": [], "omissions": []},
-            "value_grounding": [{**target, "classification": "unique_derivation", "sources": [0],
-                "alternatives": [], "reason": "Named public request fixes the selected outcome."}
-                for target in frozen_value_targets(context.evidence, context.preserved_check_ids)]}}
+            "request_gaps": []}}
 
     gen._run_stage = run_review
     monkeypatch.setattr(execute, "judge_forward", AsyncMock(return_value={"decision": True, "evidence": "Public"}))
@@ -558,15 +544,23 @@ async def test_literal_reference_executes_and_enforces_real_typed_delivery(monke
     packet = {"task": {"request": "", "reference_reply": TABLE if delivers else "Done."},
         "tool_calls": [{"id": f"c{i}", "tool": name, "arguments": args} for i, (name, args, _) in enumerate(CALLS)],
         "evidence": raw_evidence()}
+    # New authoring checks only independently requested IDs and numerical facts;
+    # stored statuses/timestamps remain state assertions, not brittle reply enums.
+    facts = packet["evidence"]["worksheet"]["binding"]["answer_facts"]
+    packet["evidence"]["worksheet"]["binding"]["answer_facts"] = [
+        {**fact, "fields": {key: kind for key, kind in fact["fields"].items()
+                           if kind == "id" or kind.startswith("amount:")}}
+        for fact in facts if any(kind == "id" or kind.startswith("amount:") for kind in fact["fields"].values())
+    ]
     async def loop(*args, **kwargs):
         return [{"role": "assistant", "tools": [{"name": CALLS[1][0]}]},
                 {"role": "assistant", "content": json.dumps(packet)}], {}, "assistant_final", {}
     monkeypatch.setattr(propose, "run_public_tool_loop", loop)
     if not delivers:
         with pytest.raises(ModelOutputValidationError, match="answer facts"):
-            await propose.propose.__wrapped__(gen, context, task, sub_id="typed")
+            await propose.propose(gen, context, task, sub_id="typed")
     else:
-        result = await propose.propose.__wrapped__(gen, context, task, sub_id="typed")
+        result = await propose.propose(gen, context, task, sub_id="typed")
         assert result["task"]["request"] == literal
         assert task.reference.trajectory[0]["content"] == literal
         assert task.reference.final_state == FINAL
@@ -602,7 +596,7 @@ async def test_real_grade_contract_repair_preserves_raw_parent_and_reference(mon
     real_choices = propose._require_disposed_choices
     _transport(monkeypatch, packet, explore=False)
     monkeypatch.setattr(propose, "_require_disposed_choices", real_choices)
-    monkeypatch.setattr(propose, "propose", propose.propose.__wrapped__)
+    monkeypatch.setattr(propose, "propose", propose.propose)
     judge = AsyncMock(return_value={"accepted": True})
     monkeypatch.setattr(execute, "judge_candidate", judge)
     async def qualify(c, candidate):
@@ -611,13 +605,9 @@ async def test_real_grade_contract_repair_preserves_raw_parent_and_reference(mon
     gen._qualify_grade = qualify
     chosen = await gen._repair_grade_contract(context, task)
     assert task.query == LITERAL and asdict(task.reference) == frozen
-    if drift:
-        assert chosen is task and context.current_turn.best_task is task
-        judge.assert_not_awaited()
-    else:
-        assert chosen is not task and chosen.query == LITERAL and asdict(chosen.reference) == frozen
-        assert chosen.grade_trustworthy is True
-        judge.assert_awaited_once()
+    assert chosen is not task and chosen.query == LITERAL and asdict(chosen.reference) == frozen
+    assert chosen.grade_trustworthy is True
+    judge.assert_awaited_once()
 
 
 @pytest.mark.parametrize("supported", [True, False])
@@ -669,7 +659,7 @@ async def test_ordinary_noinput_parser_retains_legacy_trim_behavior(monkeypatch)
     packet = _bound_proposal()
     packet["task"]["request"] = LITERAL
     _transport(monkeypatch, packet)
-    result = await propose.propose.__wrapped__(gen, context, task, sub_id="legacy")
+    result = await propose.propose(gen, context, task, sub_id="legacy")
     assert result["task"]["request"] == LITERAL.strip()
 
 
@@ -707,7 +697,7 @@ async def test_literal_unicode_and_raw_line_endings_survive_real_propose(monkeyp
     packet = _bound_proposal()
     packet["task"]["request"] = ""
     _transport(monkeypatch, packet)
-    result = await propose.propose.__wrapped__(gen, context, task, sub_id="unicode")
+    result = await propose.propose(gen, context, task, sub_id="unicode")
     assert result["task"]["request"].encode("utf-8") == literal.encode("utf-8")
 
 

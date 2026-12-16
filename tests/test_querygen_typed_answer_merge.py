@@ -49,17 +49,7 @@ def _packet(request=REQUEST, *, number_type="number"):
             },
         },
     }, spec, request, require_bindings=True, tools={"desk_audit"})
-    review = {
-        "checks": [{"check_id": "audit", "verdict": "ok", "problem": ""}],
-        "levers": [{"lever": item["lever"], "leak": ""} for item in spec.levers],
-        "clauses": [{
-            "sentence": 1, "kind": "obligation", "assertions": {"audit": {"rows": list(fields)}},
-            "mandatory_fields": {}, "answer_fields": {"audit": {"rows": list(fields)}},
-            "reply_obligations": [{"quote": request, "coverage": "facts"}],
-            "why": "The public audit rows freeze each requested count and blocker; answer_facts delivers them.",
-            "problem": "", "violation": "",
-        }],
-    }
+    review = {"checks": [{"check_id": "audit", "verdict": "ok", "problem": ""}], "request_gaps": []}
     return spec, evidence, review
 
 
@@ -70,41 +60,24 @@ def _render_review():
     return get_review_agent_instructions(SimpleNamespace(context=ctx), None)
 
 
-@pytest.mark.parametrize("kind", ["id", "status", "instant", "number", "number:<unit>", "reason", "amount:<code>"])
-def test_rendered_review_inventories_existing_host_types(kind):
-    prompt = _render_review()
-    inventory = prompt.split("- reply_obligations", 1)[1].split("- why", 1)[0]
-    assert f'"{kind}"' in inventory
-    assert "Explanations, reasons, rationales, counts" not in inventory
-
-
-def test_rendered_review_preserves_frozen_reason_and_unsupported_prose_boundary():
+def test_rendered_review_uses_new_numeric_boundary_and_keeps_legacy_contracts():
     prompt = " ".join(_render_review().split())
-    assert "frozen authoritative phrases/codes or explicit synonym sets" in prompt
-    assert "not arbitrary semantic prose grading" in prompt
-    assert "unsupported always routes a blocking Design finding" in prompt
-    assert "Never silently omit" in prompt
-    answer_fields = prompt.split("- answer_fields", 1)[1].split("- why", 1)[0]
-    assert "number" in answer_fields and "reason" in answer_fields
+    for kind in ('"id"', '"amount:<code>"', '"number:<unit>"'):
+        assert kind in prompt
+    assert "already-frozen legacy answer_facts" in prompt
+    assert "unsupported_reply owned by propose" in prompt
+    assert "mark the affected check design" in prompt
+    assert "Do not demand status/reason enum parroting" in prompt
 
 
-def test_shared_outcome_preserves_slime_non_substitution_without_dropping_hard_delivery():
+def test_shared_outcome_preserves_delivery_without_status_parroting():
     shared = " ".join(OUTCOME_CONTRACT.split())
     assert "never silently replace telling with a persisted artifact" in shared
     assert "host checks frozen answer_facts" in shared
     assert "Prose alone cannot prove an action or state outcome" in shared
-    assert "the final reply is never graded" not in shared
-    # Propose already has the broader host contract; do not simplify it to state-only.
     assert '"number:<unit>"' in PROPOSE_AGENT_PROMPT
-    assert '"reason"' in PROPOSE_AGENT_PROMPT
-    assert "An empty reply fails" in PROPOSE_AGENT_PROMPT
-
-
-def test_propose_reason_aliases_are_alternatives_not_all_required_phrases():
-    prompt = " ".join(PROPOSE_AGENT_PROMPT.split())
-    assert "one accepted phrase suffices" in prompt
-    assert "not multiple required reasons" in prompt
-    assert "states every answer_facts value" not in prompt
+    assert "An empty reply" in PROPOSE_AGENT_PROMPT
+    assert "Do not create new status, reason, instant or bare-number answer facts" in PROPOSE_AGENT_PROMPT
 
 
 def test_forward_judge_does_not_claim_reply_is_globally_ungraded():
@@ -133,35 +106,24 @@ def test_legacy_report_remains_loadable_but_not_authorable():
 @pytest.mark.parametrize("number_type", ["number", "number:each"])
 def test_existing_host_review_accepts_complete_typed_count_and_reason_inventory(number_type):
     spec, evidence, review = _packet(number_type=number_type)
-    assert parse_review(review, spec, REQUEST, evidence, require_reply_obligations=True)["accepted"]
+    assert parse_review(review, spec, REQUEST, evidence)["accepted"]
 
 
-@pytest.mark.parametrize("gap", ["no_answer_facts", "no_answer_fields", "missing_count", "missing_reason"])
-def test_existing_host_review_blocks_incomplete_delivery_even_with_ok_state_checks(gap):
+def test_review_routes_missing_required_delivery_as_check_defect():
     spec, evidence, review = _packet()
-    if gap == "no_answer_facts":
-        del evidence["audit"]["binding"]["answer_facts"]
-    elif gap == "no_answer_fields":
-        review["clauses"][0]["answer_fields"] = {}
-    else:
-        field = "count" if gap == "missing_count" else "blocker"
-        del evidence["audit"]["binding"]["answer_facts"][0]["fields"][field]
-    result = parse_review(review, spec, REQUEST, evidence, require_reply_obligations=True)
-    assert not result["accepted"]
-    assert any(item["owner"] == "propose" for item in result["feedback"])
+    del evidence["audit"]["binding"]["answer_facts"]
+    review["checks"][0].update(verdict="propose", problem="Requested audit delivery is not bound in answer_facts.")
+    result = parse_review(review, spec, REQUEST, evidence)
+    assert not result["accepted"] and result["feedback"][0]["owner"] == "propose"
 
 
-def test_existing_host_review_blocks_arbitrary_rationale_in_a_mixed_clause():
+def test_review_routes_added_prose_to_propose_not_design():
     request = REQUEST.rstrip(".") + " and explain why the policy is fair."
     spec, evidence, review = _packet(request)
-    review["clauses"][0]["reply_obligations"] = [
-        {"quote": REQUEST.rstrip("."), "coverage": "facts"},
-        {"quote": "explain why the policy is fair", "coverage": "unsupported"},
-    ]
-    result = parse_review(review, spec, request, evidence, require_reply_obligations=True)
-    assert not result["accepted"]
-    assert any(item["owner"] == "design" and "Unsupported reply delivery" in item["problem"]
-               for item in result["feedback"])
+    review["request_gaps"] = [{"quote": "explain why the policy is fair", "kind": "unsupported_reply",
+                               "owner": "propose", "problem": "Extra duty unsupported by typed delivery."}]
+    result = parse_review(review, spec, request, evidence)
+    assert not result["accepted"] and result["feedback"][0]["owner"] == "propose"
 
 
 @pytest.mark.parametrize("reply,passed", [

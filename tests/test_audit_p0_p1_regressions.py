@@ -20,7 +20,6 @@ from src.gen.grade_gen.helpers import (
     _gg_claims,
     _gg_match_predicate,
     _gg_unclaimed,
-    faithful_mirror_claims,
 )
 from src.gen.grade_gen.state import parse_json_object, validate_context
 from src.gen.query_gen.blind_collision import (
@@ -531,12 +530,8 @@ def test_non_empty_predicate_on_numbers_and_scoped_record_delete_and_mirror_shad
     unclaimed = _gg_unclaimed(claims, {}, init, deleted)
     assert unclaimed and unclaimed[0]["id"] == "A"
 
-    # #13: faithful_mirror_claims refuses to authorize fan-out across shadow tables.
+    # Receipt tools grant no automatic permission for fan-out across shadow tables.
     wire = {"id": "x", "weight": 5}
-    traj = [
-        {"name": "sender_export_offer", "arguments": {}, "result": wire, "ok": True},
-        {"name": "Receiver_import_offer", "arguments": wire, "result": wire, "ok": True},
-    ]
     init_m = {"Receiver": {"offers": {}, "pending_review": {}, "shadow_copies": {}}}
     final_m = {
         "Receiver": {
@@ -545,9 +540,7 @@ def test_non_empty_predicate_on_numbers_and_scoped_record_delete_and_mirror_shad
             "shadow_copies": {"x": dict(wire)},
         }
     }
-    mirror_claims = faithful_mirror_claims(traj, init_m, final_m)
-    assert mirror_claims == []
-    assert len(_gg_unclaimed(_gg_claims(mirror_claims), {}, init_m, final_m)) == 3
+    assert len(_gg_unclaimed(set(), {}, init_m, final_m)) == 3
 
 
 def test_parse_json_object_preserves_commas_inside_reply_string():
@@ -705,7 +698,7 @@ def test_run_gen_resume_cli_passes_v3_flags_consistently(tmp_path):
     assert args.p1_tiered_routing is True
     assert args.p1_audit_mode == "risk_based"
     src = inspect.getsource(run_gen.run_querygen)
-    assert "enable_propose_compaction=" in src
+    assert '"enable_propose_compaction": True' in src
     assert "enable_tiered_routing=" in src
-    assert "audit_mode=" in src
+    assert 'grade_overrides["audit_mode"]' in src
 

@@ -24,14 +24,14 @@ def strip_code_fences(text: str) -> str:
     return text
 
 
-def parse_bare_json(text: str, tag: str):
+def parse_bare_json(text: str, tag: str, *, object_pairs_hook=None):
     try:
-        return json.loads(text, strict=False)
+        return json.loads(text, strict=False, object_pairs_hook=object_pairs_hook)
     except json.JSONDecodeError as exc:
         # 有些 Grade 回答写完了最后一项，却漏了最外层的 ]}。所有判词仍由 rubric 校验。
         if tag == "grade" and exc.pos == len(text) and text.endswith("}"):
             try:
-                closed = json.loads(text + "]}", strict=False)
+                closed = json.loads(text + "]}", strict=False, object_pairs_hook=object_pairs_hook)
             except json.JSONDecodeError:
                 pass
             else:

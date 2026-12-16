@@ -109,7 +109,7 @@ async def test_propose_repairs_once_without_tools(monkeypatch, resolution):
         return [*steps, {"role": "assistant", "content": json.dumps(packet)}], {}, "assistant_final", {}
 
     monkeypatch.setattr(propose, "run_public_tool_loop", loop)
-    result = await propose.propose.__wrapped__(gen, context, task, sub_id="repair")
+    result = await propose.propose(gen, context, task, sub_id="repair")
     assert modes == [True, False]
     assert unchanged_unbound_field_conflicts(result["evidence"]) == []
     assert task.reference is reference

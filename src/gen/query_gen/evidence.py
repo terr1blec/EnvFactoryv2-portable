@@ -82,7 +82,7 @@ def restore(gen, context, metadata, turn):
         raise ValueError("not a pending accepted contract")
     judges = task.construction["judges"]
     if (judges["forward"]["decision"] is not True or judges["backward"]["decision"] is not True
-            or not (judges["review"]["accepted"] is True or task.construction.get("lever_leaks"))):
+            or judges["review"]["accepted"] is not True):
         raise ValueError("pending contract lacks accepted judge evidence")
     # A binding-only repair inherits the preceding judged request and reference.
     # Its original blind report lives on the ancestor, not on the repair attempt.
@@ -124,7 +124,6 @@ async def generate_grader(gen, context, task, draft, save_draft):
     scoped = copy(gen)
     grader = scoped.grade_gen = copy(gen.grade_gen)
     grader.config = copy(grader.config)
-    grader.config.audit_mode = "always"
     implement = grader._implement_grade
     audit = grader._audit_grade
     repairs = draft["repairs"] if draft else 0

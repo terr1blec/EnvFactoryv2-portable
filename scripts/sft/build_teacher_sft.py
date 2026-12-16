@@ -79,29 +79,9 @@ def is_malformed_tool_response(result: Any) -> bool:
 
 def is_error_tool_response(result: Any) -> bool:
     """True when a tool response represents a harness or runtime tool error."""
-    if is_malformed_tool_response(result):
-        return True
-    parsed = result
-    if isinstance(result, str):
-        s = result.strip()
-        if s.startswith("Error:") or s.startswith("ERROR:"):
-            return True
-        try:
-            parsed = json.loads(s)
-        except (TypeError, ValueError):
-            return False
-    if isinstance(parsed, dict):
-        if parsed.get("ok") is False or parsed.get("success") is False:
-            return True
-        status = str(parsed.get("status", "")).strip().lower()
-        if status in {"error", "failed", "failure"}:
-            return True
-        err_val = parsed.get("error")
-        if err_val not in (None, "", False):
-            return True
-        if isinstance(parsed.get("result"), str) and parsed["result"].startswith((*MALFORMED_PREFIXES, "Error:", "ERROR:")):
-            return True
-    return False
+    from src.data.process_data import _failed_tool_result
+
+    return _failed_tool_result(result)
 
 
 def current_phase_start(messages: list[dict]) -> int:
@@ -184,6 +164,60 @@ def add_tool_turn_options(parser):
         parser.set_defaults(**{dest: True})
 
 
+def mask_swift_tool_batches(messages: list[dict], *, mask_errors: bool = True) -> int:
+    """Apply the canonical exporter mask to flattened Swift batches, in place.
+
+    Swift merges parallel calls using the first call's flags. Preserve existing
+    masks and mask associated reasoning whenever any sibling call is masked.
+    Historical messages are never rewritten or unmasked.
+    """
+    from src.data.process_data import _tool_call_mask_plan, _masked_reasoning_steps
+
+    trajectory, locations = [], []
+    i = current_phase_start(messages)
+    while i < len(messages):
+        message = messages[i]
+        if message["role"] != "tool_call":
+            trajectory.append(dict(message))
+            locations.append([i])
+            i += 1
+            continue
+        calls, call_locations = [], []
+        while i < len(messages) and messages[i]["role"] == "tool_call":
+            try:
+                call = json.loads(messages[i]["content"])
+                if not isinstance(call, dict):
+                    raise ValueError("tool call is not an object")
+            except (ValueError, TypeError):
+                call = {"name": "", "arguments": {}, "loss": False}
+            calls.append({**call, "loss": messages[i].get("loss", True) and call.get("loss", True)})
+            call_locations.append(i)
+            i += 1
+        trajectory.append({"role": "assistant", "content": "", "tools": calls})
+        locations.append(call_locations)
+        responses = []
+        while i < len(messages) and messages[i]["role"] == "tool_response":
+            index = len(responses)
+            responses.append({"name": calls[index].get("name") if index < len(calls) else "",
+                              "result": messages[i]["content"]})
+            i += 1
+        trajectory.append({"role": "tool", "content": "", "tools": responses})
+        locations.append([])
+    plan = _tool_call_mask_plan(trajectory, strict_ra=True, mask_errors=mask_errors)
+    for index, batch in plan.items():
+        for location in locations[index]:
+            if not batch["loss"]:
+                messages[location]["loss"] = False
+    masked = 0
+    for index in _masked_reasoning_steps(trajectory, plan):
+        for location in locations[index]:
+            message = messages[location]
+            if message["role"] == "assistant" and THINK_BLOCK.search(message["content"]):
+                masked += message.get("loss") is not False
+                message["loss"] = False
+    return masked
+
+
 def openai_to_swift_messages(
     messages: list[dict],
     *,
@@ -199,9 +233,10 @@ def openai_to_swift_messages(
     Loss masking rules:
     - If a turn's tool_call / tool_response count mismatches or any call is malformed,
       every tool_call in that turn receives `loss: False`.
-    - When `mask_errored_tool_calls=True`, any individual `tool_call` whose paired
-      `tool_response` returned a tool error also receives `loss: False` (while sibling
-      clean calls in the same batch remain `loss: True`).
+    - When `mask_errored_tool_calls=True`, any error masks the entire contiguous
+      call batch and its preceding reasoning, as in the direct exporter.
+    - Existing masks always propagate across the batch; optional reasoning flags
+      cannot re-enable reasoning attached to a masked action.
     """
     out: list[dict] = []
     n = len(messages)
@@ -218,7 +253,7 @@ def openai_to_swift_messages(
             tcs = msg.get("tool_calls") or []
             current = i >= start
             call_losses = [False] * len(tcs)
-            turn_asst_loss = current
+            turn_asst_loss = current and msg.get("loss") is not False
             if current and tcs:
                 next_tool_resps: list[dict] = []
                 j = i + 1
@@ -235,8 +270,16 @@ def openai_to_swift_messages(
                     batch_malformed or is_error_tool_response(next_tool_resps[idx].get("content", ""))
                     for idx in range(len(tcs))
                 ]
-                call_losses = [not batch_malformed and not (mask_errored_tool_calls and err) for err in call_errored]
-                turn_asst_loss = not (mask_all_error_turn_think and all(call_errored))
+                if not batch_malformed:
+                    batch_malformed = any(
+                        tc.get("id") is not None and tr.get("tool_call_id") is not None
+                        and tc["id"] != tr["tool_call_id"]
+                        for tc, tr in zip(tcs, next_tool_resps)
+                    )
+                call_losses = [msg.get("loss") is not False and tc.get("loss") is not False
+                               and not batch_malformed and not (mask_errored_tool_calls and err)
+                               for tc, err in zip(tcs, call_errored)]
+                turn_asst_loss = (turn_asst_loss and not (mask_all_error_turn_think and all(call_errored)))
             if current and rc and think:
                 out.append({"role": "assistant", "content": f"<think>\n{rc}\n</think>\n", "loss": turn_asst_loss})
                 if not turn_asst_loss and stats is not None:
@@ -266,6 +309,9 @@ def openai_to_swift_messages(
                 out.append({"role": "tool_call", "content": payload, "loss": call_loss})
         elif role == "tool":
             out.append({"role": "tool_response", "content": format_tool_response(content)})
+    masked = mask_swift_tool_batches(out, mask_errors=mask_errored_tool_calls)
+    if stats is not None and masked:
+        stats["masked_all_error_turn_thinks"] += masked
     return out
 
 
@@ -273,6 +319,11 @@ NULL_POLICIES = ("strip-optional", "drop-any-null", "keep")
 META_GAMING = re.compile(r"\b(?:graders?|benchmarks?|task designers?|test cases?)\b", re.I)
 THINK_BLOCK = re.compile(r"<think>(.*?)(?:</think>|$)", re.S)
 COMPLETE_THINK = re.compile(r"<think>.*?</think>", re.S)
+
+
+def visible_answer(content: str) -> str:
+    """Delivery grades only user-visible text, never hidden/truncated reasoning."""
+    return THINK_BLOCK.sub("", content).strip()
 
 
 def has_nonempty_think(messages: list[dict]) -> bool:
@@ -485,6 +536,25 @@ def audit_swift_row(
     if not swift_msgs or swift_msgs[-1].get("role") != "assistant" or not str(swift_msgs[-1].get("content") or "").strip():
         fmt_errs.append(f"{row_id}: final message is not non-empty assistant reply")
     has_think = has_nonempty_think(swift_msgs)
+    from src.data.process_data import validate_swift_row
+
+    # Older shared corpora omit explicit True flags. Validate their equivalent
+    # native representation without rewriting unrelated historical messages.
+    current_start = current_phase_start(swift_msgs)
+    canonical = [dict(m, loss=i >= current_start and m.get("loss", True))
+                 if m.get("role") in {"assistant", "tool_call"} else m
+                 for i, m in enumerate(swift_msgs)]
+    try:
+        # Read-only compatibility for historical double-encoded OpenAI arguments.
+        for m in canonical:
+            if m.get("role") == "tool_call" and m.get("loss") is False:
+                call = json.loads(m["content"])
+                if isinstance(call, dict) and isinstance(call.get("arguments"), str):
+                    call["arguments"] = json.loads(call["arguments"])
+                    m["content"] = json.dumps(call)
+        validate_swift_row({"messages": canonical, "tools": json.dumps(list(schema_by_name.values()))})
+    except (ValueError, TypeError, KeyError) as exc:
+        fmt_errs.append(f"{row_id}: {exc}")
 
     tc_count = sum(1 for m in swift_msgs if m.get("role") == "tool_call")
     tr_count = sum(1 for m in swift_msgs if m.get("role") == "tool_response")
@@ -909,36 +979,34 @@ def load_completed_keys(
     return completed, clean_passes
 
 
-def extract_split_group(row: dict, group_by: str = "family") -> str:
-    """Return a leakage-free grouping key for a Slime RL row (`family` or `ecosystem`)."""
-    md = row.get("metadata") or {}
+def _split_tokens(row: dict, group_by: str) -> list[str]:
+    from src.data.process_data import _family_split_tokens
+
+    md = row.get("metadata")
     if isinstance(md, str):
         try:
             md = json.loads(md)
-        except Exception:
-            md = {}
+        except ValueError:
+            md = None
+    if not isinstance(md, dict):
+        md = {}
+    row_id = str(row.get("id") or "")
+    lifecycle = md.get("lifecycle_id")
+    if not lifecycle and md.get("phase_id") and row_id.endswith(f":{md['phase_id']}"):
+        lifecycle = row_id.rsplit(":", 1)[0]
+    tokens = _family_split_tokens(md)
+    if lifecycle:
+        tokens.append(f"lifecycle:{lifecycle}")
+    if md.get("source_folder"):
+        path = Path(md["source_folder"])
+        group_path = path.parent if path.name.startswith("variant_") else path
+        tokens.append(f"source:{group_path}")
     if group_by == "ecosystem":
-        eco = md.get("ecosystem")
-        if eco:
-            return str(eco)
-        envs = md.get("envs")
-        if isinstance(envs, dict) and envs:
-            return str(sorted(envs.keys())[0])
-        return str(row.get("id") or "unknown")
-    # Default: family-level grouping keeps all sibling contrastive variants in the same split
-    for key in ("family_id", "contrastive_family_id"):
-        if md.get(key):
-            return str(md[key])
-    fam = md.get("family")
-    if isinstance(fam, dict) and fam.get("family_id"):
-        return str(fam["family_id"])
-    src = str(md.get("source_folder") or "")
-    if src:
-        p = Path(src)
-        if p.name.startswith("variant_"):
-            return str(p.parent)
-        return str(p)
-    return str(row.get("id") or "unknown")
+        ecosystem = md.get("ecosystem")
+        if not isinstance(ecosystem, str) or not ecosystem.strip():
+            raise ValueError(f"Ecosystem validation split requires declared ecosystem for row {row_id!r}")
+        tokens.append(f"ecosystem:{ecosystem.strip()}")
+    return tokens or [f"row:{row_id}"]
 
 
 def split_rows_by_group(
@@ -951,20 +1019,17 @@ def split_rows_by_group(
     """Deterministically split rows into (train_rows, val_rows, stats) with zero group overlap."""
     if not 0.0 <= val_ratio < 1.0:
         raise ValueError(f"val_ratio must be in [0.0, 1.0), got {val_ratio}")
-    if val_ratio == 0.0 or len(rows) <= 1:
-        groups = {extract_split_group(r, group_by) for r in rows}
-        return list(rows), [], {
-            "group_by": group_by,
-            "train_rows": len(rows),
-            "val_rows": 0,
-            "train_groups": len(groups),
-            "val_groups": 0,
-            "overlap_groups": 0,
-        }
+    from src.data.process_data import connected_split_groups
 
+    keys = connected_split_groups(_split_tokens(row, group_by) for row in rows)
     grouped: dict[str, list[dict]] = {}
-    for row in rows:
-        grouped.setdefault(extract_split_group(row, group_by), []).append(row)
+    for row, key in zip(rows, keys):
+        grouped.setdefault(key, []).append(row)
+    if not val_ratio:
+        return list(rows), [], {
+            "group_by": group_by, "train_rows": len(rows), "val_rows": 0,
+            "train_groups": len(grouped), "val_groups": 0, "overlap_groups": 0,
+        }
 
     group_keys = sorted(grouped.keys())
     rng = random.Random(seed)
@@ -983,15 +1048,13 @@ def split_rows_by_group(
 
     train_rows = [r for gk in group_keys if gk not in val_groups for r in grouped[gk]]
     val_rows = [r for gk in group_keys if gk in val_groups for r in grouped[gk]]
-    train_groups = {extract_split_group(r, group_by) for r in train_rows}
-    actual_val_groups = {extract_split_group(r, group_by) for r in val_rows}
     stats = {
         "group_by": group_by,
         "train_rows": len(train_rows),
         "val_rows": len(val_rows),
-        "train_groups": len(train_groups),
-        "val_groups": len(actual_val_groups),
-        "overlap_groups": len(train_groups & actual_val_groups),
+        "train_groups": len(grouped) - len(val_groups),
+        "val_groups": len(val_groups),
+        "overlap_groups": 0,
     }
     return train_rows, val_rows, stats
 
@@ -1041,7 +1104,6 @@ def cmd_export_slime(args: argparse.Namespace) -> None:
 
     log = process_data.ExportLog()
     samples = process_data.load_raw_data([str(d) for d in unique_dirs])
-    args.out.parent.mkdir(parents=True, exist_ok=True)
     rows = process_data.convert_to_slime_data(
         samples,
         output_path=None,
@@ -1049,6 +1111,11 @@ def cmd_export_slime(args: argparse.Namespace) -> None:
         seed=args.seed,
         log=log,
     )
+    if args.val_ratio:
+        train_rows, val_rows, split_stats = split_rows_by_group(
+            rows, val_ratio=args.val_ratio, group_by=args.split_by, seed=args.seed
+        )
+    args.out.parent.mkdir(parents=True, exist_ok=True)
     bundle_root = args.out.resolve().parent
     bundled_count = process_data.bundle_environments(rows, bundle_root)
 
@@ -1061,10 +1128,7 @@ def cmd_export_slime(args: argparse.Namespace) -> None:
         "counts": dict(log.counts),
     }
     outputs: list[tuple[str, str, Path, list[dict]]] = []
-    if args.val_ratio > 0:
-        train_rows, val_rows, split_stats = split_rows_by_group(
-            rows, val_ratio=args.val_ratio, group_by=args.split_by, seed=args.seed
-        )
+    if args.val_ratio:
         val_out = args.val_out or args.out.with_name(f"{args.out.stem}_val{args.out.suffix}")
         process_data._write_jsonl(args.out, train_rows, args.shuffle, args.seed)
         process_data._write_jsonl(val_out, val_rows, args.shuffle, args.seed)
@@ -1268,13 +1332,13 @@ async def _run_rollout_async(args: argparse.Namespace) -> None:
                     if choice.finish_reason == "length":
                         term = "length"
                         if not tcs and content.strip():
-                            executed_trajectory.append({"role": "assistant", "content": content})
+                            executed_trajectory.append({"role": "assistant", "content": visible_answer(content)})
                         break
 
                     if not tcs:
                         term = "completed" if choice.finish_reason in (None, "stop") else str(choice.finish_reason)
                         if content.strip():
-                            executed_trajectory.append({"role": "assistant", "content": content})
+                            executed_trajectory.append({"role": "assistant", "content": visible_answer(content)})
                         break
 
                     executed = await asyncio.to_thread(

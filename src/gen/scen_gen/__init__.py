@@ -409,9 +409,10 @@ class ScenGen(Gen):
 
 
     def _load_phases(self, chain: QueryGenContext, raw_items: list) -> List[Phase]:
-        """Parse a ladder served entirely by its preselected ecosystem scope."""
+        """Parse a scoped ladder, accumulating available environments across phases."""
         assert isinstance(raw_items, list), "Plan phases must be a JSON array."
         phases = []
+        available_envs: dict[str, None] = {}
         for index, item in enumerate(raw_items):
             assert isinstance(item, dict), "Every phase must be a JSON object."
             base = {"at", "event", "situation", "envs"}
@@ -423,8 +424,11 @@ class ScenGen(Gen):
             assert isinstance(public_input, str) and (not public_input or public_input.strip()), (
                 "Phase public_input must be empty or non-blank literal input."
             )
-            envs = item.get("envs", [])
+            envs = item["envs"]
             assert isinstance(envs, list) and all(isinstance(env, str) and env.strip() for env in envs), "Phase envs must be an array of environment names."
+            assert envs, f"Phase 'phase_{index + 1}' must carry a non-empty 'envs' list."
+            assert len(envs) == len(set(envs)), "Phase envs must not contain duplicates."
+            available_envs.update(dict.fromkeys(envs))
             if self.config.goal_diversity_enabled and self.config.goal_schedule is not None:
                 assert goal_fields <= set(item), "Enabled planning requires goal_kind and goal_dependencies."
             kind = item.get("goal_kind")
@@ -434,10 +438,10 @@ class ScenGen(Gen):
                 isinstance(env, str) and isinstance(reason, str) and reason.strip()
                 for env, reason in dependencies.items()
             ), "goal_dependencies must map environment names to concrete nonblank reasons."
-            assert set(dependencies) <= set(item.get("envs", [])), "Goal dependencies must be within phase envs."
+            assert dependencies.keys() <= available_envs.keys(), "Goal dependencies must be within phase envs."
             if self.config.goal_diversity_enabled and self.config.goal_schedule is not None:
                 assert kind in GOAL_KINDS, "Enabled planning requires a registered goal_kind."
-                assert len(dependencies) >= min(2, len(item.get("envs", []))), "Declare at least two true core systems when available."
+                assert len(dependencies) >= min(2, len(available_envs)), "Declare at least two true core systems when available."
                 schedule = self.config.goal_schedule
                 if index == 0 and schedule:
                     assert kind == schedule["goal_kind"], "Opening goal_kind must match scheduled goal."
@@ -448,9 +452,6 @@ class ScenGen(Gen):
                 assert isinstance(item[name], str) and item[name].strip(), (
                     f"Phase {name} must be a non-empty string."
                 )
-            envs = item.get("envs", [])
-            assert isinstance(envs, list) and all(isinstance(env, str) and env.strip() for env in envs), "Phase envs must be an array of environment names."
-            assert len(envs) == len(set(envs)), "Phase envs must not contain duplicates."
             phases.append(Phase(
                 id=f"phase_{index + 1}",
                 event=Event(
@@ -460,16 +461,12 @@ class ScenGen(Gen):
                     situation=item["situation"].strip(),
                     public_input=public_input,
                 ),
-                envs=list(envs),
+                envs=list(available_envs),
                 goal_kind=kind, goal_dependencies=dict(dependencies),
             ))
         assert phases, "<phases> must contain at least one phase."
         known_envs = set(self.tool_manager.servers)
         for item in phases:
-            assert item.envs, (
-                f"Phase '{item.id}' must carry a non-empty 'envs' list; "
-                "develop missing capabilities separately with EnvGen."
-            )
             missing = sorted(set(item.envs) - known_envs)
             assert not missing, f"Phase '{item.id}' names non-existent environment(s) {missing}; only pick names from the given environment descriptions."
             outside = sorted(set(item.envs) - set(chain.planning_envs))
@@ -495,19 +492,6 @@ class ScenGen(Gen):
             "A lifecycle ladder must have "
             f"1-{self.config.max_phases} phases; got {len(phases)}."
         )
-        for index, item in enumerate(phases):
-            if index:
-                previous = set(phases[index - 1].envs)
-                current = set(item.envs)
-                assert previous <= current, (
-                    f"Phase '{item.id}' removes environments "
-                    f"{sorted(previous - current)}; phase envs must grow monotonically."
-                )
-                added = current - previous
-                assert len(added) <= 1, (
-                    f"Phase '{item.id}' introduces {len(added)} environments {sorted(added)}; "
-                    "a later phase may introduce at most one new environment, or reuse the existing set."
-                )
         for item in phases[1:]:
             claim = _PRIOR_WORK.search(f"{item.event.description} {item.event.situation}")
             assert not claim, (
@@ -635,6 +619,10 @@ class ScenGen(Gen):
         self._validate_ladder(phases, start_time=start_time)
 
         chain.plan = deepcopy(plan)
+        for raw_phase, phase in zip(chain.plan["phases"], phases):
+            raw_phase["envs"] = phase.envs.copy()
+        if ecosystem := getattr(self, "ecosystem", {}).get("name"):
+            chain.plan["ecosystem"] = ecosystem
         if self.config.writing_schedule is not None:
             annotate_writing_plan(phases, chain.plan, self.config.writing_schedule)
         if self.config.goal_schedule is not None:
@@ -918,7 +906,8 @@ class ScenGen(Gen):
             registry = load_ecosystems(self.config.ecosystem_config_path)
             self._validate_setup()
             await self._prepare_ecosystem(context, registry)
-            chain = QueryGenContext(config=self.query_gen.config, id=uuid4().hex,
+            # Plan telemetry and Seed logs must share the lifecycle's context id.
+            chain = QueryGenContext(config=self.query_gen.config, id=context.id,
                                     planning_envs=list(self.ecosystem["environments"]))
             self.query_gen.use_task_folder(chain.id, folder)
             self._target_env = self._first_target
@@ -972,7 +961,7 @@ class ScenGen(Gen):
             if self._family_result:
                 session_ids.extend(item["context"].id for item in self._family_result["variants"]
                                    if item["context"] is not None)
-            for session_id in session_ids:
+            for session_id in dict.fromkeys(session_ids):
                 try:
                     self.context_manager.close_session(session_id)
                 except BaseException as exc:

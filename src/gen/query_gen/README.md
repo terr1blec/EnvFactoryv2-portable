@@ -5,15 +5,11 @@ QueryGen constructs one task for each lifecycle phase. Design owns difficulty: i
 Review checks request/check coverage, public authority, supported alternatives and difficulty leaks.
 Backward Judge labels the executed outcomes; Forward Judge checks that material calls and arguments
 follow from public evidence, including selection among discovered records.
-Review and Forward run together first. Backward verifies the reference only if Forward passes
-and Review accepts or reports only lever leaks. A skipped Backward is recorded as `status: skipped`
-with no verdict or check labels, never as a proposal defect; accepted and leaks-only candidates
-still receive full reference and no-op judging. Provider failure kinds and cancellation propagate
-without being recast as backward findings.
-Cancellation and programming errors cancel and join the other staged judge immediately;
-an unrelated pending provider call cannot delay propagation.
+Review runs first. Only an accepted contract reaches Forward, followed by Backward and no-op
+judging. A skipped judge has no verdict or labels; skipping does not establish a proposal defect.
+No lever-only waiver can admit a rejected Review. Cancellation and programming errors propagate.
 
-Once these leave only lever leaks or no findings, Backward also labels a do-nothing attempt.
+Once all three judges accept, Backward also labels a do-nothing attempt.
 Already-satisfied subgoals become preservation constraints when other work remains; if every
 subgoal already holds, the task returns to Design. A preservation constraint labelled false on
 the untouched opening returns to Propose for contract/label reconciliation. GradeGen reuses the labels.
@@ -21,8 +17,8 @@ the untouched opening returns to Propose for contract/label reconciliation. Grad
 Each phase gets `max_designs` Design drafts, each with one Propose and `max_repairs` repairs,
 plus one extra repair for a Propose-fixable execution or judge finding. Propose's final packet
 counts even when the futility fuse forced it, because the host re-executes `tool_calls`.
-Exhausted verifier output leaves the candidate unverified and routes as infrastructure;
-it does not establish a proposal defect.
+Exhausted verifier output leaves the candidate unverified with `judge_output_failure`;
+provider failures use `judge_infrastructure_failure`. Neither establishes a proposal defect.
 
 Before judging, the host checks discoverability of keyed record identifiers. An identifier must
 appear in the request, conversation, public tool documentation or an earlier plan result.
@@ -31,9 +27,9 @@ discovery. The three verdicts and replayable reference supply GradeGen's constru
 
 The construction contracts share the same Design check IDs:
 
-- **Design:** `{goal, rationale, levers: [{lever, realization}], checks: [{id, intent, evidence_kind, mistake}]}` with 1-6 checks of kind `state` or `preservation` (these checks grade no reply prose; host answer-fact grading is separate; stored `report` checks load but are not gradable), at least one state check and at most two preservation checks (an evolved child may keep a parent's noop-relabeled ones), and 2-4 distinct levers (stored specs are not re-bounded). `kind` is derived: a preservation check is a constraint, every other check a subgoal; stored specs keep their `kind`, and a stored `depends_on` is dropped on load; a stored `required_evidence` loads but is never authored or read. This is the sole design artifact; Propose cannot edit it, but must realize every lever or reject naming it.
+- **Design:** `{goal, rationale, levers: [{lever, realization}], checks: [{id, intent, evidence_kind, mistake}]}` with at most five initial checks (four in hard mode; seven after evolution) of kind `state` or `preservation` (these checks grade no reply prose; host answer-fact grading is separate; stored `report` checks load but are not gradable), at least one state check and at most two preservation checks (an evolved child may keep a parent's noop-relabeled ones), and 2-4 distinct levers (stored specs are not re-bounded). `kind` is derived: a preservation check is a constraint, every other check a subgoal; stored specs keep their `kind`, and a stored `depends_on` is dropped on load; a stored `required_evidence` loads but is never authored or read. This is the sole design artifact; Propose cannot edit it, but must realize every lever or reject naming it.
 - **Propose:** `{task: {request, reference_reply}, tool_calls: [{id, tool, arguments}], evidence: {check_id: {task_description?, basis?, binding: {assertions, allowed_variation}}}}`. Each entry needs a request quote, a public basis, or both, plus a binding. A binding may add `answer_facts` for facts the user explicitly asks to be told; the host rejects a reference whose executed `reference_reply` omits them before Review (see [requested answer facts](../grade_gen/README.md#requested-answer-facts)). `task_description` quotes `request` (whitespace and case ignored; `...` may join ordered spans); `basis` identifies public authority. Bindings freeze the scope, sources, fields, comparison and supported variation before Review. Stored packets with `tool_calls_proof` still load for regrading. Tool arguments may refer to earlier results with `$from`.
-- **Review:** `{checks: [{check_id, verdict: ok|propose|design, problem}], levers: [{lever, leak}], clauses: [{sentence, kind, assertions, mandatory_fields, answer_fields, reply_obligations, why, problem, violation}]}`, one entry per check, lever and numbered request sentence. `assertions` maps check IDs to `{frozen_assertion_id: [compared_fields]}`; `mandatory_fields` maps material `Env.collection.field` paths to `[check_id, assertion_id, compared_field]`, or `[]` for an uncovered requirement. The host validates projections and blocks declared mandatory/unbound conflicts across checks, including nested paths. It checks declared consistency, not natural-language entailment. `answer_fields` inventories, per sentence, the frozen row-assertion fields the request asks the user to be told (`{}` when none); a listed field that no `binding.answer_facts` item delivers blocks the candidate. New runtime clauses also require `reply_obligations: [{quote, coverage: facts|unsupported}]`, independently inventorying every requested reply deliverable. `facts` needs nonempty `answer_fields`; `unsupported` blocks at Design, including explanations or reasons outside the host's typed fact contract. An empty list means no requested reply obligation. Stored reviews can retain the older shape. This is an enforced semantic inventory, not host inference from request wording. The redundant clause check list is removed; old authored Review shapes are rejected. Material gaps block without a supplied wrong attempt. Leak quotes remain exact request spans. Once repairs run out, a candidate whose only findings are leaks is accepted with `construction.lever_leaks`.
+- **Review:** `{checks: [{check_id, verdict: ok|propose|design, problem}], request_gaps: [{quote, kind: ungraded_ask|premature_solution|unsupported_reply, owner: propose|design, problem}]}`. Every Design check appears once, in order; `ok` has an empty problem. Only demonstrated material defects enter `request_gaps`. Review owns public authority, complete scope, supported alternatives, expected-value grounding, and whole-request coverage; the host validates IDs, quotes and packet shape. A casual Propose-added unsupported reply duty returns to Propose; an essential unsupported Design/user outcome returns to Design. Tagged or complete bare JSON is accepted, but duplicate keys and truncated or ambiguous packets are rejected. Stored older reviews remain diagnostic evidence, not new runtime output contracts.
 - **Backward Judge:** `<decision>`, `<evidence>`, `<check_results>` containing one Boolean for every Design check ID, and `<request_satisfied>` (with `<request_gap>` when every check passes but the request does not). A rejected reference goes back to Propose; a check-passing unknown whole-request verdict is unverified infrastructure, not success or an added retry. The Judge sees frozen bindings but separately checks the entire request.
 - **Forward Judge:** `<decision>` and `<evidence>` for whether material calls and arguments are derivable from public information.
 
@@ -41,11 +37,10 @@ The host requires every Design check to appear in Propose evidence and Backward 
 
 Propose validates opening source/preservation paths before executing and replaying the reference
 for field disposition, retaining a successful attempt for construction. Path failures report all
-bad stored keys together within the existing output retry. Rejected output retries start from the same opening world;
-failed plans still follow the ordinary execution-diagnostic repair path. Review may leave a
-prohibition's assertion and mandatory-field maps empty only when its explanation grounds full
-coverage in the host's closed-world protection and it reports no gap or passing violation.
-Requested outcomes still need assertions; host exemptions and undone intermediate actions are not such protection.
+bad stored keys within Propose's bounded tool-free binding repair. Full construction retries start
+from the same opening world; failed plans retain execution diagnostics. Review does not demand
+extra preservation assertions for unrelated records already protected by the host's closed-world
+policy. Requested outcomes and protections inside selected scopes still need complete bindings.
 Field-disposition checks cannot establish semantic entailment. Review must identify actual fields
 or independently derived event/join facts for mandatory meaning, source restrictions, order and
 complete relationships; `unbound_fields` cannot waive them. Exact signatures and copied payloads
@@ -59,18 +54,22 @@ gain missing coverage through the operator's changed checks. Review owns this se
 the host does not infer it from error text or weaken inherited bindings.
 
 
-An output that breaks its contract is retried by `@retry`. Producers (Design, Propose, Grade) keep their session, so the rejected output and its error stay in their context; a Propose retry is also told its disposable world was reset. A Contrast case whose judged labels miss its target, or that never finishes, is repaired once the same way. Judges and auditors (Review, both Judges, Audit) restart in a fresh session with the error and the full task, so a verdict is formed again rather than anchored on the rejected one.
+Design and Grade retry invalid output through `@retry`, retaining their session. Propose owns one
+linear packet history with bounded tool-free binding repairs; it has no nested outer retry or packet
+hash protocol. SDK turn exhaustion after a prompt was sent becomes a candidate output failure,
+not an unexplained lifecycle crash. A Contrast case whose labels miss its target is repaired once.
+Judges and auditors restart in a fresh session with the error and full task.
 
 After acceptance, GradeGen constructs executed near-misses and permitted variations, then audits a grader.
 Grade's `unsupported_contract` and Audit's `contract_finding` both use a validated request quote and
-concrete problem, preserving QueryGen-owned `contract_defect` feedback for at most `max_repairs`
-binding repairs. The host keeps the request, reference reply and reference calls exactly fixed.
-Binding-only repair also preserves the complete Design spec and unnamed inherited bindings.
-It reuses the accepted execution while rerunning field disposition and candidate judges;
-earlier exploratory writes are not carried into a reset world.
-Each changed binding must pass Review, both Judges and the no-op gate again before fresh Contrast
-and GradeGen qualification. The original candidate and audit findings remain in construction
-diagnostics. A rejected rebinding passes its latest judge findings to the next attempt within
+concrete problem, preserving QueryGen-owned `contract_defect` feedback for at most
+`max_contract_repairs` binding repairs. The host keeps the request, reference reply and reference
+calls exactly fixed. Binding-only repair preserves the Design obligations and unnamed inherited
+bindings; only host-recorded no-op preservation relabels are allowed. It reuses exact parent
+execution and Forward approval, but reruns field disposition, Review, Backward and the no-op gate
+before fresh Contrast and GradeGen qualification. QueryGen requires `grade_gen.audit_mode: always`
+up front: qualification needs an independent Audit case for the final grader. The original
+candidate and audit findings remain in construction diagnostics. A rejected rebinding passes its latest judge findings to the next attempt within
 the same budget; saved rejections also inform a later resume. Infrastructure failures and
 implementation defects do not trigger binding repairs.
 Infrastructure failures during a binding repair stop that repair attempt; provider failure kinds
@@ -94,51 +93,18 @@ the boundary needs no additional event writes; there is no blanket no-op Advance
 
 ## Frozen value selection grounds
 
-New runtime Review responses require `value_grounding`, with one entry for every host-listed
-`(check_id, assertion_id, row, field)` in nonempty `rows_equal` and `rows_include` expected rows.
-Entries contain `classification`, zero-based `sources` indexes into that assertion's public
-sources, concrete `alternatives`, and a derivation or defect `reason`. The host rejects incomplete,
-duplicate, unknown, or malformed inventories as Review output errors. It does not count dates or
-amounts in prose to infer ambiguity. Multiple inputs can support one unique multistep result.
+Review checks each frozen literal against that assertion's own public sources, including subject
+membership, relationships, selection rules, units, rounding, timezone and source precedence.
+Missing facts or rules, or excluded equally supported outcomes, produce a concrete check finding.
+A reference choice is not authority; a competing calculation without supported alternative
+premises alone is not a defect.
 
-Review receives an explicit source catalog for each assertion, with indexes starting at zero and
-the original source definitions. Catalogs never combine or renumber sources across assertions.
-Citation failures report all safely identifiable bad cells together, including their supplied
-indexes, legal local indexes, and the affected catalogs. The existing fresh-session output retry
-receives that diagnostic without a larger retry budget. Invalid citations never produce a partial
-candidate verdict or a business finding. An uncited `multiple_supported` allegation remains
-unverified; it cannot be accepted, relabeled as a unique result, or automatically turned into
-`missing_fact` or `missing_rule`. Those findings require an established missing premise or rule.
-
-Review classifies each frozen cell as follows.
-
-- `unique_derivation` cites public facts and selection rules that determine the result, even when
-  the final literal never appears in the request. Identity joins, units, rounding, timezone and
-  source priority belong in the explanation when relevant.
-- `multiple_supported` identifies at least two equally grounded candidates that the frozen
-  comparison does not all accept. This blocks admission independently of an `ok` check verdict.
-- `missing_fact` and `missing_rule` separately block unavailable inputs and unavailable selection
-  criteria. A reference choice, historical example, or mere source citation is not a public rule.
-- `reasoning_disagreement` records a competing calculation without an established alternative or
-  missing premise. It does not alone block admission and cannot list supported alternatives.
-
-Propose repairs a blocked cell by publicly stating a genuine user-owned selection criterion,
-without leaking the answer, or changing executable bindings to accept every publicly grounded
-candidate. `allowed_variation` prose cannot relax an exact comparison. Essential inaccessible
-facts or conflicting public authorities without an arbiter return to Design through the existing
-Review check verdict. Forward separately checks argument derivability and distinguishes these
-missing premises from calculation disagreements. No new agent or paid call is added.
-
-`unchanged` and empty expected predicates have no frozen literal cells; existing scope and clause
-review still governs them. Host-preserved inherited checks retain their parent approval and are
-excluded from the inventory. Stored reviews without this field remain readable. Old frozen tasks
-are not migrated. Supplied inventories are validated even in legacy parser mode.
-
-The host proves coverage and citation index integrity, not semantic entailment. Offline fixtures
-for task-1249, task-0037, and task-0284 exercise blocking from supplied judgments. Controls from
-task-0304 and task-0244 preserve unique multistep derivations. These are minimized reconstructions,
-not model evaluations or re-admission of the original tasks. No deterministic ambiguity detector
-is claimed, so these tests do not estimate recall or false-positive rates on the 123-task corpus.
+Propose can state a genuine user-owned selection criterion without leaking the answer, or repair
+bindings to accept supported alternatives. `allowed_variation` prose cannot relax an exact
+comparison. Essential inaccessible outcomes return to Design; Forward separately checks call
+derivability. These semantic duties remain in Review, without the retired per-cell source-index
+ledger. Historical `value_grounding` records and offline helper fixtures are not new admission
+receipts or evidence of measured model recall. Frozen tasks are not migrated.
 
 ## Writing diversity
 

@@ -78,6 +78,7 @@ def test_mixed_status(monkeypatch):
     gen = SimpleNamespace(review_agent=SimpleNamespace(name="r"), forward_judge_agent=SimpleNamespace(name="f"))
     task = Task(query="Go", spec=SimpleNamespace(checks=[]), reference=Attempt(), construction={})
     result = asyncio.run(judge_candidate(gen, SimpleNamespace(turns=[]), task))
-    assert result["content_status"] == "defect"
+    assert result["content_status"] == "unknown"
     assert result["verification_status"] == "unverified"
-    assert result["route"] == "propose" and not result["accepted"]
+    assert result["route"] == "infrastructure" and not result["accepted"]
+    execute.judge_forward.assert_not_awaited()

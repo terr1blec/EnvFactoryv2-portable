@@ -18,6 +18,7 @@ from src.gen.eco_gen.registry import (
 )
 from src.gen.env_gen.library import library_lock, pending_receipt, settle_commit
 from src.gen.env_gen.grade import _research, contract_hash, grade_interface, grade_source, reusable_grade
+from src.gen.env_gen.profiles import profile_metadata, render_profile_prompt
 from src.gen.rubrics import GRADE_VERSION, gateway_retry_options, judge
 from src.gen.eco_gen.workflow_grade import assess_workflow
 from src.gen.eco_gen.workflow_runner import WorkflowRunner
@@ -292,6 +293,8 @@ async def grade(generator, name, *, member_grades=None):
     base, snapshot = None, None
     try:
         base = generator._env_config()
+        report.update(profile_metadata(base))
+        generation_contract = render_profile_prompt("", base, "maintenance")
         with TemporaryDirectory(prefix="toolagent-ecosystem-grade-") as temporary:
             snapshot, frozen = await settle_commit(_capture, generator, base, name, Path(temporary), for_grade=True)
             workflow = snapshot.spec.get("workflow")
@@ -335,8 +338,11 @@ async def grade(generator, name, *, member_grades=None):
                     continue
                 cached = (member_grades or {}).get(member, {})
                 research = _research(frozen, member)
-                if not reusable_grade(cached, digest, contract_hash(sketch, guidelines, research, interface=interface)):
-                    cached = await grade_source(generator, member, source, sketch, guidelines, research=research, interface=interface)
+                expected = contract_hash(sketch, guidelines, research, interface=interface,
+                                         generation_contract=generation_contract)
+                if not reusable_grade(cached, digest, expected):
+                    cached = await grade_source(generator, member, source, sketch, guidelines,
+                                                research=research, interface=interface, profile_config=base)
                 report["member_grades"][member] = cached
                 for finding in cached["findings"]:
                     report["findings"].append({**finding, "id": f"F{len(report['findings']) + 1}"})
@@ -358,6 +364,8 @@ async def grade(generator, name, *, member_grades=None):
                     report.update(await assess_workflow(generator, name, workflow, snapshot.spec["environments"], runtime))
                 return report
             assessed = await judge(generator, "ecosystem", {
+                **profile_metadata(base),
+                **({"generation_contract": generation_contract} if generation_contract else {}),
                 "name": name, "members": members,
                 "spec": {k: v for k, v in _brief(snapshot.spec).items() if k != "acceptance_cases"},
                 "member_grades": report["member_grades"]}, **gateway_retry_options(report))

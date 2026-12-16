@@ -5,7 +5,7 @@ import asyncio
 import json
 import re
 import traceback
-from copy import copy
+from copy import deepcopy
 from pathlib import Path
 from typing import TYPE_CHECKING, List, Optional, Sequence
 
@@ -20,7 +20,6 @@ from src.gen.grade_gen.prompts import (
     EDIT_TAG,
 )
 from src.gen.grade_gen.bindings import MAX_VARIATIONS, supported_variations
-from src.gen.grade_gen.receipts import RECEIPT_POLICY, receipt_variation
 from src.gen.grade_gen.state import (
     diagnose_uncovered_variation_targets,
     parse_edits, priority_hazards, validate_contrast_labels, validate_contrast_unique,
@@ -276,18 +275,8 @@ async def execute_contrast_case(
     try:
         if failure:
             raise ValueError(failure)
-        judge_gen = gen
-        if edit is not None and edit.get("receipt_challenge") is True:
-            judge_gen = copy(gen)
-            instructions = gen.backward_judge_agent.instructions
-
-            def receipt_instructions(context, agent):
-                base = instructions(context, agent) if callable(instructions) else instructions or ""
-                return base + "\n# Counterpart receipt policy\n" + RECEIPT_POLICY
-
-            judge_gen.backward_judge_agent = gen.backward_judge_agent.clone(instructions=receipt_instructions)
         await execute.judge_backward(
-            judge_gen, context, sub_id=f"{gen.backward_judge_agent.name}:{prefix}",
+            gen, context, sub_id=f"{gen.backward_judge_agent.name}:{prefix}",
             task=task, attempt=attempt,
         )
         if attempt.judge.termination_reason in {"error", "missing_verdict"}:
@@ -319,11 +308,13 @@ async def execute_contrast_case(
         )
     validate_contrast_labels(case, {check.id for check in task.spec.checks})
     case["executor"] = "edit" if edit is not None else "rollout"
+    if edit is not None:
+        case["tool_calls"] = deepcopy(edit["tool_calls"])
     return case
 
 
 async def build_contrast_cases(gen, context: QueryGenContext, task: Task, *, external_witnesses=None,
-                               external_negatives=None, dedicated_receipt_slot=False, mirror_pairs=None) -> None:
+                               external_negatives=None) -> None:
     """Build the contrast packet from one edit response: a near-miss per check and allowed variations.
 
     Every case is an edit of the verified reference plan, labelled only by the Judge. A failed or
@@ -361,7 +352,7 @@ async def build_contrast_cases(gen, context: QueryGenContext, task: Task, *, ext
         return case
 
     def set_refused(check_id: str, refused: bool) -> None:
-        # Retain the latest refusal as diagnostics; it never waives negative coverage.
+        # Retain the latest refusal; only all-host unchanged checks may waive coverage.
         listed = task.construction.setdefault("env_refused_checks", [])
         if refused and check_id not in listed:
             listed.append(check_id)
@@ -441,24 +432,6 @@ async def build_contrast_cases(gen, context: QueryGenContext, task: Task, *, ext
         jobs = [asyncio.ensure_future(near_miss(check_id, edits["near_misses"][check_id]))
                 for check_id in targets if check_id in edits["near_misses"]]
         variations = list(edits["variations"])
-        if initial and task.construction.get("tool_calls") and getattr(context, "assistant_tools", None):
-            receipt = receipt_variation(
-                task.construction["tool_calls"], _executed_calls(reference_case),
-                context.assistant_tools, task.construction["reference_reply"],
-                mirror_pairs=mirror_pairs,
-            )
-            if receipt is not None:
-                if (supported_variations(task.construction.get("evidence", {}))
-                        or dedicated_receipt_slot or external_witnesses is not None):
-                    variations.append(receipt)
-                else:
-                    # Preserve the stored legacy contract for unbound alternatives.
-                    variations = [receipt, *variations[:2]]
-                    if len(edits["variations"]) == 3:
-                        task.construction.setdefault("variation_rejections", []).append({
-                            "id": "receipt_budget", "error": "Third authored variation displaced by faithful receipt challenge",
-                            "variation_claim": edits["variations"][2]["claim"],
-                        })
         if initial:
             variations.extend(external_witnesses or [])
         if optional_repairs:

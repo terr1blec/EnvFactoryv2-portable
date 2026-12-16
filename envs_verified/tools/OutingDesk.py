@@ -1709,7 +1709,7 @@ class OutingDesk:
         self,
         case_id: str,
         ranked_candidate_ids: List[str],
-        candidate_assessments: List[Dict[str, JsonValue]],
+        candidate_assessments: list[dict[str, object]],
         rationale: str,
     ) -> dict:
         """Record the organizer's written, ranked route comparison for the case.

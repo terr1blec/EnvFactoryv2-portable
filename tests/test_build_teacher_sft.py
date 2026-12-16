@@ -133,7 +133,7 @@ def test_is_error_tool_response_and_counting():
     assert sft.count_tool_response_errors(msgs) == 2
 
 
-def test_openai_to_swift_masks_errored_tool_call_only():
+def test_openai_to_swift_masks_errored_parallel_batch_and_reasoning():
     msgs = [
         {"role": "system", "content": "sys"},
         {"role": "user", "content": "do it"},
@@ -153,10 +153,10 @@ def test_openai_to_swift_masks_errored_tool_call_only():
     swift_msgs = sft.openai_to_swift_messages(msgs, think=True, mask_errored_tool_calls=True)
     tc_msgs = [m for m in swift_msgs if m["role"] == "tool_call"]
     assert len(tc_msgs) == 2
-    assert tc_msgs[0]["loss"] is True
+    assert tc_msgs[0]["loss"] is False
     assert tc_msgs[1]["loss"] is False
     assert swift_msgs[2]["content"] == "<think>\nTry two calls in parallel.\n</think>\n"
-    assert swift_msgs[2]["loss"] is True
+    assert swift_msgs[2]["loss"] is False
 
     # Malformed call masks the whole turn batch
     bad_msgs = [
@@ -210,7 +210,7 @@ def test_leakage_before_stripping(history):
 def test_inline_reasoning_masked_independently_of_call_loss(narration):
     msgs = _make_messages(think=False, include_write=False)
     msgs[2]["content"] = f"<think>inspect</think>{narration}<think>retry</think>"
-    msgs[3]["content"] = '{"ok":false}'
+    msgs[3]["content"] = '{"ok":false,"detail":"tool execution failed"}'
     stats = Counter()
     swift = sft.openai_to_swift_messages(msgs, mask_errored_tool_calls=False, stats=stats)
     assert swift[2] == dict(role="assistant", content="<think>inspect</think>\n<think>retry</think>\n", loss=False)
@@ -246,8 +246,9 @@ def test_tool_turn_hygiene_and_supervised_think_limit():
     kept = build(strip_tool_turn_text=False)["swift_rows"][0]["messages"]
     assert kept[3] == dict(role="assistant", content="Fetching now.", loss=False)
     dropped = build(mask_all_error_turn_think=False, max_single_think_chars=7)
-    assert not dropped["swift_rows"] and dropped["audit"]["dropped_long_think"] == 2
-    assert dropped["audit"]["stripped_tool_turn_texts"] == 0
+    # The old reasoning opt-out cannot re-enable reasoning for masked actions.
+    assert dropped["swift_rows"] and dropped["audit"]["dropped_long_think"] == 0
+    assert dropped["swift_rows"][0]["messages"][2]["loss"] is False
     assert build(mask_all_error_turn_think=False, max_single_think_chars=8)["swift_rows"]
 
 
@@ -589,6 +590,31 @@ def test_split_rows_by_group_prevents_family_and_ecosystem_leakage():
     train_ecos = {r["metadata"]["ecosystem"] for r in tr_e}
     val_ecos = {r["metadata"]["ecosystem"] for r in va_e}
     assert train_ecos.isdisjoint(val_ecos)
+
+
+def test_split_keeps_lifecycle_phases_and_shared_family_aliases_together():
+    linked = [
+        {"id": "life:1", "metadata": {"phase_id": "1"}},
+        {"id": "life:2", "metadata": {"phase_id": "2", "family_id": "a", "split_group": "shared"}},
+        {"id": "other:1", "metadata": {"phase_id": "1", "family_id": "b", "split_group": "shared"}},
+    ]
+    rows = [*linked, {"id": "separate:1", "metadata": {"phase_id": "1"}}]
+    train, val, stats = sft.split_rows_by_group(rows, val_ratio=0.5)
+    assert all(row in train for row in linked) or all(row in val for row in linked)
+    assert stats["train_groups"] == stats["val_groups"] == 1
+    assert stats["overlap_groups"] == 0
+    reverse_train, reverse_val, _ = sft.split_rows_by_group(rows[::-1], val_ratio=0.5)
+    assert {row["id"] for row in train} == {row["id"] for row in reverse_train}
+    assert {row["id"] for row in val} == {row["id"] for row in reverse_val}
+
+
+def test_ecosystem_split_requires_declared_provenance():
+    rows = [
+        {"id": "declared", "metadata": {"ecosystem": "EcoA"}},
+        {"id": "unknown", "metadata": {"envs": {"EcoA": {}}}},
+    ]
+    with pytest.raises(ValueError, match="requires declared ecosystem.*unknown"):
+        sft.split_rows_by_group(rows, val_ratio=0.5, group_by="ecosystem")
 
 
 def test_audit_hard_pool_and_reward_density():

@@ -145,10 +145,8 @@ A supported goal kind describes an opportunity, not a prewritten task.
      changes within the existing environments' later-event change scope (or in a newly added
      environment) so Advance creates real follow-up work rather than a no-op boundary. A public-input
      boundary instead delivers incoming work in the request without pre-performing it in old state.
-   - `envs` is the cumulative available set, not a requirement to repeat work in every old system.
-     Each later phase retains every earlier environment and may add zero or one new environment
-     when its new event needs that capability. Do not add systems merely to make adjacent lists differ.
-     Later phases still normally focus on 2-3 systems, even if their cumulative set is larger.
+   - List the systems that matter to each phase in `envs`. Earlier systems remain available
+     automatically. Add a new system only when the new event genuinely needs its capability.
 6. A later phase may freely initialize a newly added environment. Any part of its event or
    situation affecting an existing environment must fit that environment's supplied
    later-event change scope: a collection outside that scope (a catalog or reference table
@@ -204,7 +202,7 @@ PLAN_PHASE_SCHEMA_SCOPED = """[{{"at": "2026-08-04T13:00:00Z",
   "envs": {opening_envs}}},
  {{"at": "2026-08-06T13:00:00Z",
   "event": "A new external fact following the prior completed turn.",
-  "situation": "What this new fact changed, the different operational focus, and why an optional new system is needed.",
+  "situation": "What this new fact changed, the different operational focus, and why the listed systems are needed.",
   "envs": {later_envs}}}]"""
 
 PLAN_AGENT_USER_PROMPT = """# Environment Capability

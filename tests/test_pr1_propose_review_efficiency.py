@@ -66,11 +66,12 @@ def test_readonly_binding_diff(monkeypatch):
     before = deepcopy(proposal)
     for name in ("_auto_unpin_generated_ids", "_auto_sync_uncovered_choices"):
         monkeypatch.setattr(propose, name, Mock(side_effect=AssertionError(name)))
-    with pytest.raises(ModelOutputValidationError, match="Host-computed diff") as exc:
+    with pytest.raises(ModelOutputValidationError, match=r"Env\.items\.status") as exc:
         propose._require_disposed_choices(NS(config=NS(enable_auto_diff_binding=False)),
             NS(current_turn=NS(init_state=opening)), proposal, "repair", NS(spec=NS(checks=[])),
             reference=NS(final_state=final, trajectory=trace))
-    assert '"origin":"call_arg"' in str(exc.value) and proposal == before
+    assert '"A": "closed"' in str(exc.value)
+    assert proposal == before
 
 
 def test_tool_free_turn_never_dispatches_model_output():

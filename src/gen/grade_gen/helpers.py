@@ -8,6 +8,7 @@ import datetime as _gg_dt
 import json as _gg_json
 import math as _gg_math
 import copy as _gg_copy
+import re as _gg_re
 
 
 def _gg_decode(value):
@@ -100,7 +101,7 @@ def table(state, name, env=None):
 
 
 def _gg_same(left, right):
-    """JSON equality: numbers may differ in representation, but Boolean values are not numbers."""
+    """JSON equality, allowing finite numeric representations and aware ISO instant equivalence."""
     if type(left) in (int, float) and type(right) in (int, float):
         return all(type(value) is int or _gg_math.isfinite(value) for value in (left, right)) and left == right
     if type(left) is not type(right):
@@ -109,6 +110,18 @@ def _gg_same(left, right):
         return left.keys() == right.keys() and all(_gg_same(left[key], right[key]) for key in left)
     if isinstance(left, list):
         return len(left) == len(right) and all(_gg_same(a, b) for a, b in zip(left, right))
+    if isinstance(left, str) and left != right:
+        # datetime silently truncates fractional seconds beyond microseconds.
+        # Unrepresentable precision must retain exact string comparison instead.
+        if any(_gg_re.search(r"[.,]\d{7,}", value) for value in (left, right)):
+            return False
+        try:
+            a, b = (_gg_dt.datetime.fromisoformat(value.replace("Z", "+00:00")) for value in (left, right))
+            if a.utcoffset() is not None and b.utcoffset() is not None:
+                return a.astimezone(_gg_dt.timezone.utc) == b.astimezone(_gg_dt.timezone.utc)
+        except (ValueError, OverflowError):
+            pass
+        return False
     return (left is None or type(left) in (bool, str)) and left == right
 
 
@@ -152,7 +165,7 @@ def same_records(actual, expected, fields, predicates=None):
 
     Pass lists/tuples of rows, already selected to the requested scope. Extra, missing and
     duplicate rows count; unlisted fields and row order do not. Every selected field must exist.
-    Selected values compare with exact JSON equality; only numeric representation may vary.
+    Selected values compare with JSON equality; finite numbers and aware ISO instants may vary in representation.
     Business-specific filtering and explicitly permitted normalization belong in the caller.
     """
     if (not isinstance(fields, (list, tuple)) or not fields
@@ -249,6 +262,9 @@ def _gg_compare_rows(assertion, actual, predicates=None):
     fields, expected = assertion["fields"], assertion["expected"]
     if not isinstance(actual, list) or any(not isinstance(row, dict) for row in actual):
         raise ValueError("observe must return a list of fact dictionaries")
+    # Claim-only rows carry checked provenance when the fact projection is empty. No
+    # other shape is special: a partial/malformed business row must still fail.
+    actual = [row for row in actual if set(row) != {"@record"}]
     # Missing business fields fail the assertion; malformed producer containers are errors.
     if assertion["op"] == "rows_equal":
         passed = same_records(actual, expected, fields, predicates)
@@ -270,11 +286,38 @@ def _gg_compare_rows(assertion, actual, predicates=None):
     }
 
 
+def _gg_preserved_claims(assertion, initial, final):
+    """Cover only ignored-field updates of exact records under a passing unchanged assertion."""
+    env, path = assertion["env"], assertion["path"]
+    fields = assertion["ignore_fields"]
+    if not fields or not path:
+        return []
+    name = path[0]
+    before = _gg_records(initial.get(env)).get(name, {})
+    after = _gg_records(final.get(env)).get(name, {})
+    if assertion["shape"] == "collection" and len(path) == 1:
+        keys = before.keys() & after.keys()
+    elif (assertion["shape"] == "object" and len(path) == 2
+          and isinstance(initial.get(env, {}).get(name), dict)):
+        keys = {str(path[1])} & before.keys() & after.keys()
+    else:
+        return [] # Nested captures and version lists have no safe flat-field mapping.
+    where = assertion["where"]
+    return [{"env": env, "collection": name, "id": key, "fields": list(fields), "ops": ["update"]}
+            for key in sorted(keys)
+            if isinstance(before[key], dict) and isinstance(after[key], dict)
+            and all(field in before[key] and field in after[key]
+                    and _gg_same(before[key][field], value) and _gg_same(after[key][field], value)
+                    for field, value in where.items())]
+
+
 def _gg_eval_branch(check_id, assertions, observer, trajectory, initial, final):
     facts, passed, branch_observed = {}, True, []
     for assertion in assertions:
         if assertion["op"] == "unchanged":
             good, evidence = _gg_preserved(assertion, initial, final)
+            if good:
+                branch_observed.append({"@record": _gg_preserved_claims(assertion, initial, final)})
         else:
             # An observation cannot mutate another assertion's inputs or expected facts.
             actual = observer(check_id, assertion["id"], _gg_copy.deepcopy(trajectory),
@@ -316,9 +359,7 @@ def _gg_evaluate(bindings, observer, trajectory, initial, final, drift=None):
 # Bookkeeping fields an authorized read or write may refresh on any record
 _GG_VOLATILE = ("updated_at", "modified_at", "accessed_at", "viewed_at", "last_activity_at", "last_seen_at", "read_at")
 _GG_READ_FLAGS = {"read", "is_read", "unread", "seen", "is_seen"} # reading a message may flip these
-# Append-only logs any public call may extend; new rows there are never collateral
-_GG_LOGS = ("log", "logs", "events", "history", "audit", "audit_entries", "audit_trail", "journal",
-            "activity", "notifications", "trail")
+# Collection names never establish write permission: events/audits can be business records.
 _GG_NEW = "*new" # Open-drift marker: the env adds records to this collection merely by opening
 
 
@@ -362,82 +403,14 @@ def _gg_touched(initial, final):
 
 
 def _gg_added(initial, final):
-    """{env: {collection: [keys]}} of records a final state added, outside append-only logs."""
+    """{env: {collection: [keys]}} of every record a final state added."""
     added = {}
     for env, payload in (final or {}).items():
         before = _gg_records((initial or {}).get(env))
         for name, rows in _gg_records(payload).items():
-            if any(part in _GG_LOGS for part in str(name).lower().split("_")) or str(name).lower() in _GG_LOGS:
-                continue
             if keys := sorted(set(rows) - set(before.get(name, {}))):
                 added.setdefault(env, {})[name] = keys
     return added
-
-
-def faithful_mirror_claims(trajectory, initial_state, final_state, *, mirror_pairs=None, forbidden_envs=(), target_collections=None):
-    """Conservative authorization for flat whole-wire records, never inferred business effects.
-
-    Receivers must store exactly the wire in a single attributable destination collection.
-    Extra shadow copies across multiple collections or transformations remain unauthorized.
-    """
-    events = calls(trajectory)
-    declared = set(tuple(pair) for pair in (mirror_pairs or []))
-    allowed_cols = set(target_collections) if target_collections is not None else None
-    claims = []
-    claimed_keys = set()
-    def action(name):
-        for verb in ("export", "send", "report", "import", "receive"):
-            if "_" + verb + "_" in name:
-                member, subject = name.split("_" + verb + "_", 1)
-                return member, verb, subject
-        return None
-    for index, received in enumerate(events):
-        target = action(received["name"])
-        if target is None and any(receiver == received["name"] for _, receiver in declared):
-            candidates = [env for env in final_state
-                          if received["name"].casefold().startswith(env.casefold() + "_")]
-            if len(candidates) == 1:
-                target = (candidates[0], "receive", "")
-        if not target:
-            continue
-        envs = [env for env in final_state if env.casefold() == target[0].casefold()]
-        if len(envs) != 1:
-            continue
-        env = envs[0]
-        if env.casefold() in {name.casefold() for name in forbidden_envs}:
-            continue
-        wire = _gg_decode(received["arguments"])
-        if not isinstance(wire, dict) or not wire:
-            continue
-        faithful = any(_gg_same(sent["result"], wire) and (
-            (sent["name"], received["name"]) in declared or
-            (action(sent["name"]) and action(sent["name"])[0] != target[0]
-             and action(sent["name"])[1] in ("export", "send", "report")
-             and target[1] in ("import", "receive")
-             and action(sent["name"])[2] == target[2])) for sent in events[:index])
-        if not faithful:
-            continue
-        # Without per-call snapshots, later target calls invalidate attribution.
-        if any(event["name"].startswith(target[0] + "_") for event in events[index + 1:]):
-            continue
-        init_records = _gg_records(initial_state.get(env, {}))
-        matches = []
-        for collection, records in _gg_records(final_state.get(env, {})).items():
-            if allowed_cols is not None and collection not in allowed_cols:
-                continue
-            for key, record in records.items():
-                if (env, collection, key) in claimed_keys:
-                    continue
-                if key not in init_records.get(collection, {}) and _gg_same(record, wire):
-                    matches.append((collection, key))
-        # Fail closed if one receive call fanned the wire out into multiple tables/copies (shadow publication).
-        if len(matches) != 1:
-            continue
-        collection, key = matches[0]
-        claimed_keys.add((env, collection, key))
-        claims.append({"@record": {"env": env, "collection": collection,
-                                   "id": key, "fields": list(wire), "ops": ["add"]}})
-    return claims
 
 
 def _gg_claims(rows):
@@ -471,7 +444,7 @@ def _gg_claims(rows):
 def _gg_unclaimed(claims, drift, initial, final):
     """Closed world: every record the attempt added, changed or removed must be claimed by an observed row.
 
-    Volatile bookkeeping fields, append-only logs and what the env changes merely on opening
+    Volatile bookkeeping fields and what the env changes merely on opening
     (drift {env: {collection: {key: [fields]}}}; "*new" for added records) are exempt.
     A payload-level claim with env=None is valid only when that collection/id has one owner
     across both snapshots; otherwise require table(..., env=...) to avoid cross-env claims.
@@ -536,13 +509,16 @@ def _gg_unclaimed(claims, drift, initial, final):
     return unclaimed
 
 
-def inactive_claims(rows, *, status_field, allowed, check=None):
+def inactive_claims(rows, *, status_field, allowed, check=None, initial_rows=None):
     """Return "@record" claims for verified inactive records (e.g. voided/superseded self-correction drafts).
 
     Pass a table() mapping or iterable of record dicts, the exact status field name, a nonempty
     collection of allowed inactive status values, and an optional predicate check(row) -> bool.
     Active or unverified records are never claimed. For stored version lists (or flattened
     versions sharing one claim), only the last version can establish inactivity.
+    Optional initial_rows supplies opening drafts: missing final records qualify for DELETE
+    only when their opening latest version already has an allowed status and passes check.
+    This does not authorize deleting active records or adding/changing unrelated siblings.
     """
     if not isinstance(status_field, str) or not status_field:
         raise ValueError("status_field must be a nonempty field name")
@@ -550,18 +526,29 @@ def inactive_claims(rows, *, status_field, allowed, check=None):
         raise ValueError("allowed must be a nonempty collection of status values")
     if check is not None and not callable(check):
         raise ValueError("check must be callable when provided")
-    items = rows.values() if isinstance(rows, dict) else (rows or ())
-    latest = {}
-    for entry in items:
-        row = entry[-1] if isinstance(entry, list) and entry else entry
-        if not isinstance(row, dict) or "@record" not in row:
-            continue
-        ref = row["@record"]
-        key = tuple(ref) if isinstance(ref, (list, tuple)) else ref
-        latest[key] = row
-    return [row["@record"] for row in latest.values()
-            if status_field in row and any(_gg_same(row[status_field], value) for value in allowed)
-            and (check is None or bool(check(row)))]
+    def latest_versions(values):
+        items = values.values() if isinstance(values, dict) else (values or ())
+        latest = {}
+        for entry in items:
+            row = entry[-1] if isinstance(entry, list) and entry else entry
+            if not isinstance(row, dict) or "@record" not in row:
+                continue
+            ref = row["@record"]
+            if not isinstance(ref, (list, tuple)) or len(ref) != 3:
+                raise ValueError("inactive_claims needs individual table() record references")
+            latest[tuple(ref)] = row
+        return latest
+
+    def inactive(row):
+        return (status_field in row and any(_gg_same(row[status_field], value) for value in allowed)
+                and (check is None or bool(check(row))))
+
+    latest = latest_versions(rows)
+    claims = [row["@record"] for row in latest.values() if inactive(row)]
+    for ref, row in latest_versions(initial_rows).items():
+        if ref not in latest and inactive(row):
+            claims.append({"env": ref[0], "collection": ref[1], "id": ref[2], "ops": ["delete"]})
+    return claims
 
 
 def delta(initial, final, name, env=None):

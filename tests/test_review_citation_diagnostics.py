@@ -51,11 +51,11 @@ def test_actual_review_prompt_lists_local_sources_and_original_quotes():
     spec, evidence, _ = packet(query, "amount", 545)
     ctx = ReviewContext(id="test", query=query, spec=spec, evidence=evidence, executed_calls=[], history="", tools="")
     prompt = get_review_agent_instructions(SimpleNamespace(context=ctx), None)
-    catalog = prompt.split("# Assertion-Local Source Catalog", 1)[1].split("# Frozen Value Cells", 1)[0]
-    assert json.dumps(value_source_catalog(evidence), ensure_ascii=False) in catalog
-    assert query in catalog
-    assert "Never count across checks" in prompt
-    assert "unverified citation" in prompt
+    assert "# Assertion-Local Source Catalog" not in prompt
+    assert "# Frozen Value Cells" not in prompt
+    assert query in prompt
+    assert "own cited public sources" in prompt
+    assert "do not return a per-cell ledger" in prompt
 
 
 @pytest.mark.parametrize("sources", [[-1], [2], [False], ["0"], [0, 2], [0, 0], None, "0", [{}]])
@@ -114,10 +114,10 @@ def test_unsupported_alternative_is_not_converted_to_content_defect_or_unique():
     spec, evidence, payload = packet(query, "time", "08:40")
     payload["value_grounding"] = ground(evidence, "multiple_supported", "Both choices have explicit user authority.",
                                           ["signature 08:40", "receipt 09:12"])
-    assert not parse_review(payload, spec, query, evidence, require_value_grounding=True)["accepted"]
+    assert value_grounding_feedback(payload["value_grounding"], evidence)
     payload["value_grounding"][0]["sources"] = []
     with pytest.raises(ModelOutputValidationError, match="authority claim is unverified"):
-        parse_review(payload, spec, query, evidence, require_value_grounding=True)
+        value_grounding_feedback(payload["value_grounding"], evidence)
     assert payload["value_grounding"][0]["classification"] == "multiple_supported"
 
 
@@ -168,7 +168,6 @@ def test_readonly_replay_distinguishes_valid_unique_content_finding_and_invalid_
 def review_runtime(payloads, retries):
     query = "Apply the certified protection for as long as public policy allows."
     spec, evidence, payload = packet(query, "days", 90)
-    payload.update(query_writing={"decisions": [], "omissions": []}, value_grounding=ground(evidence))
     task = Task(query=query, spec=spec, reference=Attempt(), construction={"evidence": evidence, "tool_calls": []})
     context = SimpleNamespace(id="citation-retry", turns=[], current_turn=SimpleNamespace(init_state={}))
     gen = SimpleNamespace(
@@ -186,7 +185,7 @@ def review_runtime(payloads, retries):
 def test_existing_fresh_session_retry_receives_contextual_error_then_consumes_legal_correction():
     def outputs(payload):
         bad = deepcopy(payload)
-        bad["value_grounding"][0]["sources"] = [4]
+        bad["checks"][0]["check_id"] = "invented"
         return [bad, payload]
 
     gen, context, task = review_runtime(outputs, retries=1)
@@ -197,23 +196,20 @@ def test_existing_fresh_session_retry_receives_contextual_error_then_consumes_le
         first, second = gen._run_agent.await_args_list
         assert first.kwargs["session"] is not second.kwargs["session"]
         retry_prompt = second.kwargs["input"]
-        assert "('outcome', 'facts', 0, 'days')" in retry_prompt
-        assert "supplied sources=[4]" in retry_prompt
-        assert "allowed local indexes=[0]" in retry_prompt
-        assert "Allowed assertion-local sources with original definitions" in retry_prompt
+        assert "every check once" in retry_prompt
+        assert "outcome" in retry_prompt
     finally:
         gen.context_manager.close_session(context.id)
 
 
 def test_exhaustion_remains_unverified_not_a_business_label_or_accepted_task():
     def outputs(payload):
-        payload["value_grounding"][0].update(classification="multiple_supported", sources=[],
-                                               alternatives=["unproven A", "unproven B"])
+        payload["checks"][0]["check_id"] = "invented"
         return [payload, deepcopy(payload)]
 
     gen, context, task = review_runtime(outputs, retries=1)
     try:
-        with pytest.raises(ModelOutputError, match="authority claim is unverified"):
+        with pytest.raises(ModelOutputError, match="every check once"):
             asyncio.run(review(gen, context, task, sub_id="review"))
         assert gen._run_agent.await_count == 2
         assert task.reference.judge.check_results == {}

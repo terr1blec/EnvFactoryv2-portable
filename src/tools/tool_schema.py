@@ -3,11 +3,30 @@ import json
 import re
 import types
 import typing
+from threading import RLock
 from typing import Any, Callable, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 from transformers.utils import get_json_schema
 from typing_extensions import is_typeddict
+
+
+_TYPE_HINT_LOCK = RLock()
+
+
+def _clear_type_cache():
+    # Literal equality ignores order; cached enclosing aliases (List/Union/etc.)
+    # can otherwise inherit enum order from a previously imported environment.
+    for cleanup in getattr(typing, "_cleanups", ()):
+        cleanup()
+
+
+def _resolved_type_hints(value):
+    # Future/string annotations are evaluated after import, so the import-time
+    # reset alone is insufficient. Serialize our resets and evaluations.
+    with _TYPE_HINT_LOCK:
+        _clear_type_cache()
+        return typing.get_type_hints(value, include_extras=True)
 
 
 LEGACY_SCHEMA_EXPORTER_VERSION = 1
@@ -132,7 +151,7 @@ def _json_annotation_schema(
         if annotation in active:
             raise ValueError(f"{path}: recursive TypedDict {annotation.__name__} is not supported")
         try:
-            fields = typing.get_type_hints(annotation, include_extras=True)
+            fields = _resolved_type_hints(annotation)
         except Exception as exc:
             raise ValueError(f"{path}: cannot resolve TypedDict {annotation.__name__}: {exc}") from exc
         properties, required = {}, []
@@ -384,7 +403,7 @@ def build_schema_from_fn(
             f"which can't be expressed in JSON Schema. Use explicit named parameters."
         )
 
-    hints = typing.get_type_hints(fn, include_extras=True)
+    hints = _resolved_type_hints(fn)
     shapes = {}
     for name in sig.parameters:
         if name not in hints:

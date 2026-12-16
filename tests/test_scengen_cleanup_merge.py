@@ -57,6 +57,7 @@ def cleanup_case(tmp_path, monkeypatch):
         gen.ecosystem = {"environments": {"A": "Supported scope."}}
 
     async def run(_context, chain):
+        assert _context.id == chain.id  # Plan telemetry and Seed history share one log bucket.
         state.chain = chain
         if state.pending:
             scenario = Scenario(narrative="Committed prefix.", start_time="2026-01-01T00:00:00Z")
@@ -105,7 +106,7 @@ def assert_all_cleanup(case, *, family=False):
         expected.append(case.state.chain.id)
     if family:
         expected.extend(["variant-1", "variant-2"])
-    assert closed == expected
+    assert closed == list(dict.fromkeys(expected))
     assert any(isinstance(entry, tuple) and entry[0] == "summary" for entry in case.trace)
 
 

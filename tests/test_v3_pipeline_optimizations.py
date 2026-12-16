@@ -425,12 +425,12 @@ def test_diagnose_uncovered_variation_targets_explains_identical_state_and_dupli
     assert "duplicated variation_good" in joined
 
 
-def test_receipt_instructions_accepts_context_keyword():
+def test_receipt_instructions_no_longer_override_judge_authority():
     import inspect
     from src.gen.grade_gen import contrast
 
     src = inspect.getsource(contrast.execute_contrast_case)
-    assert "def receipt_instructions(context, agent):" in src
+    assert "receipt_instructions" not in src
 
 
 def test_contrastive_family_concurrency_cli_and_review_conciseness():
@@ -445,8 +445,9 @@ def test_contrastive_family_concurrency_cli_and_review_conciseness():
     assert args.p1_contrastive_family is True
     assert args.p1_contrastive_family_variants == 3
     assert args.p1_contrastive_family_concurrency == 3
-    assert "# Concise Verification" in REVIEW_AGENT_PROMPT
-    assert REVIEW_AGENT_PROMPT.index("# Concise Verification") < REVIEW_AGENT_PROMPT.index("# Output")
+    assert '"request_gaps"' in REVIEW_AGENT_PROMPT
+    assert "finding concise" in REVIEW_AGENT_PROMPT
+    assert '"clauses":' not in REVIEW_AGENT_PROMPT
 
 
 def test_parse_structured_output_recovers_judge_tags_nested_inside_evidence():
@@ -479,7 +480,7 @@ def test_max_contract_repairs_config_and_round2_previous_rejection(monkeypatch):
 
     # 1. Config validation & YAML check
     cfg_default = QueryGenConfig(max_repairs=1)
-    assert cfg_default.max_contract_repairs is None
+    assert cfg_default.max_contract_repairs == 1
     cfg_two = QueryGenConfig(max_repairs=1, max_contract_repairs=2)
     assert cfg_two.max_contract_repairs == 2
     with pytest.raises(ValueError, match="max_contract_repairs"):
@@ -487,7 +488,7 @@ def test_max_contract_repairs_config_and_round2_previous_rejection(monkeypatch):
 
     loaded_cfg = Gen.load_config(QueryGenConfig, Path("configs/gen/gen.yaml"))
     assert loaded_cfg.max_repairs == 1
-    assert loaded_cfg.max_contract_repairs == 2
+    assert loaded_cfg.max_contract_repairs == 1
 
     # 2. _repair_grade_contract runs Round 2 with previous_rejection when max_repairs=1, max_contract_repairs=2
     gen = object.__new__(QueryGen)

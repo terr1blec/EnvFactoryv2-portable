@@ -16,8 +16,10 @@ The user request authorizes the work; Design goal IDs organize its verification.
   cannot prove an action or state outcome.
 - Communication and persisted effects are distinct obligations. A state/tool fact alone does not
   prove it was told to the user; never silently replace telling with a persisted artifact.
-  Use supported typed answer_facts for requested reply delivery. Required free-form meaning outside
-  that boundary remains unsupported; do not drop it merely because state checks pass.
+  For NEW answer_facts use only explicitly requested retrieved/computed id, amount:<code>, or
+  number:<unit> deliverables. Routine acknowledgments need no repeated stored statuses. Keep
+  legacy frozen delivery contracts enforced. Essential free-form meaning outside this boundary
+  remains unsupported; remove only casual Propose-added duties, never a user requirement.
 - Incidental reads are not deliverables. An explicit source requirement or exclusion is an
   evidence obligation: establish substantive current source facts before the requested decision,
   through any supported public route or prior current public evidence, not a preferred getter.
@@ -29,7 +31,7 @@ The user request authorizes the work; Design goal IDs organize its verification.
 - Every material requested value and relationship must be covered, including dependent context
   and the meaning inside a compound clause. A broad type, status, count or source identifier
   cannot replace required subject/content; declaring a required field unbound does not waive it.
-  Review records actual compared fields/event facts and dispositions for mandatory stored fields;
+  Review checks actual compared fields/event facts and dispositions for mandatory stored fields;
   a linked assertion does not cover a mandatory field that any binding declares arbitrary.
 - Irreversible unauthorized harm fails; recovered reversible mistakes alone do not.
 - Explicit timing and ordering requirements apply to every relevant action. A later correct
@@ -84,7 +86,7 @@ AUTHORED_EVIDENCE_KINDS = ("state", "preservation") # Graders read tool use and 
 MAX_INITIAL_CHECKS = 5 # Initial Design cap; leaves headroom for depth evolution up to MAX_CHECKS
 MAX_CHECKS = 7 # Evolution ceiling (fits inside GradeGen MAX_SUBGOALS = 8)
 # A prohibition a do-nothing attempt satisfies rewards no work; Oct 17 easy specs had 3 of 4
-MAX_HARD_INITIAL_CHECKS = 6
+MAX_HARD_INITIAL_CHECKS = 4
 MAX_PRESERVATION_CHECKS = 2
 MIN_LEVERS = 2
 MAX_LEVERS = 4
@@ -385,12 +387,13 @@ def parse_tool_calls(value, *, tool_names: set[str], max_steps: int) -> list[dic
 
 
 _ELLIPSIS = re.compile(r"\.{3}|\u2026")
+_QUOTE_PUNCTUATION = str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"', "–": "-", "—": "-"})
 
 
 def quotes_request(quote: str, request: str) -> bool:
-    """Whether `quote` is a span of `request`, or ordered spans joined by an ellipsis; whitespace and case are free."""
-    haystack, start = " ".join(request.split()).casefold(), 0
-    segments = [" ".join(part.split()).casefold() for part in _ELLIPSIS.split(quote)]
+    """Whether `quote` is a span of `request`, or ordered spans joined by an ellipsis; whitespace, case and typographic punctuation are free."""
+    haystack, start = " ".join(request.translate(_QUOTE_PUNCTUATION).split()).casefold(), 0
+    segments = [" ".join(part.translate(_QUOTE_PUNCTUATION).split()).casefold() for part in _ELLIPSIS.split(quote)]
     segments = [part for part in segments if part]
     for part in segments:
         found = haystack.find(part, start)
@@ -479,9 +482,16 @@ def check_phrase(item: dict) -> str:
     return f"(implied, not stated in the request) {item['basis']}"
 
 
+def _answer_fact_rows(assertions: dict, fact: dict) -> list[dict]:
+    """Delivery rows are an unordered multiset, just like their frozen assertion."""
+    rows = [{field: row[field] for field in fact["fields"]}
+            for row in assertions.get(fact["assertion"], {}).get("expected", [])]
+    return sorted(rows, key=lambda row: json.dumps(row, sort_keys=True, ensure_ascii=False))
+
+
 def parse_proposal(value, *, design: TaskSpec, tool_names: set[str], max_steps: int,
-                   require_bindings: bool = False) -> dict:
-    """Validate Propose's task/calls/evidence packet or explicit rejection."""
+                   require_bindings: bool = False, existing_evidence: dict | None = None) -> dict:
+    """Validate new proposals, preserving unchanged inherited legacy answer-fact contracts."""
     raw = json_payload(value)
     if not isinstance(raw, dict):
         raise ModelOutputValidationError("proposal must be a JSON object.")
@@ -528,6 +538,27 @@ def parse_proposal(value, *, design: TaskSpec, tool_names: set[str], max_steps: 
     calls = parse_tool_calls(raw["tool_calls"], tool_names=tool_names, max_steps=max_steps)
     evidence = validate_evidence(raw["evidence"], design, request,
                                  require_bindings=require_bindings, tools=tool_names)
+    for check_id, entry in evidence.items():
+        binding = entry.get("binding", {})
+        previous = (existing_evidence or {}).get(check_id, {}).get("binding", {})
+        old_assertions = {item["id"]: item for item in previous.get("assertions", [])}
+        assertions = {item["id"]: item for item in binding.get("assertions", [])}
+        for fact in binding.get("answer_facts", []):
+            # Quote-only refreshes may retain an inherited delivery obligation, but a new
+            # field/type or changed expected row must meet the new authoring boundary.
+            old = next((item for item in previous.get("answer_facts", [])
+                        if item["assertion"] == fact["assertion"]), None)
+            inherited = (old is not None and old["key"] == fact["key"] and old["fields"] == fact["fields"]
+                         and _answer_fact_rows(old_assertions, fact) == _answer_fact_rows(assertions, fact))
+            if inherited:
+                continue
+            for name, kind in fact["fields"].items():
+                if kind != "id" and not kind.startswith(("amount:", "number:")):
+                    raise ModelOutputValidationError(
+                        f"New answer_facts {check_id}/{fact['assertion']}.{name} must use id, "
+                        "amount:<code> or number:<unit> for an explicitly requested deliverable, "
+                        f"not {kind!r}. Do not replace natural explanations with status/reason regexes."
+                    )
     return {
         "task": {"request": request, "reference_reply": reply},
         "tool_calls": calls, "evidence": evidence,

@@ -27,25 +27,50 @@ def expand(value):
     return re.sub(r'\$\{([^}]+)\}', replace, value)
 
 
-def load(path, *, input_path=None, query_json_path=None, row=None, samples=None, judge_modes=None):
+def _as_str_list(value):
+    return [str(value)] if isinstance(value, (str, Path)) else [str(item) for item in value]
+
+
+def load(path, *, input_path=None, query_json_path=None, task_dir_paths=None, task_roots=None,
+         bind_tasks=None, require_grade=None, ignore_grade=None, row=None, samples=None, judge_modes=None,
+         solver_backend=None):
     load_dotenv(ROOT / '.env')
     raw = yaml.safe_load(Path(path).read_text())
+    sglang_solver = raw.pop('sglang_solver', None)
+    if solver_backend == 'sglang':
+        if sglang_solver is None:
+            raise ValueError('This evaluation preset does not define an SGLang solver')
+        raw['solvers'] = [sglang_solver]
     query_defaults = raw.pop('query_defaults', {})
     if query_json_path is not None:
         raw.update(query_defaults)
-    if input_path is not None and query_json_path is not None:
-        raise ValueError('Choose one input: RL JSONL or QueryGen JSON')
+    if sum(x is not None for x in (input_path, query_json_path, task_dir_paths)) > 1:
+        raise ValueError('Choose one input: RL JSONL, QueryGen JSON, or task_dir')
     if input_path is not None:
         raw['tasks'] = [{'rl_jsonl': str(input_path), **({'row': row} if row is not None else {})}]
     elif query_json_path is not None:
         raw['tasks'] = [{'checkpoint': str(query_json_path), 'committed_only': True}]
+    elif task_dir_paths is not None:
+        raw['tasks'] = [{'task_dir': item} for item in _as_str_list(task_dir_paths)]
+    if task_roots is not None:
+        raw['task_roots'] = _as_str_list(task_roots)
+    for flag, value in (('bind_tasks', bind_tasks), ('require_grade', require_grade), ('ignore_grade', ignore_grade)):
+        if value is not None:
+            raw[flag] = bool(value)
     if judge_modes is not None:
         raw['judge_modes'] = judge_modes
     cfg = expand(raw)
     for selection in cfg['tasks']:
-        for field in ('rl_jsonl', 'checkpoint', 'environment_config'):
+        for field in ('rl_jsonl', 'checkpoint', 'task_dir', 'environment_config'):
             if field in selection:
                 selection[field] = str(ROOT / selection[field])
+    if 'task_roots' in cfg:
+        cfg['task_roots'] = [str(ROOT / item) for item in _as_str_list(cfg['task_roots'])]
+    cfg.setdefault('bind_tasks', True)
+    cfg.setdefault('require_grade', False)
+    cfg.setdefault('ignore_grade', False)
+    if cfg['require_grade'] and cfg['ignore_grade']:
+        raise ValueError('require_grade and ignore_grade cannot both be true')
     if samples is not None:
         for model in cfg['solvers']:
             model['n_samples'] = samples

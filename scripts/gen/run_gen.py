@@ -2,6 +2,7 @@
 import argparse
 import asyncio
 import contextlib
+import hashlib
 import json
 import logging
 import math
@@ -16,6 +17,8 @@ from dataclasses import asdict, replace
 from datetime import datetime
 from pathlib import Path
 from uuid import uuid4
+
+import litellm
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
@@ -267,6 +270,12 @@ def _resolve_prefix(config_path: Path | None = None) -> str:
         return _run_prefix()
 
 
+def _batch_seed(seed: int, index: int) -> int:
+    """Stable independent streams: adjacent run seeds must not share batch seeds."""
+    digest = hashlib.sha256(f"toolagent-batch-v1:{seed}:{index}".encode()).digest()
+    return int.from_bytes(digest[:8], "big")
+
+
 def _new_batch_folder(index: int, save_folder: Path | None, config_path: Path | None = None) -> Path:
     root = Path(save_folder if save_folder is not None else "tasks").resolve()
     root.mkdir(parents=True, exist_ok=True)
@@ -313,7 +322,8 @@ def _save_failure_status(folder: Path, reason: str, error: BaseException, *, sta
         status = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
         interrupted = isinstance(error, _INTERRUPTS)
         if interrupted or status.get("outcome") not in {"failed", "blocked", "partial", "interrupted"}:
-            save_status(folder, stage=status.get("stage", stage), outcome="interrupted" if interrupted else "failed",
+            outcome = "interrupted" if interrupted else "blocked" if isinstance(error, NoYield) else "failed"
+            save_status(folder, stage=status.get("stage", stage), outcome=outcome,
                         reason_code=reason, error=f"{type(error).__name__}: {error}")
         return status
     except Exception:
@@ -347,7 +357,7 @@ async def _generate(index: int, evo_config: EnvGenConfig, args, create_ecosystem
             scen_config = Gen.load_config(ScenGenConfig, config_path,
                 **_scen_overrides(evo_config, args), log_folder=folder / "logs" / "ScenGen")
             if scen_config.seed is not None:
-                scen_config = replace(scen_config, seed=scen_config.seed + index)
+                scen_config = replace(scen_config, seed=_batch_seed(scen_config.seed, index))
             if schedules := getattr(args, "_goal_schedules", None):
                 scen_config = replace(scen_config, goal_schedule=schedules[index])
             if schedules := getattr(args, "_writing_schedules", None):
@@ -358,7 +368,8 @@ async def _generate(index: int, evo_config: EnvGenConfig, args, create_ecosystem
                 **_query_evolve_override(args, scen_config.difficulty_tier),
                 save_folder=folder.parent, log_folder=folder / "logs" / "QueryGen",
                 enable_auto_diff_binding=bool(getattr(args, "p1_auto_diff_binding", False)),
-                enable_propose_compaction=bool(getattr(args, "p1_propose_compaction", False) or getattr(args, "p1_auto_diff_binding", False)),
+                **({"enable_propose_compaction": True} if (getattr(args, "p1_propose_compaction", False)
+                    or getattr(args, "p1_auto_diff_binding", False)) else {}),
                 enable_tiered_routing=bool(getattr(args, "p1_tiered_routing", False)),
                 blind_collision_samples=int(getattr(args, "p1_blind_collision_samples", 0) or 0),
                 contrastive_family_max_variants=int(getattr(args, "p1_contrastive_family_variants", 3) or 3),
@@ -442,6 +453,7 @@ async def _generate(index: int, evo_config: EnvGenConfig, args, create_ecosystem
                 generation_error = NoYield("batch timed out without a valid task" if timed_out
                                            else "batch produced no valid tasks")
                 if not timed_out:
+                    record["generation_outcome"] = "blocked"
                     _save_failure_status(folder, "no_valid_tasks", generation_error)
             logger.info("Batch %d ended | valid tasks %d | qualified graders %d", index,
                         record["valid_tasks"], record["qualified_graders"])
@@ -463,7 +475,13 @@ async def _generate(index: int, evo_config: EnvGenConfig, args, create_ecosystem
             if "contrastive_family" not in record and "contrastive_family" in summary:
                 record["contrastive_family"] = summary["contrastive_family"]
             _shutdown(gen)
-        record["outcome"] = ("failed" if generation_error else "partial"
+            # `stage` identifies the provenance invocation; retain the actual pipeline position separately.
+            try:
+                record["pipeline_stage"] = json.loads((folder / "status.json").read_text())["stage"]
+            except (OSError, ValueError, KeyError):
+                logger.warning("Could not read the final pipeline stage for batch %d", index)
+        record["outcome"] = ("blocked" if isinstance(generation_error, NoYield) and not timed_out else
+                             "failed" if generation_error else "partial"
                              if record["generation_outcome"] in {"blocked", "incomplete", "timeout"} else "completed")
     return folder, generation_error
 
@@ -792,7 +810,8 @@ async def run_querygen(args) -> None:
                         difficulty_tier=difficulty_tier, **_query_evolve_override(args, difficulty_tier),
                         save_folder=folder.parent, log_folder=folder / "logs" / "QueryGen",
                         enable_auto_diff_binding=bool(getattr(args, "p1_auto_diff_binding", False)),
-                        enable_propose_compaction=bool(getattr(args, "p1_propose_compaction", False) or getattr(args, "p1_auto_diff_binding", False)),
+                        **({"enable_propose_compaction": True} if (getattr(args, "p1_propose_compaction", False)
+                            or getattr(args, "p1_auto_diff_binding", False)) else {}),
                         enable_tiered_routing=bool(getattr(args, "p1_tiered_routing", False)),
                         blind_collision_samples=int(getattr(args, "p1_blind_collision_samples", 0) or 0),
                         contrastive_family_max_variants=int(getattr(args, "p1_contrastive_family_variants", 3) or 3),
@@ -866,10 +885,16 @@ async def main(args):
     # Concurrent run records restore this handler, so SIGTERM always exits through their finally.
     signal.signal(signal.SIGTERM, terminate)
     generation_startup("querygen" if args.resume else "scengen")
-    if args.resume:
-        await run_querygen(args)
-    else:
-        await run_scengen(args)
+    try:
+        if args.resume:
+            await run_querygen(args)
+        else:
+            await run_scengen(args)
+    finally:
+        try:
+            await litellm.close_litellm_async_clients()
+        except Exception:
+            logger.exception("Could not close LiteLLM async clients")
 
 
 if __name__ == "__main__":

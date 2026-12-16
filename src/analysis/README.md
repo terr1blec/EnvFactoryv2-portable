@@ -76,6 +76,16 @@ The viewer reads `envs_verified` from `/data/user/hxu827/Envfactory/ToolAgent` o
 
 The library view shows admission and grade records, member roles, and public tool signatures. The catalog searches environments and tools and links results to the relevant member. The Benchmark view shows proposed coverage and the native environment index. These two Benchmark resources are also available in the [standalone HTML file](templates/ecosystem_atlas.html).
 
+#### Benchmark mapping
+
+`atlas-data` in the template holds three lists: seven benchmarks, 59 ecosystems from the registry snapshot used to author the mapping, and 284 relation rows. Each row names one ecosystem, one benchmark and one native entry, in Chinese and English, plus a source link and a role. A native entry is one tool package of the benchmark, not a ToolAgent environment.
+
+Role `t=0` marks the single ecosystem that owns the entry; role `t=1` marks another ecosystem that reuses it. The seven benchmarks are AutomationBench, BFCL, VitaBench, VibeLifeBench, MCP-Atlas, Toolathlon and Claw-Eval.
+
+Claw-Eval contributes 20 native entries: the 19 services under `mock_services/` and the container sandbox. Claw-Eval also carries `envs`, its official grouping of 300 tasks into three groups and nine categories. Selecting a benchmark in the inspector lists that grouping first, then every native entry with its owner, then the ecosystems that hold rows for it. Use that list to compare a benchmark's original environment surface against the library.
+
+Claw-Eval rows link to commit `5680b8b` of `claw-eval/claw-eval`. The mapping is a hand-written proposal: `tool-baselines` and `catalog()` do not read it, and no rule matches tool names across the two sides.
+
 ### Tool distribution
 
 [EnvFactory VR · 工具分布](http://127.0.0.1:8765/#distribution) opens the heatmap. The [bar chart](http://127.0.0.1:8765/#distribution/bar) compares a selected type or parameter group across the current library and all six benchmark configurations. The dashed line marks the library value. Differences are benchmark minus library, in percentage points or counts. The [donut chart](http://127.0.0.1:8765/#distribution/pie) shows each catalog's composition and the selected value in the center. For parameters, each ring shows either the argument-count groups or the requiredness groups to avoid double counting.

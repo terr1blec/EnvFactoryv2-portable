@@ -64,6 +64,29 @@ final state only, never the final reply. When a request explicitly asks to be to
 host alone checks those frozen facts in the final reply; see
 [requested answer facts](src/gen/grade_gen/README.md#requested-answer-facts).
 
+## Grade existing tasks
+
+Task-quality review is independent of generation and solver scoring. It follows the
+`slime-refinement` version-5 workflow and writes each phase's `grade.json` in place:
+
+```bash
+# Mechanical checks only; no model or solver calls.
+python -m src.grade ../ToolAgent-data/tasks --precheck-only
+# Semantic task-quality review (requires the configured provider).
+python -m src.grade ../ToolAgent-data/tasks --provider deepseek --max-output-tokens 32768
+```
+
+The scanner accepts task roots, cohort folders, batches and committed phases. It
+deduplicates mirrored phases, checks frozen environment/reward inputs and separates
+invalid artifacts from low-quality tasks. Cached decisions bind to input and reward
+hashes; editing a task or reward invalidates them. `--retry-review` retries review
+cases, `--force` ignores cached judgments, and `--output-dir` writes separate reports
+without changing input bundles. A mechanical `prechecked` result is not a semantic pass.
+
+For solver evaluation, use `--task-dir` and `--require-grade` as shown below. This
+requires a current passed decision with explicit `eval_grade_safe: true`, not merely
+a generation qualification receipt. Training export retains its own admission gates.
+
 ## Environment visualization
 
 Generate a local PCA atlas from environment names, existing summaries and public
@@ -92,7 +115,23 @@ TOOLAGENT_ROOT="$PWD/data/slime_rl" python -m src.eval.toolagent --input data/sl
 TOOLAGENT_ROOT="$PWD/data/slime_rl" python -m src.eval.toolagent --input data/slime_rl/train.jsonl --backend sglang
 ```
 
-These runs measure performance on the exported training tasks.
+Evaluate saved task bundles directly and keep results beside each phase:
+
+```bash
+python -m src.eval.toolagent --config configs/eval/eval_ds41.yaml \
+  --task-dir ../ToolAgent-data/tasks --require-grade --judge-mode grade
+# Rebuild task-local metrics from an existing run, without solver or grader calls:
+python -m src.eval.toolagent bind --run-dir /path/to/existing/run \
+  --task-root ../ToolAgent-data/tasks --judge-mode grade
+```
+
+The same CLI accepts `--task-dir` with `--backend sglang`. Task-local attempts are
+reused only when prompt, opening state, environment hashes, solver and runtime
+settings match. `phase/eval/` keeps session-bound attempts, judgments, per-solver
+pass@k and `summary.json`. Missing/stale judgments are unresolved, not failures.
+Use `--no-bind-tasks` to disable task-local reuse and writes.
+
+These runs measure performance on the selected tasks.
 
 An async pipeline can call the same runner after exporting RL data:
 
@@ -228,9 +267,11 @@ Dry-run validates launcher settings, not model encoding or GPU training. The lau
 never installs dependencies or rewrites model assets. Remove `DRY_RUN=1` only after
 a tokenizer/context-length audit and GPU validation. See [SFT contracts](scripts/README.md).
 
-The standalone graded task-directory split and multi-teacher selection package is
-not included in this integration; `validate_swift_row` in `src/data/process_data.py`
-validates exported native MS-Swift SFT rows without replacing task admission gates.
+Standalone task-quality grading and task-local evaluation are available through
+`src.grade` and `src.eval.toolagent --task-dir`. The former graded task-directory
+training split and multi-teacher selection exporter is not restored by that workflow;
+`validate_swift_row` in `src/data/process_data.py` still validates native MS-Swift
+rows without replacing the current training admission gates.
 
 ## Train
 

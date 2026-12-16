@@ -21,7 +21,7 @@ def test_p1_config_flags_and_validation():
     assert cfg.contrastive_family_enabled is True
     with pytest.raises(ValueError):
         QueryGenConfig(blind_collision_samples=-1)
-    assert "faithful_mirror_claims" in HELPER_NAMES
+    assert "faithful_mirror_claims" not in HELPER_NAMES
 
 
 def test_pinned_generated_id_guard_catches_tool_allocated_id():

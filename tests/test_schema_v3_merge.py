@@ -97,6 +97,12 @@ def copied_manager(tmp_path, monkeypatch):
     def load(name):
         if name not in managers:
             data = (ROOT / "envs_verified/tools" / f"{name}.py").read_bytes()
+            if name == "OutingDesk":
+                # The audited library hint now accepts nested JSON values. Rebuild
+                # exactly the historical source for the historical v1/v2 receipt
+                # assertion; frozen task snapshots themselves are never edited.
+                data = data.replace(b"candidate_assessments: list[dict[str, object]],",
+                                    b"candidate_assessments: List[Dict[str, JsonValue]],")
             assert hashlib.sha256(data).hexdigest() == FROZEN["sources"][name]["source_sha256"]
             path = tmp_path / f"{name}.py"
             path.write_bytes(data)

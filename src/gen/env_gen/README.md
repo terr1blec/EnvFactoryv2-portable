@@ -48,6 +48,52 @@ config = Gen.load_config(EnvGenConfig, "configs/gen/gen.yaml",
 name = await EnvGen(config).gen()  # Admitted name, or None if construction failed
 ```
 
+## Optional simulated authentication profile
+
+`generation_profile` defaults to `null`: ordinary signed-in-operator prompts, tools,
+Grade contract hashes and artifact shapes stay unchanged. Set it to `simulated_auth`
+only in the configuration for a deliberately synthetic auth workflow:
+
+```yaml
+env_gen:
+  generation_profile: simulated_auth
+  environment_guidance: >-
+    MemberOffice: only MemberAccount owns synthetic login, session, scopes,
+    revocation and the business actions protected by those sessions.
+    PolicyShelf and MemberRequests remain ordinary single-operator systems.
+```
+
+The profile **permits**, rather than requires, auth; guidance chooses the owning member.
+For a standalone member, pass `generation_profile="simulated_auth"` and
+`expected_name="MemberAccount"` to `Gen.load_config(EnvGenConfig, ...)` or the config
+constructor. EcoGen already passes the selected `env_gen` config to member builds;
+use a separate run configuration for this ecosystem, not the canonical shared default.
+No extra CLI flag or EcoGen config field is introduced.
+
+Research runs without web tools for this profile. Research, Draft, Code, initial Judge
+and rejudge share explicit local exceptions to the normal login/session/password ban.
+Credentials are public synthetic fixtures, IDs are deterministic, and accounts, grants,
+sessions, revocations and protected business state live in `self.config`. Authorization
+must inspect current local session/grant state, not caller `acting_as`, an imported token
+or another environment. Generated tools may not use network/OAuth, host secrets, real
+clock or external credential storage. Seed/Advance cannot mint sessions or undo revocation.
+The profile requires scope/ownership, expiry, refusal atomicity and revocation checks;
+it does not weaken existing admission checks or enlarge surface budgets.
+
+Use the same profile for later Grade/repair runs. Maintenance agents preserve the selected
+auth contract; static Grade includes it as contract evidence and binds its cache to those
+rules. Admission, generation, Grade and repair reports record the opt-in profile, and
+normal dataclass configuration provenance includes it. Legacy/default Grade hashes do not
+change. Source and saved guidance remain the behavioral contract; this option is not
+inferred automatically from existing artifacts.
+
+This is **prompt-level generation policy, not a security sandbox or production auth
+implementation**. Focused tests check configuration, prompt routing, cache identity and
+offline tool selection without paid generation. Newly generated environments still need
+the ordinary concrete runtime/Judge and ecosystem workflow acceptance. Predictable toy
+session IDs provide reproducibility, not cryptographic security. Existing credential
+redaction of published evidence is unchanged and may omit synthetic-credential traces.
+
 ## Deterministic finding admission
 
 Judge PASS cannot clear an observed deterministic finding. In memory, each finding is

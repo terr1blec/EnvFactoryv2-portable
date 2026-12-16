@@ -528,15 +528,13 @@ def test_multiple_phase_roots_preserve_selection_and_history(two_phase_task, who
     assert set(second["metadata"]["envs"]) == {"Counter"}
 
 
-def test_skipped_unqualified_phase_still_contributes_frozen_rl_history(two_phase_task):
+def test_skipped_unqualified_phase_excludes_followup_rl_history(two_phase_task):
     sample = process_data.load_query_sample(two_phase_task)
     sample["scenarios"][0]["turns"][0]["best_task"]["grade_trustworthy"] = False
     log = process_data.ExportLog()
     rows = process_data.convert_to_slime_format(sample, log=log)
-    assert [row["id"] for row in rows] == ["qualified-counter:phase_2"]
-    assert any(message["role"] == "assistant" and message["content"] == "Completed." for message in rows[0]["prompt"])
-    assert log.excluded == [{"task": "qualified-counter", "phase": "phase_1", "reason": "untrusted",
-                             "diagnostic": {"category": "eligibility", "code": "untrusted"}}]
+    assert rows == []
+    assert [row["reason"] for row in log.excluded] == ["untrusted", "unsafe_reference_history"]
 
 
 def test_unselected_trusted_history_does_not_require_a_registry(two_phase_task):

@@ -272,7 +272,7 @@ async def test_real_evolution_prompt_routing_and_covered_context(tier, readonly,
     assert (DESIGN_HARD_EVOLVE_LEVERS_ADDENDUM in prompt) == (tier == "hard")
     assert (DESIGN_READONLY_MODE_ADDENDUM in prompt) == readonly
     assert DESIGN_HARD_MODE_ADDENDUM not in prompt
-    assert "3-4 distinct difficulty levers" in DESIGN_HARD_EVOLVE_LEVERS_ADDENDUM
+    assert "Prefer three distinct difficulty levers" in DESIGN_HARD_EVOLVE_LEVERS_ADDENDUM
     assert "at least two world levers\nand one request lever" in DESIGN_HARD_EVOLVE_LEVERS_ADDENDUM
     assert LITERAL in prompt and "FUTURE INPUT" not in prompt
     assert "# Phase Entry Event\nIncoming settlement request" in prompt
