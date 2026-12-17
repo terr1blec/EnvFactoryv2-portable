@@ -684,21 +684,18 @@ def observe(check_id, assertion_id, trajectory, initial_state, final_state):
 
 
 def test_run_gen_resume_cli_passes_v3_flags_consistently(tmp_path):
-    """Verify scripts/gen/run_gen.py parser + run_querygen propagate compaction, tiered routing, and audit_mode."""
-    import inspect
+    """Exercise the actual configs and fail before creating batches for unsupported modes."""
     from scripts.gen import run_gen
 
     args = run_gen.parser().parse_args([
         "--resume", str(tmp_path),
         "--p1-propose-compaction",
         "--p1-tiered-routing",
-        "--p1-audit-mode", "risk_based",
+        "--p1-audit-mode", "always",
     ])
-    assert args.p1_propose_compaction is True
-    assert args.p1_tiered_routing is True
-    assert args.p1_audit_mode == "risk_based"
-    src = inspect.getsource(run_gen.run_querygen)
-    assert '"enable_propose_compaction": True' in src
-    assert "enable_tiered_routing=" in src
-    assert 'grade_overrides["audit_mode"]' in src
-
+    query, grade = run_gen._task_configs(args, tmp_path, tmp_path / "registry.json", "hard")
+    assert query.enable_propose_compaction and query.enable_tiered_routing
+    assert grade.audit_mode == "always"
+    for mode in ("risk_based", "off"):
+        with pytest.raises(SystemExit):
+            run_gen.parser().parse_args(["--p1-audit-mode", mode])

@@ -431,11 +431,15 @@ async def test_batch_pool_refills_as_batches_finish(runner, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_resume_constructs_against_frozen_registry_and_phase_branch_is_flat(runner, monkeypatch):
+@pytest.mark.parametrize("override", [None, "standard"])
+async def test_resume_constructs_against_frozen_registry_and_phase_branch_is_flat(runner, monkeypatch, override):
     previous = runner.root / "task" / "previous"
     (previous / "envs").mkdir(parents=True)
     (previous / "envs" / "Example.py").write_text("revision = frozen\n")
     (previous / "lifecycle.json").write_text('{}')
+    merge_run_metadata(previous, configs={"QueryGenConfig": {"difficulty_tier": "hard"}})
+    runner.args.difficulty_tier = override
+    runner.args.p1_contrastive_family_concurrency = 3
     phase = previous / "phase_0"
     phase.mkdir()
     constructed = []
@@ -448,6 +452,8 @@ async def test_resume_constructs_against_frozen_registry_and_phase_branch_is_fla
     class FakeQueryGen:
         def __init__(self, config, grade_config, *, batch_folder):
             assert str(config.environment_config_path) == registry
+            assert config.difficulty_tier == (override or "hard")
+            assert config.contrastive_family_concurrency == 3
             assert (Path(batch_folder) / "run.json").is_file()
             assert config.log_folder == Path(batch_folder) / "logs" / "QueryGen"
             constructed.append(Path(batch_folder))

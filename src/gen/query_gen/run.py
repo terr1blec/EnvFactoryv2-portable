@@ -599,6 +599,7 @@ class QueryGen(Gen):
                 continue
             fixable = False # A mechanical plan failure or a propose-owned judge finding
             reuse_reference = False
+            failed_draft = None
             try:
                 proposal = await propose.propose(
                     self,
@@ -625,6 +626,8 @@ class QueryGen(Gen):
                 proposal = None
                 failure = f"Propose produced no valid packet: {exc}"
                 self._reject(task, "unverified", failure)
+                if isinstance(exc, propose.ProposalValidationError):
+                    failed_draft = exc.draft
             except Exception as exc:
                 if provider_failure_kind(exc) != "content":
                     raise
@@ -803,7 +806,10 @@ class QueryGen(Gen):
             # A failed call, a copied id or a judge finding on the plan is fixable in the kept session
             extra = fixable and not extra_repaired and repairs >= self.config.max_repairs
             if repairs < self.config.max_repairs or extra:
-                feedback = propose.proposal_feedback(task, failure)
+                if failed_draft is not None:
+                    feedback = propose.proposal_feedback(task, failure, draft=failed_draft)
+                else:
+                    feedback = propose.proposal_feedback(task, failure)
                 if reuse_reference:
                     keys = sorted(f"{env}.{key}" for env, state in turn.init_state.items()
                                   if isinstance(state, dict) for key in state)
@@ -1768,11 +1774,7 @@ class QueryGen(Gen):
             current = expected_state
 
     def _discard_turn(self, context: QueryGenContext, task: Task, reason: str, evidence: str = "") -> None:
-        """Drop the in-progress turn and block the ladder it got stuck on.
-
-        An ordered ladder cannot skip a rung, so the current phase and every later phase
-        are skipped as ladder_blocked and the chain terminates via _route.
-        """
+        """Drop a failed turn and preserve retryable phases for a later resume."""
         evidence = evidence or (
             task.reference.judge.evidence if task and task.reference else ""
         )
@@ -1796,9 +1798,16 @@ class QueryGen(Gen):
                 self.task_folder(context) / f"phase_{phase_index}" / "construction.json",
                 diagnostic, durable=True, default=str,
             )
-        context.current_scenario.block_pending(
-            f"ladder_blocked:{reason}: {truncate(str(evidence), self.config.max_evidence_item_chars)}",
+        retryable = (
+            reason in {"construction_budget_exhausted", "judge_output_failure", "judge_infrastructure_failure"}
+            and (not context.current_scenario.turns or context.current_scenario.turns[-1].advance is not None)
         )
+        reason_text = truncate(str(evidence), self.config.max_evidence_item_chars)
+        if retryable:
+            setattr(context, "_stop_after_phase_failure", True)
+            self.logger.logger.info("⏸️ Preserve pending phase for resume (%s): %s", reason, blocked.id if blocked else "none")
+        else:
+            context.current_scenario.block_pending(f"ladder_blocked:{reason}: {reason_text}")
         self.logger.logger.info(
             "⏭️ Stop evolving without a committed task (%s); ladder blocked at phase: %s",
             reason, blocked.id if blocked else "none",
@@ -1963,6 +1972,8 @@ class QueryGen(Gen):
                         context.current_scenario.pending_phases[0].id,
                     )
                     await self.construct(context)
+                    if getattr(context, "_stop_after_phase_failure", False):
+                        break
         except asyncio.CancelledError as exc:
             # A batch time limit or an interrupt, not a pipeline defect: no traceback
             context.error = f"CancelledError: {exc}".rstrip(": ")

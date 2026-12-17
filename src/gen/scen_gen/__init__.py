@@ -862,6 +862,7 @@ class ScenGen(Gen):
                 "phases_done": sum(phase.status == "done" for phase in chain.phases),
                 "valid_tasks": len(valid),
                 "qualified_graders": sum(task.grade_trustworthy is True for task in valid),
+                "exportable_tasks": sum(task.grade_trustworthy is True for task in valid),
                 "artifacts": artifacts,
             })
             if family:
@@ -880,6 +881,7 @@ class ScenGen(Gen):
             "lifecycles_completed": sum(row["outcome"] == "succeeded" for row in rows),
             "valid_tasks": sum(row["valid_tasks"] for row in rows),
             "qualified_graders": sum(row["qualified_graders"] for row in rows),
+            "exportable_tasks": sum(row.get("exportable_tasks", row["qualified_graders"]) for row in rows),
         }
         merge_run_metadata(self.batch_folder, **self.last_batch_summary, batch_id=self.batch_folder.name)
         self.logger.logger.info("📊 Batch summary: %s | valid tasks %d | qualified graders %d",

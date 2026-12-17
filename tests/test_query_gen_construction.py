@@ -2509,6 +2509,8 @@ def test_premature_solution_gap_requires_repair_before_judges(monkeypatch):
     monkeypatch.setattr(execute_stage, "judge_noop", AsyncMock(return_value={"finish": False}))
     result = asyncio.run(judge_candidate(gen, SimpleNamespace(turns=[]), task))
     assert not result["accepted"] and result["route"] == "propose"
+    assert result["feedback"][0]["quote"] == "Alice"
+    assert result["feedback"][0]["category"] == "premature_solution"
     execute_stage.judge_forward.assert_not_awaited()
     execute_stage.judge_backward.assert_not_awaited()
     execute_stage.judge_noop.assert_not_awaited()
@@ -2524,12 +2526,14 @@ def test_a_malformed_call_is_the_solvers_mistake_not_a_tool_crash():
 
 def test_a_repaired_candidate_is_reviewed_against_its_predecessor_findings():
     design = _design()
+    gap = {"check_id": "task", "quote": "leave Bob alone", "owner": "propose",
+           "category": "ungraded_ask", "problem": "Bob is not protected"}
     old = Task(query="Mark Alice done.", spec=design, construction={"judges": {"review": {
-        "feedback": [{"problem": "Bob is not protected"}]}}})
+        "feedback": [{**gap, "suggestion": "Repair the quoted defect"}]}}})
     other = Task(query="Other", spec=replace(design, goal="Different goal"))
     new = Task(query="Mark Alice done.", spec=design)
     context = SimpleNamespace(current_turn=SimpleNamespace(tasks=[other, old, new]))
-    assert review_stage.previous_findings(context, new) == ["Bob is not protected"]
+    assert review_stage.previous_findings(context, new) == [gap]
     fresh = Task(query="Other", spec=replace(design, goal="Third goal"))
     assert review_stage.previous_findings(SimpleNamespace(current_turn=SimpleNamespace(tasks=[old, fresh])), fresh) == []
 
@@ -2982,7 +2986,9 @@ def test_binding_only_proposal_checks_choices_without_reexecuting_its_reference(
     opening = {"Env": {"items": {"Alice": {"name": "Alice", "done": False}}}}
     context = QueryGenContext(config=None, id="binding-reuse", scenarios=[Scenario(
         start_time="2026-01-01T00:00:00", state=opening,
-        phases=[Phase(id="phase", event=Event(description="Start"))],
+        phases=[Phase(id="phase", event=Event(description="Start"), status="done",
+                      goal_dependencies={"Env": "Record evidence"}),
+                Phase(id="later", goal_dependencies={"Other": "Future work"})],
     )], assistant_tools=[{"function": {"name": "Env_mark"}}])
     context.start_turn()
     reference = Attempt(
@@ -2993,7 +2999,7 @@ def test_binding_only_proposal_checks_choices_without_reexecuting_its_reference(
         final_state={"Env": {"items": {"Alice": {"name": "Alice", "done": True}}}},
         termination_reason="assistant_final", judge=Judge(decision=True, request_satisfied=True),
     )
-    task = Task(query=packet["task"]["request"], spec=_design(), reference=reference, construction={
+    task = Task(query=packet["task"]["request"], spec=_design(), reference=reference, covered=["phase"], construction={
         "tool_calls": deepcopy(packet["tool_calls"]), "reference_reply": packet["task"]["reference_reply"],
         "contract_repair": {"parent": 0},
     })
@@ -3010,9 +3016,12 @@ def test_binding_only_proposal_checks_choices_without_reexecuting_its_reference(
     monkeypatch.setattr(execute_stage, "execute_calls", execute)
     choices = Mock(return_value=[])
     monkeypatch.setattr(bindings, "undisposed_choices", choices)
-    gen = SimpleNamespace(propose_agent=SimpleNamespace(name="Propose"), config=SimpleNamespace(max_plan_calls=3))
+    gen = SimpleNamespace(propose_agent=SimpleNamespace(name="Propose"), config=SimpleNamespace(max_plan_calls=3),
+                          tool_manager=SimpleNamespace(_servers={"Env": {"tool_names": ["Env_mark"]}}))
 
     result = asyncio.run(propose_stage.propose(gen, context, task, sub_id="binding"))
+    assert task.construction["goal_dependency_use"] == {"declared": ["Env"], "used": ["Env"], "missing": []}
+    assert propose_stage.run_public_tool_loop.await_args.kwargs["allow_tools"] is False
     assert task.reference is reference and asdict(reference) == frozen
     choices.assert_called_once_with(result["evidence"], opening, reference.final_state, reference.trajectory)
     execute.assert_not_called()
@@ -3024,7 +3033,7 @@ async def test_declared_goal_dependency_uses_executed_reference_in_existing_repa
                   goal_dependencies={"Env": "Record evidence", "Policy": "Authoritative handling rule"})
     context = QueryGenContext(config=None, id="goal-repair", scenarios=[Scenario(
         start_time="2026-01-01T00:00:00", state={"Env": {}}, phases=[phase],
-    )], assistant_tools=[{"function": {"name": "Env_mark"}}])
+    )], assistant_tools=[{"function": {"name": "Env_mark"}}, {"function": {"name": "policy_read"}}])
     context.start_turn()
     packet = _bound_proposal()
     gen = SimpleNamespace(propose_agent=SimpleNamespace(name="Propose"),
@@ -3037,14 +3046,13 @@ async def test_declared_goal_dependency_uses_executed_reference_in_existing_repa
     async def loop(gen, context, agent, prompt, *, sub_id, **kwargs):
         gen.context_manager.remember_prompt_contract(context.id, sub_id, prompt)
         prompts.append(gen.context_manager.get_prompt(context.id, sub_id))
-        reply = json.dumps(packet)
+        calls = [{"name": "Env_mark"}]
         if len(prompts) > 1:
-            assert kwargs["allow_tools"] is False
-            digest = sha256_json(packet)
-            assert "<proposal_patch>" in prompts[-1] and "base_sha256" not in prompts[-1]
-            reply = f"<proposal_patch>{json.dumps({'base_sha256': digest, 'set_evidence': packet['evidence']})}</proposal_patch>"
-        return [{"role": "assistant", "tools": [{"name": "Env_mark"}, {"name": "policy_read"}]},
-                {"role": "assistant", "content": reply}], {}, "assistant_final", {}
+            assert kwargs.get("allow_tools", True) and "reset to the opening" in kwargs["reset_note"]
+            assert "full <proposal>" in prompts[-1]
+            calls = [{"name": "policy_read"}]
+        return [{"role": "assistant", "tools": calls},
+                {"role": "assistant", "content": json.dumps(packet)}], {}, "assistant_final", {}
 
     def reference(*names):
         trajectory = []
@@ -3073,6 +3081,42 @@ async def test_declared_goal_dependency_uses_executed_reference_in_existing_repa
         await propose_stage.propose(gen, context, task, sub_id="bounded")
     assert len(prompts) == 4
     assert task.construction["_binding_retries_used"] == 3
+
+
+@pytest.mark.asyncio
+async def test_failed_binding_draft_only_reaches_next_same_design_repair(monkeypatch):
+    packet = _bound_proposal()
+    context = QueryGenContext(config=None, id="draft", scenarios=[Scenario(
+        start_time="2026-01-01T00:00:00", state={"Env": {}}, phases=[Phase(id="phase")],
+    )], assistant_tools=[{"function": {"name": "Env_mark"}}])
+    gen = SimpleNamespace(
+        config=SimpleNamespace(max_designs=1, max_repairs=1, max_plan_calls=3),
+        logger=SimpleNamespace(logger=logging.getLogger("query-gen-test")),
+        propose_agent=SimpleNamespace(name="Propose"), context_manager=GenContextManager(),
+    )
+    gen._reject = lambda *args: QueryGen._reject(gen, *args)
+    prompts = []
+
+    async def loop(gen, context, agent, prompt, *, sub_id, allow_tools=True, **kwargs):
+        gen.context_manager.remember_prompt_contract(context.id, sub_id, prompt)
+        if allow_tools:
+            prompts.append(prompt)
+        trajectory = [{"role": "assistant", "tools": [{"name": "Env_mark"}]}] if allow_tools else []
+        trajectory.append({"role": "assistant", "content": json.dumps(packet)})
+        return trajectory, {}, "assistant_final", {}
+
+    choices = Mock(side_effect=ModelOutputValidationError("missing field Env.items.name"))
+    monkeypatch.setattr(propose_stage, "run_public_tool_loop", loop)
+    monkeypatch.setattr(propose_stage, "_require_disposed_choices", choices)
+    assert await QueryGen.construct_task(gen, context, spec=_design()) is None
+    assert len(prompts) == 2 and choices.call_count == 8
+    assert "# Failed proposal" not in prompts[0]
+    assert "missing field Env.items.name" in prompts[1]
+    assert json.loads(prompts[1].split("# Failed proposal\n")[1].splitlines()[0]) == packet
+    for candidate in context.current_turn.tasks:
+        assert not candidate.query and candidate.reference is None and not candidate.solvable
+        assert "# Failed proposal" not in candidate.validity_evidence
+        assert not {"tool_calls", "evidence"}.intersection(candidate.construction)
 
 
 @pytest.mark.asyncio

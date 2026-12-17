@@ -1492,6 +1492,7 @@ async def judge_candidate(
             "judge": "review", "owner": item["owner"],
             "check_id": item["check_id"],
             "evidence": item["problem"], "suggestion": item["suggestion"],
+            **{key: item[key] for key in ("category", "quote") if key in item},
         } for item in review_result["feedback"])
     if isinstance(backward_error, Exception):
         findings.append({

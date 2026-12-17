@@ -37,8 +37,10 @@ The host requires every Design check to appear in Propose evidence and Backward 
 
 Propose validates opening source/preservation paths before executing and replaying the reference
 for field disposition, retaining a successful attempt for construction. Path failures report all
-bad stored keys within Propose's bounded tool-free binding repair. Full construction retries start
-from the same opening world; failed plans retain execution diagnostics. Review does not demand
+bad stored keys within Propose's bounded tool-free binding repair. Missing goal dependencies can
+reopen discovery within the same retry budget, except on a frozen contract repair. A new attempt
+on the same Design receives the rejected draft when available and revalidates it from the opening
+world. The draft never becomes an accepted reference on its own. Review does not demand
 extra preservation assertions for unrelated records already protected by the host's closed-world
 policy. Requested outcomes and protections inside selected scopes still need complete bindings.
 Field-disposition checks cannot establish semantic entailment. Review must identify actual fields
@@ -55,7 +57,7 @@ the host does not infer it from error text or weaken inherited bindings.
 
 
 Design and Grade retry invalid output through `@retry`, retaining their session. Propose owns one
-linear packet history with bounded tool-free binding repairs; it has no nested outer retry or packet
+linear packet history with bounded repairs; it has no nested outer retry or packet
 hash protocol. SDK turn exhaustion after a prompt was sent becomes a candidate output failure,
 not an unexplained lifecycle crash. A Contrast case whose labels miss its target is repaired once.
 Judges and auditors restart in a fresh session with the error and full task.

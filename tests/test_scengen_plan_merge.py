@@ -94,7 +94,8 @@ def test_combined_plan_prompt_adds_advice_without_replacing_contracts(
     assert (PLAN_HARD_MODE_ADDENDUM in prompt) is (tier == "hard")
     if tier == "hard":
         assert "at least eight candidates split among three distinct handling branches" in text
-        assert "at least five substantive writes" in text
+        assert "Avoid padding the workflow with writes" in text
+        assert "at least five substantive writes" not in text
     for out_of_scope in (
         "quality_target", "target_pool", "hard_teacher",
         "routine_execution", "Zero residual choices is valid", "Final replies and clarification",

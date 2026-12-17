@@ -63,7 +63,7 @@ def test_qualification_considers_all_references_and_audit_trials():
 
 def test_hard_prompt_contracts():
     for prompt, fragments in [
-        (PLAN_HARD_MODE_ADDENDUM, ("two environments", "five substantive writes", "single list-tool filter")),
+        (PLAN_HARD_MODE_ADDENDUM, ("two environments", "efficient batching", "single list-tool filter")),
         (SEED_HARD_MODE_ADDENDUM, ("filter-resistant look-alikes", "mixed", "cumulative totals",
                                    "8-14", "3-6", "compact JSON", "complete <seed>")),
         (DESIGN_HARD_MODE_ADDENDUM, ("cross-system write handoff", "two distinct write tools", "list filter")),

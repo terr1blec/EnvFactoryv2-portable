@@ -57,7 +57,7 @@ def get_review_agent_instructions(context, agent) -> str:
 # Query
 {ctx.query}
 
-# Previous Review Findings (this candidate repairs them)
+# Previous Review Findings (quotes refer to the prior request; verify against the current one)
 {json.dumps(getattr(ctx, "previous", None), ensure_ascii=False) if getattr(ctx, "previous", None) else "None: first review of this Design."}
 
 # Committed Conversation
@@ -205,7 +205,10 @@ def previous_findings(context, task: Task) -> list:
     for item in reversed([candidate for candidate in earlier if candidate is not task]):
         review_result = (item.construction.get("judges") or {}).get("review") or {}
         if item.spec == task.spec and review_result.get("feedback"):
-            return [finding["problem"] for finding in review_result["feedback"]]
+            return [
+                {key: finding[key] for key in ("check_id", "owner", "category", "quote", "problem") if key in finding}
+                for finding in review_result["feedback"]
+            ]
         if item.spec != task.spec:
             break
     return []

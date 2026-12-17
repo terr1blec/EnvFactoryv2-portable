@@ -72,6 +72,43 @@ def _query_evolve_override(args, difficulty_tier: str) -> dict:
     return {"max_task_evolve": 0} if difficulty_tier == "hard" else {}
 
 
+def _task_configs(args, folder, registry, tier):
+    """Use the same construction and qualification settings for fresh and resumed tasks."""
+    config_path = _config_path(args)
+    auto_diff = bool(getattr(args, "p1_auto_diff_binding", False))
+    overrides = _query_evolve_override(args, tier)
+    if auto_diff or getattr(args, "p1_propose_compaction", False):
+        overrides["enable_propose_compaction"] = True
+    query = Gen.load_config(QueryGenConfig, config_path,
+        environment_config_path=registry, difficulty_tier=tier, **overrides,
+        save_folder=folder.parent, log_folder=folder / "logs" / "QueryGen",
+        enable_auto_diff_binding=auto_diff,
+        enable_tiered_routing=bool(getattr(args, "p1_tiered_routing", False)),
+        blind_collision_samples=int(getattr(args, "p1_blind_collision_samples", 0) or 0),
+        contrastive_family_max_variants=int(getattr(args, "p1_contrastive_family_variants", 3) or 3),
+        contrastive_family_concurrency=int(getattr(args, "p1_contrastive_family_concurrency", 2) or 2),
+        contrastive_family_enabled=bool(getattr(args, "p1_contrastive_family", False)))
+    grade_overrides = {"log_folder": folder / "logs" / "GradeGen"}
+    if getattr(args, "p1_audit_mode", None) is not None:
+        grade_overrides["audit_mode"] = args.p1_audit_mode
+    return query, Gen.load_config(GradeGenConfig, config_path, **grade_overrides)
+
+
+def _resume_tier(path: Path, default: str) -> str:
+    """Read the source run before recording a resume, including when branching from a phase."""
+    if path.is_file() and path.name not in {"lifecycle.json", "task.json"}:
+        return default
+    folder = path.parent if path.is_file() else path
+    if not (folder / "lifecycle.json").is_file():
+        folder = folder.parent
+    if (folder / "lifecycle.json").is_file():
+        configs = read_run_metadata(folder).get("configs", {})
+        for name in ("QueryGenConfig", "ScenGenConfig"):
+            if tier := configs.get(name, {}).get("difficulty_tier"):
+                return tier
+    return default
+
+
 def _probability(value):
     probability = float(value)
     if not 0 <= probability <= 1:
@@ -229,8 +266,8 @@ def parser():
                         help="Max concurrent sibling variants inside gen_contrastive_family().")
     result.add_argument("--p1-tiered-routing", action="store_true", default=False,
                         help="Route lightweight validator agents (BackwardJudge, ForwardJudge) to non-thinking mode.")
-    result.add_argument("--p1-audit-mode", choices=("always", "risk_based", "off"), default=None,
-                        help="AuditAgent policy: always, risk_based, or off; defaults to grade_gen.audit_mode in gen.yaml.")
+    result.add_argument("--p1-audit-mode", choices=("always",), default=None,
+                        help="QueryGen requires an independent Audit for every qualified grader.")
     return result
 
 
@@ -362,23 +399,9 @@ async def _generate(index: int, evo_config: EnvGenConfig, args, create_ecosystem
                 scen_config = replace(scen_config, goal_schedule=schedules[index])
             if schedules := getattr(args, "_writing_schedules", None):
                 scen_config = replace(scen_config, writing_seed=schedules[index]["seed"], writing_schedule=schedules[index])
-            query_config = Gen.load_config(QueryGenConfig, config_path,
-                environment_config_path=evo_config.environment_config_path,
-                difficulty_tier=scen_config.difficulty_tier,
-                **_query_evolve_override(args, scen_config.difficulty_tier),
-                save_folder=folder.parent, log_folder=folder / "logs" / "QueryGen",
-                enable_auto_diff_binding=bool(getattr(args, "p1_auto_diff_binding", False)),
-                **({"enable_propose_compaction": True} if (getattr(args, "p1_propose_compaction", False)
-                    or getattr(args, "p1_auto_diff_binding", False)) else {}),
-                enable_tiered_routing=bool(getattr(args, "p1_tiered_routing", False)),
-                blind_collision_samples=int(getattr(args, "p1_blind_collision_samples", 0) or 0),
-                contrastive_family_max_variants=int(getattr(args, "p1_contrastive_family_variants", 3) or 3),
-                contrastive_family_concurrency=int(getattr(args, "p1_contrastive_family_concurrency", 2) or 2),
-                contrastive_family_enabled=bool(getattr(args, "p1_contrastive_family", False)))
-            grade_overrides = {"log_folder": folder / "logs" / "GradeGen"}
-            if getattr(args, "p1_audit_mode", None) is not None:
-                grade_overrides["audit_mode"] = str(args.p1_audit_mode)
-            grade_config = Gen.load_config(GradeGenConfig, config_path, **grade_overrides)
+            query_config, grade_config = _task_configs(
+                args, folder, evo_config.environment_config_path, scen_config.difficulty_tier,
+            )
             _describe_configs(record, scen_config, query_config, grade_config, evo_config)
             record["seed"] = scen_config.seed
             timed_out = False
@@ -425,7 +448,7 @@ async def _generate(index: int, evo_config: EnvGenConfig, args, create_ecosystem
                 timed_out = True
                 logger.warning("Batch %d hit --batch-timeout; keeping its committed phases", index)
             summary = getattr(gen, "last_batch_summary", None) or {}
-            for key in ("lifecycles_completed", "valid_tasks", "qualified_graders"):
+            for key in ("lifecycles_completed", "valid_tasks", "qualified_graders", "exportable_tasks"):
                 record[key] = summary.get(key, 0)
             if "contrastive_family" in summary:
                 record["contrastive_family"] = summary["contrastive_family"]
@@ -469,7 +492,7 @@ async def _generate(index: int, evo_config: EnvGenConfig, args, create_ecosystem
             logger.exception("Batch %d generation failed", index)
         finally:
             summary = getattr(gen, "last_batch_summary", None) or {}
-            for key in ("lifecycles_completed", "valid_tasks", "qualified_graders"):
+            for key in ("lifecycles_completed", "valid_tasks", "qualified_graders", "exportable_tasks"):
                 if key not in record and key in summary:
                     record[key] = summary[key]
             if "contrastive_family" not in record and "contrastive_family" in summary:
@@ -795,6 +818,7 @@ async def run_querygen(args) -> None:
             # Whole tasks retain their folder; phase selection and raw samples branch.
             path = Path(ckpt_path).resolve()
             whole_folder = path if path.is_dir() else path.parent
+            difficulty_tier = getattr(args, "difficulty_tier", None) or _resume_tier(path, base_scen.difficulty_tier)
             family_enabled = bool(getattr(args, "p1_contrastive_family", False))
             resume_in_place = (not family_enabled and (whole_folder / "lifecycle.json").is_file()
                                and (path.is_dir() or path.name == "lifecycle.json"))
@@ -804,22 +828,9 @@ async def run_querygen(args) -> None:
                           batch_id=folder.name) as record:
                 try:
                     checkpoint = load_query_sample(path)
-                    difficulty_tier = getattr(args, "difficulty_tier", None) or base_scen.difficulty_tier
-                    query_config = Gen.load_config(QueryGenConfig, config_path,
-                        environment_config_path=checkpoint["environment_config_path"],
-                        difficulty_tier=difficulty_tier, **_query_evolve_override(args, difficulty_tier),
-                        save_folder=folder.parent, log_folder=folder / "logs" / "QueryGen",
-                        enable_auto_diff_binding=bool(getattr(args, "p1_auto_diff_binding", False)),
-                        **({"enable_propose_compaction": True} if (getattr(args, "p1_propose_compaction", False)
-                            or getattr(args, "p1_auto_diff_binding", False)) else {}),
-                        enable_tiered_routing=bool(getattr(args, "p1_tiered_routing", False)),
-                        blind_collision_samples=int(getattr(args, "p1_blind_collision_samples", 0) or 0),
-                        contrastive_family_max_variants=int(getattr(args, "p1_contrastive_family_variants", 3) or 3),
-                        contrastive_family_enabled=bool(getattr(args, "p1_contrastive_family", False)))
-                    grade_overrides = {"log_folder": folder / "logs" / "GradeGen"}
-                    if getattr(args, "p1_audit_mode", None) is not None:
-                        grade_overrides["audit_mode"] = str(args.p1_audit_mode)
-                    grade_config = Gen.load_config(GradeGenConfig, config_path, **grade_overrides)
+                    query_config, grade_config = _task_configs(
+                        args, folder, checkpoint["environment_config_path"], difficulty_tier,
+                    )
                     needs_seed = not family_enabled and any(
                         set(phase["envs"]) - set(scenario["state"])
                         for scenario in checkpoint.get("scenarios", [])

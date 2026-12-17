@@ -14,10 +14,9 @@ with explicit numeric or date boundaries; and a cross-system exclusion. Some can
 that look eligible in one system must be rerouted or left untouched because another system
 documents a hold, expiry, settlement or dependency. Touching an excluded record breaks a
 prohibition. Choose branches that make sense together in this workflow, not unrelated puzzles.
-When two or more active environments expose writable public tools, couple the workflow so it
-requires state mutations in at least two environments, joined by business keys. If only one
-environment is writable, build a sequential chain of at least five substantive writes across
-at least two distinct write tools, not repetitive deletes. Plant a cross-record decision no
+Link evidence across two environments by business keys when the workflow supports it. Require
+a downstream write only when the user needs its effect. Keep the difficult decision meaningful
+even with efficient batching. Avoid padding the workflow with writes. Plant a cross-record decision no
 single list-tool filter can isolate: for example, reconcile effective rates across dates or
 split or hold work when a cumulative total crosses a policy cap.
 """
@@ -391,8 +390,10 @@ Keep requirements as supported work opportunities, not an exact task, answer, or
 The registry is finite:
 - audit_correct: inspect discrepancies against authoritative evidence and correct supported errors.
   Positive: compare invoice lines with receipts and correct mismatches. Negative: create an unrelated invoice.
-- retrieve_explain: retrieve and synthesize evidence to explain a finding; writes are not required.
-  Positive: explain a shipment delay using dispatch and incident records. Negative: merely copy one visible field.
+- retrieve_explain: reconcile public sources to establish a finding. For a read-only goal,
+  writes are not required. Request derived identifiers, counts with units or currency amounts
+  the user needs. For action workflows, support recording the finding in structured fields.
+  Negative: merely copy one visible field or invent an unrelated write.
 - conditional_decision: choose different handling based on public rules and concrete facts.
   Positive: determine which claims qualify using policy thresholds and shipment evidence.
   Negative: apply the same action to every record without evaluating a condition.

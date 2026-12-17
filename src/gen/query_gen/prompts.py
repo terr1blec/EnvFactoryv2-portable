@@ -78,6 +78,9 @@ full Review scrutiny on every newly added or widened check.
   generated IDs dynamically, not against reference literals.
 - Distinguish initiation/emission from completion/recipient receipt and respect delegated
   authority. Bind the actual requested effect, not a promise in the reference reply.
+  Compare the intended target with the affected record returned by each write. If a job names
+  one target but changes another, success and matching job labels cannot prove completion.
+  Flag any binding that would accept the wrong effect or leave an excluded target unprotected.
 - Reject bindings that omit a requested stored reason/note, or allow extra recipients when
   dispatch is restricted: require rows_equal over the complete recipient set.
 
@@ -372,9 +375,9 @@ earns meaningful partial credit: for example qualified actions, exception handli
 handoff, and a prohibition protecting excluded look-alikes. Choose real outcomes, not redundant
 checks. Every rule, threshold and exclusion must be discoverable in public tool outputs or records;
 private planning notes are not solver evidence.
-When two active environments expose writable public tools supporting the workflow, prefer
-a coupled cross-system write handoff linked by business keys. Otherwise prefer a sequential
-chain across at least two distinct write tools over single-tool bulk deletes or updates.
+Budget discovery, prerequisite reads and verification before choosing the affected set. Prefer
+a coupled cross-system write handoff or two distinct write tools only when the work needs them.
+Keep the reasoning hard through selection and reconciliation, not repeated per-record writes.
 Require at least one state check whose target values cannot be isolated by a list filter:
 derive them from cross-record totals, date-effective rules, supersession or threshold branches.
 """
@@ -917,6 +920,9 @@ and verification. If the Design cannot fit, show which required operations excee
 PROPOSE_HARD_MODE_ADDENDUM = """
 
 # Hard request wording
+Before submitting, trace each requested clause to a check and each chosen field to its stored
+collection. Use the stored field name in fields and every expected row where possible. Check
+recipient and child rows as well as the source. Omit optional write arguments the job does not need.
 Identify entities by realistic business attributes (client, project, facility, date window)
 instead of handing over raw internal keys or lists of exact record IDs when public tools
 can discover them. State the business goal without telegraphing the resolution of a conflict.
@@ -938,6 +944,8 @@ exported/active record rather than pinning values on the historical consumed ini
 PROPOSE_PATCH_HINT = """
 For a local retry, send one complete JSON object in <proposal_patch>...</proposal_patch>.
 Use set_evidence to replace whole entries for affected checks only. Preserve their valid assertions.
+The keys under set_evidence are Design check IDs, not assertion IDs or field paths. Include the
+complete evidence entry for each changed check, including its binding and public basis.
 If calls or wording must change, send a complete <proposal>.
 """
 

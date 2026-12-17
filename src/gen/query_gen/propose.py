@@ -25,6 +25,14 @@ if TYPE_CHECKING:
     from .run import QueryGenContext
 
 
+class ProposalValidationError(ModelOutputValidationError):
+    """Carry a parsed draft to the next same-Design repair without publishing it as a task."""
+
+    def __init__(self, error: ModelOutputValidationError, draft: dict):
+        super().__init__(str(error))
+        self.draft = draft
+
+
 def build_evidence_scaffold(spec) -> dict:
     """Required check slots only: the host never supplies business answers."""
     return {check.id: {} for check in spec.checks}
@@ -167,9 +175,11 @@ async def propose(
             else:
                 prompt += "\nRead-only host-computed state diff:\n" + summary
     max_binding_repairs = 3
+    retry_with_tools = False
     for repair_attempt in range(max_binding_repairs + 1):
         loop_kwargs = {}
-        if repair_attempt or contract_repair:
+        binding_only = contract_repair or (repair_attempt > 0 and not retry_with_tools)
+        if binding_only:
             loop_kwargs["allow_tools"] = False
         if compact_enabled:
             loop_kwargs["compact_session"] = True
@@ -181,7 +191,7 @@ async def propose(
                 reset_note=(
                     "Format/binding fix only: do not re-explore tools; reply directly with the corrected "
                     "packet (full proposal or permitted patch; preserve valid task and tool_calls)."
-                    if repair_attempt or contract_repair else reset_note
+                    if binding_only else reset_note
                 ),
                 **loop_kwargs,
             )
@@ -212,6 +222,8 @@ async def propose(
             raise ModelOutputValidationError(f"Propose did not finish a valid final reply ({reason}).")
         final_text = trajectory[-1].get("content", "")
         tool_names = {tool["function"]["name"] for tool in context.assistant_tools}
+        proposal = None
+        retry_with_tools = False
         try:
             payload = _proposal_payload(final_text, base_payload, freeze_plan=contract_repair)
             raw_request = None
@@ -253,9 +265,12 @@ async def propose(
                     reference = _require_disposed_choices(gen, context, proposal, sub_id, task, reference=task.reference)
                 else:
                     reference = _require_disposed_choices(gen, context, proposal, sub_id, task)
-                phases = context.current_scenario.pending_phases[:1]
+                scenario = context.current_scenario
+                phases = [phase for phase in scenario.phases if phase.id in task.covered] or scenario.pending_phases[:1]
                 if reference is not None and any(phase.goal_dependencies for phase in phases):
                     from .goal_dependencies import require_goal_dependencies
+                    # Missing systems may require fresh discovery and a different reference plan.
+                    retry_with_tools = not contract_repair
                     task.construction["goal_dependency_use"] = require_goal_dependencies(
                         gen.tool_manager, phases, reference,
                     )
@@ -266,8 +281,12 @@ async def propose(
                     and cm is not None and cm.get_prompt_contract(context.id, sub_id)):
                 task.construction["_binding_retries_used"] = repair_attempt + 1
                 hint = PROPOSE_PATCH_HINT if base_payload is not None else ""
+                if retry_with_tools:
+                    hint = "\nInspect the missing evidence as needed and send a full <proposal> with the corrected plan."
                 cm.set_prompt(context.id, sub_id, str(exc) + hint)
                 continue
+            if proposal is not None and not contract_repair:
+                raise ProposalValidationError(exc, proposal) from exc
             raise
         if reference is not None:
             task.reference = reference
@@ -872,11 +891,11 @@ def start_plan(parent: Task, operator: dict) -> str:
     ))
 
 
-def proposal_feedback(task: Task, failure: str) -> str:
+def proposal_feedback(task: Task, failure: str, *, draft: dict | None = None) -> str:
     """Give Propose its failed task/call/evidence packet for repair."""
-    if not task.query or task.spec is None:
+    if task.spec is None or (not task.query and draft is None):
         return failure
-    proposal = {
+    proposal = draft if draft is not None else {
         "task": {
             "request": task.query,
             "reference_reply": task.construction.get("reference_reply"),
@@ -884,8 +903,11 @@ def proposal_feedback(task: Task, failure: str) -> str:
         "tool_calls": task.construction.get("tool_calls", []),
         "evidence": task.construction.get("evidence", {}),
     }
-    return (
-        f"{failure}\n"
-        "# Failed proposal\n"
-        f"{json.dumps(proposal, ensure_ascii=False, separators=(',', ':'))}"
-    )
+    text = json.dumps(proposal, ensure_ascii=False, separators=(",", ":"))
+    if draft is not None and len(text) > 65536:
+        # Never send truncated evidence or spend the whole new session on a rejected draft.
+        text = json.dumps({"task": draft["task"], "tool_calls": draft["tool_calls"]}, ensure_ascii=False)
+        if len(text) > 65536:
+            return failure
+        return f"{failure}\n# Failed proposal (evidence omitted for size; rebuild all bindings)\n{text}"
+    return f"{failure}\n# Failed proposal\n{text}"
