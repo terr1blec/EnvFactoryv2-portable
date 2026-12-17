@@ -1,0 +1,962 @@
+{
+  "name": "MechanicsTrialVerifier",
+  "description": "Held-out verification station for MechanicsLab Bench 1: a verification engineer rolls a fitted mass-spring-damper model over a published held-out load profile and publishes an immutable pass/fail verdict with position-error metrics.",
+  "domain": "general",
+  "entities": [
+    {
+      "name": "CaseFile",
+      "role": "The verifier's register for Bench 1 / Module 4; it fixes the case identity, alignment constants, tolerance and status, and links evidence runs to published verdicts.",
+      "visibility": "direct",
+      "lifecycle": "Created at startup from shared facts; read by get_case_file; submit_verification resolves bench_label and module_label to it, appends verdict labels on published verdicts, and sets status to passed on the first pass verdict. Validation refusals are stateless and leave it unchanged. It never stores hidden k or c. All case, evidence and verdict state is held in self.config.",
+      "fields": [
+        {
+          "name": "case_label",
+          "type": "string",
+          "description": "Local case identifier CASE-M4-0001."
+        },
+        {
+          "name": "bench_label",
+          "type": "string",
+          "description": "Bench identifier BENCH-1."
+        },
+        {
+          "name": "facility",
+          "type": "string",
+          "description": "MechanicsLab bench facility, Boulder, Colorado, USA."
+        },
+        {
+          "name": "timezone",
+          "type": "string",
+          "description": "America/Denver, UTC-6 in July."
+        },
+        {
+          "name": "campaign_start",
+          "type": "string",
+          "description": "Campaign opening time 2026-07-20T08:00:00-06:00."
+        },
+        {
+          "name": "campaign_end",
+          "type": "string",
+          "description": "Campaign closing time 2026-07-24T17:00:00-06:00."
+        },
+        {
+          "name": "module_label",
+          "type": "string",
+          "description": "Module identifier Module 4."
+        },
+        {
+          "name": "client",
+          "type": "string",
+          "description": "Client Vantage Suspension."
+        },
+        {
+          "name": "axis_convention",
+          "type": "string",
+          "description": "Horizontal bench; positive force and positive displacement on the same axis."
+        },
+        {
+          "name": "dt_s",
+          "type": "number",
+          "description": "Fixed timestep 0.001 s."
+        },
+        {
+          "name": "known_mass_kg",
+          "type": "number",
+          "description": "Known moving mass 2.0 kg."
+        },
+        {
+          "name": "rest_initial_x_m",
+          "type": "number",
+          "description": "Rest initial displacement 0.0 m."
+        },
+        {
+          "name": "rest_initial_v_m_per_s",
+          "type": "number",
+          "description": "Rest initial velocity 0.0 m/s."
+        },
+        {
+          "name": "tolerance_max_abs_m",
+          "type": "number",
+          "description": "Maximum absolute position error allowed for pass, 0.001 m."
+        },
+        {
+          "name": "tolerance_rms_m",
+          "type": "number",
+          "description": "RMS position error allowed for pass, 0.0005 m."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "open until the first pass verdict; then passed. Fail verdicts leave it open for a corrected candidate."
+        },
+        {
+          "name": "latest_verdict_label",
+          "type": "string",
+          "description": "Label of the most recently published verdict, or null."
+        },
+        {
+          "name": "verdict_labels",
+          "type": "array",
+          "description": "All published verdict labels in publication order."
+        }
+      ]
+    },
+    {
+      "name": "EvidenceRun",
+      "role": "Immutable local copy of each bench-published run; the held-out run supplies the public force profile and private measured positions used only for comparison, while the excitation run is metadata-only provenance.",
+      "visibility": "direct",
+      "lifecycle": "Materialized at startup and never edited by public tools. get_heldout_evidence reads metadata and force pages; roll_candidate and submit_verification consume the held-out force array; submit_verification alone consumes measured_x_m for metrics. Hidden coefficients exist only to materialize measured_x_m and are never returned or used in verdict logic.",
+      "fields": [
+        {
+          "name": "run_label",
+          "type": "string",
+          "description": "Registered run label RUN-M4-EXC-01 or RUN-M4-HELD-01."
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "Closed set: excitation | held_out."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Closed set: published | voided."
+        },
+        {
+          "name": "bench_label",
+          "type": "string",
+          "description": "Bench identifier BENCH-1."
+        },
+        {
+          "name": "module_label",
+          "type": "string",
+          "description": "Module identifier Module 4."
+        },
+        {
+          "name": "client",
+          "type": "string",
+          "description": "Client Vantage Suspension."
+        },
+        {
+          "name": "dt_s",
+          "type": "number",
+          "description": "Fixed timestep 0.001 s."
+        },
+        {
+          "name": "known_mass_kg",
+          "type": "number",
+          "description": "Known moving mass 2.0 kg."
+        },
+        {
+          "name": "sample_count",
+          "type": "integer",
+          "description": "Recorded sample count: 3000 for the excitation metadata, 2500 for the held-out run."
+        },
+        {
+          "name": "initial_x_m",
+          "type": "number",
+          "description": "Initial displacement 0.0 m."
+        },
+        {
+          "name": "initial_v_m_per_s",
+          "type": "number",
+          "description": "Initial velocity 0.0 m/s."
+        },
+        {
+          "name": "profile_description",
+          "type": "string",
+          "description": "Excitation: mixed step-and-sweep. Held-out: deterministic raised-cosine double pulse with free ring-down."
+        },
+        {
+          "name": "published_at",
+          "type": "string",
+          "description": "Publication timestamp 2026-07-20T14:00:00+00:00."
+        },
+        {
+          "name": "digest",
+          "type": "string",
+          "description": "Deterministic digest over load profile, initial conditions and dt."
+        },
+        {
+          "name": "force_n",
+          "type": "array",
+          "description": "Held-out only: applied force per sample in N, public through bounded pages; null or empty for the excitation metadata-only run."
+        },
+        {
+          "name": "measured_x_m",
+          "type": "array",
+          "description": "Held-out only: measured pre-step displacement per sample in m, private to submit_verification comparison and never returned by any public tool."
+        },
+        {
+          "name": "hidden_k_n_per_m",
+          "type": "number",
+          "description": "Private simulator stiffness used only to materialize measured_x_m at startup; never returned or used in verdict logic."
+        },
+        {
+          "name": "hidden_c_n_s_per_m",
+          "type": "number",
+          "description": "Private simulator damping used only to materialize measured_x_m at startup; never returned or used in verdict logic."
+        }
+      ]
+    },
+    {
+      "name": "CandidateModel",
+      "role": "The identification engineer's submitted coefficients and fit diagnostics, validated by submit_verification and recorded verbatim in the verdict.",
+      "visibility": "indirect",
+      "lifecycle": "Supplied to submit_verification; if all checks pass it is embedded in a VerificationVerdict and read through get_verdict. Rejected fits do not become CandidateModel records.",
+      "fields": [
+        {
+          "name": "k_hat_n_per_m",
+          "type": "number",
+          "description": "Estimated stiffness in N/m."
+        },
+        {
+          "name": "c_hat_n_s_per_m",
+          "type": "number",
+          "description": "Estimated damping in N·s/m."
+        },
+        {
+          "name": "fit_dt_s",
+          "type": "number",
+          "description": "Timestep used by the fit in seconds."
+        },
+        {
+          "name": "fit_known_mass_kg",
+          "type": "number",
+          "description": "Known moving mass used by the fit in kg."
+        },
+        {
+          "name": "excitation_run_label",
+          "type": "string",
+          "description": "Provenance excitation run label."
+        },
+        {
+          "name": "fit_status",
+          "type": "string",
+          "description": "identified for an accepted candidate."
+        },
+        {
+          "name": "fit_residual_rms_n",
+          "type": "number",
+          "description": "Fit residual RMS in N."
+        },
+        {
+          "name": "fit_sample_count",
+          "type": "integer",
+          "description": "Number of samples used by the fit."
+        },
+        {
+          "name": "fit_condition_number",
+          "type": "number",
+          "description": "Design-matrix condition diagnostic."
+        }
+      ]
+    },
+    {
+      "name": "VerificationVerdict",
+      "role": "Immutable published result of a candidate rollout and comparison; the commissioning engineer reads it to decide release or escalation.",
+      "visibility": "direct",
+      "lifecycle": "Created by submit_verification only after all validation checks pass; appended to the case and read by get_verdict. Never edited, voided or deleted. A fail leaves the case open for a corrected candidate; a pass sets case status passed.",
+      "fields": [
+        {
+          "name": "verdict_label",
+          "type": "string",
+          "description": "Local verdict identifier such as VER-M4-0001."
+        },
+        {
+          "name": "verdict",
+          "type": "string",
+          "description": "Closed set: pass | fail."
+        },
+        {
+          "name": "verdict_reason",
+          "type": "string",
+          "description": "Closed set: within_tolerance | tolerance_exceeded | candidate_model_unstable."
+        },
+        {
+          "name": "case_label",
+          "type": "string",
+          "description": "Case identifier CASE-M4-0001."
+        },
+        {
+          "name": "bench_label",
+          "type": "string",
+          "description": "Bench identifier BENCH-1."
+        },
+        {
+          "name": "module_label",
+          "type": "string",
+          "description": "Module identifier Module 4."
+        },
+        {
+          "name": "client",
+          "type": "string",
+          "description": "Client Vantage Suspension."
+        },
+        {
+          "name": "heldout_run_label",
+          "type": "string",
+          "description": "Held-out run used for comparison."
+        },
+        {
+          "name": "excitation_run_label",
+          "type": "string",
+          "description": "Provenance excitation run supplied with the candidate."
+        },
+        {
+          "name": "candidate_model",
+          "type": "object",
+          "description": "Embedded CandidateModel with k_hat_n_per_m, c_hat_n_s_per_m, fit_dt_s, fit_known_mass_kg, excitation_run_label, fit_status, fit_residual_rms_n, fit_sample_count and fit_condition_number."
+        },
+        {
+          "name": "compared_window",
+          "type": "object",
+          "description": "first_index, last_index, sample_count, t_first_s and t_last_s for the published held-out sample indices."
+        },
+        {
+          "name": "metrics",
+          "type": "object",
+          "description": "max_abs_error_m, max_abs_error_mm, index_of_max_error, rms_error_m, rms_error_mm and max_abs_predicted_x_m; null for an unstable rollout."
+        },
+        {
+          "name": "tolerance",
+          "type": "object",
+          "description": "max_abs_error_m 0.001, max_abs_error_mm 1.0, rms_error_m 0.0005 and rms_error_mm 0.5."
+        },
+        {
+          "name": "criterion",
+          "type": "string",
+          "description": "max_abs_error_m <= 1.0e-3 AND rms_error_m <= 5.0e-4."
+        },
+        {
+          "name": "checks",
+          "type": "object",
+          "description": "timestep_aligned, mass_aligned, load_profile_sample_count, model_schema_valid and fit_identified booleans."
+        },
+        {
+          "name": "divergence",
+          "type": "object",
+          "description": "Null for a completed comparison; otherwise an object with index and state {x_m, v_m_per_s} at the first non-finite or |x|>1000 m sample."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Publication timestamp from current_time."
+        },
+        {
+          "name": "published",
+          "type": "boolean",
+          "description": "Always true for a stored verdict."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_case_file",
+      "goal": "Discover the Bench 1 / Module 4 case identity, registered run labels, tolerance, current status and prior verdict labels before submitting or reading a verification.",
+      "behavior": "Takes no parameters. Returns the single CaseFile with case_label, bench_label, facility, timezone, campaign_start, campaign_end, module_label, client, axis_convention, dt_s, known_mass_kg, rest_initial_x_m, rest_initial_v_m_per_s, tolerance_max_abs_m, tolerance_rms_m, status, latest_verdict_label and verdict_labels, plus evidence_runs metadata for RUN-M4-EXC-01 and RUN-M4-HELD-01, and as_of computed from current_time. It never returns hidden k/c, measured_x_m, or an excitation trace. Read-only; validation refusals are not stored on the case.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "as_of": "2026-07-20T14:00:00+00:00",
+            "case": {
+              "case_label": "CASE-M4-0001",
+              "bench_label": "BENCH-1",
+              "facility": "MechanicsLab bench facility, Boulder, Colorado, USA",
+              "timezone": "America/Denver",
+              "campaign_start": "2026-07-20T08:00:00-06:00",
+              "campaign_end": "2026-07-24T17:00:00-06:00",
+              "module_label": "Module 4",
+              "client": "Vantage Suspension",
+              "axis_convention": "Horizontal bench; positive force and positive displacement on the same axis.",
+              "dt_s": 0.001,
+              "known_mass_kg": 2.0,
+              "rest_initial_x_m": 0.0,
+              "rest_initial_v_m_per_s": 0.0,
+              "tolerance_max_abs_m": 0.001,
+              "tolerance_rms_m": 0.0005,
+              "status": "open",
+              "latest_verdict_label": null,
+              "verdict_labels": []
+            },
+            "evidence_runs": [
+              {
+                "run_label": "RUN-M4-EXC-01",
+                "kind": "excitation",
+                "status": "published",
+                "bench_label": "BENCH-1",
+                "module_label": "Module 4",
+                "client": "Vantage Suspension",
+                "dt_s": 0.001,
+                "known_mass_kg": 2.0,
+                "sample_count": 3000,
+                "initial_x_m": 0.0,
+                "initial_v_m_per_s": 0.0,
+                "profile_description": "Mixed step-and-sweep at 1 kHz; trace held on the rig, metadata only.",
+                "published_at": "2026-07-20T14:00:00+00:00",
+                "digest": "sha256:exc-m4-01"
+              },
+              {
+                "run_label": "RUN-M4-HELD-01",
+                "kind": "held_out",
+                "status": "published",
+                "bench_label": "BENCH-1",
+                "module_label": "Module 4",
+                "client": "Vantage Suspension",
+                "dt_s": 0.001,
+                "known_mass_kg": 2.0,
+                "sample_count": 2500,
+                "initial_x_m": 0.0,
+                "initial_v_m_per_s": 0.0,
+                "profile_description": "Deterministic raised-cosine double pulse: +1.5 N samples 100-499, -1.2 N samples 700-1049, free ring-down to 2499.",
+                "published_at": "2026-07-20T14:00:00+00:00",
+                "digest": "sha256:held-m4-01"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_heldout_evidence",
+      "goal": "Confirm the registered held-out load profile is genuinely different from the excitation sweep and page its public force rows without exposing measured positions.",
+      "behavior": "Looks up run_label. For a held_out run, returns run metadata, profile_stats (min_force_n, max_force_n, mean_force_n, rms_force_n, peak_abs_force_index, peak_abs_force_n) and a bounded page of force_rows {sample_index, t_s, force_n} starting at from_index with count rows (1..1000). If from_index is at or beyond sample_count, force_rows is empty and has_more is false. For an excitation run, returns metadata with trace_available:false, force_rows:[], profile_stats:null because the verifier holds no excitation trace. Never returns measured_x_m or hidden k/c. Unknown run or invalid pagination returns the shared error envelope.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Registered run label, for example RUN-M4-HELD-01.",
+          "name": "run_label",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Zero-based sample index where the page starts; defaults to 0.",
+          "name": "from_index",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of force rows to return, 1 to 1000; defaults to 200.",
+          "name": "count",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "run": {
+              "run_label": "RUN-M4-HELD-01",
+              "kind": "held_out",
+              "status": "published",
+              "bench_label": "BENCH-1",
+              "module_label": "Module 4",
+              "client": "Vantage Suspension",
+              "dt_s": 0.001,
+              "known_mass_kg": 2.0,
+              "sample_count": 2500,
+              "initial_x_m": 0.0,
+              "initial_v_m_per_s": 0.0,
+              "profile_description": "Deterministic raised-cosine double pulse: +1.5 N samples 100-499, -1.2 N samples 700-1049, free ring-down to 2499.",
+              "published_at": "2026-07-20T14:00:00+00:00",
+              "digest": "sha256:held-m4-01",
+              "trace_available": true,
+              "profile_stats": {
+                "min_force_n": -1.2,
+                "max_force_n": 1.5,
+                "mean_force_n": 0.0002,
+                "rms_force_n": 0.53,
+                "peak_abs_force_index": 300,
+                "peak_abs_force_n": 1.5
+              }
+            },
+            "page": {
+              "from_index": 300,
+              "count": 1,
+              "has_more": true
+            },
+            "force_rows": [
+              {
+                "sample_index": 300,
+                "t_s": 0.3,
+                "force_n": 1.5
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_verdict",
+      "goal": "Read one published verification verdict in full so the commissioning engineer can compare the candidate coefficient report with the held-out pass/fail result.",
+      "behavior": "Requires verdict_label from get_case_file. Returns the full VerificationVerdict with verdict_label, verdict, verdict_reason, case_label, bench_label, module_label, client, heldout_run_label, excitation_run_label, candidate_model (k_hat_n_per_m, c_hat_n_s_per_m, fit_dt_s, fit_known_mass_kg, excitation_run_label, fit_status, fit_residual_rms_n, fit_sample_count, fit_condition_number), compared_window, metrics, tolerance, criterion, checks, divergence, created_at and published. Verdicts are immutable and have no edit or void path. Never returns hidden k/c or held-out measured positions. Unknown verdict_label returns the shared error envelope.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Published verdict label from get_case_file, for example VER-M4-0001.",
+          "name": "verdict_label",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "verdict_label": "VER-M4-0001",
+            "verdict": "pass",
+            "verdict_reason": "within_tolerance",
+            "case_label": "CASE-M4-0001",
+            "bench_label": "BENCH-1",
+            "module_label": "Module 4",
+            "client": "Vantage Suspension",
+            "heldout_run_label": "RUN-M4-HELD-01",
+            "excitation_run_label": "RUN-M4-EXC-01",
+            "candidate_model": {
+              "k_hat_n_per_m": 50.0,
+              "c_hat_n_s_per_m": 4.0,
+              "fit_dt_s": 0.001,
+              "fit_known_mass_kg": 2.0,
+              "excitation_run_label": "RUN-M4-EXC-01",
+              "fit_status": "identified",
+              "fit_residual_rms_n": 0.0,
+              "fit_sample_count": 3000,
+              "fit_condition_number": 12.5
+            },
+            "compared_window": {
+              "first_index": 0,
+              "last_index": 2499,
+              "sample_count": 2500,
+              "t_first_s": 0.0,
+              "t_last_s": 2.499
+            },
+            "metrics": {
+              "max_abs_error_m": 0.0,
+              "max_abs_error_mm": 0.0,
+              "index_of_max_error": 0,
+              "rms_error_m": 0.0,
+              "rms_error_mm": 0.0,
+              "max_abs_predicted_x_m": 0.0412
+            },
+            "tolerance": {
+              "max_abs_error_m": 0.001,
+              "max_abs_error_mm": 1.0,
+              "rms_error_m": 0.0005,
+              "rms_error_mm": 0.5
+            },
+            "criterion": "max_abs_error_m <= 1.0e-3 AND rms_error_m <= 5.0e-4",
+            "checks": {
+              "timestep_aligned": true,
+              "mass_aligned": true,
+              "load_profile_sample_count": true,
+              "model_schema_valid": true,
+              "fit_identified": true
+            },
+            "divergence": null,
+            "created_at": "2026-07-20T14:00:00+00:00",
+            "published": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "roll_candidate",
+      "goal": "Preview a candidate model's predicted kinematics over the held-out force profile without comparing against held-out measured positions.",
+      "behavior": "Pure computation with no persistence. Requires a registered held_out run with status published and at least 2 samples; k_hat_n_per_m finite and >0; c_hat_n_s_per_m finite and >=0. Rolls the full run from the evidence initial conditions using a=(F-c_hat*v-k_hat*x)/m from the pre-step state, then v<-v+a*dt, then x<-x+v*dt at the evidence dt and mass. Returns the requested page of rows {sample_index, t_s, predicted_x_m, predicted_v_m_per_s} plus summary {max_abs_predicted_x_m, final_predicted_x_m, predicted_trace_digest}. If the rollout becomes non-finite or |x|>1000 m, returns stable:false with divergence {index, state:{x_m, v_m_per_s}} and null summary; rows contain only requested indices computed before divergence. It never returns measured positions, performs no comparison, and cannot be used to fit held-out actuals. Unknown run or invalid pagination/coefficients returns the shared error envelope.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Registered held_out run label from get_case_file.",
+          "name": "heldout_run_label",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Candidate stiffness in N/m; finite and > 0.",
+          "name": "k_hat_n_per_m",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Candidate damping in N.s/m; finite and >= 0.",
+          "name": "c_hat_n_s_per_m",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Zero-based sample index where the page starts; defaults to 0.",
+          "name": "from_index",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of predicted rows to return, 1 to 1000; defaults to 200.",
+          "name": "count",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "heldout_run_label": "RUN-M4-HELD-01",
+            "candidate_model": {
+              "k_hat_n_per_m": 50.0,
+              "c_hat_n_s_per_m": 4.0
+            },
+            "dt_s": 0.001,
+            "known_mass_kg": 2.0,
+            "initial_x_m": 0.0,
+            "initial_v_m_per_s": 0.0,
+            "sample_count": 2500,
+            "page": {
+              "from_index": 300,
+              "count": 2,
+              "has_more": true
+            },
+            "rows": [
+              {
+                "sample_index": 300,
+                "t_s": 0.3,
+                "predicted_x_m": 0.01234,
+                "predicted_v_m_per_s": 0.1234
+              },
+              {
+                "sample_index": 301,
+                "t_s": 0.301,
+                "predicted_x_m": 0.01246,
+                "predicted_v_m_per_s": 0.1234
+              }
+            ],
+            "summary": {
+              "max_abs_predicted_x_m": 0.0412,
+              "final_predicted_x_m": 0.0003,
+              "predicted_trace_digest": "sha256:pred-m4-0001"
+            },
+            "stable": true,
+            "divergence": null
+          }
+        },
+        {
+          "label": "unstable_preview",
+          "return": {
+            "heldout_run_label": "RUN-M4-HELD-01",
+            "candidate_model": {
+              "k_hat_n_per_m": 10000000.0,
+              "c_hat_n_s_per_m": 4.0
+            },
+            "dt_s": 0.001,
+            "known_mass_kg": 2.0,
+            "initial_x_m": 0.0,
+            "initial_v_m_per_s": 0.0,
+            "sample_count": 2500,
+            "page": {
+              "from_index": 100,
+              "count": 1,
+              "has_more": true
+            },
+            "rows": [],
+            "summary": null,
+            "stable": false,
+            "divergence": {
+              "index": 102,
+              "state": {
+                "x_m": 1000.2,
+                "v_m_per_s": 1250000.0
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "submit_verification",
+      "goal": "Validate the fit handoff, roll the candidate over the published held-out run, compare every sample against the private measured trace, and publish an immutable pass/fail verdict.",
+      "behavior": "Resolves bench_label='BENCH-1' and module_label='Module 4' to CASE-M4-0001; if not, returns the shared error envelope and writes nothing. For a resolved case, validates in order: heldout_run_label is registered, kind held_out, status published, sample_count >=2 and finite force array (else unknown_heldout_run, heldout_run_voided, heldout_run_kind_mismatch or degenerate_evidence); excitation_run_label is registered with kind excitation (else excitation_run_unknown or excitation_run_not_excitation); fit_status is in the closed set and equals identified (else fit_status_unknown or fit_not_identified); k_hat_n_per_m and c_hat_n_s_per_m are non-null finite with k_hat>0 and c_hat>=0 and magnitude <=1e9 (else candidate_coefficients_missing or candidate_model_schema_invalid); fit_dt_s and fit_known_mass_kg match evidence within 1e-12 (else timestep_mismatch or mass_mismatch); fit_residual_rms_n is finite >=0, fit_sample_count >=3 and fit_condition_number is finite >=1 (else fit_diagnostics_invalid). Every validation failure returns the shared error envelope with the corresponding code and offending field, and leaves case, evidence and verdict state completely unchanged; no attempt or verdict record is created. On success, rolls the full held-out force array from the evidence rest state with semi-implicit Euler using the submitted k_hat/c_hat and evidence dt/mass, compares every published sample index 0..N-1, and publishes an immutable VerificationVerdict that records the submitted candidate and diagnostics verbatim. pass requires max |x_pred-x_held| <=1.0e-3 m and RMS <=5.0e-4 m; otherwise fail with tolerance_exceeded. Non-finite state or |x|>1000 m yields fail with candidate_model_unstable, null metrics and a divergence index/state. Identical repeat returns the existing verdict with deduplicated:true; otherwise a new verdict is appended and a pass sets case status passed. No comparison uses hidden coefficients, and the response never contains hidden k/c or held-out measured positions.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Bench identifier from get_case_file; must be BENCH-1.",
+          "name": "bench_label",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Module identifier from get_case_file; must be Module 4.",
+          "name": "module_label",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Registered held_out run label, published.",
+          "name": "heldout_run_label",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Registered excitation run label used as provenance.",
+          "name": "excitation_run_label",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "identified or rejected_insufficient_excitation; only identified can publish a verdict.",
+          "enum": [
+            "identified",
+            "rejected_insufficient_excitation"
+          ],
+          "name": "fit_status",
+          "required": true
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Fitted stiffness in N/m, finite and > 0 when identified; null on rejection.",
+          "nullable": true,
+          "name": "k_hat_n_per_m",
+          "required": true
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Fitted damping in N.s/m, finite and >= 0 when identified; null on rejection.",
+          "nullable": true,
+          "name": "c_hat_n_s_per_m",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Timestep the fit used in s; must match the held-out evidence dt within 1e-12.",
+          "name": "fit_dt_s",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Known mass the fit used in kg; must match the evidence mass within 1e-12.",
+          "name": "fit_known_mass_kg",
+          "required": true
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Fit residual RMS in N, finite and >= 0 when identified; null on rejection.",
+          "nullable": true,
+          "name": "fit_residual_rms_n",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Samples used by the fit; at least 3 when identified.",
+          "name": "fit_sample_count",
+          "required": true
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Design-matrix condition diagnostic, finite and >= 1 when identified; null on rejection.",
+          "nullable": true,
+          "name": "fit_condition_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "verdict_published",
+          "writes": true,
+          "return": {
+            "verdict_label": "VER-M4-0001",
+            "verdict": "pass",
+            "verdict_reason": "within_tolerance",
+            "case_label": "CASE-M4-0001",
+            "bench_label": "BENCH-1",
+            "module_label": "Module 4",
+            "client": "Vantage Suspension",
+            "heldout_run_label": "RUN-M4-HELD-01",
+            "excitation_run_label": "RUN-M4-EXC-01",
+            "candidate_model": {
+              "k_hat_n_per_m": 50.0,
+              "c_hat_n_s_per_m": 4.0,
+              "fit_dt_s": 0.001,
+              "fit_known_mass_kg": 2.0,
+              "excitation_run_label": "RUN-M4-EXC-01",
+              "fit_status": "identified",
+              "fit_residual_rms_n": 0.0,
+              "fit_sample_count": 3000,
+              "fit_condition_number": 12.5
+            },
+            "compared_window": {
+              "first_index": 0,
+              "last_index": 2499,
+              "sample_count": 2500,
+              "t_first_s": 0.0,
+              "t_last_s": 2.499
+            },
+            "metrics": {
+              "max_abs_error_m": 0.0,
+              "max_abs_error_mm": 0.0,
+              "index_of_max_error": 0,
+              "rms_error_m": 0.0,
+              "rms_error_mm": 0.0,
+              "max_abs_predicted_x_m": 0.0412
+            },
+            "tolerance": {
+              "max_abs_error_m": 0.001,
+              "max_abs_error_mm": 1.0,
+              "rms_error_m": 0.0005,
+              "rms_error_mm": 0.5
+            },
+            "criterion": "max_abs_error_m <= 1.0e-3 AND rms_error_m <= 5.0e-4",
+            "checks": {
+              "timestep_aligned": true,
+              "mass_aligned": true,
+              "load_profile_sample_count": true,
+              "model_schema_valid": true,
+              "fit_identified": true
+            },
+            "divergence": null,
+            "created_at": "2026-07-20T14:00:00+00:00",
+            "published": true,
+            "deduplicated": false
+          }
+        },
+        {
+          "label": "verdict_failed",
+          "writes": true,
+          "return": {
+            "verdict_label": "VER-M4-0002",
+            "verdict": "fail",
+            "verdict_reason": "tolerance_exceeded",
+            "case_label": "CASE-M4-0001",
+            "bench_label": "BENCH-1",
+            "module_label": "Module 4",
+            "client": "Vantage Suspension",
+            "heldout_run_label": "RUN-M4-HELD-01",
+            "excitation_run_label": "RUN-M4-EXC-01",
+            "candidate_model": {
+              "k_hat_n_per_m": 80.0,
+              "c_hat_n_s_per_m": 1.0,
+              "fit_dt_s": 0.001,
+              "fit_known_mass_kg": 2.0,
+              "excitation_run_label": "RUN-M4-EXC-01",
+              "fit_status": "identified",
+              "fit_residual_rms_n": 0.02,
+              "fit_sample_count": 3000,
+              "fit_condition_number": 12.5
+            },
+            "compared_window": {
+              "first_index": 0,
+              "last_index": 2499,
+              "sample_count": 2500,
+              "t_first_s": 0.0,
+              "t_last_s": 2.499
+            },
+            "metrics": {
+              "max_abs_error_m": 0.0187,
+              "max_abs_error_mm": 18.7,
+              "index_of_max_error": 900,
+              "rms_error_m": 0.0082,
+              "rms_error_mm": 8.2,
+              "max_abs_predicted_x_m": 0.053
+            },
+            "tolerance": {
+              "max_abs_error_m": 0.001,
+              "max_abs_error_mm": 1.0,
+              "rms_error_m": 0.0005,
+              "rms_error_mm": 0.5
+            },
+            "criterion": "max_abs_error_m <= 1.0e-3 AND rms_error_m <= 5.0e-4",
+            "checks": {
+              "timestep_aligned": true,
+              "mass_aligned": true,
+              "load_profile_sample_count": true,
+              "model_schema_valid": true,
+              "fit_identified": true
+            },
+            "divergence": null,
+            "created_at": "2026-07-20T14:00:00+00:00",
+            "published": true,
+            "deduplicated": false
+          }
+        },
+        {
+          "label": "verdict_unstable",
+          "writes": true,
+          "return": {
+            "verdict_label": "VER-M4-0003",
+            "verdict": "fail",
+            "verdict_reason": "candidate_model_unstable",
+            "case_label": "CASE-M4-0001",
+            "bench_label": "BENCH-1",
+            "module_label": "Module 4",
+            "client": "Vantage Suspension",
+            "heldout_run_label": "RUN-M4-HELD-01",
+            "excitation_run_label": "RUN-M4-EXC-01",
+            "candidate_model": {
+              "k_hat_n_per_m": 10000000.0,
+              "c_hat_n_s_per_m": 4.0,
+              "fit_dt_s": 0.001,
+              "fit_known_mass_kg": 2.0,
+              "excitation_run_label": "RUN-M4-EXC-01",
+              "fit_status": "identified",
+              "fit_residual_rms_n": 0.02,
+              "fit_sample_count": 3000,
+              "fit_condition_number": 12.5
+            },
+            "compared_window": null,
+            "metrics": null,
+            "tolerance": {
+              "max_abs_error_m": 0.001,
+              "max_abs_error_mm": 1.0,
+              "rms_error_m": 0.0005,
+              "rms_error_mm": 0.5
+            },
+            "criterion": "max_abs_error_m <= 1.0e-3 AND rms_error_m <= 5.0e-4",
+            "checks": {
+              "timestep_aligned": true,
+              "mass_aligned": true,
+              "load_profile_sample_count": true,
+              "model_schema_valid": true,
+              "fit_identified": true
+            },
+            "divergence": {
+              "index": 102,
+              "state": {
+                "x_m": 1000.2,
+                "v_m_per_s": 1250000.0
+              }
+            },
+            "created_at": "2026-07-20T14:00:00+00:00",
+            "published": true,
+            "deduplicated": false
+          }
+        },
+        {
+          "label": "refusal",
+          "writes": false,
+          "return": {
+            "error": {
+              "code": "unknown_case",
+              "message": "Bench and module do not resolve to a registered case.",
+              "field": "module_label"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

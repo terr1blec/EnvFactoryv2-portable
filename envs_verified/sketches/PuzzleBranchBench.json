@@ -1,0 +1,857 @@
+{
+  "name": "PuzzleBranchBench",
+  "description": "PuzzleBranchBench is the read-only dry-run station for the Copper Kite Kite-2 logic puzzle, operated by the Bench Analyst. It registers versioned engine snapshots and previews two to four analyst-supplied action sequences, returning step traces, energy use and goal-check results without committing or mutating the live board.",
+  "domain": "gaming",
+  "entities": [
+    {
+      "name": "BenchBasis",
+      "role": "Immutable bench-local copy of a PuzzleTurnEngine snapshot; supplies the starting state and ruleset echo for every preview on that revision.",
+      "visibility": "direct",
+      "lifecycle": "Created by register_basis from a complete published snapshot; read by get_basis; consumed by preview_candidates only while ACTIVE. retract_basis sets RETRACTED, records reason/time and leaves the payload unchanged; retraction frees the same board+ruleset+revision for a new registration, and later revisions are always separate bases.",
+      "fields": [
+        {
+          "name": "basis_id",
+          "type": "string",
+          "description": "Bench-local identifier returned by register_basis; never sent upstream."
+        },
+        {
+          "name": "client",
+          "type": "string",
+          "description": "Case client name; must be Mira Sol for the Copper Kite case."
+        },
+        {
+          "name": "team",
+          "type": "string",
+          "description": "Case team; Cobalt Finch for the opening case."
+        },
+        {
+          "name": "board",
+          "type": "string",
+          "description": "Board name; only Copper Kite is known."
+        },
+        {
+          "name": "ruleset",
+          "type": "string",
+          "description": "Ruleset name; only Kite-2 is known."
+        },
+        {
+          "name": "revision",
+          "type": "integer",
+          "description": "Published snapshot revision; 7 at open, integer, never edited in place."
+        },
+        {
+          "name": "session_window",
+          "type": "object",
+          "description": "ISO-8601 UTC start/end for the session as case context; it does not gate previews."
+        },
+        {
+          "name": "board_size",
+          "type": "integer",
+          "description": "Must be 4 for Kite-2."
+        },
+        {
+          "name": "quadrants",
+          "type": "object",
+          "description": "Map of NW/NE/SW/SE to four cell IDs in the quadrant's CW cyclic order."
+        },
+        {
+          "name": "tokens",
+          "type": "object",
+          "description": "Map Sun/Moon to current board cell."
+        },
+        {
+          "name": "sockets",
+          "type": "object",
+          "description": "Map Sun/Moon to fixed target cell; always B2/C3 for Kite-2."
+        },
+        {
+          "name": "switches",
+          "type": "object",
+          "description": "Map S1/S2/S3 to ON/OFF."
+        },
+        {
+          "name": "energy",
+          "type": "object",
+          "description": "Map with used (integer), limit (integer, must be 6) and unit (action_point)."
+        },
+        {
+          "name": "ruleset_echo",
+          "type": "object",
+          "description": "Static Kite-2 constants: rotation_degrees 90, gate_map S1->NW/SW and S2->NE/SE, direction_map ON->CW/OFF->CCW, action_kinds and goal_checks."
+        },
+        {
+          "name": "fingerprint",
+          "type": "string",
+          "description": "Canonical hex digest of the stored payload excluding local IDs and timestamps; unchanged by previews."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE or RETRACTED; only retract_basis changes it."
+        },
+        {
+          "name": "registered_at",
+          "type": "string",
+          "description": "Bench-local ISO-8601 time from current_time when the basis was first stored."
+        },
+        {
+          "name": "retraction_reason",
+          "type": "string",
+          "description": "Reason supplied to retract_basis; null while ACTIVE."
+        },
+        {
+          "name": "retracted_at",
+          "type": "string",
+          "description": "Bench-local ISO-8601 time from current_time; null while ACTIVE."
+        }
+      ]
+    },
+    {
+      "name": "CandidateSequence",
+      "role": "Operator-supplied labelled action list evaluated as one independent what-if branch.",
+      "visibility": "indirect",
+      "lifecycle": "Submitted inside preview_candidates; validated before any record is written; copied into the resulting PreviewRecord. Never editable or executable on the live board.",
+      "fields": [
+        {
+          "name": "label",
+          "type": "string",
+          "description": "Operator handle unique within one preview call; used in comparison display."
+        },
+        {
+          "name": "steps",
+          "type": "array",
+          "description": "Ordered non-empty list of actions; each item is exactly {kind:TOGGLE_SWITCH, switch:S1|S2|S3} or {kind:ROTATE_QUADRANT, quadrant:NW|NE|SW|SE}; rotations carry no direction."
+        }
+      ]
+    },
+    {
+      "name": "PreviewRecord",
+      "role": "Immutable outcome of dry-running one CandidateSequence from one BenchBasis.",
+      "visibility": "direct",
+      "lifecycle": "Created by preview_candidates for every valid candidate; read by get_preview; summarized by compare_previews. Never mutated by later previews or commits; basis_retracted is computed from its basis on read.",
+      "fields": [
+        {
+          "name": "preview_id",
+          "type": "string",
+          "description": "Bench-local identifier returned by preview_candidates."
+        },
+        {
+          "name": "basis_id",
+          "type": "string",
+          "description": "Bench-local basis this preview was evaluated from."
+        },
+        {
+          "name": "basis_revision",
+          "type": "integer",
+          "description": "Revision of the basis at evaluation time."
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "description": "Caller-supplied candidate handle."
+        },
+        {
+          "name": "steps",
+          "type": "array",
+          "description": "Copy of CandidateSequence.steps."
+        },
+        {
+          "name": "step_attempts",
+          "type": "array",
+          "description": "Ordered StepAttempt objects, one per submitted step."
+        },
+        {
+          "name": "energy_used",
+          "type": "integer",
+          "description": "Total action points used in the reached state, including any basis.energy.used."
+        },
+        {
+          "name": "remaining_energy",
+          "type": "integer",
+          "description": "basis.energy.limit minus energy_used."
+        },
+        {
+          "name": "simulated_revision",
+          "type": "integer",
+          "description": "basis revision plus the number of APPLIED steps."
+        },
+        {
+          "name": "final_state",
+          "type": "object",
+          "description": "tokens, sockets and switches as reached after the last applied step."
+        },
+        {
+          "name": "checks",
+          "type": "array",
+          "description": "Exactly three objects in order TOKEN_PLACEMENT, SWITCH_PATTERN, ENERGY_BUDGET; each {name, status PASS|FAIL, observed}."
+        },
+        {
+          "name": "failed_checks",
+          "type": "array",
+          "description": "Check names with FAIL; empty when none."
+        },
+        {
+          "name": "outcome",
+          "type": "string",
+          "description": "REFUSED, SOLVED or UNSOLVED under the fixed precedence."
+        },
+        {
+          "name": "refusal",
+          "type": "object",
+          "description": "Null unless outcome REFUSED; then {code:ENERGY_EXHAUSTED|QUADRANT_DISABLED, step_index, detail}."
+        },
+        {
+          "name": "trace_fingerprint",
+          "type": "string",
+          "description": "Deterministic hex digest of basis fingerprint, submitted steps, step attempts, reached state, checks and outcome excluding local IDs and timestamps."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Bench-local ISO-8601 time from current_time when preview_candidates stored the record."
+        },
+        {
+          "name": "basis_retracted",
+          "type": "boolean",
+          "description": "Computed on read from the referenced basis status."
+        }
+      ]
+    },
+    {
+      "name": "StepAttempt",
+      "role": "Per-submitted-step trace that exposes legality, derived direction, token movement and the revision handoff for the host.",
+      "visibility": "indirect",
+      "lifecycle": "Produced by preview_candidates while evaluating a candidate; immutable; read nested in PreviewRecord. APPLIED steps advance energy/revision; REFUSED halts the candidate; later entries are NOT_ATTEMPTED.",
+      "fields": [
+        {
+          "name": "index",
+          "type": "integer",
+          "description": "1-based position in the candidate's step list."
+        },
+        {
+          "name": "action",
+          "type": "object",
+          "description": "The submitted action: kind plus switch or quadrant."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "APPLIED, REFUSED or NOT_ATTEMPTED."
+        },
+        {
+          "name": "energy_before",
+          "type": "integer",
+          "description": "Total action points used before this step."
+        },
+        {
+          "name": "energy_after",
+          "type": "integer",
+          "description": "Total action points used after this step; unchanged for refused or not-attempted steps."
+        },
+        {
+          "name": "revision_before",
+          "type": "integer",
+          "description": "Simulated revision before this step; for APPLIED steps this is the expected revision the host must supply to the engine."
+        },
+        {
+          "name": "revision_after",
+          "type": "integer",
+          "description": "Simulated revision after this step; unchanged for refused or not-attempted steps."
+        },
+        {
+          "name": "direction_applied",
+          "type": "string",
+          "description": "CW or CCW for an applied rotation; null for toggles and for refused or not-attempted steps."
+        },
+        {
+          "name": "moves",
+          "type": "array",
+          "description": "Relocated tokens as {token, from, to}; empty for toggles, token-free rotations and non-applied steps."
+        },
+        {
+          "name": "content_changed",
+          "type": "boolean",
+          "description": "True when switch state or token placement changed; false for token-free rotations and non-applied steps."
+        },
+        {
+          "name": "refusal_code",
+          "type": "string",
+          "description": "Null unless REFUSED; then ENERGY_EXHAUSTED or QUADRANT_DISABLED."
+        },
+        {
+          "name": "refusal_detail",
+          "type": "string",
+          "description": "Null unless REFUSED; the switch or quadrant condition that blocked the step."
+        }
+      ]
+    },
+    {
+      "name": "ComparisonView",
+      "role": "Derived side-by-side read of two to four PreviewRecords on the same basis, showing divergence and check failures without ranking.",
+      "visibility": "direct",
+      "lifecycle": "Computed on demand by compare_previews from stored PreviewRecords; not persisted and cannot mutate either preview or basis.",
+      "fields": [
+        {
+          "name": "basis_id",
+          "type": "string",
+          "description": "Shared basis of all compared previews."
+        },
+        {
+          "name": "basis_revision",
+          "type": "integer",
+          "description": "Revision of that shared basis."
+        },
+        {
+          "name": "basis_retracted",
+          "type": "boolean",
+          "description": "True if the shared basis has been retracted; comparison remains readable."
+        },
+        {
+          "name": "candidates",
+          "type": "array",
+          "description": "Caller-order rows with preview_id, label, outcome, energy_used and failed_checks."
+        },
+        {
+          "name": "pairs",
+          "type": "array",
+          "description": "One row per caller-ordered pair i<j with left_label, right_label, first_divergence_index (1-based or null) and identical (trace_fingerprint equality)."
+        },
+        {
+          "name": "solved_labels",
+          "type": "array",
+          "description": "Labels with outcome SOLVED, sorted ascending; no preference."
+        },
+        {
+          "name": "check_failures",
+          "type": "object",
+          "description": "Map of each goal check name to sorted labels that failed it."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "compare_previews",
+      "goal": "Compare two to four stored previews from the same basis without re-evaluating or ranking them, showing divergence and goal-check failures.",
+      "behavior": "Requires 2-4 unique preview_ids from preview_candidates that all share one basis_id; mixed bases refuse BASIS_MISMATCH and unknown ids refuse PREVIEW_NOT_FOUND. Reads stored records only, without re-evaluating, committing or ranking. Returns candidates in caller order, one pairs row for each caller-ordered pair i<j with first_divergence_index (first 1-based step attempt where action, status, direction, moves, energy_after or revision_after differs, else null) and identical (trace_fingerprint equality), solved_labels sorted ascending, and check_failures mapping each goal check to sorted failing labels. Includes basis_retracted. Works on retracted bases. No new PreviewRecord is written.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "array",
+          "description": "2-4 unique PreviewRecord IDs from preview_candidates; all must share one basis_id.",
+          "items": {
+            "type": "string"
+          },
+          "name": "preview_ids",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "basis_id": "basis_0001",
+            "basis_revision": 7,
+            "basis_retracted": false,
+            "candidates": [
+              {
+                "preview_id": "preview_0001",
+                "label": "A",
+                "outcome": "UNSOLVED",
+                "energy_used": 6,
+                "failed_checks": [
+                  "SWITCH_PATTERN"
+                ]
+              },
+              {
+                "preview_id": "preview_0002",
+                "label": "B",
+                "outcome": "SOLVED",
+                "energy_used": 6,
+                "failed_checks": []
+              }
+            ],
+            "pairs": [
+              {
+                "left_label": "A",
+                "right_label": "B",
+                "first_divergence_index": 6,
+                "identical": false
+              }
+            ],
+            "solved_labels": [
+              "B"
+            ],
+            "check_failures": {
+              "TOKEN_PLACEMENT": [],
+              "SWITCH_PATTERN": [
+                "A"
+              ],
+              "ENERGY_BUDGET": []
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_basis",
+      "goal": "Read a registered basis to verify the exact snapshot and fingerprint used for previews, including retraction status.",
+      "behavior": "Requires basis_id from register_basis or retract_basis; returns the full stored BenchBasis including payload, ruleset_echo, fingerprint, status, registered_at and retraction fields. Pure read; previews never change these values. Unknown basis_id returns the shared refusal envelope with code BASIS_NOT_FOUND and no state change.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Bench-local ID returned by register_basis or retract_basis.",
+          "name": "basis_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "basis_id": "basis_0001",
+            "board": "Copper Kite",
+            "ruleset": "Kite-2",
+            "revision": 7,
+            "status": "ACTIVE",
+            "fingerprint": "5f2c9a1b",
+            "registered_at": "2026-07-20T14:00:00+00:00",
+            "energy": {
+              "used": 0,
+              "limit": 6,
+              "unit": "action_point"
+            },
+            "switches": {
+              "S1": "ON",
+              "S2": "OFF",
+              "S3": "ON"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_preview",
+      "goal": "Read one stored PreviewRecord, including every step attempt and simulated revision, to compare the bench trace with later engine commits.",
+      "behavior": "Requires preview_id from preview_candidates; returns the full stored PreviewRecord with every StepAttempt and the computed basis_retracted flag. Pure read; works after basis retraction. Unknown preview_id returns the shared refusal envelope with code PREVIEW_NOT_FOUND and no state change.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Bench-local ID returned by preview_candidates.",
+          "name": "preview_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "preview_id": "preview_0002",
+            "basis_id": "basis_0001",
+            "basis_revision": 7,
+            "label": "B",
+            "outcome": "SOLVED",
+            "energy_used": 6,
+            "remaining_energy": 0,
+            "simulated_revision": 13,
+            "failed_checks": [],
+            "step_attempts": [
+              {
+                "index": 6,
+                "action": {
+                  "kind": "TOGGLE_SWITCH",
+                  "switch": "S1"
+                },
+                "status": "APPLIED",
+                "energy_before": 5,
+                "energy_after": 6,
+                "revision_before": 12,
+                "revision_after": 13,
+                "direction_applied": null,
+                "moves": [],
+                "content_changed": true,
+                "refusal_code": null,
+                "refusal_detail": null
+              }
+            ],
+            "basis_retracted": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "preview_candidates",
+      "goal": "Dry-run two to four labelled candidate sequences from one ACTIVE basis with the exact Kite-2 transition function, returning per-candidate traces, energy use and goal checks without touching the live board.",
+      "behavior": "Requires an ACTIVE basis_id from register_basis and 2-4 candidate objects with unique non-empty labels and non-empty steps. Each step is exactly {kind:TOGGLE_SWITCH,switch:S1|S2|S3} or {kind:ROTATE_QUADRANT,quadrant:NW|NE|SW|SE}; direction, expected revision, state, score or final-state assertions are rejected. Validate the whole call before storing anything; malformed calls create no PreviewRecord. Evaluate each candidate independently from the same basis start, with fixed per-step order: energy availability, quadrant gate (S1 for NW/SW, S2 for NE/SE), S3-derived direction (ON=CW, OFF=CCW), 90-degree cyclic token move using basis.quadrants, energy_used+=1, simulated_revision+=1. A refusal uses precedence ENERGY_EXHAUSTED then QUADRANT_DISABLED, spends no energy or revision, halts the candidate, and records later steps NOT_ATTEMPTED. A token-free rotation is APPLIED with moves [] and content_changed false. After the last applied step evaluate TOKEN_PLACEMENT, SWITCH_PATTERN and ENERGY_BUDGET once on the reached state; outcome precedence is REFUSED, then SOLVED if all pass, else UNSOLVED. Store one PreviewRecord per candidate with step_attempts, final_state, checks, failed_checks, refusal, trace_fingerprint and simulated_revision; created_at=current_time. For the opening basis, the six-step sequence rotate NW, rotate NW, toggle S2, rotate SE, rotate SE, toggle S1 returns SOLVED at 6/6 and revision 13; replacing the last step with toggle S3 returns UNSOLVED with SWITCH_PATTERN FAIL. No ranking or solution generation; returns previews in caller order.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Bench-local ID of an ACTIVE basis from register_basis.",
+          "name": "basis_id",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "2-4 objects, each {\"label\": unique non-empty handle, \"steps\": non-empty ordered array}. Each step is exactly {\"kind\": \"TOGGLE_SWITCH\", \"switch\": \"S1\"|\"S2\"|\"S3\"} or {\"kind\": \"ROTATE_QUADRANT\", \"quadrant\": \"NW\"|\"NE\"|\"SW\"|\"SE\"}; rotations carry no direction, revision, score or state assertions.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "string"
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "name": "candidates",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "previews": [
+              {
+                "preview_id": "preview_0002",
+                "basis_id": "basis_0001",
+                "basis_revision": 7,
+                "label": "probe",
+                "steps": [
+                  {
+                    "kind": "ROTATE_QUADRANT",
+                    "quadrant": "NW"
+                  }
+                ],
+                "step_attempts": [
+                  {
+                    "index": 1,
+                    "action": {
+                      "kind": "ROTATE_QUADRANT",
+                      "quadrant": "NW"
+                    },
+                    "status": "APPLIED",
+                    "energy_before": 0,
+                    "energy_after": 1,
+                    "revision_before": 7,
+                    "revision_after": 8,
+                    "direction_applied": "CW",
+                    "moves": [
+                      {
+                        "token": "Sun",
+                        "from": "A1",
+                        "to": "B1"
+                      }
+                    ],
+                    "content_changed": true,
+                    "refusal_code": null,
+                    "refusal_detail": null
+                  }
+                ],
+                "energy_used": 1,
+                "remaining_energy": 5,
+                "simulated_revision": 8,
+                "final_state": {
+                  "tokens": {
+                    "Sun": "B1",
+                    "Moon": "D4"
+                  },
+                  "sockets": {
+                    "Sun": "B2",
+                    "Moon": "C3"
+                  },
+                  "switches": {
+                    "S1": "ON",
+                    "S2": "OFF",
+                    "S3": "ON"
+                  }
+                },
+                "checks": [
+                  {
+                    "name": "TOKEN_PLACEMENT",
+                    "status": "FAIL",
+                    "observed": {
+                      "tokens": {
+                        "Sun": "B1",
+                        "Moon": "D4"
+                      },
+                      "sockets": {
+                        "Sun": "B2",
+                        "Moon": "C3"
+                      }
+                    }
+                  },
+                  {
+                    "name": "SWITCH_PATTERN",
+                    "status": "PASS",
+                    "observed": {
+                      "switches": {
+                        "S1": "ON",
+                        "S2": "OFF",
+                        "S3": "ON"
+                      },
+                      "opposite_pair": true,
+                      "s3_on": true
+                    }
+                  },
+                  {
+                    "name": "ENERGY_BUDGET",
+                    "status": "PASS",
+                    "observed": {
+                      "energy_used": 1,
+                      "energy_limit": 6
+                    }
+                  }
+                ],
+                "failed_checks": [
+                  "TOKEN_PLACEMENT"
+                ],
+                "outcome": "UNSOLVED",
+                "refusal": null,
+                "trace_fingerprint": "9b2f4c8d",
+                "created_at": "2026-07-20T14:05:00+00:00",
+                "basis_retracted": false
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "register_basis",
+      "goal": "Ingest the PuzzleTurnEngine snapshot published at a specific revision so the bench can reproduce Kite-2 transitions locally; returns a basis_id that preview_candidates and get_basis consume.",
+      "behavior": "Accepts the snapshot exactly as published by PuzzleTurnEngine; the operator maps public fields into the snapshot object. Requires client Mira Sol, team Cobalt Finch, board Copper Kite, ruleset Kite-2, integer revision, board_size 4, quadrants exactly NW:A1,B1,B2,A2; NE:C1,D1,D2,C2; SW:A3,B3,B4,A4; SE:C3,D3,D4,C4, tokens Sun/Moon on distinct board cells, sockets Sun:B2/Moon:C3, switches S1/S2/S3 each ON/OFF, energy used 0..6 with limit 6 and unit action_point, and a ruleset_echo with rotation_degrees 90, gate_map S1->NW/SW and S2->NE/SE, direction_map ON->CW/OFF->CCW, action kinds TOGGLE_SWITCH/ROTATE_QUADRANT and goal checks TOKEN_PLACEMENT/SWITCH_PATTERN/ENERGY_BUDGET. Reject unknown board/ruleset, contradictory constants, duplicate or out-of-board cells, two tokens on one cell, non-JSON values, or missing transition fields with no record created. Session_window is stored as case context and does not gate previews. If an ACTIVE basis already exists for the same board+ruleset+revision, an identical canonical payload returns that basis_id and a differing payload is refused as BASIS_CONFLICT. If the prior basis is RETRACTED, create a new ACTIVE basis with a new basis_id even for the same payload. A later revision is always a new basis. Computes fingerprint and registered_at from current_time, stores, and returns the full BenchBasis.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "object",
+          "description": "Published snapshot object with client, team, board, ruleset, revision, session_window {start, end} as ISO-8601 UTC timestamps such as \"2026-07-20T14:00:00+00:00\", board_size, quadrants {NW, NE, SW, SE} in clockwise cell order, tokens {Sun, Moon}, sockets {Sun, Moon}, switches {S1, S2, S3}, energy {used, limit, unit} and ruleset_echo {rotation_degrees, gate_map, direction_map, action_kinds, goal_checks}.",
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "integer"
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": {
+                  "type": [
+                    "integer",
+                    "string"
+                  ]
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          "name": "snapshot",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "basis_id": "basis_0001",
+            "client": "Mira Sol",
+            "team": "Cobalt Finch",
+            "board": "Copper Kite",
+            "ruleset": "Kite-2",
+            "revision": 7,
+            "session_window": {
+              "start": "2026-07-20T14:00:00+00:00",
+              "end": "2026-07-20T14:30:00+00:00"
+            },
+            "board_size": 4,
+            "quadrants": {
+              "NW": [
+                "A1",
+                "B1",
+                "B2",
+                "A2"
+              ],
+              "NE": [
+                "C1",
+                "D1",
+                "D2",
+                "C2"
+              ],
+              "SW": [
+                "A3",
+                "B3",
+                "B4",
+                "A4"
+              ],
+              "SE": [
+                "C3",
+                "D3",
+                "D4",
+                "C4"
+              ]
+            },
+            "tokens": {
+              "Sun": "A1",
+              "Moon": "D4"
+            },
+            "sockets": {
+              "Sun": "B2",
+              "Moon": "C3"
+            },
+            "switches": {
+              "S1": "ON",
+              "S2": "OFF",
+              "S3": "ON"
+            },
+            "energy": {
+              "used": 0,
+              "limit": 6,
+              "unit": "action_point"
+            },
+            "ruleset_echo": {
+              "rotation_degrees": 90,
+              "gate_map": {
+                "S1": [
+                  "NW",
+                  "SW"
+                ],
+                "S2": [
+                  "NE",
+                  "SE"
+                ]
+              },
+              "direction_map": {
+                "ON": "CW",
+                "OFF": "CCW"
+              },
+              "action_kinds": [
+                "TOGGLE_SWITCH",
+                "ROTATE_QUADRANT"
+              ],
+              "goal_checks": [
+                "TOKEN_PLACEMENT",
+                "SWITCH_PATTERN",
+                "ENERGY_BUDGET"
+              ]
+            },
+            "fingerprint": "5f2c9a1b",
+            "status": "ACTIVE",
+            "registered_at": "2026-07-20T14:00:00+00:00",
+            "retraction_reason": null,
+            "retracted_at": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "VALIDATION_ERROR",
+              "message": "snapshot.ruleset_echo.rotation_degrees must be 90",
+              "field": "snapshot.ruleset_echo.rotation_degrees"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "retract_basis",
+      "goal": "Retire a bench basis without rewriting its evidence so a corrected snapshot can be registered at the same revision; existing previews remain readable and flagged.",
+      "behavior": "Requires basis_id of an existing BenchBasis and non-empty reason. If ACTIVE, sets status RETRACTED, records retraction_reason and retracted_at from current_time, and leaves the snapshot payload and fingerprint unchanged. If already RETRACTED, returns it unchanged. Unknown basis_id returns the shared refusal envelope, and no state changes. Previews on the basis remain stored and readable with basis_retracted true; new previews on it are refused. Returns the full BenchBasis.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Bench-local basis ID returned by register_basis.",
+          "name": "basis_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty operator explanation stored as retraction_reason.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "basis_id": "basis_0001",
+            "status": "RETRACTED",
+            "fingerprint": "5f2c9a1b",
+            "retraction_reason": "Corrected switch echo from engine reissue",
+            "retracted_at": "2026-07-20T14:06:00+00:00"
+          }
+        }
+      ]
+    }
+  ]
+}

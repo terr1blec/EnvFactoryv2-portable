@@ -1,0 +1,1198 @@
+{
+  "name": "WarehouseRoutePlanner",
+  "description": "Versioned route planner for Ridgeway Annex's offline warehouse robot. The shift routing analyst plans deterministic weighted four-neighbor routes on a revision-bound grid, previews step legality, and exports replayable plan lineage without owning robot execution.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "KnownMap",
+      "role": "Defines the fixed 6 x 4 geometric warehouse grid, cardinal adjacency, base occupancy, cell weights, and dock catalog used by every plan and replay.",
+      "visibility": "direct",
+      "lifecycle": "Seeded immutable at opening; read by get_planning_context, create_route_plan, preview_route_step, and export_plan_lineage.",
+      "fields": [
+        {
+          "name": "width",
+          "type": "integer",
+          "description": "Grid width in cells; 6, with x east from 0 to 5."
+        },
+        {
+          "name": "height",
+          "type": "integer",
+          "description": "Grid height in cells; 4, with y north from 0 to 3."
+        },
+        {
+          "name": "adjacency",
+          "type": "string",
+          "description": "Traversal adjacency; four_neighbor_cardinal."
+        },
+        {
+          "name": "neighbor_order",
+          "type": "array",
+          "description": "Deterministic expansion order for diagnostics; E, N, W, S."
+        },
+        {
+          "name": "base_occupancy_rows_y3_to_y0",
+          "type": "array",
+          "description": "Immutable geometric rows: SSSSSS, SSFFFS, SFFSFS, DFFFFD; S shelf, F free aisle, D dock."
+        },
+        {
+          "name": "cell_weights",
+          "type": "object",
+          "description": "Entered-cell weights: ordinary aisle 1, dock approach 2; shelves and closed cells are not traversable."
+        },
+        {
+          "name": "docks",
+          "type": "array",
+          "description": "Dock catalog: P1 at (0,0) pickup and D2 at (5,0) delivery."
+        }
+      ]
+    },
+    {
+      "name": "MapRevision",
+      "role": "Catalogs the planner-known effective occupancy for each revision by layering runtime-closed cells over immutable base occupancy.",
+      "visibility": "direct",
+      "lifecycle": "Seeded immutable catalog; read by get_planning_context and used by create_route_plan, preview_route_step, and export_plan_lineage. No activation tick or schedule is held here.",
+      "fields": [
+        {
+          "name": "map_revision",
+          "type": "integer",
+          "description": "Revision identifier; 7 at opening and 8 after the scheduled A3 closure."
+        },
+        {
+          "name": "runtime_closed_cells",
+          "type": "array",
+          "description": "Poses closed at runtime for this revision: empty for 7, A3 at (3,0) for 8."
+        },
+        {
+          "name": "effective_occupancy",
+          "type": "object",
+          "description": "Object keyed by x,y combining base occupancy with runtime closures; values are free, shelf, dock, or closed."
+        }
+      ]
+    },
+    {
+      "name": "Case",
+      "role": "Registry record fixing the business identity, payload, dock pair, and dispatch window echoed onto routes and lineage.",
+      "visibility": "direct",
+      "lifecycle": "Seeded immutable; validated by create_route_plan and export_plan_lineage, returned by get_planning_context, and echoed in RoutePlan and LineageExport.",
+      "fields": [
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Harborline Retail order identifier; 8842."
+        },
+        {
+          "name": "tote_id",
+          "type": "string",
+          "description": "Light tote identifier; T-208."
+        },
+        {
+          "name": "robot_id",
+          "type": "string",
+          "description": "Assigned robot; Unit 14."
+        },
+        {
+          "name": "client",
+          "type": "string",
+          "description": "Primary client; Harborline Retail."
+        },
+        {
+          "name": "payload_weight_kg",
+          "type": "number",
+          "description": "Fixed tote weight; 3.2 kg, below the 10 kg robot payload limit."
+        },
+        {
+          "name": "payload_limit_kg",
+          "type": "number",
+          "description": "Robot payload limit; 10 kg."
+        },
+        {
+          "name": "pickup_dock",
+          "type": "string",
+          "description": "Pickup dock; P1 at (0,0)."
+        },
+        {
+          "name": "delivery_dock",
+          "type": "string",
+          "description": "Delivery dock; D2 at (5,0)."
+        },
+        {
+          "name": "window_start",
+          "type": "string",
+          "description": "Dispatch window opening; 2026-07-20T14:00:00Z."
+        },
+        {
+          "name": "window_end",
+          "type": "string",
+          "description": "Dispatch window close; 2026-07-20T14:20:00Z."
+        }
+      ]
+    },
+    {
+      "name": "PlannerConfig",
+      "role": "Holds the static simulator-local search, energy, reserve, and tie-break settings used by planning and replay.",
+      "visibility": "direct",
+      "lifecycle": "Seeded immutable self.config; returned by get_planning_context and embedded in export_plan_lineage basis.",
+      "fields": [
+        {
+          "name": "reserve_percent",
+          "type": "integer",
+          "description": "Required remaining battery; 15 percentage points, inclusive."
+        },
+        {
+          "name": "energy_pp_per_weight_unit",
+          "type": "integer",
+          "description": "Energy model; 1 battery percentage point per weighted grid unit."
+        },
+        {
+          "name": "pickup_energy_pp",
+          "type": "integer",
+          "description": "Pickup energy cost; 0."
+        },
+        {
+          "name": "drop_energy_pp",
+          "type": "integer",
+          "description": "Drop energy cost; 0."
+        },
+        {
+          "name": "load_penalty_pp",
+          "type": "integer",
+          "description": "Payload energy penalty; 0 because T-208 is below the 10 kg limit."
+        },
+        {
+          "name": "max_expansions",
+          "type": "integer",
+          "description": "Bounded-search expansion cap; 64."
+        },
+        {
+          "name": "max_steps",
+          "type": "integer",
+          "description": "Maximum move steps in a plan; 24."
+        },
+        {
+          "name": "tie_break",
+          "type": "string",
+          "description": "Deterministic priority: total_weight_units, move_count, lexicographic pose sequence."
+        },
+        {
+          "name": "expansion_order",
+          "type": "string",
+          "description": "Neighbor expansion diagnostic order: E,N,W,S."
+        }
+      ]
+    },
+    {
+      "name": "RouteRegistry",
+      "role": "Internal mutable registry that allocates monotonic route versions and retains issued route plans for readback.",
+      "visibility": "internal",
+      "lifecycle": "Mutated only by create_route_plan when a feasible route is issued; summarized by get_planning_context and exported through PlanAttempt lineage.",
+      "fields": [
+        {
+          "name": "next_route_version",
+          "type": "integer",
+          "description": "Next version to allocate; starts at 3 and advances only on route_issued."
+        },
+        {
+          "name": "issued_route_versions",
+          "type": "array",
+          "description": "Ordered route versions actually issued; no_route and input refusals add none."
+        }
+      ]
+    },
+    {
+      "name": "RoutePlan",
+      "role": "Immutable revision-bound ordered route with step list, energy estimate, search diagnostics, and explicit validity binding.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_route_plan when feasible; read by get_route and summarized by get_planning_context; never edited. A later route version is the only clearance for a changed revision, pose, or load.",
+      "fields": [
+        {
+          "name": "outcome",
+          "type": "string",
+          "description": "route_planned for a stored plan."
+        },
+        {
+          "name": "route_version",
+          "type": "integer",
+          "description": "Monotonic version allocated on issuance; first opening plan is 3, replan is 4."
+        },
+        {
+          "name": "plan_attempt_seq",
+          "type": "integer",
+          "description": "Seq of the PlanAttempt that issued this route."
+        },
+        {
+          "name": "case",
+          "type": "object",
+          "description": "Echoed case identity: order_id, tote_id, robot_id, payload_weight_kg, payload_limit_kg."
+        },
+        {
+          "name": "map_revision",
+          "type": "integer",
+          "description": "The single revision this plan is valid under."
+        },
+        {
+          "name": "source_pose",
+          "type": "object",
+          "description": "Planned start pose x,y echoed from the observation."
+        },
+        {
+          "name": "source_pose_label",
+          "type": "string",
+          "description": "P1 or D2 when the source is a dock; null otherwise."
+        },
+        {
+          "name": "destination_dock",
+          "type": "string",
+          "description": "Delivery dock; D2 for this case."
+        },
+        {
+          "name": "destination_pose",
+          "type": "object",
+          "description": "Destination pose x,y; (5,0) for D2."
+        },
+        {
+          "name": "load_state_at_plan",
+          "type": "string",
+          "description": "Echoed load state: empty or T-208."
+        },
+        {
+          "name": "battery_at_plan_percent",
+          "type": "integer",
+          "description": "Echoed starting battery in percentage points."
+        },
+        {
+          "name": "observation_version",
+          "type": "integer",
+          "description": "Echoed robot observation version; lineage metadata only."
+        },
+        {
+          "name": "tick",
+          "type": "integer",
+          "description": "Echoed robot tick; lineage metadata only, not an occupancy schedule."
+        },
+        {
+          "name": "steps",
+          "type": "array",
+          "description": "Ordered RouteStep objects starting with pickup when empty at P1 and ending with drop at D2."
+        },
+        {
+          "name": "move_count",
+          "type": "integer",
+          "description": "Number of move steps; route 3 has 5, route 4 has 7."
+        },
+        {
+          "name": "action_count",
+          "type": "integer",
+          "description": "Total pickup, move, and drop steps."
+        },
+        {
+          "name": "total_weight_units",
+          "type": "integer",
+          "description": "Sum of entered-cell weights; route 3 is 6, route 4 is 8."
+        },
+        {
+          "name": "estimated_energy_pp",
+          "type": "integer",
+          "description": "Planned energy use in battery percentage points; equals total_weight_units."
+        },
+        {
+          "name": "projected_battery_percent",
+          "type": "integer",
+          "description": "battery_at_plan_percent minus estimated_energy_pp."
+        },
+        {
+          "name": "reserve_percent",
+          "type": "integer",
+          "description": "Reserve used in feasibility; 15."
+        },
+        {
+          "name": "reserve_margin_percent",
+          "type": "integer",
+          "description": "projected_battery_percent minus reserve_percent."
+        },
+        {
+          "name": "search",
+          "type": "object",
+          "description": "Diagnostics: algorithm, bound_max_expansions, bound_max_steps, expansions, tie_break, expansion_order."
+        },
+        {
+          "name": "binding",
+          "type": "object",
+          "description": "Version binding: kind, map_revision, source_pose, load_state_at_plan, validity statement, authentication none."
+        }
+      ]
+    },
+    {
+      "name": "RouteStep",
+      "role": "One ordered pickup, move, or drop instruction inside a RoutePlan with entered-cell weight and energy cost.",
+      "visibility": "indirect",
+      "lifecycle": "Created only as part of an issued RoutePlan; read through get_route and export lineage; previewed by preview_route_step but never mutated by preview.",
+      "fields": [
+        {
+          "name": "seq",
+          "type": "integer",
+          "description": "1-based contiguous step sequence."
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "pickup, move, or drop."
+        },
+        {
+          "name": "from_pose",
+          "type": "object",
+          "description": "Starting pose x,y for this step."
+        },
+        {
+          "name": "to_pose",
+          "type": "object",
+          "description": "Ending pose x,y; equal to from_pose for pickup and drop."
+        },
+        {
+          "name": "dock",
+          "type": "string",
+          "description": "P1 or D2 for pickup/drop; null for move."
+        },
+        {
+          "name": "payload_tote_id",
+          "type": "string",
+          "description": "T-208 for pickup/drop; null for move."
+        },
+        {
+          "name": "edge_weight_units",
+          "type": "integer",
+          "description": "Entered-cell weight for move; 0 for pickup/drop."
+        },
+        {
+          "name": "estimated_energy_pp",
+          "type": "integer",
+          "description": "Energy use for this step in battery percentage points."
+        }
+      ]
+    },
+    {
+      "name": "PlanAttempt",
+      "role": "Append-only planning event log entry for route issuance or a distinct no-route outcome, used to replay planning lineage.",
+      "visibility": "indirect",
+      "lifecycle": "Appended by create_route_plan for route_issued and no_route only; input refusals append nothing; read through export_plan_lineage.",
+      "fields": [
+        {
+          "name": "seq",
+          "type": "integer",
+          "description": "1-based event sequence."
+        },
+        {
+          "name": "event_kind",
+          "type": "string",
+          "description": "route_issued or no_route."
+        },
+        {
+          "name": "request",
+          "type": "object",
+          "description": "Echoed request: observation_version, tick, source_pose, load_state, battery_percent, map_revision, destination_dock."
+        },
+        {
+          "name": "route_version",
+          "type": "integer",
+          "description": "Issued version for route_issued; null for no_route."
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "No-route reason: insufficient_battery, no_path, source_not_traversable, destination_not_traversable, or search_bound_exhausted; null for route_issued."
+        },
+        {
+          "name": "energy_required_pp",
+          "type": "integer",
+          "description": "Minimum route energy when reason is insufficient_battery; otherwise null."
+        },
+        {
+          "name": "shortfall_pp",
+          "type": "integer",
+          "description": "Amount below reserve after using energy_required_pp; otherwise null."
+        },
+        {
+          "name": "steps_digest",
+          "type": "string",
+          "description": "SHA-256 digest of the issued steps; null for no_route."
+        },
+        {
+          "name": "content_digest",
+          "type": "string",
+          "description": "SHA-256 digest of this event's canonical content."
+        }
+      ]
+    },
+    {
+      "name": "LineageExport",
+      "role": "Deterministic replay document containing the planning basis, robot-reported opening state, ordered PlanAttempts, and a diagnostic digest.",
+      "visibility": "direct",
+      "lifecycle": "Computed by export_plan_lineage from immutable basis plus current attempt log; not stored separately; consumed by replay_plan_lineage.",
+      "fields": [
+        {
+          "name": "lineage_version",
+          "type": "integer",
+          "description": "Document shape version; 1."
+        },
+        {
+          "name": "case",
+          "type": "object",
+          "description": "Case identity and payload facts."
+        },
+        {
+          "name": "basis",
+          "type": "object",
+          "description": "Grid, base occupancy, cell weights, docks, revision catalog with effective occupancy, planner config, and case."
+        },
+        {
+          "name": "initial_state_basis",
+          "type": "object",
+          "description": "Robot-reported opening observation, labelled non-authoritative: 118, tick 0, P1, empty, 42%, revision 7."
+        },
+        {
+          "name": "events",
+          "type": "array",
+          "description": "PlanAttempt objects in seq order, including route_issued and no_route."
+        },
+        {
+          "name": "lineage_id",
+          "type": "string",
+          "description": "SHA-256 over RFC 8785 canonical JSON of case, basis, initial_state_basis, and events; change detection only."
+        },
+        {
+          "name": "binding_notice",
+          "type": "string",
+          "description": "Statement that version references bind meaning and the digest is not a signature or authentication."
+        }
+      ]
+    },
+    {
+      "name": "ReplayVerdict",
+      "role": "Independent recomputation result for a supplied planning lineage, with findings for any inconsistent or impossible event.",
+      "visibility": "direct",
+      "lifecycle": "Computed by replay_plan_lineage; not persisted and does not mutate planner or robot state; used to certify plan-lineage consistency only.",
+      "fields": [
+        {
+          "name": "verdict",
+          "type": "string",
+          "description": "consistent only when all recomputed checks agree; otherwise rejected."
+        },
+        {
+          "name": "lineage_id",
+          "type": "string",
+          "description": "Digest computed from the supplied lineage content."
+        },
+        {
+          "name": "checked_event_count",
+          "type": "integer",
+          "description": "Number of PlanAttempt events recomputed."
+        },
+        {
+          "name": "findings",
+          "type": "array",
+          "description": "Array of objects with event_seq, check, reason_code, expected, and supplied."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "create_route_plan",
+      "goal": "Validate one robot-returned observation and case, run the bounded deterministic weighted search on the stated map revision, and issue a versioned route or a distinct no-route result.",
+      "behavior": "The only mutating planner operation. Validates order_id 8842, tote_id T-208, robot_id Unit 14, observation_version >= 0, tick >= 0, integer source_pose in the 6 x 4 grid, battery_percent 0-100, map_revision 7 or 8, destination_dock D2, and load_state empty or T-208. Empty load requires source P1; carried load must be T-208. Payload weight is derived from the case as 3.2 kg and must be at most 10 kg. An in-grid but non-traversable source returns no_route source_not_traversable; a non-traversable D2 returns no_route destination_not_traversable. The search is bounded Dijkstra over effective occupancy of the supplied revision, cardinal edges, entered-cell cost, neighbor order E,N,W,S, priority total_weight_units then move_count then lexicographic pose sequence, with at most 64 expansions and 24 move steps. Steps are pickup first only when empty at P1, then moves, then drop at D2; pickup/drop cost 0, move cost is entered-cell weight, total energy equals total weight, and feasibility is battery_at_plan_percent minus estimated_energy_pp >= 15 inclusive. Feasible requests allocate the next route version, store an immutable RoutePlan, append PlanAttempt route_issued, and return the plan. Infeasible requests return outcome no_route with route_version null, reason, energy_required_pp and shortfall_pp when applicable, append PlanAttempt no_route, and consume no version. Input refusals return the shared refusal envelope and change nothing. The planner never mutates robot tick, pose, battery, load, occupancy activation, or action trace. From the opening observation, the D2 plan is route_version 3 with pickup plus five eastward moves plus drop, total_weight_units 6, projected 36. From revision 8 at (2,0) with load T-208 and battery 40, route_version 4 has seven moves via (2,1),(2,2),(3,2),(4,2),(4,1),(4,0),(5,0), total_weight_units 8, projected 32.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case order identifier; must be 8842.",
+          "name": "order_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Case tote identifier; must be T-208.",
+          "name": "tote_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Assigned robot identifier; must be Unit 14.",
+          "name": "robot_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Robot observation version echoed into the plan and lineage; non-negative.",
+          "name": "observation_version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Robot tick echoed as lineage metadata; non-negative. It is not an occupancy schedule.",
+          "name": "tick",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Robot-reported start pose with integer x and y, e.g. {\"x\": 0, \"y\": 0} for P1.",
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "name": "source_pose",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Current load: \"empty\" (which requires source P1) or T-208.",
+          "name": "load_state",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Robot-reported battery in percentage points, integer 0-100.",
+          "name": "battery_percent",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Active planner-known revision identifier only, 7 or 8.",
+          "name": "map_revision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Delivery destination; must be D2, the case delivery dock.",
+          "name": "destination_dock",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "route_planned",
+          "return": {
+            "outcome": "route_planned",
+            "route_version": 3,
+            "plan_attempt_seq": 1,
+            "case": {
+              "order_id": "8842",
+              "tote_id": "T-208",
+              "robot_id": "Unit 14",
+              "payload_weight_kg": 3.2,
+              "payload_limit_kg": 10
+            },
+            "map_revision": 7,
+            "source_pose": {
+              "x": 0,
+              "y": 0
+            },
+            "source_pose_label": "P1",
+            "destination_dock": "D2",
+            "destination_pose": {
+              "x": 5,
+              "y": 0
+            },
+            "load_state_at_plan": "empty",
+            "battery_at_plan_percent": 42,
+            "observation_version": 118,
+            "tick": 0,
+            "steps": [
+              {
+                "seq": 2,
+                "kind": "move",
+                "from_pose": {
+                  "x": 0,
+                  "y": 0
+                },
+                "to_pose": {
+                  "x": 1,
+                  "y": 0
+                },
+                "dock": null,
+                "payload_tote_id": null,
+                "edge_weight_units": 1,
+                "estimated_energy_pp": 1
+              }
+            ],
+            "move_count": 5,
+            "action_count": 7,
+            "total_weight_units": 6,
+            "estimated_energy_pp": 6,
+            "projected_battery_percent": 36,
+            "reserve_percent": 15,
+            "reserve_margin_percent": 21,
+            "search": {
+              "algorithm": "bounded_dijkstra",
+              "bound_max_expansions": 64,
+              "bound_max_steps": 24,
+              "expansions": 6,
+              "tie_break": "total_weight_units,move_count,lexicographic_pose_sequence",
+              "expansion_order": "E,N,W,S"
+            },
+            "binding": {
+              "kind": "version_reference",
+              "map_revision": 7,
+              "source_pose": {
+                "x": 0,
+                "y": 0
+              },
+              "load_state_at_plan": "empty",
+              "validity": "valid only under map revision 7 from source pose P1 with load state empty",
+              "authentication": "none"
+            }
+          }
+        },
+        {
+          "label": "no_route",
+          "writes": true,
+          "return": {
+            "outcome": "no_route",
+            "route_version": null,
+            "plan_attempt_seq": 1,
+            "case": {
+              "order_id": "8842",
+              "tote_id": "T-208",
+              "robot_id": "Unit 14"
+            },
+            "map_revision": 7,
+            "source_pose": {
+              "x": 0,
+              "y": 0
+            },
+            "destination_dock": "D2",
+            "load_state_at_plan": "empty",
+            "battery_at_plan_percent": 20,
+            "reserve_percent": 15,
+            "estimated_energy_pp": 6,
+            "projected_battery_percent": 14,
+            "reason": "insufficient_battery",
+            "energy_required_pp": 6,
+            "shortfall_pp": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_plan_lineage",
+      "goal": "Export the deterministic planning basis, robot-reported opening state, and ordered planning attempts so an independent replay can recompute every route and no-route event.",
+      "behavior": "Pure computation. Validates order_id 8842, tote_id T-208, and robot_id Unit 14; otherwise returns the shared refusal envelope. Builds a LineageExport containing case identity, basis (grid, base occupancy, cell weights, docks, full revision catalog with runtime closures and effective occupancy, planner config, case), initial_state_basis as the robot-reported opening observation 118 at tick 0 with P1, empty load, 42 percent battery, and revision 7 labelled non-authoritative, and all PlanAttempt events in seq order including route_issued and no_route with request echo, route_version or reason, steps digest, and content digest. Computes lineage_id as SHA-256 over RFC 8785 canonical JSON of case, basis, initial_state_basis, and events. The binding notice states that version identifiers bind meaning and the digest supports change detection only, not authentication. No planner state changes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case order identifier; must be 8842.",
+          "name": "order_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Case tote identifier; must be T-208.",
+          "name": "tote_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Assigned robot identifier; must be Unit 14.",
+          "name": "robot_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "lineage_version": 1,
+            "case": {
+              "order_id": "8842",
+              "tote_id": "T-208",
+              "robot_id": "Unit 14",
+              "client": "Harborline Retail",
+              "payload_weight_kg": 3.2,
+              "payload_limit_kg": 10
+            },
+            "basis": {
+              "grid": {
+                "width": 6,
+                "height": 4,
+                "neighbor_order": [
+                  "E",
+                  "N",
+                  "W",
+                  "S"
+                ]
+              },
+              "base_occupancy_rows_y3_to_y0": [
+                "SSSSSS",
+                "SSFFFS",
+                "SFFSFS",
+                "DFFFFD"
+              ],
+              "cell_weights": {
+                "ordinary_aisle": 1,
+                "dock_approach": 2
+              },
+              "revision_catalog": [
+                {
+                  "map_revision": 7,
+                  "runtime_closed_cells": []
+                },
+                {
+                  "map_revision": 8,
+                  "runtime_closed_cells": [
+                    {
+                      "x": 3,
+                      "y": 0
+                    }
+                  ]
+                }
+              ],
+              "planner_config": {
+                "reserve_percent": 15,
+                "energy_pp_per_weight_unit": 1,
+                "max_expansions": 64,
+                "max_steps": 24
+              }
+            },
+            "initial_state_basis": {
+              "source": "robot_reported",
+              "observation_version": 118,
+              "tick": 0,
+              "pose": {
+                "x": 0,
+                "y": 0
+              },
+              "load_state": "empty",
+              "battery_percent": 42,
+              "map_revision": 7
+            },
+            "events": [
+              {
+                "seq": 1,
+                "event_kind": "route_issued",
+                "route_version": 3,
+                "steps_digest": "sha256:<hex>",
+                "content_digest": "sha256:<hex>"
+              }
+            ],
+            "lineage_id": "sha256:<hex>",
+            "binding_notice": "Route and map revision identifiers bind meaning only; the SHA-256 digest supports change detection, not authentication."
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_planning_context",
+      "goal": "Read the validated grid, revision catalog, docks, planner configuration, case registry, and retained route summaries needed to choose a plan request.",
+      "behavior": "Pure read. Validates optional map_revision is 7 or 8 and optional order_id is 8842; otherwise returns the shared refusal envelope. Returns site, timezone, grid dimensions, adjacency, neighbor order, base occupancy rows, cell weight rules, dock catalog, complete revision catalog including runtime_closed_cells and effective_occupancy, planner_config, cases, next_route_version, retained route summaries, and the binding notice. Never mutates the registry or attempt log.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Optional revision filter; catalogued revisions are 7 (A3 runtime-open) and 8 (A3 runtime-closed).",
+          "nullable": true,
+          "name": "map_revision",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional case filter; the catalogued order is 8842.",
+          "nullable": true,
+          "name": "order_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "site": "Ridgeway Annex",
+            "timezone": "UTC",
+            "grid": {
+              "width": 6,
+              "height": 4,
+              "adjacency": "four_neighbor_cardinal",
+              "neighbor_order": [
+                "E",
+                "N",
+                "W",
+                "S"
+              ]
+            },
+            "base_occupancy_rows_y3_to_y0": [
+              "SSSSSS",
+              "SSFFFS",
+              "SFFSFS",
+              "DFFFFD"
+            ],
+            "cell_weights": {
+              "ordinary_aisle": 1,
+              "dock_approach": 2
+            },
+            "docks": [
+              {
+                "dock": "P1",
+                "kind": "pickup",
+                "pose": {
+                  "x": 0,
+                  "y": 0
+                }
+              },
+              {
+                "dock": "D2",
+                "kind": "delivery",
+                "pose": {
+                  "x": 5,
+                  "y": 0
+                }
+              }
+            ],
+            "revision_catalog": [
+              {
+                "map_revision": 7,
+                "runtime_closed_cells": []
+              },
+              {
+                "map_revision": 8,
+                "runtime_closed_cells": [
+                  {
+                    "x": 3,
+                    "y": 0
+                  }
+                ]
+              }
+            ],
+            "planner_config": {
+              "reserve_percent": 15,
+              "energy_pp_per_weight_unit": 1,
+              "pickup_energy_pp": 0,
+              "drop_energy_pp": 0,
+              "load_penalty_pp": 0,
+              "max_expansions": 64,
+              "max_steps": 24,
+              "tie_break": "total_weight_units,move_count,lexicographic_pose_sequence",
+              "expansion_order": "E,N,W,S"
+            },
+            "cases": [
+              {
+                "order_id": "8842",
+                "tote_id": "T-208",
+                "robot_id": "Unit 14",
+                "payload_weight_kg": 3.2,
+                "payload_limit_kg": 10,
+                "pickup_dock": "P1",
+                "delivery_dock": "D2"
+              }
+            ],
+            "next_route_version": 3,
+            "retained_routes": [],
+            "binding_notice": "Route and map revision identifiers bind meaning only; SHA-256 digests detect changes, not authentication."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unknown_map_revision",
+              "message": "Map revision 9 is not catalogued.",
+              "field": "map_revision"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_route",
+      "goal": "Read a previously issued immutable route with its ordered steps, totals, search diagnostics, and explicit revision/pose/load binding.",
+      "behavior": "Pure read. Looks up route_version and returns the complete stored RoutePlan. Unknown versions return the shared refusal envelope. It does not revalidate against the current robot or occupancy; the binding states that the plan is valid only under its stated map_revision, source_pose, and load_state.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "integer",
+          "description": "Stored route version to retrieve; must already have been issued.",
+          "name": "route_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "outcome": "route_planned",
+            "route_version": 4,
+            "plan_attempt_seq": 2,
+            "map_revision": 8,
+            "source_pose": {
+              "x": 2,
+              "y": 0
+            },
+            "source_pose_label": null,
+            "destination_dock": "D2",
+            "destination_pose": {
+              "x": 5,
+              "y": 0
+            },
+            "load_state_at_plan": "T-208",
+            "battery_at_plan_percent": 40,
+            "steps": [
+              {
+                "seq": 1,
+                "kind": "move",
+                "from_pose": {
+                  "x": 2,
+                  "y": 0
+                },
+                "to_pose": {
+                  "x": 2,
+                  "y": 1
+                },
+                "dock": null,
+                "payload_tote_id": null,
+                "edge_weight_units": 1,
+                "estimated_energy_pp": 1
+              }
+            ],
+            "move_count": 7,
+            "action_count": 8,
+            "total_weight_units": 8,
+            "estimated_energy_pp": 8,
+            "projected_battery_percent": 32,
+            "reserve_percent": 15,
+            "reserve_margin_percent": 17,
+            "binding": {
+              "kind": "version_reference",
+              "map_revision": 8,
+              "source_pose": {
+                "x": 2,
+                "y": 0
+              },
+              "load_state_at_plan": "T-208",
+              "validity": "valid only under map revision 8 from source pose (2,0) with load state T-208",
+              "authentication": "none"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "preview_route_step",
+      "goal": "Predict whether a stored route step is executable from a caller-supplied current observation, returning a typed outcome and all check findings without any mutation.",
+      "behavior": "Pure read. Looks up route_version; unknown versions return the shared refusal envelope. step_seq must be within the route's 1-based step list; out-of-range values return the shared refusal envelope. Checks resolve in fixed precedence: route map_revision versus supplied map_revision (route_revision_stale); step.from_pose versus current_pose (pose_mismatch); step kind versus expected load state (load_state_mismatch); entered-cell effective occupancy under the supplied revision (destination_closed); cardinal adjacency for moves (not_cardinal); battery after the step remains at least 15 (insufficient_battery). Expected load state is empty for pickup, T-208 for drop, and the load established by any earlier pickup or the plan load_state_at_plan for moves. Revision, pose, or load failures produce refused_stale_route; occupancy, adjacency, or battery failures produce refused_blocked; all checks passing produce accepted. All findings are returned even after the decisive failure. Preview never changes route registry, route version counter, attempt log, or robot state.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "integer",
+          "description": "Stored route version to preview; must already have been issued.",
+          "name": "route_version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "1-based step sequence within the stored route.",
+          "name": "step_seq",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Caller's current robot pose with integer x and y.",
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "name": "current_pose",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Caller's current load: \"empty\" or the case tote T-208.",
+          "name": "load_state",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Caller's current battery in percentage points, integer 0-100.",
+          "name": "battery_percent",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Caller's active revision identifier, 7 or 8; must match the route revision.",
+          "name": "map_revision",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "stale_result",
+          "return": {
+            "route_version": 3,
+            "step_seq": 4,
+            "outcome": "refused_stale_route",
+            "reason": "route_revision_stale",
+            "checked_against": {
+              "map_revision": 8,
+              "pose": {
+                "x": 2,
+                "y": 0
+              },
+              "load_state": "T-208",
+              "battery_percent": 40
+            },
+            "findings": [
+              {
+                "check": "route_revision",
+                "ok": false,
+                "reason_code": "route_revision_stale",
+                "expected": 7,
+                "supplied": 8
+              },
+              {
+                "check": "pose_match",
+                "ok": true,
+                "reason_code": null,
+                "expected": {
+                  "x": 2,
+                  "y": 0
+                },
+                "supplied": {
+                  "x": 2,
+                  "y": 0
+                }
+              },
+              {
+                "check": "load_state_match",
+                "ok": true,
+                "reason_code": null,
+                "expected": "T-208",
+                "supplied": "T-208"
+              },
+              {
+                "check": "destination_occupancy",
+                "ok": false,
+                "reason_code": "destination_closed",
+                "expected": "free_or_dock",
+                "supplied": "closed"
+              },
+              {
+                "check": "adjacency",
+                "ok": true,
+                "reason_code": null,
+                "expected": "cardinal",
+                "supplied": {
+                  "dx": 1,
+                  "dy": 0
+                }
+              },
+              {
+                "check": "battery_reserve",
+                "ok": true,
+                "reason_code": null,
+                "expected": ">=15",
+                "supplied": 39
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "replay_plan_lineage",
+      "goal": "Independently recompute a supplied planning lineage from its exported basis and reject any edited, inconsistent, or geometrically impossible plan event.",
+      "behavior": "Pure computation. Accepts a LineageExport document, typically unchanged from export_plan_lineage and possibly edited by the caller. Validates the document shape and basis, then recomputes every event's plan from the basis and request inputs, ignoring supplied steps and costs and using the same bounded Dijkstra, energy, and reserve rules. Checks event sequence, monotonic route version allocation with no version consumed by no_route, map revision, source pose, load state, battery, destination, recomputed steps and total energy, no-route reason and shortfall, per-event digests, and lineage_id. Returns verdict consistent only when every check agrees; otherwise verdict rejected with findings naming event_seq, check, reason_code, expected, and supplied. An edited step through a shelf or closed cell, a version allocation out of order, or a no-route event carrying a route version is rejected. Does not mutate the planner and does not certify robot execution.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "object",
+          "description": "A lineage document with lineage_version, case, basis, initial_state_basis, events and lineage_id, typically the object returned by export_plan_lineage and optionally edited.",
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": [
+                      "boolean",
+                      "integer",
+                      "number",
+                      "string",
+                      "null"
+                    ],
+                    "nullable": true
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": {
+                  "type": [
+                    "boolean",
+                    "integer",
+                    "number",
+                    "string",
+                    "null"
+                  ],
+                  "nullable": true
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "nullable": true
+          },
+          "name": "lineage",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "consistent",
+          "return": {
+            "verdict": "consistent",
+            "lineage_id": "sha256:<hex>",
+            "checked_event_count": 2,
+            "findings": []
+          }
+        },
+        {
+          "label": "rejected",
+          "return": {
+            "verdict": "rejected",
+            "lineage_id": "sha256:<hex>",
+            "checked_event_count": 2,
+            "findings": [
+              {
+                "event_seq": 1,
+                "check": "route_steps",
+                "reason_code": "steps_digest_mismatch",
+                "expected": "sha256:<recomputed>",
+                "supplied": "sha256:<edited>"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

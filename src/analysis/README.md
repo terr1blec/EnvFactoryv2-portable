@@ -27,7 +27,7 @@ python3 scripts/analysis/task_quality_report.py \
   --markdown-output reports/library-quality.md
 ```
 
-Use explicit alternate registry paths for another library if needed. Source paths resolve relative to the registry directory's parent, as in the maintained configs layout. Current canonical registry membership is 282 environments across 48 verified ecosystems (0 standalone environments). These counts do not prove runtime admission or task yield.
+Use explicit alternate registry paths for another library if needed. Source paths resolve relative to the registry directory's parent, as in the maintained configs layout. Current canonical registry membership is 359 environments across 66 verified ecosystems (0 standalone environments). These counts do not prove runtime admission or task yield.
 
 Both outputs start with the inputs needed to complete all metric families. Without `--markdown-output`, Markdown goes to standard output. `--logs PATH...` adds finalized structured stage logs, including library operation logs when that spend belongs in the report. The task-local logs are discovered automatically. `in_progress` snapshots are excluded because they duplicate pending finalized entries. Files are deduplicated by resolved path.
 
@@ -78,13 +78,13 @@ The library view shows admission and grade records, member roles, and public too
 
 #### Benchmark mapping
 
-`atlas-data` in the template holds three lists: seven benchmarks, 59 ecosystems from the registry snapshot used to author the mapping, and 284 relation rows. Each row names one ecosystem, one benchmark and one native entry, in Chinese and English, plus a source link and a role. A native entry is one tool package of the benchmark, not a ToolAgent environment.
+`atlas-data` in the template holds three lists: seven benchmarks, 66 ecosystems from the registry snapshot used to author the mapping, and 301 relation rows. Each row names one ecosystem, one benchmark and one native entry, in Chinese and English, plus a source link and a role. A native entry is one tool package of the benchmark, not a ToolAgent environment.
 
 Role `t=0` marks the single ecosystem that owns the entry; role `t=1` marks another ecosystem that reuses it. The seven benchmarks are AutomationBench, BFCL, VitaBench, VibeLifeBench, MCP-Atlas, Toolathlon and Claw-Eval.
 
 Claw-Eval contributes 20 native entries: the 19 services under `mock_services/` and the container sandbox. Claw-Eval also carries `envs`, its official grouping of 300 tasks into three groups and nine categories. Selecting a benchmark in the inspector lists that grouping first, then every native entry with its owner, then the ecosystems that hold rows for it. Use that list to compare a benchmark's original environment surface against the library.
 
-Claw-Eval rows link to commit `5680b8b` of `claw-eval/claw-eval`. The mapping is a hand-written proposal: `tool-baselines` and `catalog()` do not read it, and no rule matches tool names across the two sides.
+Claw-Eval rows link to commit `5680b8b` of `claw-eval/claw-eval`. The mapping is a hand-written proposal: `tool-baselines` and `catalog()` do not read it, and no rule matches tool names across the two sides. `PuzzleArena` intentionally has no relation row: the seven benchmarks have no direct native tool package for stateful logic-puzzle play, and the ecosystem inspector states that coverage gap explicitly.
 
 ### Tool distribution
 
